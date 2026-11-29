@@ -11,6 +11,7 @@ import {
   type StudioWatermark,
 } from '../shared.js'
 import { gifFrameDurationMs, type GifInfo } from '../gif-info.js'
+import { CLOUD_CAPABILITIES } from '../capabilities.js'
 import { officialSizeTable } from '../openai-output.js'
 
 export interface RegeneratableImage {
@@ -65,6 +66,16 @@ function outputSettings(provider: CloudImageProvider, output?: string | undefine
     return { ratio: ratioFromSize(size ?? '', 'x'), quality: provider === 'openai' ? requestedQuality ?? 'auto' : 'standard',
       ...(resolution === undefined ? {} : { resolution }),
       ...(provider === 'openai-compat' && requestedQuality ? { generationQuality: requestedQuality } : {}) }
+  }
+  if (provider === 'dashscope') {
+    const pixels = normalized.replace('*', 'x')
+    // 1664x928 is the historical 16:9 size and sits just outside the geometric
+    // ratio tolerance, so it is named explicitly. Every other published size
+    // matches its ratio directly.
+    const known: Record<string, string> = { '1664x928': '16:9', '928x1664': '9:16' }
+    const ratio = known[pixels] ?? ratioFromSize(pixels, 'x')
+    const tier = (['2K', '512', '1K'] as const).find(candidate => CLOUD_CAPABILITIES.dashscope.sizeFor?.(ratio, candidate) === pixels)
+    return { ratio, quality: tier ?? '1K' }
   }
   return { ratio: ratioFromSize(normalized, '*'), quality: 'standard' }
 }

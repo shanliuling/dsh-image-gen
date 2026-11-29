@@ -782,7 +782,9 @@ function assertAllowed(profile: StudioProviderProfile, input: StudioGenerateRequ
   // channel (a relay with a size table lists only pixel tiers, never the legacy
   // `standard`). OpenAI's quality is not a tier but a field sent as is, so a
   // GIF request still has it checked.
-  const selectedQuality = input.provider === 'openai' ? input.generationQuality ?? input.quality : input.resolution ?? input.quality
+  // `standard` is the pre-tier DashScope workbench value; it is the 1K size.
+  const quality = input.provider === 'dashscope' && input.quality === 'standard' ? '1K' : input.quality
+  const selectedQuality = input.provider === 'openai' ? input.generationQuality ?? input.quality : input.resolution ?? quality
   if (!gif) {
     if (!profile.ratioOptions.some(option => option.value === input.ratio)) throw new Error('该 Provider 不支持所选比例')
     if (!profile.qualityOptions.some(option => option.value === selectedQuality)) throw new Error('该 Provider 不支持所选清晰度')

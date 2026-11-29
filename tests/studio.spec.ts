@@ -11,7 +11,7 @@ import { DEFAULT_GOOGLE_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_SEEDREAM_MODEL, DEF
 import { channelSelectsGif, generateFromStudio, runPool, studioProfile, describeStudio, openAIRequestSize, withGenerationModel } from '../src/studio.js'
 import { parseStudioGenerateRequest, serveStudio } from '../src/studio-route.js'
 import { SUBSCRIPTION_PROVIDERS, DEFAULT_SUBSCRIPTION_MODELS, SUBSCRIPTION_TIMEOUT_MS, STUDIO_PROVIDERS, CLOUD_IMAGE_PROVIDERS, studioModelOptionsForMode, type StudioProvider, type SubscriptionProvider } from '../src/shared.js'
-import { SUBSCRIPTION_CAPABILITIES } from '../src/capabilities.js'
+import { CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES } from '../src/capabilities.js'
 import type { SubscriptionManager, SubscriptionVendor } from '../src/subscription/manager.js'
 import {
   fetchAttachmentBlob,
@@ -87,7 +87,7 @@ describe('multi-model comparison planning', () => {
     expect(comparisonOptionUnion(unionProfiles, 'ratioOptions').map(option => option.value)).toEqual([
       'auto', '1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9',
     ])
-    // dashscope is signed out above, so its `standard` tier stays out of the union.
+    // dashscope is signed out above, so its 512/1K/2K tiers stay out of the union.
     expect(comparisonOptionUnion(unionProfiles, 'qualityOptions').map(option => option.value)).toEqual([
       'auto', '1K', '1.5K', '2K', '4K', 'low', 'medium', 'high', 'xhigh', 'max',
     ])
@@ -120,8 +120,9 @@ describe('image workbench provider capabilities', () => {
     expect(studioProfile({ seedreamModel: 'doubao-seedream-5-0-260128' }, 'seedream', true).model).toBe(DEFAULT_SEEDREAM_MODEL)
 
     const dashscope = studioProfile({}, 'dashscope', true)
-    expect(dashscope).toMatchObject({ model: DEFAULT_DASHSCOPE_MODEL, defaultRatio: '1:1', defaultQuality: 'standard', configured: true })
+    expect(dashscope).toMatchObject({ model: DEFAULT_DASHSCOPE_MODEL, defaultRatio: '1:1', defaultQuality: '1K', configured: true })
     expect(dashscope.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'])
+    expect(dashscope.qualityOptions.map(o => o.value)).toEqual(['512', '1K', '2K'])
 
     // xAI takes aspect_ratio+resolution, not size — the profile must not offer
     // pixel tiers it cannot express.
@@ -134,6 +135,43 @@ describe('image workbench provider capabilities', () => {
     expect(zhipu).toMatchObject({ model: DEFAULT_ZHIPU_MODEL, defaultRatio: '1:1', defaultQuality: 'hd', configured: true })
     expect(zhipu.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'])
     expect(zhipu.qualityOptions.map(o => o.value)).toEqual(['hd'])
+  })
+
+  it('sends DashScope 1:1 sizes from 512 through 2048 and keeps the historical mid size', async () => {
+    const cap = CLOUD_CAPABILITIES.dashscope
+    const minArea = 512 * 512
+    const maxArea = 2048 * 2048
+    for (const ratio of cap.ratioOptions.map(option => option.value)) {
+      for (const quality of ['512', '1K', '2K', 'standard']) {
+        const size = cap.sizeFor?.(ratio, quality)
+        expect(size, `${ratio} ${quality}`).toMatch(/^\d+x\d+$/)
+        const [width, height] = size!.split('x').map(Number)
+        expect(width! * height!, size).toBeGreaterThanOrEqual(minArea)
+        expect(width! * height!, size).toBeLessThanOrEqual(maxArea)
+        expect(Math.max(width!, height!), size).toBeLessThanOrEqual(2048)
+      }
+    }
+    expect(cap.sizeFor?.('1:1', '512')).toBe('512x512')
+    expect(cap.sizeFor?.('1:1', '1K')).toBe('1024x1024')
+    expect(cap.sizeFor?.('1:1', 'standard')).toBe('1024x1024')
+    expect(cap.sizeFor?.('1:1', '2K')).toBe('2048x2048')
+
+    const ctx = studioCtx()
+    ctx.credentials.resolve.mockResolvedValue({ value: 'dash-key' })
+    const fetch = vi.fn(async (url: unknown) => {
+      if (String(url) === 'https://result.example/image.png') return new Response(Buffer.from(TINY_PNG, 'base64'), { headers: { 'content-type': 'image/png' } })
+      return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ image: 'https://result.example/image.png' }] } }] } }), { headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const signal = new AbortController().signal
+    const base = { mode: 'generate' as const, provider: 'dashscope' as const, model: DEFAULT_DASHSCOPE_MODEL, prompt: 'square', ratio: '1:1' }
+    for (const [quality, size] of [['2K', '2048*2048'], ['512', '512*512'], ['standard', '1024*1024'], ['1K', '1024*1024']] as const) {
+      fetch.mockClear()
+      const result = await generateFromStudio(ctx, { saveToWorkspace: false }, { ...base, quality }, signal)
+      expect(result.output).toBe(size.replace('*', 'x'))
+      const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))
+      expect(body.parameters.size).toBe(size)
+    }
   })
 
   it('does not expose ComfyUI through the first workbench release', () => {
@@ -594,7 +632,13 @@ describe('conversation and gallery image regeneration', () => {
     }, 'another version')).toMatchObject({ ratio: '3:2', quality: 'auto' })
     expect(conversationRegenerateRequest({
       provider: 'dashscope', model: DEFAULT_DASHSCOPE_MODEL, output: '928*1664',
-    }, 'another version')).toMatchObject({ ratio: '9:16', quality: 'standard' })
+    }, 'another version')).toMatchObject({ ratio: '9:16', quality: '1K' })
+    expect(conversationRegenerateRequest({
+      provider: 'dashscope', model: DEFAULT_DASHSCOPE_MODEL, output: '2048x2048',
+    }, 'another version')).toMatchObject({ ratio: '1:1', quality: '2K' })
+    expect(conversationRegenerateRequest({
+      provider: 'dashscope', model: DEFAULT_DASHSCOPE_MODEL, output: '1664x928',
+    }, 'another version')).toMatchObject({ ratio: '16:9', quality: '1K' })
     expect(conversationRegenerateRequest({
       provider: 'openai-compat', channel: 'relay-b', model: 'relay-image', output: '1024x1024',
     }, 'another version')).toMatchObject({ provider: 'openai-compat', channel: 'relay-b' })

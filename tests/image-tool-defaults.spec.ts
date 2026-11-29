@@ -19,6 +19,9 @@ function harness() {
       if (services.includes('credentials')) callback({ on: (event: string, listener: () => void) => { credentialListeners.set(event, listener) } })
       if (services.includes('settings')) callback({ settings: { installSection: vi.fn() } })
       if (services.includes('systemPrompt')) callback({
+        inject: (childServices: string[], childCallback: (owner: { on: (event: string, listener: () => void) => void }) => void) => {
+          if (childServices.includes('credentials')) childCallback({ on: (event: string, listener: () => void) => { credentialListeners.set(event, listener) } })
+        },
         effect: (setup: () => unknown) => {
           const dispose = setup()
           if (typeof dispose === 'function') promptDisposers.push(dispose as () => void)
@@ -120,5 +123,68 @@ describe('image tool defaults and placeholders', () => {
     expect(await h.tool('generate_image').execute({ prompt: 'boat', provider: 'google-sub' }, h.exec)).toMatchObject({ provider: 'google-sub' })
     await expect(h.tool('generate_image').execute({ prompt: 'boat', provider: 'grok-sub', image_size: '4K' }, h.exec)).rejects.toThrow('不支持清晰度')
     await expect(h.tool('generate_image').execute({ prompt: 'boat', provider: 'chatgpt-sub', size: '1024x1024', aspect_ratio: '9:16' }, h.exec)).rejects.toThrow('只选一个')
+  })
+})
+
+describe('systemPrompt credential listeners', () => {
+  it('releases credential listeners with the systemPrompt fiber instead of stacking them on the plugin root', () => {
+    const root = new Map<string, Set<() => void>>()
+    const generations: Array<Map<string, Set<() => void>>> = []
+    let restart: (() => void) | undefined
+    const attach = (store: Map<string, Set<() => void>>) => (event: string, listener: () => void) => {
+      const set = store.get(event) ?? new Set<() => void>()
+      set.add(listener)
+      store.set(event, set)
+      return () => { set.delete(listener) }
+    }
+    const ctx = {
+      tools: { register: () => {} },
+      effect: (setup: () => unknown) => setup(),
+      webServer: { register: () => () => {} },
+      credentials: { resolve: vi.fn(async () => undefined) },
+      attachments: { imageLimits: { maxImageBytes: 1024, mediaTypes: ['image/png'] }, readImage: vi.fn(), saveImage: vi.fn() },
+      logger: { warn: vi.fn() },
+      inject(services: string[], callback: (owner: {
+        on?: (event: string, listener: () => void) => void
+        inject?: (services: string[], child: (owner: { on: (event: string, listener: () => void) => void }) => void) => void
+        effect?: (setup: () => unknown) => void
+        systemPrompt?: { context: () => () => void }
+        settings?: { installSection: ReturnType<typeof vi.fn> }
+      }) => void) {
+        if (services.includes('credentials')) callback({ on: attach(root) })
+        if (services.includes('settings')) callback({ settings: { installSection: vi.fn() } })
+        if (!services.includes('systemPrompt')) return
+        const provide = () => {
+          const child = new Map<string, Set<() => void>>()
+          generations.push(child)
+          const disposers: Array<() => void> = []
+          callback({
+            inject(childServices, childCallback) {
+              if (childServices.includes('credentials')) {
+                childCallback({ on: attach(child) })
+                disposers.push(() => { child.clear() })
+              }
+            },
+            effect(setup) {
+              const dispose = setup()
+              if (typeof dispose === 'function') disposers.push(dispose as () => void)
+            },
+            systemPrompt: { context: () => () => {} },
+          })
+          return () => { for (const dispose of disposers) dispose() }
+        }
+        let dispose = provide()
+        restart = () => { dispose(); dispose = provide() }
+      },
+    }
+    apply(ctx as never, { provider: 'openai', saveToWorkspace: false } as never)
+    const live = (store: Map<string, Set<() => void>> | undefined) =>
+      ['credentials/reference-updated', 'credentials/record-updated'].map(event => store?.get(event)?.size ?? 0)
+    expect(live(root)).toEqual([0, 0])
+    expect(live(generations.at(-1))).toEqual([1, 1])
+    restart?.()
+    expect(live(root)).toEqual([0, 0])
+    expect(live(generations.at(-2))).toEqual([0, 0])
+    expect(live(generations.at(-1))).toEqual([1, 1])
   })
 })

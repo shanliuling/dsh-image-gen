@@ -1,9 +1,18 @@
 /** Standalone host and browser bundle outputs. */
 import type { UserConfig } from 'tsdown'
 
-const CLIENT_EXTERNALS = [
+/**
+ * Specifiers the host module table provides. Both DSH 0.2.2 and 0.2.3 seed
+ * `react`, `react/jsx-runtime`, `react-dom`, and `react-dom/client` into that
+ * table. Leaving `react-dom` bundled pulls in react-dom 18, which reads React
+ * 18's `__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED` and crashes on a
+ * React 19 host (#176).
+ */
+export const CLIENT_EXTERNALS = [
   'react',
   'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-ui-slots',
 ]

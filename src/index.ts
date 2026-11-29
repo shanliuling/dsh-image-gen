@@ -456,7 +456,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   // the canvas tools remain the model's way to discover the canvas.
   ctx.inject(['systemPrompt'], (promptCtx: Context) => {
     void refreshImageToolContext()
-    ctx.inject(['credentials'], credentialCtx => {
+    // Child of the systemPrompt fiber: a prompt restart disposes these
+    // listeners with it. Injecting them on the plugin root would leave a
+    // copy behind on every restart that is not cascaded by `tools`.
+    promptCtx.inject(['credentials'], credentialCtx => {
       credentialCtx.on('credentials/reference-updated', () => { void refreshImageToolContext() })
       credentialCtx.on('credentials/record-updated', () => { void refreshImageToolContext() })
     })

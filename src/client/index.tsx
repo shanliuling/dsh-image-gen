@@ -1,5 +1,5 @@
-// Must stay the first import: it shims CSS.supports before tldraw's
-// module-scope environment probe runs (#40); see css-supports-shim.ts.
+// Must stay the first import: it makes CSS.supports callable before tldraw's
+// module-scope environment probe runs (#40, #172); see css-supports-shim.ts.
 import './tl/css-supports-shim.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'

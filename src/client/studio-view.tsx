@@ -941,7 +941,7 @@ export const StudioView: FC<{
       .filter(item => mode !== 'edit' || referencesRef.current.length <= 3 || item !== 'dashscope')
     setComparisonProviderKeys(initial)
     if (!['1:1', '3:2', '2:3', '16:9', '9:16'].includes(ratio)) setRatio('1:1')
-    if (!['standard', '1K', '2K', '4K'].includes(quality)) setQuality('1K')
+    if (!['standard', '512', '1K', '2K', '4K'].includes(quality)) setQuality('1K')
   }
 
   const toggleComparisonProvider = (targetKey: string) => {

@@ -13,7 +13,8 @@
  *   tier×ratio table — 1K/1.5K/2K on 5.0 pro/flash (the default since the
  *   2026-11-24 retirement of 5.0/5.0 lite), 2K/3K/4K on the earlier models.
  * - dashscope (qwen-image-3.0): free pixels within 512*512–2048*2048, ratio
- *   1:8–8:1; no quality parameter.
+ *   1:8–8:1; no quality parameter. Studio offers 512 / 1K / 2K; 1K keeps the
+ *   historical mid size and `standard` is accepted as that same tier.
  * - xai (grok-imagine-image-2.0): NO size parameter at all — aspect_ratio (15
  *   values incl. auto) + resolution 1k/2k.
  * - zhipu (glm-image): 7 recommended sizes (32-divisible, ≤2^22 px); quality
@@ -70,15 +71,27 @@ const SEEDREAM_PRO_SIZE_TABLE: Record<string, Record<string, string>> = {
   '21:9': { '1K': '1568x672', '1.5K': '2352x1008', '2K': '3136x1344' },
 }
 
-/** qwen-image-3.0 pixel sizes within the documented 512*512–2048*2048 area. */
-const DASHSCOPE_SIZE_TABLE: Record<string, string> = {
-  '1:1': '1024x1024',
-  '3:2': '1536x1024',
-  '2:3': '1024x1536',
-  '4:3': '1152x864',
-  '3:4': '864x1152',
-  '16:9': '1664x928',
-  '9:16': '928x1664',
+/**
+ * qwen-image-3.0 pixel sizes within the documented 512*512–2048*2048 area.
+ * 1K is the historical single size the workbench used to send for every
+ * request. 512 and 2K are the same ratios at the low and high ends of that
+ * area, with a long edge of at most 2048.
+ */
+const DASHSCOPE_SIZE_TABLE: Record<string, Record<string, string>> = {
+  '1:1': { '512': '512x512', '1K': '1024x1024', '2K': '2048x2048' },
+  '3:2': { '512': '768x512', '1K': '1536x1024', '2K': '2046x1364' },
+  '2:3': { '512': '512x768', '1K': '1024x1536', '2K': '1364x2046' },
+  '4:3': { '512': '640x480', '1K': '1152x864', '2K': '2048x1536' },
+  '3:4': { '512': '480x640', '1K': '864x1152', '2K': '1536x2048' },
+  '16:9': { '512': '720x405', '1K': '1664x928', '2K': '2048x1152' },
+  '9:16': { '512': '405x720', '1K': '928x1664', '2K': '1152x2048' },
+}
+
+const DASHSCOPE_TIERS = ['512', '1K', '2K'] as const
+
+/** Historical workbench value for the single mid size; it is the 1K tier. */
+function dashscopeTier(quality: string): string {
+  return quality === 'standard' ? '1K' : quality
 }
 
 /** glm-image recommended sizes (32-divisible, ≤2^22 px). */
@@ -143,10 +156,10 @@ export const CLOUD_CAPABILITIES: Record<Exclude<CloudImageProvider, 'openai-comp
   ),
   dashscope: capability(
     Object.keys(DASHSCOPE_SIZE_TABLE),
-    [STANDARD],
+    DASHSCOPE_TIERS.map(value => ({ value, label: value })),
     '1:1',
-    'standard',
-    ratio => DASHSCOPE_SIZE_TABLE[ratio] ?? '1024x1024',
+    '1K',
+    (ratio, quality) => DASHSCOPE_SIZE_TABLE[ratio]?.[dashscopeTier(quality)] ?? DASHSCOPE_SIZE_TABLE[ratio]?.['1K'] ?? '1024x1024',
   ),
   xai: capability(
     ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9'],
