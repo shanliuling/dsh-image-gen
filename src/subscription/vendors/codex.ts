@@ -88,23 +88,23 @@ function tokenBlobFromOAuth(json: Record<string, unknown>): SubscriptionBlob {
   }
 }
 
-export async function codexExchangeCode(cfg: CodexConfig, pkce: Pkce, code: string): Promise<SubscriptionBlob> {
+export async function codexExchangeCode(cfg: CodexConfig, pkce: Pkce, code: string, fetchImpl: typeof fetch = fetch): Promise<SubscriptionBlob> {
   const json = await formTokenRequest(CODEX_TOKEN, {
     grant_type: 'authorization_code',
     client_id: cfg.clientId,
     code,
     redirect_uri: cfg.redirectUri,
     code_verifier: pkce.verifier,
-  }, fetch)
+  }, fetchImpl)
   return decorate(tokenBlobFromOAuth(json), json)
 }
 
-export async function codexRefresh(blob: SubscriptionBlob): Promise<SubscriptionBlob> {
+export async function codexRefresh(blob: SubscriptionBlob, fetchImpl: typeof fetch = fetch): Promise<SubscriptionBlob> {
   const json = await formTokenRequest(CODEX_TOKEN, {
     grant_type: 'refresh_token',
     client_id: CODEX_CLIENT_ID,
     refresh_token: blob.refreshToken,
-  }, fetch)
+  }, fetchImpl)
   const next = tokenBlobFromOAuth(json)
   return {
     ...next,

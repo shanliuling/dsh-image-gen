@@ -65,8 +65,10 @@ const cache = new Map<string, CacheEntry>()
 const inflight = new Map<string, Promise<readonly string[]>>()
 
 /** An endpoint is identified by where it lives plus which credential answers it. */
-function cacheKeyFor(baseURL: string, keyRef: string): string {
-  return `${baseURL}\u0000${keyRef}`
+function cacheKeyFor(baseURL: string, keyRef: string, config: Config, provider: CloudImageProvider): string {
+  const rule = config.providerProxies?.[provider]
+  const route = rule === undefined || rule.mode === 'inherit' ? 'inherit' : JSON.stringify([rule.mode, rule.mode === 'proxy' ? rule.url?.trim() : undefined])
+  return `${baseURL}\u0000${keyRef}\u0000${route}`
 }
 
 /** Drop cached catalogs; with a base URL, only that endpoint's. Used by tests. */
@@ -82,12 +84,6 @@ export function forgetDiscoveredChannelModels(baseURL?: string): void {
   }
 }
 
-/** What a cached probe can answer right now, or undefined when it has nothing. */
-function cachedModels(baseURL: string, keyRef: string, now: number): readonly string[] | undefined {
-  const entry = cache.get(cacheKeyFor(baseURL, keyRef))
-  return entry !== undefined && entry.expiresAt > now ? entry.models : undefined
-}
-
 /** The same lookup addressed by an already-composed cache key. */
 function cachedByKey(key: string, now: number): readonly string[] | undefined {
   const entry = cache.get(key)
@@ -95,9 +91,9 @@ function cachedByKey(key: string, now: number): readonly string[] | undefined {
 }
 
 /** Cache key for one relay channel; absent while the row names no address. */
-function relayCacheKey(channel: OpenAICompatChannel): string | undefined {
+function relayCacheKey(channel: OpenAICompatChannel, config: Config): string | undefined {
   const baseURL = channel.baseURL.trim()
-  return baseURL.length === 0 ? undefined : cacheKeyFor(baseURL, channel.keyRef)
+  return baseURL.length === 0 ? undefined : cacheKeyFor(baseURL, channel.keyRef, config, 'openai-compat')
 }
 
 /**
@@ -117,7 +113,7 @@ export function primeChannelModels(
 ): Promise<readonly string[]> {
   const baseURL = channel.baseURL.trim()
   if (baseURL.length === 0) return Promise.resolve([])
-  const key = cacheKeyFor(baseURL, channel.keyRef)
+  const key = cacheKeyFor(baseURL, channel.keyRef, config, 'openai-compat')
   const cached = cache.get(key)
   if (cached !== undefined && cached.expiresAt > now) return Promise.resolve(cached.models)
   const running = inflight.get(key)
@@ -157,8 +153,8 @@ function isDiscoverableOfficial(provider: CloudImageProvider): provider is Disco
 }
 
 /** Cache key for one official row: the provider tags the URL so hosts never collide. */
-function officialKey(provider: CloudImageProvider, endpoint: string): string {
-  return cacheKeyFor(`${provider}\u0001${endpoint}`, cloudCredentialRef(provider) ?? provider)
+function officialKey(provider: CloudImageProvider, endpoint: string, config: Config): string {
+  return cacheKeyFor(`${provider}\u0001${endpoint}`, cloudCredentialRef(provider) ?? provider, config, provider)
 }
 
 /**
@@ -190,7 +186,7 @@ export async function discoverOfficialModels(
   } catch {
     return []
   }
-  const key = officialKey(provider, endpoint)
+  const key = officialKey(provider, endpoint, config)
   const known = cachedByKey(key, Date.now())
   if (known !== undefined) return [...known]
   const running = inflight.get(key)
@@ -248,7 +244,7 @@ export function withCachedChannelModels(
   const pending: OpenAICompatChannel[] = []
   const widened = new Map<string, string[]>()
   for (const channel of channels) {
-    const key = relayCacheKey(channel)
+    const key = relayCacheKey(channel, config)
     if (key === undefined) continue
     const known = agedModels(key)
     // Never asked: the row paints its configured idsCol and owes a probe.
@@ -298,7 +294,7 @@ export function withCachedOfficialModels(
   } catch {
     return { modelOptions: [...modelOptions], stale: false }
   }
-  const key = officialKey(provider, endpoint)
+  const key = officialKey(provider, endpoint, config)
   const known = agedModels(key)
   // A row that was never asked keeps its configured model and owes a probe. A row
   // whose entry merely aged out still merges the aged ids, so a selected model does
@@ -343,7 +339,7 @@ function isFresh(key: string, now: number): boolean {
 function officialLookupKey(provider: CloudImageProvider, config: Config): string | undefined {
   if (!isDiscoverableOfficial(provider)) return undefined
   try {
-    return officialKey(provider, probeTarget(provider, config).url)
+    return officialKey(provider, probeTarget(provider, config).url, config)
   } catch {
     return undefined
   }
@@ -354,7 +350,7 @@ function profileCacheKey(profile: StudioProviderProfile, config: Config): string
   if (profile.provider === 'openai-compat') {
     const channel = resolveOpenAICompatChannel(config, profile.channel)
     const baseURL = channel.baseURL.trim()
-    return baseURL.length === 0 ? undefined : cacheKeyFor(baseURL, channel.keyRef)
+    return baseURL.length === 0 ? undefined : cacheKeyFor(baseURL, channel.keyRef, config, 'openai-compat')
   }
   return officialLookupKey(profile.provider as CloudImageProvider, config)
 }

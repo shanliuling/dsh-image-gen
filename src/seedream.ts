@@ -1,5 +1,6 @@
 /** Volcengine Ark Seedream image-editing adapter. */
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
+import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
 import { downloadPublicImage } from './public-image-download.js'
 import type { GeneratedCompatibleImage } from './openai-compatible.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
@@ -10,7 +11,7 @@ import { arkOutputBody, seedreamGeneratesTransparent, type ArkOutputOptions } fr
 const ERROR_LIMIT = 4096
 
 /** Edit one image through Ark ImageGenerations using a data-URL reference. */
-export async function editSeedreamImage(input: {
+export async function editSeedreamImage(input: WithProviderTransport & {
   apiKey: string
   baseURL: string
   model: string
@@ -27,7 +28,8 @@ export async function editSeedreamImage(input: {
    */
   arkOptions?: ArkOutputOptions
 }): Promise<GeneratedCompatibleImage> {
-  const response = await guardedFetch('seedream image editing', input.signal, () => fetch(imageEndpoint(input.baseURL), {
+  if (input.strictImageDownloads === true) assertStrictDownloadTransport(input.transport)
+  const response = await guardedFetch('seedream image editing', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {
     method: 'POST', redirect: 'error', signal: input.signal,
     headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -83,15 +85,16 @@ function firstImage(value: unknown): { b64_json?: string; url?: string; mime_typ
       : undefined
 }
 
-async function downloadImage(url: string | undefined, input: { maxBytes: number; signal: AbortSignal; apiKey: string; strictImageDownloads?: boolean }): Promise<GeneratedCompatibleImage> {
+async function downloadImage(url: string | undefined, input: WithProviderTransport & { maxBytes: number; signal: AbortSignal; apiKey: string; strictImageDownloads?: boolean }): Promise<GeneratedCompatibleImage> {
   if (url === undefined) throw new Error('seedream image editing returned no image data')
   if (input.strictImageDownloads === true) {
+    assertStrictDownloadTransport(input.transport)
     const { data, contentType } = await downloadPublicImage(url, input)
     const mediaType = imageMediaType(contentType)
     if (mediaType === undefined) throw new Error('seedream image download returned unsupported content type')
     return { data, mediaType }
   }
-  const response = await guardedFetch('seedream image download', input.signal, () => fetch(url, { redirect: 'follow', signal: input.signal }), input.apiKey)
+  const response = await guardedFetch('seedream image download', input.signal, () => (input.transport?.fetch ?? fetch)(url, { redirect: 'follow', signal: input.signal }), input.apiKey)
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined)
     throw new Error(`seedream image download failed (${response.status})`)

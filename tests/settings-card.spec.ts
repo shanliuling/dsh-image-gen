@@ -13,6 +13,7 @@ vi.mock('react', async importOriginal => {
   const react = await importOriginal<typeof import('react')>()
   return {
     ...react,
+    useId: () => 'test-proxy-panel',
     useEffect(setup: () => unknown, dependencies?: unknown[]) {
       const dependency = dependencies?.[0] as { getSnapshot?: unknown; set?: unknown; subscribe?: unknown } | undefined
       if (typeof dependency?.getSnapshot === 'function' && typeof dependency.set === 'function'

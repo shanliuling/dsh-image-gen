@@ -1,6 +1,7 @@
 /** OpenAI Images API and compatible response adapter. */
 import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib'
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
+import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
 import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
@@ -51,7 +52,7 @@ export interface CompatibleReferenceImage {
   mediaType: ImageMediaType
 }
 
-export async function generateOpenAICompatibleImage(input: {
+export async function generateOpenAICompatibleImage(input: WithProviderTransport & {
   provider: 'openai' | 'openai-compat' | 'seedream' | 'xai' | 'zhipu'
   apiKey: string
   baseURL: string
@@ -95,7 +96,7 @@ export async function generateOpenAICompatibleImage(input: {
       },
     })
   }
-  const response = await guardedFetch(`${input.provider} image request`, input.signal, () => fetch(imageEndpoint(input.baseURL, 'generations'), {
+  const response = await guardedFetch(`${input.provider} image request`, input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'generations'), {
     method: 'POST', redirect: 'error', signal: input.signal,
     headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -120,7 +121,7 @@ export async function generateOpenAICompatibleImage(input: {
  */
 export type CompatEditFormat = 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'xaiJson' | 'qwenJson' | 'modelscopeAsync'
 
-export async function editOpenAICompatibleImage(input: {
+export async function editOpenAICompatibleImage(input: WithProviderTransport & {
   apiKey: string
   baseURL: string
   model: string
@@ -195,7 +196,7 @@ export async function editOpenAICompatibleImage(input: {
     delete body.image2
     delete body.image3
     for (const [index, source] of input.sourceImages.entries()) body[index === 0 ? 'image' : `image${String(index + 1)}`] = toDataUrl(source)
-    const response = await guardedFetch('siliconflow image edit request', input.signal, () => fetch(imageEndpoint(input.baseURL, 'generations'), {
+    const response = await guardedFetch('siliconflow image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'generations'), {
       method: 'POST', redirect: 'error', signal: input.signal,
       headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -204,7 +205,7 @@ export async function editOpenAICompatibleImage(input: {
   }
   if (input.editFormat === 'qwenJson') {
     // Qwen's official compatible API edits through images/generations, using image URLs directly.
-    const response = await guardedFetch('openai-compat image edit request', input.signal, () => fetch(imageEndpoint(input.baseURL, 'generations'), {
+    const response = await guardedFetch('openai-compat image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'generations'), {
       method: 'POST', redirect: 'error', signal: input.signal,
       headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -221,7 +222,7 @@ export async function editOpenAICompatibleImage(input: {
   }
   if (input.editFormat === 'xaiJson') {
     const references = input.sourceImages.map(image => ({ type: 'image_url', url: toDataUrl(image) }))
-    const response = await guardedFetch('xai image edit request', input.signal, () => fetch(imageEndpoint(input.baseURL, 'edits'), {
+    const response = await guardedFetch('xai image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'edits'), {
       method: 'POST', redirect: 'error', signal: input.signal,
       headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -248,7 +249,7 @@ export async function editOpenAICompatibleImage(input: {
       ...(input.editExtra ?? {}),
       ...(input.extraBody ?? {}),
     }
-    const response = await guardedFetch('openai image edit request', input.signal, () => fetch(imageEndpoint(input.baseURL, 'edits'), {
+    const response = await guardedFetch('openai image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'edits'), {
       method: 'POST', redirect: 'error', signal: input.signal,
       headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -266,7 +267,7 @@ export async function editOpenAICompatibleImage(input: {
     for (const [key, value] of Object.entries(input.extraBody ?? {})) form.append(key, String(value))
     form.append('response_format', 'b64_json')
     form.append('reference_images', JSON.stringify(input.sourceImages.map(sourceImage => Buffer.from(sourceImage.data).toString('base64'))))
-    const response = await guardedFetch('openai image edit request', input.signal, () => fetch(imageEndpoint(input.baseURL, 'edits'), {
+    const response = await guardedFetch('openai image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'edits'), {
       method: 'POST', redirect: 'error', signal: input.signal,
       headers: { authorization: `Bearer ${input.apiKey}` },
       body: form,
@@ -297,7 +298,7 @@ export async function editOpenAICompatibleImage(input: {
     }
     return form
   }
-  const sendEdit = (form: FormData): Promise<Response> => guardedFetch('openai image edit request', input.signal, () => fetch(imageEndpoint(input.baseURL, 'edits'), {
+  const sendEdit = (form: FormData): Promise<Response> => guardedFetch('openai image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'edits'), {
     method: 'POST', redirect: 'error', signal: input.signal,
     headers: { authorization: `Bearer ${input.apiKey}` },
     body: form,
@@ -337,7 +338,7 @@ function rejectsResponseFormat(text: string): boolean {
   return /(?:response[_ -]?format|b64_json)/i.test(message) && /(?:unsupported|not\s+(?:support|allowed|permitted|accepted|implemented)|unknown|unrecognized|unexpected|invalid|extra\s+(?:field|input)|不支持|不允许|未知|无效|未识别)/i.test(message)
 }
 
-interface ImageResponseOptions {
+interface ImageResponseOptions extends WithProviderTransport {
   baseURL: string
   maxBytes: number
   signal: AbortSignal
@@ -386,7 +387,7 @@ async function runModelScopeAsyncTask(input: ModelScopeAsyncInput): Promise<Gene
   // or a body without `task_id` (e.g. an endpoint that never heard of async
   // mode) must fail before any polling starts.
   const submitEndpoint = imageEndpoint(input.baseURL, 'generations')
-  const submitResponse = await guardedFetch('modelscope image task submission', input.signal, () => fetch(submitEndpoint, {
+  const submitResponse = await guardedFetch('modelscope image task submission', input.signal, () => (input.transport?.fetch ?? fetch)(submitEndpoint, {
     method: 'POST', redirect: 'error', signal: input.signal,
     headers: {
       authorization: `Bearer ${input.apiKey}`,
@@ -440,7 +441,7 @@ async function pollModelScopeTask(input: ModelScopePollInput): Promise<Generated
     for (;;) {
       // Fast path: skip one more poll when the budget is already spent.
       if (Date.now() >= deadline) throw budgetExceeded()
-      const pollResponse = await guardedFetch('modelscope image task poll', signal, () => fetch(taskEndpoint, {
+      const pollResponse = await guardedFetch('modelscope image task poll', signal, () => (input.transport?.fetch ?? fetch)(taskEndpoint, {
         method: 'GET', redirect: 'error', signal,
         headers: {
           authorization: `Bearer ${input.apiKey}`,
@@ -659,6 +660,7 @@ async function requestImageCandidate(
 ): Promise<Response> {
   const sameOrigin = new URL(candidate).origin === new URL(input.baseURL).origin
   if (input.strictImageDownloads === true) {
+    assertStrictDownloadTransport(input.transport)
     const options = { maxBytes: input.maxBytes, signal: input.signal, acceptSvg: input.acceptSvg === true }
     let result
     try {
@@ -672,7 +674,7 @@ async function requestImageCandidate(
     }
     return new Response(result.data as BodyInit, { headers: result.contentType === undefined ? {} : { 'content-type': result.contentType } })
   }
-  let response = await guardedFetch(provider + ' image download', input.signal, () => fetch(candidate, {
+  let response = await guardedFetch(provider + ' image download', input.signal, () => (input.transport?.fetch ?? fetch)(candidate, {
     redirect: 'follow', signal: input.signal,
     ...(input.apiKey === undefined || !sameOrigin ? {} : { headers: { authorization: 'Bearer ' + input.apiKey } }),
   }), input.apiKey)
@@ -680,7 +682,7 @@ async function requestImageCandidate(
   // legacy retry remains available without ever sending the key to another origin.
   if (!response.ok && input.apiKey !== undefined && sameOrigin) {
     await response.body?.cancel().catch(() => undefined)
-    response = await guardedFetch(provider + ' image download', input.signal, () => fetch(candidate, { redirect: 'follow', signal: input.signal }), input.apiKey)
+    response = await guardedFetch(provider + ' image download', input.signal, () => (input.transport?.fetch ?? fetch)(candidate, { redirect: 'follow', signal: input.signal }), input.apiKey)
   }
   return response
 }

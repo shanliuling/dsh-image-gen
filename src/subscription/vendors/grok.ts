@@ -65,24 +65,24 @@ function tokenBlobFromOAuth(json: Record<string, unknown>): SubscriptionBlob {
   }
 }
 
-export async function grokExchangeCode(cfg: { clientId: string; redirectUri: string }, pkce: Pkce, code: string): Promise<SubscriptionBlob> {
+export async function grokExchangeCode(cfg: { clientId: string; redirectUri: string }, pkce: Pkce, code: string, fetchImpl: typeof fetch = fetch): Promise<SubscriptionBlob> {
   const json = await formTokenRequest(GROK_TOKEN, {
     grant_type: 'authorization_code',
     client_id: cfg.clientId,
     code,
     redirect_uri: cfg.redirectUri,
     code_verifier: pkce.verifier,
-  }, fetch)
+  }, fetchImpl)
   const blob = tokenBlobFromOAuth(json)
   return { ...blob, email: blob.email.length > 0 ? blob.email : emailFromToken(blob.accessToken), label: 'Grok' }
 }
 
-export async function grokRefresh(blob: SubscriptionBlob): Promise<SubscriptionBlob> {
+export async function grokRefresh(blob: SubscriptionBlob, fetchImpl: typeof fetch = fetch): Promise<SubscriptionBlob> {
   const json = await formTokenRequest(GROK_TOKEN, {
     grant_type: 'refresh_token',
     client_id: GROK_CLIENT_ID,
     refresh_token: blob.refreshToken,
-  }, fetch)
+  }, fetchImpl)
   const next = tokenBlobFromOAuth(json)
   return {
     ...next,
