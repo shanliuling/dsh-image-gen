@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Config } from '../src/config.js'
 import { generateOpenAICompatibleImage } from '../src/openai-compatible.js'
 import { assertStrictDownloadTransport, providerTransport } from '../src/provider-transport.js'
+import { editSeedreamImage } from '../src/seedream.js'
 import { parseProxyEndpoint } from '../src/proxy-settings.js'
 import { fetchOpenAIImageModels } from '../src/test-route.js'
 
@@ -35,7 +36,9 @@ describe('per-provider proxy routing', () => {
     expect(read(Config({}).providerProxies)).toEqual({})
     expect(read(Config({ providerProxies: { google: { mode: 'direct' } } }).providerProxies)).toMatchObject({ google: { mode: 'direct' } })
     expect(parseProxyEndpoint(' socks5://127.0.0.1 ').port).toBe('1080')
-    expect(parseProxyEndpoint('https://[::1]:444/').hostname).toBe('[::1]')
+    for (const value of ['https://[::1]:444/', 'socks5://[::1]:1080', 'http://[2001:db8::1]:8080']) {
+      expect(() => parseProxyEndpoint(value)).toThrow(/IPv6 literal/)
+    }
     for (const value of ['http://user:unique-password@localhost', 'http://localhost/path', 'http://localhost?', 'http://localhost/#', 'ftp://localhost', 'http://localhost:0', 'http://localhost:65536']) {
       expect(() => parseProxyEndpoint(value)).toThrow(/^Proxy URL must/)
       expect(() => parseProxyEndpoint(value)).not.toThrow(/unique-password/)
@@ -117,5 +120,41 @@ describe('per-provider proxy routing', () => {
     const response = await transport.fetch(target, { signal: AbortSignal.timeout(4000) })
     expect(await response.text()).toBe('via SOCKS5')
     expect(seen).toEqual([Number(target.port)])
+  })
+
+  it('preserves host global dispatchers when the undici classes load', async () => {
+    const globals = globalThis as unknown as Record<symbol, unknown>
+    const legacy = Symbol.for('undici.globalDispatcher.1')
+    const current = Symbol.for('undici.globalDispatcher.2')
+    const previousLegacy = globals[legacy]
+    const previousCurrent = globals[current]
+    globals[legacy] = { host: 'dispatcher' }
+    vi.resetModules()
+    try {
+      const { providerTransport: fresh } = await import('../src/provider-transport.js')
+      expect(globals[legacy]).toEqual({ host: 'dispatcher' })
+      expect(globals[current]).toBe(previousCurrent)
+      // The deep-imported classes still build working transports.
+      expect(fresh({ google: { mode: 'direct' } }, 'google')).toBeDefined()
+      expect(fresh(undefined, 'google')).toBeUndefined()
+    } finally {
+      if (previousLegacy === undefined) delete globals[legacy]; else globals[legacy] = previousLegacy
+      vi.resetModules()
+    }
+  })
+
+  it('lets strict proxied Seedream edits return inline b64 and still refuses URL downloads', async () => {
+    const transport = providerTransport({ seedream: { mode: 'proxy', url: 'http://127.0.0.1:9' } }, 'seedream')!
+    const source = { data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' as const }
+    const edit = () => editSeedreamImage({
+      transport, strictImageDownloads: true, apiKey: 'k', baseURL: 'https://ark.example/v1',
+      model: 'seedream-5-0-pro', prompt: 'p', sourceImages: [source], maxBytes: 65536, signal: AbortSignal.timeout(4000),
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: png, mime_type: 'image/png' }] }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    expect((await edit()).mediaType).toBe('image/png')
+    // A channel that answers with a URL anyway falls back to the pinned
+    // downloader, which refuses a proxied transport instead of bypassing it.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ url: 'https://cdn.example/pic.png' }] }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    await expect(edit()).rejects.toThrow(/Strict image downloads cannot use a provider proxy/)
   })
 })

@@ -28,7 +28,10 @@ export async function editSeedreamImage(input: WithProviderTransport & {
    */
   arkOptions?: ArkOutputOptions
 }): Promise<GeneratedCompatibleImage> {
-  if (input.strictImageDownloads === true) assertStrictDownloadTransport(input.transport)
+  // No entry assertion: the edit request asks for `b64_json`, so an inline
+  // result never touches the URL downloader. The strict guard lives in
+  // `downloadImage`, where a URL fallback under a proxied transport is
+  // rejected instead of bypassing the pinned downloader (#180 review).
   const response = await guardedFetch('seedream image editing', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {
     method: 'POST', redirect: 'error', signal: input.signal,
     headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },

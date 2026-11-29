@@ -1,4 +1,13 @@
-import { Agent, Dispatcher1Wrapper, ProxyAgent, Socks5ProxyAgent, type Dispatcher } from 'undici'
+// Deep imports skip `undici`'s index.js on purpose: importing the package
+// entry runs its `global.js`, which installs a fresh default Agent under BOTH
+// global dispatcher symbols when `undici.globalDispatcher.2` is unset —
+// silently replacing a host that only seeded the legacy symbol (#180 review).
+// Types come from the public entry; these adapters never touch global state.
+import Agent from 'undici/lib/dispatcher/agent.js'
+import Dispatcher1Wrapper from 'undici/lib/dispatcher/dispatcher1-wrapper.js'
+import ProxyAgent from 'undici/lib/dispatcher/proxy-agent.js'
+import Socks5ProxyAgent from 'undici/lib/dispatcher/socks5-proxy-agent.js'
+import type { Dispatcher } from 'undici'
 import { parseProxyEndpoint, type ProviderProxySettings } from './proxy-settings.js'
 import type { ImageProvider } from './shared.js'
 

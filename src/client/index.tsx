@@ -704,6 +704,33 @@ function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState
   }
 }
 
+/** The persisted-value subset of one row: exactly the fields the snapshot effect adopts. */
+function persistedRowFields(value: ImageSettings | undefined, provider: Provider): Partial<ProviderRowState> {
+  return {
+    model: modelOf(provider, value),
+    baseURL: baseURLOf(provider, value),
+    ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
+    ...(provider === 'comfyui' ? {
+      workflows: resolveComfyUIWorkflows(value ?? {}),
+      activeWorkflow: activeComfyUIWorkflow(value ?? {})?.name ?? '',
+      timeoutSeconds: Math.max(1, Math.round((value?.comfyuiTimeoutMs ?? DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)),
+    } : {}),
+    ...(provider === 'seedream' ? {
+      outputFormat: value?.seedreamOutputFormat === 'png' ? 'png' : 'jpeg',
+      watermark: value?.seedreamWatermark !== false,
+      background: value?.seedreamBackground === 'transparent' ? 'transparent' : 'opaque',
+    } : {}),
+  }
+}
+
+/** Per-row persisted derivations keyed by row target, for dirty-draft preservation. */
+function derivePersistedRows(value: ImageSettings | undefined): Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> {
+  const derived: Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> = {}
+  for (const provider of IMAGE_PROVIDERS) derived[provider] = persistedRowFields(value, provider)
+  for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) derived[compatChannelRowKey(channel.id)] = compatRowFields(channel)
+  return derived
+}
+
 /** Build one row per provider from persisted settings, including ComfyUI extras. */
 function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
   const rows = {} as ProviderRows
@@ -777,6 +804,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [workspaceMessage, setWorkspaceMessage] = useState('')
   const [workspaceMessageIsError, setWorkspaceMessageIsError] = useState(false)
   const [rows, setRows] = useState<ProviderRows>(() => rowsFromSettings(props.scope.getSnapshot().value))
+  // Last persisted derivation per row: a field is only re-adopted while the
+  // draft still mirrors it, so unrelated snapshot changes (a proxy-only save)
+  // never reset in-progress edits (#180 review).
+  const persistedRows = useRef<Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>>>({})
   const [compatChannels, setCompatChannels] = useState<OpenAICompatChannel[]>(() => resolveOpenAICompatChannels(props.scope.getSnapshot().value ?? {}).slice(1))
   // Bumped by host credential events so every badge re-checks without remounting.
   const [keyTick, setKeyTick] = useState(0)
@@ -997,32 +1028,28 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     // Adopt host changes only while the draft still mirrors the last persisted
     // value; an in-progress edit (or a newer save) must survive the snapshot.
     setTldrawLicenseKey(current => current === previousTldrawLicenseKey ? hostTldrawLicenseKey : current)
+    // Re-adopt persisted row fields only while the draft still mirrors the last
+    // derivation; in-progress edits survive unrelated snapshot changes, while
+    // untouched fields keep tracking the host. Runtime row state (status,
+    // messages, key input) always stays from the live row.
+    const persisted = derivePersistedRows(value)
+    const previousPersisted = persistedRows.current
     setRows(current => {
       const next = { ...current }
-      for (const provider of IMAGE_PROVIDERS) {
-        next[provider] = {
-          ...current[provider],
-          model: modelOf(provider, value),
-          ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
-          baseURL: baseURLOf(provider, value),
-          ...(provider === 'comfyui' ? {
-            workflows: resolveComfyUIWorkflows(value ?? {}),
-            activeWorkflow: activeComfyUIWorkflow(value ?? {})?.name ?? '',
-            timeoutSeconds: Math.max(1, Math.round((value?.comfyuiTimeoutMs ?? DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)),
-          } : {}),
-          ...(provider === 'seedream' ? {
-            outputFormat: value?.seedreamOutputFormat === 'png' ? 'png' : 'jpeg',
-            watermark: value?.seedreamWatermark !== false,
-            background: value?.seedreamBackground === 'transparent' ? 'transparent' : 'opaque',
-          } : {}),
+      const adopt = (target: ProviderRowTarget, fields: Partial<ProviderRowState>): void => {
+        const merged: ProviderRowState = { ...(next[target] ?? emptyProviderRow()) }
+        const previous = previousPersisted[target]
+        for (const key of Object.keys(fields) as Array<keyof ProviderRowState>) {
+          const lastPersisted = previous?.[key]
+          if (lastPersisted === undefined || merged[key] === lastPersisted) (merged as unknown as Record<keyof ProviderRowState, unknown>)[key] = fields[key]
         }
+        next[target] = merged
       }
-      for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) {
-        const key = compatChannelRowKey(channel.id)
-        next[key] = { ...(current[key] ?? emptyProviderRow()), ...compatRowFields(channel) }
-      }
+      for (const provider of IMAGE_PROVIDERS) adopt(provider, persisted[provider]!)
+      for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) adopt(compatChannelRowKey(channel.id), persisted[compatChannelRowKey(channel.id)]!)
       return next
     })
+    persistedRows.current = persisted
   }, [snapshot])
 
   const credentials = props.credentials

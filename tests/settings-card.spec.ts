@@ -110,6 +110,7 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
     saveChannel: () => findChannel(element => element.type === 'form')!.props.onSubmit({ preventDefault() {} }),
     removeChannel: () => findChannel(element => element.type === 'button' && text(element) === (lang === 'zh' ? '删除渠道' : 'Remove channel'))!.props.onClick(),
     typeURL: (value: string) => find(element => element.props.type === 'url').props.onChange({ target: { value } }),
+    urlValue: () => find(element => element.props.type === 'url').props.value,
     typeKey: (value: string) => find(element => element.props.type === 'password').props.onChange({ target: { value } }),
     keyValue: () => find(element => element.props.type === 'password').props.value,
     field: (label: string, value: string) => {
@@ -252,6 +253,24 @@ describe('settings card credential actions', () => {
     form.settingInput(label).props.onBlur()
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledTimes(1))
     expect(form.setSetting).toHaveBeenCalledWith('tldrawLicenseKey', 'tldraw-abc123')
+  })
+
+  it('keeps unsaved provider drafts when a proxy-only snapshot lands', () => {
+    const form = formHarness('zh', { openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'generation-model' })
+    form.syncScope() // mount-time sync seeds the last persisted derivation
+    // Two in-progress edits in the same row, neither saved yet.
+    form.typeURL('https://draft.example/v1')
+    form.field('图生图模型', 'draft-edit-model')
+    // A host push that only carries proxy settings must not reset either draft.
+    form.hostSet('providerProxies', { 'openai-compat': { mode: 'direct' } })
+    form.syncScope()
+    expect(form.urlValue()).toBe('https://draft.example/v1')
+    expect(form.settingInput('图生图模型').props.value).toBe('draft-edit-model')
+    // A field without a draft keeps tracking its persisted value.
+    form.hostSet('openaiCompatModel', 'host-generation-model')
+    form.syncScope()
+    expect(form.settingInput('默认模型').props.value).toBe('host-generation-model')
+    expect(form.urlValue()).toBe('https://draft.example/v1')
   })
 
   it.each(['zh', 'en'])('saves, reopens and clears the separate edit model with the SiliconFlow format in %s', async lang => {

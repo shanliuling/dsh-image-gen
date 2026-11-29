@@ -11,6 +11,9 @@ export function parseProxyEndpoint(value: string): URL {
   let url: URL
   try { url = new URL(text) } catch { throw invalid() }
   if (!url.hostname || (url.pathname !== '' && url.pathname !== '/') || url.port === '0') throw invalid()
+  // URL.hostname keeps IPv6 brackets, and how the agents' connectors resolve
+  // them varies by platform, so a literal address cannot be saved reliably.
+  if (url.hostname.startsWith('[')) throw new Error('IPv6 literal proxy addresses are not supported; use a hostname or IPv4 address')
   if (url.protocol === 'socks5:' && !url.port) url.port = '1080'
   return url
 }
