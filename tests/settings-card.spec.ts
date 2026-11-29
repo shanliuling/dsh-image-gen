@@ -273,6 +273,18 @@ describe('settings card credential actions', () => {
     expect(form.urlValue()).toBe('https://draft.example/v1')
   })
 
+  it('adopts host model-list updates after an unchanged blur rebuilds the models array', async () => {
+    const form = formHarness('zh', { openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'generation-model' })
+    form.syncScope()
+    // Blurring the untouched default-model input rebuilds the models array with equal contents.
+    form.settingInput('默认模型').props.onBlur()
+    // A host-side list update must still reach the row and survive a save.
+    form.hostSet('openaiCompatModels', ['host-a', 'host-b'])
+    form.syncScope()
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatModels', expect.arrayContaining(['host-a', 'host-b'])))
+  })
+
   it.each(['zh', 'en'])('saves, reopens and clears the separate edit model with the SiliconFlow format in %s', async lang => {
     const form = formHarness(lang, { openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'generation-model' })
     const modelLabel = lang === 'zh' ? '图生图模型' : 'Editing model'

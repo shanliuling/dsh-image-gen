@@ -731,6 +731,12 @@ function derivePersistedRows(value: ImageSettings | undefined): Partial<Record<P
   return derived
 }
 
+/** Arrays compare by contents: rebuilding an unchanged list (e.g. on blur) must not mark the draft dirty. */
+function sameDraftValue(last: unknown, current: unknown): boolean {
+  if (Array.isArray(last) && Array.isArray(current)) return JSON.stringify(last) === JSON.stringify(current)
+  return last === current
+}
+
 /** Build one row per provider from persisted settings, including ComfyUI extras. */
 function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
   const rows = {} as ProviderRows
@@ -1041,7 +1047,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         const previous = previousPersisted[target]
         for (const key of Object.keys(fields) as Array<keyof ProviderRowState>) {
           const lastPersisted = previous?.[key]
-          if (lastPersisted === undefined || merged[key] === lastPersisted) (merged as unknown as Record<keyof ProviderRowState, unknown>)[key] = fields[key]
+          if (lastPersisted === undefined || sameDraftValue(merged[key], lastPersisted)) (merged as unknown as Record<keyof ProviderRowState, unknown>)[key] = fields[key]
         }
         next[target] = merged
       }
