@@ -91,7 +91,8 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.0 <5",
     "@deepseek-ai/schemastery": ">=3.18.4 <4",
-    "react": ">=18.2.0 <19"
+    "react": ">=18.2.0 <20",
+    "react-dom": ">=18.2.0 <20"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -101,6 +102,9 @@
       "optional": true
     },
     "react": {
+      "optional": true
+    },
+    "react-dom": {
       "optional": true
     }
   },
