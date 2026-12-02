@@ -106,22 +106,22 @@ export function setAntigravityVersionForTest(version: string | undefined): void 
 }
 
 /** Fetch and cache the current version once; failures keep the fallback. */
-export async function initAntigravityVersion(signal?: AbortSignal): Promise<void> {
+export async function initAntigravityVersion(signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<void> {
   signal?.throwIfAborted()
   if (antigravityVersion !== undefined) return
   // The auto-updater still answers "Fixed Version: 2.0.6"; a version below the
   // floor is ignored, so the changelog (or the floor itself) decides instead.
   const usable = (version: string | undefined) => version !== undefined && compareVersions(version, MIN_ANTIGRAVITY_VERSION) >= 0 ? version : undefined
-  const parsed = usable(await fetchVersionText(VERSION_URL, undefined, signal))
-    ?? usable(await fetchVersionText(CHANGELOG_URL, CHANGELOG_SCAN_CHARS, signal))
+  const parsed = usable(await fetchVersionText(VERSION_URL, undefined, signal, fetchImpl))
+    ?? usable(await fetchVersionText(CHANGELOG_URL, CHANGELOG_SCAN_CHARS, signal, fetchImpl))
   signal?.throwIfAborted()
   if (parsed !== undefined) antigravityVersion = parsed
 }
 
-async function fetchVersionText(url: string, maxChars?: number, signal?: AbortSignal): Promise<string | undefined> {
+async function fetchVersionText(url: string, maxChars?: number, signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<string | undefined> {
   try {
     const timeout = AbortSignal.timeout(VERSION_FETCH_TIMEOUT_MS)
-    const response = await fetch(url, { signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]) })
+    const response = await fetchImpl(url, { signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]) })
     if (!response.ok) return undefined
     let text = await response.text()
     if (maxChars !== undefined) text = text.slice(0, maxChars)
@@ -231,7 +231,7 @@ function emailFromIdToken(idToken: string): string {
   }
 }
 
-export async function antigravityExchangeCode(cfg: AntigravityConfig, pkce: Pkce, code: string): Promise<SubscriptionBlob> {
+export async function antigravityExchangeCode(cfg: AntigravityConfig, pkce: Pkce, code: string, fetchImpl: typeof fetch = fetch): Promise<SubscriptionBlob> {
   const json = await formTokenRequest(TOKEN, {
     client_id: cfg.clientId,
     client_secret: cfg.clientSecret,
@@ -239,19 +239,19 @@ export async function antigravityExchangeCode(cfg: AntigravityConfig, pkce: Pkce
     code,
     redirect_uri: cfg.redirectUri,
     code_verifier: pkce.verifier,
-  }, fetch)
+  }, fetchImpl)
   const blob = tokenBlobFromOAuth(json)
   if (blob.accessToken.length === 0) throw new Error('Antigravity token endpoint returned no access token')
   return blob
 }
 
-export async function antigravityRefresh(blob: SubscriptionBlob): Promise<SubscriptionBlob> {
+export async function antigravityRefresh(blob: SubscriptionBlob, fetchImpl: typeof fetch = fetch): Promise<SubscriptionBlob> {
   const json = await formTokenRequest(TOKEN, {
     client_id: ANTIGRAVITY_CLIENT_ID,
     client_secret: ANTIGRAVITY_CLIENT_SECRET,
     grant_type: 'refresh_token',
     refresh_token: blob.refreshToken,
-  }, fetch)
+  }, fetchImpl)
   const next = tokenBlobFromOAuth(json)
   return {
     ...next,
@@ -281,7 +281,7 @@ export async function antigravityResolveProject(blob: SubscriptionBlob, signal?:
  * UNSUPPORTED_CLIENT here describes Code Assist, not a universal image ban.
  * Do not invoke onboarding or accept account terms during image generation.
  */
-export async function antigravityResolveProjectContext(blob: SubscriptionBlob, signal?: AbortSignal): Promise<AntigravityProjectContext> {
+export async function antigravityResolveProjectContext(blob: SubscriptionBlob, signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<AntigravityProjectContext> {
   signal?.throwIfAborted()
   const metadata = clientMetadata('')
   const diagnostics: string[] = []
@@ -290,13 +290,13 @@ export async function antigravityResolveProjectContext(blob: SubscriptionBlob, s
     const endpoints = identity === 'sdk' ? LOAD_ENDPOINTS : identityRetryEndpoints
     if (identity === 'antigravity') {
       if (endpoints.length === 0) break
-      await initAntigravityVersion(signal)
+      await initAntigravityVersion(signal, fetchImpl)
     }
     for (const base of endpoints) {
       signal?.throwIfAborted()
       const label = `loadCodeAssist ${new URL(base).hostname}${identity === 'antigravity' ? ` [Antigravity/${getAntigravityVersion()}]` : ''}`
       try {
-        const response = await fetch(`${base}/v1internal:loadCodeAssist`, {
+        const response = await fetchImpl(`${base}/v1internal:loadCodeAssist`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${blob.accessToken}`, ...loadHeaders('', identity) },
           body: JSON.stringify({ metadata }),
@@ -437,6 +437,7 @@ export interface AntigravityImageResult {
  */
 export async function antigravityGenerateImage(options: {
   blob: SubscriptionBlob
+  fetchImpl?: typeof fetch
   projectId: string
   projectContext?: AntigravityProjectContext
   prompt: string
@@ -446,9 +447,10 @@ export async function antigravityGenerateImage(options: {
   signal?: AbortSignal
 }): Promise<AntigravityImageResult> {
   options.signal?.throwIfAborted()
+  const fetchImpl = options.fetchImpl ?? fetch
   // Content requests carry the browser UA with the client version, which the
   // license check keys on; warm the fetched version before building headers.
-  await initAntigravityVersion(options.signal)
+  await initAntigravityVersion(options.signal, fetchImpl)
   const inner = antigravityImageBody({
     prompt: options.prompt,
     ...(options.aspectRatio !== undefined ? { aspectRatio: options.aspectRatio } : {}),
@@ -462,7 +464,7 @@ export async function antigravityGenerateImage(options: {
     const timeoutSignal = AbortSignal.timeout(IMAGE_TIMEOUT_MS)
     const signal = options.signal !== undefined ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
     try {
-      const response = await fetch(url, {
+      const response = await fetchImpl(url, {
         method: 'POST',
         headers: {
           ...contentHeaders(options.projectId),

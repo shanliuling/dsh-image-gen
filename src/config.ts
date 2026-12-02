@@ -1,6 +1,7 @@
 /** User-facing configuration for supported image providers. */
 import z from '@deepseek-ai/schemastery'
 import { compatEditFormat } from './watermark.js'
+import type { ProviderProxySettings } from './proxy-settings.js'
 import type { CompatEditFormat } from './openai-compatible.js'
 
 import {
@@ -92,6 +93,7 @@ export type ImageSize = typeof IMAGE_SIZES[number]
 export interface Config {
   /** Opt in to public HTTPS:443 result downloads with pinned DNS and no redirects. */
   strictImageDownloads?: boolean
+  providerProxies?: ProviderProxySettings
   /** Refuse web requests when the host connection admission service is absent. */
   requireHostAdmission?: boolean
   provider?: ImageProvider
@@ -234,6 +236,7 @@ export const Config = z.object({
   provider: volatile(z.union(IMAGE_PROVIDERS).default('google')),
   cloudTimeoutMs: volatile(z.number().min(5_000).max(3_600_000).default(DEFAULT_CLOUD_TIMEOUT_MS)),
   strictImageDownloads: volatile(z.boolean().default(false)),
+  providerProxies: volatile(z.dict(z.object({ mode: z.union(['inherit', 'direct', 'proxy']), url: z.string() })).default({})),
   requireHostAdmission: volatile(z.boolean().default(false)),
   googleModel: volatile(z.string().default(DEFAULT_GOOGLE_MODEL)),
   googleEndpoint: volatile(z.string().default(DEFAULT_GOOGLE_ENDPOINT)),

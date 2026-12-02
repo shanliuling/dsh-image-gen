@@ -122,7 +122,16 @@ export class SubscriptionManager {
   /** Antigravity needs a per-account project id on every generation call. */
   private readonly projectCache = new Map<string, AntigravityProjectContext>()
 
-  constructor(private readonly ctx: Context) {}
+  constructor(
+    private readonly ctx: Context,
+    private readonly fetchForProvider?: (provider: SubscriptionProvider) => typeof fetch,
+  ) {}
+
+  /** Resolve at call time so global fetch mocks remain effective by default. */
+  private fetchFor(vendor: SubscriptionVendor): typeof fetch {
+    const provider: SubscriptionProvider = vendor === 'codex' ? 'chatgpt-sub' : vendor === 'antigravity' ? 'google-sub' : 'grok-sub'
+    return this.fetchForProvider?.(provider) ?? fetch
+  }
 
   /** Read a vendor's stored blob, or undefined when signed out. */
   async readBlob(vendor: SubscriptionVendor): Promise<SubscriptionBlob | undefined> {
@@ -173,10 +182,10 @@ export class SubscriptionManager {
     if (row === undefined || row.vendor !== vendor) throw new Error('login session expired; start again')
     this.pending.delete(state)
     const blob = vendor === 'codex'
-      ? await codexExchangeCode(codexConfig(), row.pkce, code)
+      ? await codexExchangeCode(codexConfig(), row.pkce, code, this.fetchFor(vendor))
       : vendor === 'antigravity'
-        ? await antigravityExchangeCode(antigravityConfig(), row.pkce, code)
-        : await grokExchangeCode(grokConfig(), row.pkce, code)
+        ? await antigravityExchangeCode(antigravityConfig(), row.pkce, code, this.fetchFor(vendor))
+        : await grokExchangeCode(grokConfig(), row.pkce, code, this.fetchFor(vendor))
     await this.saveBlob(vendor, blob)
     return `<!doctype html><meta charset="utf-8"><title>dsh-image-gen</title><p lang="zh-CN">${providerNameOf(vendor)} 登录成功（${escapeHtml(blob.email)}），可以关闭此页返回设置。</p><p lang="en">${providerNameOf(vendor, 'en')} sign-in successful (${escapeHtml(blob.email)}). You can close this page and return to settings.</p>`
   }
@@ -198,7 +207,7 @@ export class SubscriptionManager {
    * stored one is expired (or expiring within the skew window). Single-flight
    * per vendor so concurrent generate calls share one refresh.
    */
-  async ensureFresh(vendor: SubscriptionVendor): Promise<SubscriptionBlob> {
+  async ensureFresh(vendor: SubscriptionVendor, fetchImpl: typeof fetch = this.fetchFor(vendor)): Promise<SubscriptionBlob> {
     const blob = await this.readBlob(vendor)
     if (blob === undefined) throw notLoggedInError(vendor)
     if (blob.refreshToken.length === 0) return blob
@@ -207,9 +216,9 @@ export class SubscriptionManager {
     const inflight = this.refreshLocks.get(vendor)
     if (inflight !== undefined) return inflight
     const refresh = (async () => {
-      const next = vendor === 'codex' ? await codexRefresh(blob)
-        : vendor === 'antigravity' ? await antigravityRefresh(blob)
-        : await grokRefresh(blob)
+      const next = vendor === 'codex' ? await codexRefresh(blob, fetchImpl)
+        : vendor === 'antigravity' ? await antigravityRefresh(blob, fetchImpl)
+        : await grokRefresh(blob, fetchImpl)
       const merged: SubscriptionBlob = {
         ...next,
         refreshToken: next.refreshToken.length > 0 ? next.refreshToken : blob.refreshToken,
@@ -232,7 +241,8 @@ export class SubscriptionManager {
     signal?: AbortSignal
   }): Promise<Array<{ b64_json: string; revisedPrompt?: string; reportedQuality?: string }>> {
     const { vendor, prompt } = options
-    const session = await this.ensureFresh(vendor)
+    const fetchImpl = this.fetchFor(vendor)
+    const session = await this.ensureFresh(vendor, fetchImpl)
     const text = prompt.trim()
     if (text.length === 0) throw new Error('prompt must be a non-empty string')
     const references = options.referenceImages ?? []
@@ -243,10 +253,11 @@ export class SubscriptionManager {
     // Antigravity speaks the Gemini contents protocol, not OpenAI-style
     // generations; it gets its own wire call and skips the shared shape below.
     if (vendor === 'antigravity') {
-      const projectContext = await this.ensureAntigravityProject(session, options.signal)
+      const projectContext = await this.ensureAntigravityProject(session, fetchImpl, options.signal)
       const aspectRatio = antigravityAspectRatioOf(options.size)
       const result = await antigravityGenerateImage({
         blob: session,
+        fetchImpl,
         projectId: projectContext.projectId,
         projectContext,
         prompt: text,
@@ -298,7 +309,7 @@ export class SubscriptionManager {
       }
     }
 
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -324,11 +335,11 @@ export class SubscriptionManager {
    * Antigravity generation envelope needs. Re-resolved when the account
    * signs out or a different account logs in.
    */
-  private async ensureAntigravityProject(blob: SubscriptionBlob, signal?: AbortSignal): Promise<AntigravityProjectContext> {
+  private async ensureAntigravityProject(blob: SubscriptionBlob, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<AntigravityProjectContext> {
     const cacheKey = blob.refreshToken.length > 0 ? blob.refreshToken : blob.accessToken.slice(0, 32)
     const cached = this.projectCache.get(cacheKey)
     if (cached !== undefined) return cached
-    const context = await antigravityResolveProjectContext(blob, signal)
+    const context = await antigravityResolveProjectContext(blob, signal, fetchImpl)
     // A failed discovery must not freeze a made-up project until logout.
     if (context.source === 'account') this.projectCache.set(cacheKey, context)
     return context

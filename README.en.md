@@ -128,6 +128,10 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 
 ### 2. Configure a Provider
 
+Expand **Per-provider proxy settings** in the plugin settings. It starts collapsed and shows only configured providers by default; switch to **Unconfigured** or **All** to see others. For each provider choose **Inherit host** (default; unchanged network behavior), **Direct** (bypass the DSH application-level proxy), or **Use proxy** for each provider. Enter an `http://`, `https://`, or `socks5://` address reachable from the DSH host, such as `http://127.0.0.1:7890`. Do not include a username, password, path, or query. All OpenAI-compatible relay channels share that provider's setting. Chat model routing is unchanged. After saving, use **Test connection** for cloud providers or ComfyUI; for subscriptions this button only checks sign-in status.
+
+The provider setting applies to API calls, task polling, model lists, and ordinary result downloads. Browser pages used for subscription sign-in still use the browser's network settings. Strict URL downloads require a validated direct connection and fail explicitly with a provider proxy rather than bypass it or relax validation. Seedream layer decomposition always uses strict downloads and therefore does not support an explicit proxy.
+
 After restarting DSH, click the **Plugins** icon in the left sidebar, then click **dsh-image-gen** under **Installed** — the Image Generation settings form lives on the plugin's detail page:
 
 **Plugins panel → Installed → dsh-image-gen**
@@ -382,7 +386,7 @@ Bring private image generation on your local GPU directly into Agent conversatio
 - **BYOK:** API keys are stored through the DSH Credentials service and are never displayed in plaintext on the settings page.
 - **Subscription sign-in:** Subscription tokens are saved in DSH Credentials after your authorized sign-in, fully isolated from API keys; the browser side never touches a token.
 - **Cloud requests:** The prompt and reference images used for a request are sent to the selected Provider. Follow that Provider's terms of service.
-- **Provider image downloads:** Downloads use the host's existing network and proxy configuration without additional Fake-IP, private-address or loopback blocking. Complete SSRF target restrictions are not currently provided.
+- **Provider image downloads:** Ordinary downloads use the provider's routing setting, inheriting the host network by default, with no additional Fake-IP, private-address, or loopback blocking. See `strictImageDownloads` above for validated public destinations.
 - **Local ComfyUI:** Requests are sent to the configured ComfyUI address.
 - **Workspace files:** When workspace saving is enabled, chat results are written to disk; Studio saves only the candidates you select.
 - **GIF originals:** The original file of an animated result is also kept in the raw-image vault (`vaultEnabled` turns it off) so the card can play and export it; it is removed together with the gallery entry.

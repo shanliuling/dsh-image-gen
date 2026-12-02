@@ -1,11 +1,12 @@
 /** DashScope Qwen Image generation and editing adapter. */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
+import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
 import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
 
-export interface DashScopeImageOptions {
+export interface DashScopeImageOptions extends WithProviderTransport {
   apiKey: string
   endpoint: string
   model: string
@@ -107,8 +108,9 @@ async function requestQwenImage(options: DashScopeImageOptions & {
   requestBody: unknown
   operation: 'generation' | 'editing'
 }): Promise<{ data: Uint8Array; mediaType: ImageAttachmentRef['mediaType'] }> {
+  if (options.strictImageDownloads === true) assertStrictDownloadTransport(options.transport)
   const base = options.endpoint.replace(/\/+$/, '')
-  const response = await guardedFetch(`DashScope image ${options.operation}`, options.signal, () => fetch(`${base}/services/aigc/multimodal-generation/generation`, {
+  const response = await guardedFetch(`DashScope image ${options.operation}`, options.signal, () => (options.transport?.fetch ?? fetch)(`${base}/services/aigc/multimodal-generation/generation`, {
     method: 'POST',
     ...(options.signal ? { signal: options.signal } : {}),
     headers: {
@@ -152,7 +154,7 @@ async function downloadImageBlob(
     if (mediaType === undefined) throw new Error('DashScope image download returned an unsupported content type')
     return { data, mediaType }
   }
-  const imageResponse = await guardedFetch('DashScope image download', options.signal, () => fetch(imageUrl, {
+  const imageResponse = await guardedFetch('DashScope image download', options.signal, () => (options.transport?.fetch ?? fetch)(imageUrl, {
     ...(options.signal ? { signal: options.signal } : {}),
   }), options.apiKey)
   if (!imageResponse.ok) {

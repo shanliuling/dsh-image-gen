@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply } from '../src/index.js'
+import type { Config } from '../src/config.js'
 import { SubscriptionManager } from '../src/subscription.js'
 import { imageToolContext } from '../src/image-tool-context.js'
 
@@ -9,7 +10,7 @@ function harness() {
   const contexts: Array<{ name: string; text: () => string }> = []
   const promptDisposers: Array<() => void> = []
   const credentialListeners = new Map<string, () => void>()
-  const config = { provider: 'openai-compat', openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'relay-generate', openaiCompatEditModel: 'relay-edit', saveToWorkspace: false }
+  const config: Config = { provider: 'openai-compat', openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'relay-generate', openaiCompatEditModel: 'relay-edit', saveToWorkspace: false }
   const ref = { attachmentId: 'sha256:source', mediaType: 'image/png', bytes: 8, width: 1, height: 1 }
   const resolveCredential = vi.fn(async () => ({ value: 'offline-test-key' } as { value: string } | undefined))
   const ctx = {
@@ -37,7 +38,7 @@ function harness() {
     attachments: { imageLimits: { maxImageBytes: 1024, mediaTypes: ['image/png'] }, readImage: vi.fn(async () => ({ ref, data: new Uint8Array([137,80,78,71]) })), saveImage: vi.fn(async () => ref) },
     logger: { warn: vi.fn() },
   } as unknown as Context
-  apply(ctx, config as never)
+  apply(ctx, config)
   const exec = { signal: new AbortController().signal, agent: { session: { header: {}, deriveMessages: () => [{ source: { kind: 'user' }, content: [{ type: 'image', attachment: ref }] }] } } }
   return { config, contexts, promptDisposers, credentialListeners, resolveCredential, tool: (name: string) => tools.find(tool => tool.name === name), exec }
 }
@@ -116,6 +117,33 @@ describe('image tool defaults and placeholders', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toEqual({ model: 'relay-generate', prompt: 'boat', size: '1024x1024' })
     await h.tool('edit_image').execute({ prompt: 'boat', model: 'explicit-edit' }, h.exec)
     expect((fetchMock.mock.calls[2]![1]!.body as FormData).get('model')).toBe('explicit-edit')
+  })
+  it('uses the effective provider proxy on generate, batch, and edit without leaking it to an override', async () => {
+    const fetchMock = vi.fn(async (_url: unknown, _init: RequestInit & { dispatcher?: unknown }) => Response.json({ data: [{ b64_json: 'iVBORw0KGgo=' }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const h = harness()
+    h.config.providerProxies = { 'openai-compat': { mode: 'proxy', url: 'http://127.0.0.1:7890' } }
+    const args = { prompt: 'boat' }
+    await h.tool('generate_image').execute(args, h.exec)
+    await h.tool('generate_images').execute({ prompts: ['one', 'two'] }, h.exec)
+    await h.tool('edit_image').execute(args, h.exec)
+    const proxied = fetchMock.mock.calls.map(([, init]) => init.dispatcher)
+    expect(proxied).toHaveLength(4)
+    expect(proxied[0]).toBeDefined()
+    expect(new Set(proxied).size).toBe(1)
+    await h.tool('generate_image').execute({ ...args, provider: 'openai' }, h.exec)
+    expect(fetchMock.mock.calls[4]?.[1].dispatcher).toBeUndefined()
+    h.config.providerProxies['openai-compat'] = { mode: 'direct' }
+    await h.tool('generate_image').execute(args, h.exec)
+    expect(fetchMock.mock.calls[5]?.[1].dispatcher).toBeDefined()
+    expect(fetchMock.mock.calls[5]?.[1].dispatcher).not.toBe(proxied[0])
+    // The upstream relay default still works through the explicit proxy.
+    h.config.openaiCompatModel = ''
+    h.config.providerProxies['openai-compat'] = { mode: 'proxy', url: 'http://127.0.0.1:7890' }
+    await h.tool('generate_image').execute(args, h.exec)
+    const relayDefault = fetchMock.mock.calls[6]![1]
+    expect(relayDefault.dispatcher).toBe(proxied[0])
+    expect(JSON.parse(String(relayDefault.body))).not.toHaveProperty('model')
   })
   it('preserves explicit provider overrides and real unsupported parameter errors', async () => {
     vi.spyOn(SubscriptionManager.prototype, 'generate').mockResolvedValue([{ b64_json: 'iVBORw0KGgo=' }])

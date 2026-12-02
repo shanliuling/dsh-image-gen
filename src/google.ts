@@ -1,6 +1,7 @@
 /** Google Gemini Interactions and opt-in generateContent adapters. */
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { AspectRatio, ImageSize } from './config.js'
+import type { WithProviderTransport } from './provider-transport.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
@@ -14,7 +15,7 @@ export interface GeneratedImage {
   mediaType: ImageMediaType
 }
 
-interface GoogleRequestBase {
+interface GoogleRequestBase extends WithProviderTransport {
   apiKey: string
   endpoint: string
   native?: boolean
@@ -95,7 +96,7 @@ async function requestGoogleImage(input: GoogleRequestBase & {
       aspect_ratio: input.aspectRatio, image_size: input.imageSize,
     },
   }
-  const response = await guardedFetch(`${label} request`, input.signal, () => fetch(endpoint, {
+  const response = await guardedFetch(`${label} request`, input.signal, () => (input.transport?.fetch ?? fetch)(endpoint, {
     method: 'POST',
     redirect: 'error',
     signal: input.signal,
