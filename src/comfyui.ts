@@ -1,6 +1,7 @@
 /** ComfyUI text-to-image and image-to-image adapters using an imported API-format workflow. */
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { prepareComfyUIWorkflow, randomSeed, type ComfyUISize } from './comfyui-workflow.js'
+import type { WithProviderTransport } from './provider-transport.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
 
@@ -21,7 +22,7 @@ export interface ComfyUISourceImage {
   mediaType: ImageMediaType
 }
 
-interface ComfyUIJobInput {
+interface ComfyUIJobInput extends WithProviderTransport {
   baseURL: string
   timeoutMs: number
   signal: AbortSignal
@@ -37,10 +38,10 @@ export async function generateComfyUIImage(input: ComfyUIJobInput & {
 }): Promise<GeneratedComfyUIImage> {
   const seed = randomSeed()
   const workflow = prepareComfyUIWorkflow(input.workflowJson, input.prompt, seed, undefined, input.size)
-  const output = await runJob(input, async (baseURL, signal) => {
-    const promptId = await submitWorkflow(baseURL, workflow, signal)
-    const result = await waitForOutput(baseURL, promptId, signal)
-    return await downloadOutput(baseURL, result, input.maxBytes, signal)
+  const output = await runJob(input, async (baseURL, signal, request) => {
+    const promptId = await submitWorkflow(baseURL, workflow, signal, request)
+    const result = await waitForOutput(baseURL, promptId, signal, request)
+    return await downloadOutput(baseURL, result, input.maxBytes, signal, request)
   })
   return { ...output, seed }
 }
@@ -57,20 +58,20 @@ export async function editComfyUIImage(input: ComfyUIJobInput & {
   size?: ComfyUISize
 }): Promise<GeneratedComfyUIImage> {
   const seed = randomSeed()
-  const output = await runJob(input, async (baseURL, signal) => {
+  const output = await runJob(input, async (baseURL, signal, request) => {
     const imageNames: string[] = []
     // Sequential so ComfyUI's input folder sees them in order and a failure stops early.
-    for (const image of input.sourceImages) imageNames.push(await uploadSourceImage(baseURL, image, signal))
+    for (const image of input.sourceImages) imageNames.push(await uploadSourceImage(baseURL, image, signal, request))
     const workflow = prepareComfyUIWorkflow(input.workflowJson, input.prompt, seed, imageNames, input.size)
-    const promptId = await submitWorkflow(baseURL, workflow, signal)
-    const result = await waitForOutput(baseURL, promptId, signal)
-    return await downloadOutput(baseURL, result, input.maxBytes, signal)
+    const promptId = await submitWorkflow(baseURL, workflow, signal, request)
+    const result = await waitForOutput(baseURL, promptId, signal, request)
+    return await downloadOutput(baseURL, result, input.maxBytes, signal, request)
   })
   return { ...output, seed }
 }
 
 /** Share abort forwarding, the single timeout, and error normalization. */
-async function runJob<T>(input: ComfyUIJobInput, run: (baseURL: URL, signal: AbortSignal) => Promise<T>): Promise<T> {
+async function runJob<T>(input: ComfyUIJobInput, run: (baseURL: URL, signal: AbortSignal, request: typeof fetch) => Promise<T>): Promise<T> {
   input.signal.throwIfAborted()
   const baseURL = comfyUIBaseURL(input.baseURL)
   const controller = new AbortController()
@@ -79,7 +80,7 @@ async function runJob<T>(input: ComfyUIJobInput, run: (baseURL: URL, signal: Abo
   const timeout = setTimeout(() => { controller.abort(new Error('ComfyUI generation timed out')) }, input.timeoutMs)
 
   try {
-    return await run(baseURL, controller.signal)
+    return await run(baseURL, controller.signal, input.transport?.fetch ?? fetch)
   } catch (error) {
     input.signal.throwIfAborted()
     if (controller.signal.aborted) throw new Error(`ComfyUI generation timed out after ${String(input.timeoutMs)} ms`)
@@ -92,14 +93,14 @@ async function runJob<T>(input: ComfyUIJobInput, run: (baseURL: URL, signal: Abo
 }
 
 /** Upload the source image and return the LoadImage-compatible name ComfyUI stored it under. */
-async function uploadSourceImage(baseURL: URL, image: ComfyUISourceImage, signal: AbortSignal): Promise<string> {
+async function uploadSourceImage(baseURL: URL, image: ComfyUISourceImage, signal: AbortSignal, request: typeof fetch): Promise<string> {
   const filename = uploadFilename(image.mediaType)
   // Copy into a fresh ArrayBuffer-backed view so the bytes are a valid BlobPart.
   const bytes = new Uint8Array(image.data.byteLength)
   bytes.set(image.data)
   const form = new FormData()
   form.append('image', new Blob([bytes], { type: image.mediaType }), filename)
-  const response = await fetch(endpoint(baseURL, 'upload/image'), {
+  const response = await request(endpoint(baseURL, 'upload/image'), {
     method: 'POST', redirect: 'error', signal,
     headers: { accept: 'application/json' },
     body: form,
@@ -126,8 +127,8 @@ function uploadFilename(mediaType: ImageMediaType): string {
   return `dsh-image-gen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${extension}`
 }
 
-async function submitWorkflow(baseURL: URL, workflow: Record<string, unknown>, signal: AbortSignal): Promise<string> {
-  const response = await fetch(endpoint(baseURL, 'prompt'), {
+async function submitWorkflow(baseURL: URL, workflow: Record<string, unknown>, signal: AbortSignal, request: typeof fetch): Promise<string> {
+  const response = await request(endpoint(baseURL, 'prompt'), {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ prompt: workflow }),
@@ -141,10 +142,10 @@ async function submitWorkflow(baseURL: URL, workflow: Record<string, unknown>, s
   return payload.prompt_id
 }
 
-async function waitForOutput(baseURL: URL, promptId: string, signal: AbortSignal): Promise<ComfyUIImageOutput> {
+async function waitForOutput(baseURL: URL, promptId: string, signal: AbortSignal, request: typeof fetch): Promise<ComfyUIImageOutput> {
   for (;;) {
     signal.throwIfAborted()
-    const response = await fetch(endpoint(baseURL, `history/${encodeURIComponent(promptId)}`), {
+    const response = await request(endpoint(baseURL, `history/${encodeURIComponent(promptId)}`), {
       redirect: 'error', signal, headers: { accept: 'application/json' },
     })
     const text = await readBoundedText(response, MAX_HISTORY_BYTES)
@@ -190,12 +191,12 @@ function firstOutputImage(value: unknown): ComfyUIImageOutput | undefined {
   return undefined
 }
 
-async function downloadOutput(baseURL: URL, output: ComfyUIImageOutput, maxBytes: number, signal: AbortSignal): Promise<{ data: Uint8Array; mediaType: ImageMediaType }> {
+async function downloadOutput(baseURL: URL, output: ComfyUIImageOutput, maxBytes: number, signal: AbortSignal, request: typeof fetch): Promise<{ data: Uint8Array; mediaType: ImageMediaType }> {
   const url = endpoint(baseURL, 'view')
   url.searchParams.set('filename', output.filename)
   url.searchParams.set('subfolder', output.subfolder)
   url.searchParams.set('type', output.type)
-  const response = await fetch(url, { redirect: 'error', signal })
+  const response = await request(url, { redirect: 'error', signal })
   if (!response.ok) throw new Error(`ComfyUI image download failed (${response.status})`)
   const data = await readBoundedBytes(response, maxBytes)
   // Sniff first: self-hosted /view answers can carry a generic content-type (#61).

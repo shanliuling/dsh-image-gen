@@ -1,4 +1,5 @@
 /** Same-origin connection probe the settings card runs per provider. */
+import { providerTransport } from './provider-transport.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { withOpenAICompatChannel, type Config, type ImageProvider } from './config.js'
 import { redactSecrets } from './redact.js'
@@ -186,12 +187,13 @@ type ClassifiedResponse =
 
 /** Fetch with the shared timeout and classify the outcome; secrets never leave redacted. */
 async function fetchClassifiedJson(
+  request: typeof fetch,
   url: string | URL,
   headers: Record<string, string>,
   apiKey: string | undefined,
   signal?: AbortSignal | undefined,
 ): Promise<ClassifiedResponse> {
-  const response = await fetch(url, {
+  const response = await request(url, {
     method: 'GET',
     headers,
     signal: signal ?? AbortSignal.timeout(PROBE_TIMEOUT_MS),
@@ -218,7 +220,7 @@ export async function fetchGoogleImageModels(
   if (apiKey === undefined) return { ok: false, reason: 'missing-key' }
   const url = new URL(googleModelsUrl(config))
   url.searchParams.set('pageSize', String(GOOGLE_MODELS_PAGE_SIZE))
-  const result = await fetchClassifiedJson(url, { 'x-goog-api-key': apiKey }, apiKey, signal)
+  const result = await fetchClassifiedJson(providerTransport(config.providerProxies, 'google')?.fetch ?? fetch, url, { 'x-goog-api-key': apiKey }, apiKey, signal)
   if (!result.ok) return result
   if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
   return { ok: true, models: filterImageModelIds(parseGoogleModelIds(result.payload)) }
@@ -248,7 +250,7 @@ export async function fetchOpenAIImageModels(
   if (base.length === 0) return { ok: false, reason: 'error', message: 'Base URL is not configured' }
   // xAI exposes a dedicated image-generation model list; everyone else shares /models.
   const path = provider === 'xai' ? 'image-generation-models' : 'models'
-  const result = await fetchClassifiedJson(joinUrl(base, path), { authorization: `Bearer ${apiKey}` }, apiKey, signal)
+  const result = await fetchClassifiedJson(providerTransport(config.providerProxies, provider)?.fetch ?? fetch, joinUrl(base, path), { authorization: `Bearer ${apiKey}` }, apiKey, signal)
   if (!result.ok) return result
   if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
   const ids = parseOpenAIModelIds(result.payload)
@@ -277,7 +279,7 @@ export async function fetchDashScopeImageModels(
   url.searchParams.set('capabilities', 'IG')
   url.searchParams.set('page_no', '1')
   url.searchParams.set('page_size', '100')
-  const result = await fetchClassifiedJson(url, { authorization: `Bearer ${apiKey}` }, apiKey, signal)
+  const result = await fetchClassifiedJson(providerTransport(config.providerProxies, 'dashscope')?.fetch ?? fetch, url, { authorization: `Bearer ${apiKey}` }, apiKey, signal)
   if (!result.ok) return result
   if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
   return { ok: true, models: parseDashScopeImageModelIds(result.payload) }
@@ -297,7 +299,7 @@ export async function probeProviderConnection(
     return { ok: false, reason: 'error', message: 'Base URL is not configured' }
   }
   const target = probeTarget(provider, config, apiKey)
-  const result = await fetchClassifiedJson(target.url, target.headers, apiKey, signal)
+  const result = await fetchClassifiedJson(providerTransport(config.providerProxies, provider)?.fetch ?? fetch, target.url, target.headers, apiKey, signal)
   return result.ok ? { ok: true } : result
 }
 
@@ -307,7 +309,7 @@ export async function probeComfyUIConnection(
   signal?: AbortSignal | undefined,
 ): Promise<ProbeResult> {
   const target = probeTarget('comfyui', config)
-  const response = await fetch(target.url, {
+  const response = await (providerTransport(config.providerProxies, 'comfyui')?.fetch ?? fetch)(target.url, {
     method: 'GET',
     signal: signal ?? AbortSignal.timeout(PROBE_TIMEOUT_MS),
     redirect: 'follow',

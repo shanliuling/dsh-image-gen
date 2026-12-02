@@ -3,7 +3,7 @@
 import './tl/css-supports-shim.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
-import { useEffect, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { fetchSettingsHealth, settingsState, type SettingsScopeSnapshot, type SettingsState } from './settings-state.js'
@@ -77,6 +77,7 @@ import { parseExtraFields, parseSizeTable } from './output-settings.js'
 import { DEFAULT_COMPAT_QUALITIES, validateOfficialSize } from '../openai-output.js'
 import { ImageProviderPill, PROVIDER_PILL_STYLE, type ProviderPillFace } from './provider-pill.js'
 import { writeSetting } from './settings-write.js'
+import { parseProxyEndpoint, type ProviderProxyMode, type ProviderProxySettings } from '../proxy-settings.js'
 import { StudioShortcutButton, type SidebarRightFace } from './studio-shortcut.js'
 
 /** Build timestamp injected by tsdown at bundle time. */
@@ -116,6 +117,7 @@ interface ImageSettings {
   openaiCompatEditSizeMode?: 'auto' | 'selected'
   /** Edit-request shape for the openai-compat relay (#41); see src/config.ts. `modelscopeAsync` also switches generation to the async task flow (#140). */
   openaiCompatEditFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync'
+  providerProxies?: ProviderProxySettings
   /** Extra JSON fields merged into the JSON edit body; ignored in multipart mode. */
   openaiCompatEditExtra?: Record<string, unknown>
   seedreamBaseURL?: string
@@ -537,6 +539,9 @@ interface ProbeOutcome {
 }
 
 /** Credential badge states a provider row can render. */
+type ProviderProxyFilter = 'configured' | 'unconfigured' | 'all'
+const PROVIDER_PROXY_FILTERS = ['configured', 'unconfigured', 'all'] as const satisfies readonly ProviderProxyFilter[]
+
 type KeyStatus = 'checking' | 'configured' | 'missing' | 'unknown' | 'unavailable'
 
 /** Per-provider editable form state; every provider row saves independently. */
@@ -699,6 +704,39 @@ function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState
   }
 }
 
+/** The persisted-value subset of one row: exactly the fields the snapshot effect adopts. */
+function persistedRowFields(value: ImageSettings | undefined, provider: Provider): Partial<ProviderRowState> {
+  return {
+    model: modelOf(provider, value),
+    baseURL: baseURLOf(provider, value),
+    ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
+    ...(provider === 'comfyui' ? {
+      workflows: resolveComfyUIWorkflows(value ?? {}),
+      activeWorkflow: activeComfyUIWorkflow(value ?? {})?.name ?? '',
+      timeoutSeconds: Math.max(1, Math.round((value?.comfyuiTimeoutMs ?? DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)),
+    } : {}),
+    ...(provider === 'seedream' ? {
+      outputFormat: value?.seedreamOutputFormat === 'png' ? 'png' : 'jpeg',
+      watermark: value?.seedreamWatermark !== false,
+      background: value?.seedreamBackground === 'transparent' ? 'transparent' : 'opaque',
+    } : {}),
+  }
+}
+
+/** Per-row persisted derivations keyed by row target, for dirty-draft preservation. */
+function derivePersistedRows(value: ImageSettings | undefined): Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> {
+  const derived: Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> = {}
+  for (const provider of IMAGE_PROVIDERS) derived[provider] = persistedRowFields(value, provider)
+  for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) derived[compatChannelRowKey(channel.id)] = compatRowFields(channel)
+  return derived
+}
+
+/** Arrays compare by contents: rebuilding an unchanged list (e.g. on blur) must not mark the draft dirty. */
+function sameDraftValue(last: unknown, current: unknown): boolean {
+  if (Array.isArray(last) && Array.isArray(current)) return JSON.stringify(last) === JSON.stringify(current)
+  return last === current
+}
+
 /** Build one row per provider from persisted settings, including ComfyUI extras. */
 function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
   const rows = {} as ProviderRows
@@ -743,6 +781,17 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [defaultProvider, setDefaultProvider] = useState<Provider>(() => props.scope.getSnapshot().value?.provider ?? 'google')
   const [providerMessage, setProviderMessage] = useState('')
   const [providerMessageIsError, setProviderMessageIsError] = useState(false)
+  const [proxyExpanded, setProxyExpanded] = useState(false)
+  const [proxyFilter, setProxyFilter] = useState<ProviderProxyFilter>('configured')
+  const proxyPanelId = useId()
+  const [providerProxyDrafts, setProviderProxyDrafts] = useState<ProviderProxySettings>({})
+  const [providerProxyBusy, setProviderProxyBusy] = useState<Provider>()
+  const pendingProxySave = useRef(false)
+  const proxyDraft = (provider: Provider) => {
+    const value = providerProxyDrafts[provider] ?? snapshot.value?.providerProxies?.[provider]
+    return { mode: value?.mode ?? 'inherit', url: value?.url ?? '' }
+  }
+  const [providerProxyMessages, setProviderProxyMessages] = useState<Record<string, { text: string; error: boolean }>>({})
   const [cloudTimeoutSeconds, setCloudTimeoutSeconds] = useState(() => (props.scope.getSnapshot().value?.cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS) / 1000)
   const [cloudTimeoutMessage, setCloudTimeoutMessage] = useState('')
   const [saveToWorkspace, setSaveToWorkspace] = useState(() => props.scope.getSnapshot().value?.saveToWorkspace ?? true)
@@ -761,6 +810,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [workspaceMessage, setWorkspaceMessage] = useState('')
   const [workspaceMessageIsError, setWorkspaceMessageIsError] = useState(false)
   const [rows, setRows] = useState<ProviderRows>(() => rowsFromSettings(props.scope.getSnapshot().value))
+  // Last persisted derivation per row: a field is only re-adopted while the
+  // draft still mirrors it, so unrelated snapshot changes (a proxy-only save)
+  // never reset in-progress edits (#180 review).
+  const persistedRows = useRef<Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>>>({})
   const [compatChannels, setCompatChannels] = useState<OpenAICompatChannel[]>(() => resolveOpenAICompatChannels(props.scope.getSnapshot().value ?? {}).slice(1))
   // Bumped by host credential events so every badge re-checks without remounting.
   const [keyTick, setKeyTick] = useState(0)
@@ -924,6 +977,36 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     await writeSetting(props.scope, field, value, t('settingsWriteRejected'))
   }
 
+  const saveProviderProxy = async (provider: Provider): Promise<void> => {
+    if (pendingProxySave.current) return
+    const draft = proxyDraft(provider)
+    setProviderProxyMessages(current => ({ ...current, [provider]: { text: '', error: false } }))
+    if (draft.mode === 'proxy') {
+      try { parseProxyEndpoint(draft.url) } catch {
+        setProviderProxyMessages(current => ({ ...current, [provider]: { text: t('proxyURLInvalid'), error: true } }))
+        return
+      }
+    }
+    pendingProxySave.current = true
+    setProviderProxyBusy(provider)
+    try {
+      const current = props.scope.getSnapshot().value?.providerProxies ?? {}
+      const updated: ProviderProxySettings = { ...current, [provider]: { mode: draft.mode, ...(draft.mode === 'proxy' ? { url: draft.url.trim() } : {}) } }
+      await saveSetting('providerProxies', updated)
+      setProviderProxyDrafts(drafts => {
+        const next = { ...drafts }
+        delete next[provider]
+        return next
+      })
+      setProviderProxyMessages(current => ({ ...current, [provider]: { text: t('proxySaved'), error: false } }))
+    } catch {
+      setProviderProxyMessages(current => ({ ...current, [provider]: { text: t('proxySaveFailed'), error: true } }))
+    } finally {
+      pendingProxySave.current = false
+      setProviderProxyBusy(undefined)
+    }
+  }
+
   const providerLabels: Record<Provider, string> = {
     google: t('providerGoogle'),
     openai: t('providerOpenAI'),
@@ -951,32 +1034,28 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     // Adopt host changes only while the draft still mirrors the last persisted
     // value; an in-progress edit (or a newer save) must survive the snapshot.
     setTldrawLicenseKey(current => current === previousTldrawLicenseKey ? hostTldrawLicenseKey : current)
+    // Re-adopt persisted row fields only while the draft still mirrors the last
+    // derivation; in-progress edits survive unrelated snapshot changes, while
+    // untouched fields keep tracking the host. Runtime row state (status,
+    // messages, key input) always stays from the live row.
+    const persisted = derivePersistedRows(value)
+    const previousPersisted = persistedRows.current
     setRows(current => {
       const next = { ...current }
-      for (const provider of IMAGE_PROVIDERS) {
-        next[provider] = {
-          ...current[provider],
-          model: modelOf(provider, value),
-          ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
-          baseURL: baseURLOf(provider, value),
-          ...(provider === 'comfyui' ? {
-            workflows: resolveComfyUIWorkflows(value ?? {}),
-            activeWorkflow: activeComfyUIWorkflow(value ?? {})?.name ?? '',
-            timeoutSeconds: Math.max(1, Math.round((value?.comfyuiTimeoutMs ?? DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)),
-          } : {}),
-          ...(provider === 'seedream' ? {
-            outputFormat: value?.seedreamOutputFormat === 'png' ? 'png' : 'jpeg',
-            watermark: value?.seedreamWatermark !== false,
-            background: value?.seedreamBackground === 'transparent' ? 'transparent' : 'opaque',
-          } : {}),
+      const adopt = (target: ProviderRowTarget, fields: Partial<ProviderRowState>): void => {
+        const merged: ProviderRowState = { ...(next[target] ?? emptyProviderRow()) }
+        const previous = previousPersisted[target]
+        for (const key of Object.keys(fields) as Array<keyof ProviderRowState>) {
+          const lastPersisted = previous?.[key]
+          if (lastPersisted === undefined || sameDraftValue(merged[key], lastPersisted)) (merged as unknown as Record<keyof ProviderRowState, unknown>)[key] = fields[key]
         }
+        next[target] = merged
       }
-      for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) {
-        const key = compatChannelRowKey(channel.id)
-        next[key] = { ...(current[key] ?? emptyProviderRow()), ...compatRowFields(channel) }
-      }
+      for (const provider of IMAGE_PROVIDERS) adopt(provider, persisted[provider]!)
+      for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) adopt(compatChannelRowKey(channel.id), persisted[compatChannelRowKey(channel.id)]!)
       return next
     })
+    persistedRows.current = persisted
   }, [snapshot])
 
   const credentials = props.credentials
@@ -1839,6 +1918,88 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     )
   }
 
+  const proxyFilterLabels: Record<ProviderProxyFilter, string> = {
+    configured: t('proxyFilterConfigured'), unconfigured: t('proxyFilterUnconfigured'), all: t('proxyFilterAll'),
+  }
+
+  // Filter by the Provider's saved setup, not by whether proxying is enabled.
+  const proxyReadiness = (provider: Provider): 'configured' | 'unconfigured' | 'unknown' => {
+    if (provider === 'comfyui') return activeComfyUIWorkflow(snapshot.value ?? {}) === undefined ? 'unconfigured' : 'configured'
+    if (isSubscriptionProvider(provider)) {
+      const status = subStatus[provider].state
+      return status === 'logged-in' ? 'configured' : status === 'logged-out' ? 'unconfigured' : 'unknown'
+    }
+    const statuses = [rows[provider].keyStatus]
+    if (provider === 'openai-compat') {
+      for (const channel of compatChannels) statuses.push(rows[compatChannelRowKey(channel.id)]?.keyStatus ?? 'checking')
+    }
+    return statuses.includes('configured') ? 'configured' : statuses.every(status => status === 'missing') ? 'unconfigured' : 'unknown'
+  }
+
+  const renderProxyPanel = () => {
+    const providers = IMAGE_PROVIDERS.map(provider => ({ provider, readiness: proxyReadiness(provider) }))
+    const visible = providers.filter(({ readiness }) => proxyFilter === 'all' || readiness === proxyFilter)
+    const unknown = providers.some(({ readiness }) => readiness === 'unknown')
+    const count = providers.filter(({ readiness }) => readiness === 'configured').length
+    const disabled = !settingsWritable || providerProxyBusy !== undefined
+    return (
+      <div className="dsh-ig-providers dsh-ig-proxy-panel">
+        <div className="dsh-ig-provider-row">
+          <div className="dsh-ig-provider-head-row">
+            <button type="button" className="dsh-ig-provider-head" data-proxy-disclosure="" aria-expanded={proxyExpanded} aria-controls={proxyPanelId} onClick={() => setProxyExpanded(current => !current)}>
+              <span className="dsh-ig-provider-name">{t('providerProxySection')}</span>
+              <span className="dsh-ig-badge dsh-ig-badge-neutral">{t('proxyConfiguredCount', { count: String(count) })}</span>
+              <span className={`dsh-ig-provider-chevron${proxyExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+              </span>
+            </button>
+          </div>
+          <div id={proxyPanelId} hidden={!proxyExpanded} className="dsh-ig-provider-body">
+            {proxyExpanded ? <>
+              <div className="dsh-ig-proxy-toolbar">
+                <div className="dsh-ig-radios" role="radiogroup" aria-label={t('proxyFilterLabel')}>
+                  {PROVIDER_PROXY_FILTERS.map(filter => <label key={filter} className={`dsh-ig-radio${proxyFilter === filter ? ' dsh-ig-radio-checked' : ''}`}>
+                    <input type="radio" name={`${proxyPanelId}-filter`} data-proxy-filter={filter} checked={proxyFilter === filter} onChange={() => setProxyFilter(filter)} />
+                    {proxyFilterLabels[filter]}
+                  </label>)}
+                </div>
+                <p className="dsh-ig-hint">{t('proxyFilterHint')}</p>
+              </div>
+              {visible.length === 0 ? <p className="dsh-ig-status" role="status">{t(unknown ? 'proxyFilterUnknown' : proxyFilter === 'configured' ? 'proxyFilterEmptyConfigured' : 'proxyFilterEmptyUnconfigured')}</p> : null}
+              {visible.map(({ provider, readiness }) => {
+                const draft = proxyDraft(provider)
+                const saved = snapshot.value?.providerProxies?.[provider]
+                const dirty = draft.mode !== (saved?.mode ?? 'inherit') || (draft.mode === 'proxy' && draft.url.trim() !== (saved?.url ?? ''))
+                const message = providerProxyMessages[provider]
+                const label = providerLabels[provider]
+                const change = (patch: Partial<typeof draft>) => {
+                  setProviderProxyDrafts(current => ({ ...current, [provider]: { ...draft, ...patch } }))
+                  setProviderProxyMessages(current => ({ ...current, [provider]: { text: '', error: false } }))
+                }
+                return <form className="dsh-ig-proxy-row" key={provider} data-provider-proxy={provider} noValidate onSubmit={event => { event.preventDefault(); if (!disabled && dirty) void saveProviderProxy(provider) }}>
+                  <div className="dsh-ig-proxy-label">
+                    <span className="dsh-ig-label">{label}</span>
+                    {proxyFilter === 'all' ? <span className={`dsh-ig-badge ${readiness === 'configured' ? 'dsh-ig-badge-ok' : 'dsh-ig-badge-neutral'}`}>{readiness === 'unknown' ? t('badgeUnknown') : proxyFilterLabels[readiness]}</span> : null}
+                  </div>
+                  <div className="dsh-ig-proxy-controls">
+                    <select className="dsh-ig-input dsh-ig-proxy-mode" aria-label={`${label} — ${t('providerProxyMode')}`} value={draft.mode} onChange={event => change({ mode: event.target.value as ProviderProxyMode })} disabled={disabled}>
+                      <option value="inherit">{t('proxyInherit')}</option>
+                      <option value="direct">{t('proxyDirect')}</option>
+                      <option value="proxy">{t('proxyMode')}</option>
+                    </select>
+                    {draft.mode === 'proxy' ? <input className="dsh-ig-input dsh-ig-proxy-url" type="url" aria-label={`${label} — ${t('proxyURL')}`} placeholder="http://127.0.0.1:7890" value={draft.url} onChange={event => change({ url: event.target.value })} disabled={disabled} required /> : null}
+                    <button className="dsh-ig-btn-secondary" type="submit" disabled={disabled || !dirty}>{providerProxyBusy === provider ? t('saving') : t('save')}</button>
+                  </div>
+                  {message?.text ? <p className={`dsh-ig-status dsh-ig-proxy-status${message.error ? ' dsh-ig-status-error' : ''}`} role="status">{message.text}</p> : null}
+                </form>
+              })}
+            </> : null}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const renderCompatChannelRow = (channel: OpenAICompatChannel) => {
     const target = compatChannelRowKey(channel.id)
     const row = rows[target]!
@@ -1909,6 +2070,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               ...(provider === 'openai-compat' ? compatChannels.map(channel => renderCompatChannelRow(channel)) : []),
             ])}
           </div>
+          {renderProxyPanel()}
           <div className="dsh-ig-section">
             <span className="dsh-ig-section-title">{t('workspaceSection')}</span>
             <div className="dsh-ig-field">

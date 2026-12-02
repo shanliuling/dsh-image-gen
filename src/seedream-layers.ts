@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
 import { guardedFetch } from './fetch-diagnostics.js'
 import { withGenerationTimeout } from './generation-timeout.js'
 import { downloadPublicImage } from './public-image-download.js'
@@ -10,7 +11,7 @@ import { imageEndpoint, readBoundedText, toDataUrl } from './seedream.js'
 import { seedreamGeneratesTransparent } from './shared.js'
 import { prepareWorkspaceImageDir } from './workspace-save.js'
 
-interface LayerInput {
+interface LayerInput extends WithProviderTransport {
   source: ResolvedReferenceImage
   model: string
   apiKey: string
@@ -96,9 +97,10 @@ export async function decomposeSeedreamLayers(input: LayerInput): Promise<LayerR
     throw new Error('图层拆分需要一张不超过上传大小限制的 PNG 或 JPEG。')
   }
   signal.throwIfAborted()
+  assertStrictDownloadTransport(input.transport)
   const parent = await prepareWorkspaceImageDir(input.workspaceRoot, input.folder)
   const text = await withGenerationTimeout(input.requestTimeoutMs, signal, async requestSignal => {
-    const response = await guardedFetch('Seedream layer decomposition', requestSignal, () => fetch(imageEndpoint(input.baseURL), {
+    const response = await guardedFetch('Seedream layer decomposition', requestSignal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {
       method: 'POST', redirect: 'error', signal: requestSignal,
       headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({

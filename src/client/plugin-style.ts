@@ -81,6 +81,16 @@ export const PLUGIN_STYLE = `
 .dsh-ig-btn-danger{color:#b91c1c;border-color:rgba(239,68,68,.4)}
 .dsh-ig-btn-danger:hover:not(:disabled){background:rgba(239,68,68,.08);border-color:rgba(239,68,68,.6)}
 
+/* Proxy disclosure reuses the provider list and form controls. */
+.dsh-ig-proxy-toolbar{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:0 0 12px}
+.dsh-ig-proxy-row{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;border-top:1px solid var(--dsw-alias-border-l2,transparent);padding:8px 0}
+.dsh-ig-proxy-row:last-child{padding-bottom:0}
+.dsh-ig-proxy-label{display:flex;align-items:center;gap:8px;flex:1 1 12rem;min-width:0;flex-wrap:wrap}
+.dsh-ig-proxy-controls{display:flex;align-items:center;gap:8px;flex:0 1 auto;flex-wrap:wrap;min-width:0;max-width:100%}
+.dsh-ig-proxy-mode{width:auto;max-width:100%;min-width:min(9rem,100%)}
+.dsh-ig-proxy-url{width:min(17rem,100%);min-width:0}
+.dsh-ig-proxy-status{flex:0 0 100%}
+
 /* Workspace section within the settings card. */
 .dsh-ig-section{display:flex;flex-direction:column;gap:6px;margin-top:20px;padding-top:14px;border-top:0.5px solid var(--dsw-alias-border-l2,#e8ebf0)}
 .dsh-ig-section-title{font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary,inherit)}
