@@ -93,6 +93,49 @@ describe('image tool registration', () => {
     expect(JSON.parse(String(calls[3]![1].body)).contents[0].parts[0].inlineData).toBeDefined()
   })
 
+  it.each([
+    { args: { aspect_ratio: '3:4' }, expected: '864*1152' },
+    { args: { size: '1024x1536', aspect_ratio: '3:4' }, expected: '1024*1536' },
+    { args: {}, expected: '1024*1024' },
+  ])('sends DashScope size $expected through single, batch and edit tools', async ({ args, expected }) => {
+    const { ctx, tools } = harnessContext()
+    const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    const endpoint = 'https://dashscope.example/api/v1/services/aigc/multimodal-generation/generation'
+    const imageUrl = 'https://dashscope.example/result.png'
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url === endpoint) return Response.json({ output: { choices: [{ message: { content: [{ image: imageUrl }] } }] } })
+      if (url === imageUrl) return new Response(image, { headers: { 'content-type': 'image/png' } })
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    apply(ctx, { provider: 'dashscope', dashscopeEndpoint: 'https://dashscope.example/api/v1', saveToWorkspace: false })
+    const exec = { signal: new AbortController().signal } as never
+    await toolByName(tools, 'generate_image').execute({ prompt: 'one', ...args }, exec)
+    await expect(toolByName(tools, 'generate_images').execute({ prompts: ['two', 'three'], ...args }, exec)).resolves.toMatchObject({ failures: [] })
+    vi.mocked(ctx.attachments.readImage).mockResolvedValue({ data: image, ref: attachment('source') } as never)
+    await toolByName(tools, 'edit_image').execute({ prompt: 'edit', ...args }, execWithUserImages('source'))
+
+    const requests = fetchMock.mock.calls.filter(([url]) => url === endpoint)
+    expect(requests.map(([, init]) => JSON.parse(String(init?.body)).parameters.size)).toEqual(Array(4).fill(expected))
+  })
+
+  it.each(['4:5', '5:4', '21:9'])('rejects unsupported DashScope ratio %s without making an upstream request', async aspect_ratio => {
+    const { ctx, tools } = harnessContext()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    apply(ctx, { provider: 'dashscope', saveToWorkspace: false })
+    const exec = { signal: new AbortController().signal } as never
+    const error = `DashScope does not support aspect_ratio "${aspect_ratio}". Supported ratios: 1:1, 3:2, 2:3, 4:3, 3:4, 16:9, 9:16.`
+    await expect(toolByName(tools, 'generate_image').execute({ prompt: 'one', aspect_ratio }, exec)).rejects.toThrow(error)
+    await expect(toolByName(tools, 'generate_images').execute({ prompts: ['two'], aspect_ratio }, exec)).resolves.toMatchObject({
+      images: [],
+      failures: [{ index: 0, error: expect.stringContaining(error) }],
+    })
+    vi.mocked(ctx.attachments.readImage).mockResolvedValue({ data: new Uint8Array([137, 80, 78, 71]), ref: attachment('source') } as never)
+    await expect(toolByName(tools, 'edit_image').execute({ prompt: 'edit', aspect_ratio }, execWithUserImages('source'))).rejects.toThrow(error)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('forwards compatible quality and generation extras through single, batch and edit tools', async () => {
     const { ctx, tools } = harnessContext()
     const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(JSON.stringify({ data: [{ b64_json: 'iVBORw0KGgo=' }] }), { headers: { 'content-type': 'application/json' } }))
