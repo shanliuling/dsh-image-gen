@@ -7,7 +7,7 @@ import { withGenerationTimeout } from './generation-timeout.js'
 import { downloadPublicImage } from './public-image-download.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType, type ResolvedReferenceImage } from './reference-image.js'
-import { imageEndpoint, readBoundedText, toDataUrl } from './seedream.js'
+import { imageEndpoint, readBoundedBytes, readBoundedText, toDataUrl } from './seedream.js'
 import { seedreamGeneratesTransparent } from './shared.js'
 import { prepareWorkspaceImageDir } from './workspace-save.js'
 
@@ -27,7 +27,15 @@ interface LayerInput extends WithProviderTransport {
   folder?: string | undefined
   maxBytes: number
   signal: AbortSignal
+  /**
+   * `strictImageDownloads`: pin each layer download to a validated public address.
+   * Off (the default), layers download like every other provider result.
+   */
+  strictImageDownloads?: boolean | undefined
 }
+
+/** Per-file budget of an ordinary layer download, as the strict downloader has its own. */
+const LAYER_DOWNLOAD_TIMEOUT_MS = 30_000
 
 export interface LayerResult {
   directory: string
@@ -81,6 +89,23 @@ function parseLayers(text: string, limit: number): { layers: Layer[]; missing: M
 }
 
 /**
+ * One layer's bytes. As for every other result download, the public-address
+ * check applies only with `strictImageDownloads` (#111): it refuses the
+ * 198.18.0.0/15 answers of Fake-IP proxies (Clash TUN, Shadowrocket), which
+ * would otherwise lose every layer Ark has already billed.
+ */
+async function downloadLayer(url: string, input: LayerInput, maxBytes: number): Promise<Uint8Array> {
+  if (input.strictImageDownloads === true) return (await downloadPublicImage(url, { maxBytes, signal: input.signal })).data
+  const signal = AbortSignal.any([input.signal, AbortSignal.timeout(LAYER_DOWNLOAD_TIMEOUT_MS)])
+  const response = await guardedFetch('Seedream layer download', signal, () => (input.transport?.fetch ?? fetch)(url, { redirect: 'follow', signal }), input.apiKey)
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error(`Seedream layer download failed (${response.status})`)
+  }
+  return readBoundedBytes(response, maxBytes)
+}
+
+/**
  * Save every layer that downloads and record the rest in the manifest. The set is
  * staged and published with one rename, so a cancelled run leaves nothing behind.
  */
@@ -97,7 +122,7 @@ export async function decomposeSeedreamLayers(input: LayerInput): Promise<LayerR
     throw new Error('图层拆分需要一张不超过上传大小限制的 PNG 或 JPEG。')
   }
   signal.throwIfAborted()
-  assertStrictDownloadTransport(input.transport)
+  if (input.strictImageDownloads === true) assertStrictDownloadTransport(input.transport)
   const parent = await prepareWorkspaceImageDir(input.workspaceRoot, input.folder)
   const text = await withGenerationTimeout(input.requestTimeoutMs, signal, async requestSignal => {
     const response = await guardedFetch('Seedream layer decomposition', requestSignal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {
@@ -123,7 +148,7 @@ export async function decomposeSeedreamLayers(input: LayerInput): Promise<LayerR
       signal.throwIfAborted()
       try {
         if (remaining <= 0) throw new Error('Seedream layer files exceeded 512 MiB')
-        const { data } = await downloadPublicImage(url, { maxBytes: Math.min(input.maxBytes, remaining), signal })
+        const data = await downloadLayer(url, input, Math.min(input.maxBytes, remaining))
         if (detectImageMediaType(data) !== 'image/png') throw new Error(`Seedream layer ${z_index} is not PNG`)
         remaining -= data.length
         const file = z_index === 0 ? 'base.png' : `layer-${z_index}.png`

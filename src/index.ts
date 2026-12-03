@@ -987,6 +987,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         prompt: args.prompt, size: args.size, maxImages: args.max_images, watermark: active.arkOptions.watermark ?? true,
         requestTimeoutMs: cloudTimeoutFor(config.cloudTimeoutMs, true),
         workspaceRoot, folder: config.workspaceFolder, maxBytes, signal: exec.signal,
+        strictImageDownloads: config.strictImageDownloads === true,
       })
     },
   }))
