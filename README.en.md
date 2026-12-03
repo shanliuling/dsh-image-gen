@@ -4,13 +4,15 @@
 
 <br />
 
-<p><a href="README.md">简体中文</a> · <strong>English</strong></p>
+<p><a href="README.md">简体中文</a> · <a href="README.ru.md">Русский</a> · <strong>English</strong></p>
 
 # 🎨 dsh-image-gen
 
 ### Draw by talking, right inside DeepSeek Harness
 
 <p><b>Batch generation from one message · Animated GIFs · A canvas the AI can actually read · Agent-picked prompts from 500+ examples · Subscription sign-in, no API key</b></p>
+
+<p>🌐 UI in Chinese, English and Russian</p>
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -351,6 +353,12 @@ Bring private image generation on your local GPU directly into Agent conversatio
   <br />
   <sub>Maintain independent workflows for different tasks and let the Agent select them precisely by name.</sub>
 </div>
+
+<br />
+
+### 🌐 Interface language: Chinese, English and Russian
+
+The plugin UI follows the language of the DSH Host and is available in Chinese, English, and Russian.
 
 <br />
 

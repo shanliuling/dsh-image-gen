@@ -11,6 +11,7 @@ import {
   type TLImageShape,
 } from 'tldraw'
 import { blobToDataUrl } from '../browser-image-utils.js'
+import { pickLocaleText, type AppLanguage } from '../../app-language.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
 import { CANVAS_MAX_PROMPT_CHARS } from '../../shared.js'
 import { applyBrandTheme, syncTldrawThemeWithHost } from './tl-brand-theme.js'
@@ -28,6 +29,28 @@ import { GALLERY_IMAGE_MIME, readGalleryImageDrop } from './gallery-image-transf
 const MAX_DISPLAY_SIDE = 380
 const GRID_GAP = 40
 const GRID_COLS = 3
+
+/** Every string this surface shows, in the three UI languages. */
+const CANVAS_COPY = {
+  statusReady: { zh: '选区已就绪 · {count} 个元素', en: 'Selection ready · {count} shapes', ru: 'Выделение готово · объектов: {count}' },
+  statusPreparing: { zh: '正在准备选区 · {count} 个元素…', en: 'Preparing selection · {count} shapes…', ru: 'Готовим выделение · объектов: {count}…' },
+  statusFailed: { zh: '选区同步失败', en: 'Selection sync failed', ru: 'Не удалось синхронизировать выделение' },
+  landingError: { zh: '无法读取原图，请重新加载图片后重试。', en: 'Could not read the original image. Reload it and try again.', ru: 'Не удалось прочитать оригинал изображения. Перезагрузите его и попробуйте ещё раз.' },
+  retry: { zh: '重试', en: 'Retry', ru: 'Повторить' },
+  tooManySelected: { zh: '使用原图编辑时，请一次选择不超过 16 个元素。', en: 'Select at most 16 shapes to edit with originals.', ru: 'Для редактирования по оригиналам выделяйте не более 16 объектов.' },
+  tooLarge: { zh: '图片超出大小限制，请缩小后重试。', en: 'An image exceeds the size limit. Reduce its size and retry.', ru: 'Изображение превышает ограничение по размеру. Уменьшите его и повторите.' },
+  unsupported: { zh: '请使用 PNG、JPEG、WebP 或 GIF 图片。', en: 'Use PNG, JPEG, WebP or GIF images.', ru: 'Подходят изображения PNG, JPEG, WebP и GIF.' },
+  hostUnavailable: { zh: '请重启 DSH 加载新版插件后重试。', en: 'Restart DSH to load the updated plugin, then retry.', ru: 'Перезапустите DSH, чтобы загрузить обновлённый плагин, затем повторите.' },
+  syncFallback: { zh: '请检查连接；若原图已失效，请重新导入后重试。', en: 'Check the connection or re-import an unavailable image, then retry.', ru: 'Проверьте соединение; если оригинал изображения недоступен, импортируйте его заново и повторите.' },
+} as const
+
+type CanvasCopyKey = keyof typeof CANVAS_COPY
+
+function canvasText(key: CanvasCopyKey, lang: AppLanguage, values?: Record<string, string>): string {
+  let text = pickLocaleText(CANVAS_COPY[key], lang)
+  for (const [name, value] of Object.entries(values ?? {})) text = text.replace(`{${name}}`, value)
+  return text
+}
 
 const mountedCanvases = new Set<() => void>()
 const mountedEditors = new Set<Editor>()
@@ -235,7 +258,7 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
 
 const TL_COMPONENTS = { Toolbar: StudioToolbar }
 
-export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey }) {
+export const StudioTlCanvas: FC<{ lang?: AppLanguage; licenseKey?: string | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey }) {
   // tldraw 5.3.0 reads licenseKey once when LicenseProvider mounts; it has no
   // runtime update path. StudioView gates mounting until the config read
   // settles, so capture that one value here: a later config refresh must not
@@ -306,13 +329,11 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
             retrySync.current = () => {}
           }
   }, [])
-  const statusText = lang === 'en'
-    ? syncStatus.phase === 'ready' ? `Selection ready · ${syncStatus.count} shapes`
-      : syncStatus.phase === 'preparing' ? `Preparing selection · ${syncStatus.count} shapes…`
-        : 'Selection sync failed'
-    : syncStatus.phase === 'ready' ? `选区已就绪 · ${syncStatus.count} 个元素`
-      : syncStatus.phase === 'preparing' ? `正在准备选区 · ${syncStatus.count} 个元素…`
-        : '选区同步失败'
+  const statusText = syncStatus.phase === 'ready'
+    ? canvasText('statusReady', lang, { count: String(syncStatus.count) })
+    : syncStatus.phase === 'preparing'
+      ? canvasText('statusPreparing', lang, { count: String(syncStatus.count) })
+      : canvasText('statusFailed', lang)
 
   return (
     <div className="dsh-ig-tl-canvas" onDragOverCapture={event => {
@@ -347,20 +368,19 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
       {(landingError || syncStatus.phase !== 'idle') && (
         <div className="dsh-ig-canvas-sync-status" data-phase={landingError ? 'error' : syncStatus.phase} role="status" aria-live="polite">
           <span>{landingError
-            ? lang === 'en' ? 'Could not read the original image. Reload it and try again.' : '无法读取原图，请重新加载图片后重试。'
+            ? canvasText('landingError', lang)
             : <>{statusText}{syncStatus.phase === 'error' ? `：${canvasSyncError(syncStatus.error, lang)}` : ''}</>}</span>
-          {!landingError && syncStatus.phase === 'error' && <button type="button" onClick={() => retrySync.current()}>{lang === 'en' ? 'Retry' : '重试'}</button>}
+          {!landingError && syncStatus.phase === 'error' && <button type="button" onClick={() => retrySync.current()}>{canvasText('retry', lang)}</button>}
         </div>
       )}
     </div>
   )
 })
 
-function canvasSyncError(error: string | undefined, lang: 'zh' | 'en'): string {
-  const en = lang === 'en'
-  if (error?.includes('too-many-selected')) return en ? 'Select at most 16 shapes to edit with originals.' : '使用原图编辑时，请一次选择不超过 16 个元素。'
-  if (error?.includes('too-large')) return en ? 'An image exceeds the size limit. Reduce its size and retry.' : '图片超出大小限制，请缩小后重试。'
-  if (error?.includes('unsupported')) return en ? 'Use PNG, JPEG, WebP or GIF images.' : '请使用 PNG、JPEG、WebP 或 GIF 图片。'
-  if (error?.includes('host-unavailable')) return en ? 'Restart DSH to load the updated plugin, then retry.' : '请重启 DSH 加载新版插件后重试。'
-  return en ? 'Check the connection or re-import an unavailable image, then retry.' : '请检查连接；若原图已失效，请重新导入后重试。'
+function canvasSyncError(error: string | undefined, lang: AppLanguage): string {
+  if (error?.includes('too-many-selected')) return canvasText('tooManySelected', lang)
+  if (error?.includes('too-large')) return canvasText('tooLarge', lang)
+  if (error?.includes('unsupported')) return canvasText('unsupported', lang)
+  if (error?.includes('host-unavailable')) return canvasText('hostUnavailable', lang)
+  return canvasText('syncFallback', lang)
 }

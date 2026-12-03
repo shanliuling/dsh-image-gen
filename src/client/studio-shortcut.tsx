@@ -5,6 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Image as ImageIcon } from 'lucide-react'
+import { pickLocaleText, type AppLanguage } from '../app-language.js'
+import { getLanguageSetting, resolveLanguage, subscribeLanguageSetting } from './language-setting.js'
 import type { LocaleService } from './gallery-view.js'
 
 /** One open right-sidebar tab as published by DSH's `sidebarRight` inventory. */
@@ -55,25 +57,29 @@ function useShortcutVisible(scope: ShortcutVisibilityScope | undefined): boolean
 }
 
 const SHORTCUT_TEXT = {
-  zh: { open: '打开图像工作台', close: '关闭图像工作台' },
-  en: { open: 'Open Image Studio', close: 'Close Image Studio' },
+  open: { zh: '打开图像工作台', en: 'Open Image Studio', ru: 'Открыть студию изображений' },
+  close: { zh: '关闭图像工作台', en: 'Close Image Studio', ru: 'Закрыть студию изображений' },
 } as const
 
-export type ShortcutLang = keyof typeof SHORTCUT_TEXT
+export type ShortcutLang = AppLanguage
 
 export function shortcutLang(locale: LocaleService | undefined): ShortcutLang {
-  return locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'
+  return resolveLanguage(getLanguageSetting(), locale?.getSnapshot?.()?.active)
 }
 
 /** Tooltip and accessible name: the action the next click performs. */
 export function shortcutTitle(lang: ShortcutLang, open: boolean): string {
-  return SHORTCUT_TEXT[lang][open ? 'close' : 'open']
+  return pickLocaleText(SHORTCUT_TEXT[open ? 'close' : 'open'], lang)
 }
 
 /** Subscribable view of the host locale reduced to the shortcut's language. */
 export function shortcutLangStore(locale: LocaleService | undefined): { subscribe(listener: () => void): () => void; getSnapshot(): ShortcutLang } {
   return {
-    subscribe: listener => (typeof locale?.subscribe === 'function' ? locale.subscribe(listener) : () => {}),
+    subscribe: listener => {
+      const localeUnsubscribe = typeof locale?.subscribe === 'function' ? locale.subscribe(listener) : () => {}
+      const settingUnsubscribe = subscribeLanguageSetting(listener)
+      return () => { localeUnsubscribe(); settingUnsubscribe() }
+    },
     getSnapshot: () => shortcutLang(locale),
   }
 }

@@ -1,5 +1,6 @@
 /** Values shared by the Host and browser Bundle faces. */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
+import type { AppLanguage } from './app-language.js'
 
 function pluginRoute(route: string): string {
   const path = 'plugins/dsh-image-gen/' + route
@@ -450,10 +451,35 @@ export const PROVIDER_ENGLISH_NAMES: Record<ImageProvider, string> = {
   'google-sub': 'Google Subscription',
 }
 
+/** Russian provider names for the Russian UI. */
+export const PROVIDER_RUSSIAN_NAMES: Record<ImageProvider, string> = {
+  google: 'Google Gemini',
+  openai: 'OpenAI',
+  'openai-compat': 'OpenAI-совместимый',
+  seedream: 'Seedream',
+  dashscope: 'DashScope',
+  xai: 'xAI Grok',
+  zhipu: 'Zhipu GLM',
+  comfyui: 'ComfyUI',
+  'chatgpt-sub': 'Подписка ChatGPT',
+  'grok-sub': 'Подписка Grok',
+  'google-sub': 'Подписка Google',
+}
+
+/** Provider names localized to the UI language; Chinese is the untouched source. */
+export function providerNameForLanguage(provider: ImageProvider, lang: AppLanguage): string {
+  if (lang === 'en') return PROVIDER_ENGLISH_NAMES[provider]
+  if (lang === 'ru') return PROVIDER_RUSSIAN_NAMES[provider]
+  return PROVIDER_DISPLAY_NAMES[provider]
+}
+
 /** Default channel names are generated in Chinese; show them in the UI language. Names the user typed pass through. */
-export function localizeChannelLabel(label: string, lang: 'zh' | 'en'): string {
-  const match = lang === 'en' ? /^OpenAI 兼容(?: (\d+))?$/.exec(label) : null
-  return match === null ? label : PROVIDER_ENGLISH_NAMES['openai-compat'] + (match[1] === undefined ? '' : ' ' + match[1])
+export function localizeChannelLabel(label: string, lang: AppLanguage): string {
+  if (lang === 'zh') return label
+  const match = /^OpenAI 兼容(?: (\d+))?$/.exec(label)
+  if (match === null) return label
+  const base = lang === 'en' ? PROVIDER_ENGLISH_NAMES['openai-compat'] : PROVIDER_RUSSIAN_NAMES['openai-compat']
+  return base + (match[1] === undefined ? '' : ' ' + match[1])
 }
 
 /** Display names for the subscription providers, separate from the BYOK table. */

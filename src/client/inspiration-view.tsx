@@ -18,8 +18,11 @@ import {
   type BaoyuSelection,
 } from '../baoyu-compose.js'
 import type { LocaleService } from './gallery-view.js'
+import { type AppLanguage } from '../app-language.js'
+import { usePluginLanguage } from './plugin-i18n.js'
 
-type Language = 'zh' | 'en'
+/** Local alias of the shared UI language; the view reads host locale through pickAppLanguage. */
+type Language = AppLanguage
 
 const FAVORITES_STORAGE_KEY = 'dsh-ig-inspiration-favorites'
 
@@ -139,12 +142,29 @@ const COPY = {
     composeTitleLabel: 'Title text', composeTitlePlaceholder: 'Cover title (required when the text level includes a title)', composeTitleRequired: 'This text level needs a title first.',
     composeRandomize: 'Randomize', composeUse: 'Generate with this prompt', composeCombos: '{count} combinations', composePreview: 'Composed prompt preview',
   },
+  ru: {
+    kicker: 'Вдохновение промптами', title: 'Вдохновение', subtitle: 'Ищите композицию, текстуры и приёмы работы с текстом в публичных примерах — и возвращайте промпт в студию, чтобы доработать его под себя.',
+    refresh: 'Проверить обновления', refreshing: 'Обновляем…', clearCache: 'Очистить кэш', clearingCache: 'Очищаем…', cacheCleared: 'Локальный кэш изображений очищен', cacheClearFailed: 'Не удалось очистить кэш', clearCacheRestart: 'Бэкенд не готов — перезапустите DSH, чтобы применить',
+    clearModalTitle: 'Очистить локальный кэш изображений?', clearModalDesc: 'Локально сохранённые картинки вдохновения будут удалены, чтобы освободить место на диске. Каталог, промпты и ваше избранное не пострадают: при просмотре картинки подтянутся заново.', cancel: 'Отмена', confirmClear: 'Очистить кэш',
+    allCategories: 'Все категории', allStyles: 'Все стили', allScenes: 'Все сцены', categoryNav: 'Категории',
+    search: 'Поиск примеров, промптов, стилей…', results: 'Найдено {count} примеров', noResults: 'Нет подходящих примеров. Попробуйте другой запрос или фильтр.',
+    selectHint: 'Выберите пример, чтобы прочитать полный промпт и применить его в студии.', prompt: 'Полный промпт', copy: 'Скопировать промпт', copied: 'Скопировано', use: 'Применить промпт', source: 'Открыть источник',
+    useReference: 'Промпт + референс', referenceLoading: 'Загружаем картинку…', referenceFailed: 'Не удалось загрузить картинку-референс',
+    loading: 'Загружаем библиотеку вдохновения…', loadFailed: 'Не удалось загрузить библиотеку вдохновения.', copyFailed: 'Не удалось скопировать', retry: 'Повторить', imageFailed: 'Картинка временно недоступна', featured: 'Рекомендуем', updated: 'Библиотека обновлена ({count} примеров)', updateFailed: 'Обновление не удалось — остаётся текущая встроенная библиотека.',
+    allLoaded: 'Показаны все примеры ({count})', onlyFavorites: 'Только избранное', noFavorites: 'В избранном пока пусто — нажимайте на звезду на карточке, чтобы сохранять примеры.',
+    favorite: 'В избранное', favorited: 'В избранном', zoomHint: 'Нажмите, чтобы увеличить', close: 'Закрыть',
+    composeTab: 'Комбинатор Baoyu',
+    composeHint: 'Соберите промпт обложки из пяти измерений; данные — из скилла обложек Baoyu (JimLiu/baoyu-skills, MIT).',
+    composeType: 'Тип', composePalette: 'Палитра', composeRendering: 'Рендеринг', composeText: 'Текст', composeMood: 'Настроение',
+    composeTitleLabel: 'Текст заголовка', composeTitlePlaceholder: 'Заголовок обложки (нужен, если уровень текста включает заголовок)', composeTitleRequired: 'Для этого уровня текста сначала укажите заголовок.',
+    composeRandomize: 'Перемешать', composeUse: 'Генерировать по этому промпту', composeCombos: 'Всего комбинаций: {count}', composePreview: 'Предпросмотр собранного промпта',
+  },
 } as const
 
 type CopyKey = keyof typeof COPY.zh
 
 export const InspirationView: FC<{ locale?: LocaleService | undefined; onUsePrompt(prompt: string): void; onUseReference?: ((file: File, prompt: string) => void) | undefined }> = ({ locale, onUsePrompt, onUseReference }) => {
-  const [language, setLanguage] = useState<Language>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
+  const language = usePluginLanguage(locale)
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
   const [activeSourceId, setActiveSourceId] = useState('')
   const [baoyuSelection, setBaoyuSelection] = useState<BaoyuSelection>(BAOYU_DEFAULT_SELECTION)
@@ -169,11 +189,6 @@ export const InspirationView: FC<{ locale?: LocaleService | undefined; onUseProm
   const toastTimerRef = useRef<number | null>(null)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    if (!locale?.subscribe) return
-    return locale.subscribe(() => setLanguage(locale.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh'))
-  }, [locale])
 
   const t = (key: CopyKey, values?: Record<string, string>) => {
     let value: string = COPY[language][key] ?? COPY.zh[key]
@@ -584,6 +599,7 @@ export const InspirationView: FC<{ locale?: LocaleService | undefined; onUseProm
                           isFavorited={favorites.has(item.id)}
                           language={language}
                           featuredLabel={t('featured')}
+                          favoriteLabel={favorites.has(item.id) ? t('favorited') : t('favorite')}
                           retryLabel={t('retry')}
                           onSelect={() => { setSelected(item); setCopied(false) }}
                           onToggleFavorite={() => toggleFavorite(item.id)}
@@ -839,10 +855,11 @@ const InspirationCard: FC<{
   isFavorited: boolean
   language: Language
   featuredLabel: string
+  favoriteLabel: string
   retryLabel?: string | undefined
   onSelect(): void
   onToggleFavorite(): void
-}> = ({ item, sourceId, sourceRevision, selected, isFavorited, language, featuredLabel, retryLabel, onSelect, onToggleFavorite }) => (
+}> = ({ item, sourceId, sourceRevision, selected, isFavorited, language, featuredLabel, favoriteLabel, retryLabel, onSelect, onToggleFavorite }) => (
   <button type="button" className={`dsh-ig-inspiration-card ${selected ? 'is-selected' : ''}`} onClick={onSelect}>
     <div className="dsh-ig-inspiration-visual">
       {item.featured && <span className="dsh-ig-inspiration-featured"><Sparkles size={10} />{featuredLabel}</span>}
@@ -853,7 +870,7 @@ const InspirationCard: FC<{
           e.stopPropagation()
           onToggleFavorite()
         }}
-        aria-label="收藏"
+        aria-label={favoriteLabel}
       >
         <Star size={13} className={isFavorited ? 'fill-star' : ''} />
       </button>

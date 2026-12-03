@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-gen",
-  "version": "0.12.5",
+  "version": "0.12.5-ru.1",
   "description": "Bring ChatGPT-like image generation to DeepSeek Harness — Gemini, OpenAI, Seedream, DashScope, local ComfyUI & more.",
   "type": "module",
   "author": "shanliuling",
@@ -33,6 +33,7 @@
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
+    "README.ru.md",
     "docs/assets/readme/*.webp",
     "LICENSE"
   ],

@@ -97,6 +97,8 @@ export interface Config {
   /** Refuse web requests when the host connection admission service is absent. */
   requireHostAdmission?: boolean
   provider?: ImageProvider
+  /** Interface language override; 'auto' follows the host locale. */
+  language?: 'auto' | 'zh' | 'en' | 'ru'
   cloudTimeoutMs?: number
   googleModel?: string
   googleEndpoint?: string
@@ -234,6 +236,7 @@ function volatile<T extends z>(schema: T): T {
  */
 export const Config = z.object({
   provider: volatile(z.union(IMAGE_PROVIDERS).default('google')),
+  language: volatile(z.union([z.const('auto'), z.const('zh'), z.const('en'), z.const('ru')]).default('auto')),
   cloudTimeoutMs: volatile(z.number().min(5_000).max(3_600_000).default(DEFAULT_CLOUD_TIMEOUT_MS)),
   strictImageDownloads: volatile(z.boolean().default(false)),
   providerProxies: volatile(z.dict(z.object({ mode: z.union(['inherit', 'direct', 'proxy']), url: z.string() })).default({})),

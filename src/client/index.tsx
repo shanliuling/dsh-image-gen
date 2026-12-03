@@ -61,6 +61,8 @@ import { GalleryViewTab, type GalleryViewTabProps, type LocaleService } from './
 import { GeneratedImageCard, GeneratedImagesCard, PromotedImageResultNode, type ImageCardFace } from './image-result-view.js'
 export { GeneratedImageCard, GeneratedImagesCard, PromotedImageResultNode } from './image-result-view.js'
 import { DICT, type DictKey } from './plugin-i18n.js'
+import { feedLanguageSettingFromScope, getLanguageSetting, normalizeLanguageSetting, resolveLanguage, subscribeLanguageSetting, type LanguageSetting } from './language-setting.js'
+import { pickAppLanguage, pickLocaleText, type AppLanguage } from '../app-language.js'
 import { PLUGIN_STYLE } from './plugin-style.js'
 import { GIF_STYLE } from './gif-style.js'
 import { createCanvasSessionSelection, startConversationLandings, type CanvasSessions, type CanvasSessionSelection } from './tl/conversation-landings.js'
@@ -95,6 +97,7 @@ type ProviderRowTarget = Provider | `openai-compat:${string}`
 type ProviderRows = Record<ProviderRowTarget, ProviderRowState>
 interface ImageSettings {
   provider?: Provider
+  language?: 'auto' | 'zh' | 'en' | 'ru'
   cloudTimeoutMs?: number
   googleModel?: string
   googleEndpoint?: string
@@ -246,6 +249,9 @@ export function apply(ctx: Context): void {
     ?? settingsScopeApi?.bind<ImageSettings>({ namespace: IMAGE_GENERATION_NAMESPACE })
     ?? degradedScope<ImageSettings>()
   const locale = ctx.get('locale') as LocaleService | undefined
+  // Mirror the stored interface-language override into the shared store so every
+  // surface (cards, gallery, studio, pill) resolves the same language.
+  ctx.effect(() => feedLanguageSettingFromScope(scope), 'dsh-image-gen: language setting feed')
   const promotion = { enabled: false }
   ctx.effect(() => installDatalistScrollFix() || (() => {}), 'dsh-image-gen: datalist scroll handling')
 
@@ -444,8 +450,7 @@ export function apply(ctx: Context): void {
     id: 'gallery',
     order: 20,
     label: () => {
-      const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Gallery' : '画廊'
+      return pickLocaleText({ zh: '画廊', en: 'Gallery', ru: 'Галерея' }, resolveLanguage(getLanguageSetting(), locale?.getSnapshot?.()?.active))
     },
     inject: () => ({ locale, credentialEvents }),
   }, GalleryViewTab))
@@ -463,8 +468,7 @@ export function apply(ctx: Context): void {
     (owner) => {
       const sidebarTabs = owner.get('sidebarRightTabs') as SidebarRightTabsFace
       const sidebarTitle = (): string => {
-        const active = locale?.getSnapshot?.()?.active
-        return active?.startsWith('en') ? 'Image Studio' : '图像工作台'
+        return pickLocaleText({ zh: '图像工作台', en: 'Image Studio', ru: 'Студия изображений' }, resolveLanguage(getLanguageSetting(), locale?.getSnapshot?.()?.active))
       }
       // Stage one - the page type. The guide entry is the only one registered
       // (the shipped guide declares none), so `defaultSeed` lands every new
@@ -777,7 +781,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [health, setHealth] = useState<SettingsHealth>()
   const state = settingsState(snapshot, health)
   const settingsWritable = state === 'ready'
-  const [lang, setLang] = useState(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const [lang, setLang] = useState<AppLanguage>(() => resolveLanguage(getLanguageSetting(), props.locale?.getSnapshot?.()?.active))
   const [defaultProvider, setDefaultProvider] = useState<Provider>(() => props.scope.getSnapshot().value?.provider ?? 'google')
   const [providerMessage, setProviderMessage] = useState('')
   const [providerMessageIsError, setProviderMessageIsError] = useState(false)
@@ -797,6 +801,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [saveToWorkspace, setSaveToWorkspace] = useState(() => props.scope.getSnapshot().value?.saveToWorkspace ?? true)
   const [workspaceFolder, setWorkspaceFolder] = useState(() => props.scope.getSnapshot().value?.workspaceFolder ?? 'dsh-image-gen')
   const [showPill, setShowPill] = useState(() => props.scope.getSnapshot().value?.showProviderPill === true)
+  const [languageChoice, setLanguageChoice] = useState<LanguageSetting>(() => normalizeLanguageSetting(props.scope.getSnapshot().value?.language))
   const initialTldrawLicenseKey = props.scope.getSnapshot().value?.tldrawLicenseKey ?? ''
   const [tldrawLicenseKey, setTldrawLicenseKey] = useState(initialTldrawLicenseKey)
   /** Last value the host accepted (or reported); used to tell drafts from persisted values. */
@@ -845,9 +850,11 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return () => { controller.abort() }
   }, [open, snapshot.status, snapshot.mode])
   useEffect(() => {
-    return props.locale?.subscribe?.(() => {
-      setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
-    })
+    const sync = (): void => { setLang(resolveLanguage(getLanguageSetting(), props.locale?.getSnapshot?.()?.active)) }
+    sync()
+    const unsubscribeLocale = props.locale?.subscribe?.(sync)
+    const unsubscribeSetting = subscribeLanguageSetting(sync)
+    return () => { unsubscribeLocale?.(); unsubscribeSetting() }
   }, [props.locale])
   const credentialEvents = props.credentialEvents
   useEffect(() => credentialEvents?.listen(() => { setKeyTick(tick => tick + 1) }), [credentialEvents])
@@ -958,7 +965,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   }
 
   const t = (keyName: DictKey, params?: Record<string, string>): string => {
-    const dict = lang === 'en' ? DICT.en : DICT.zh
+    const dict = lang === 'en' ? DICT.en : lang === 'ru' ? DICT.ru : DICT.zh
     let text: string = dict[keyName] || DICT.zh[keyName] || keyName
     if (params) {
       for (const [k, v] of Object.entries(params)) {
@@ -1028,6 +1035,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     setSaveToWorkspace(value?.saveToWorkspace ?? true)
     setWorkspaceFolder(value?.workspaceFolder ?? 'dsh-image-gen')
     setShowPill(value?.showProviderPill === true)
+    setLanguageChoice(normalizeLanguageSetting(value?.language))
     const hostTldrawLicenseKey = value?.tldrawLicenseKey ?? ''
     const previousTldrawLicenseKey = persistedTldrawLicenseKey.current
     persistedTldrawLicenseKey.current = hostTldrawLicenseKey
@@ -1471,6 +1479,17 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     setUiMessage(''); setUiMessageIsError(false)
     void saveSetting('showProviderPill', next).catch((cause: unknown) => {
       setShowPill(snapshot.value?.showProviderPill === true)
+      setUiMessage(cause instanceof Error ? cause.message : String(cause))
+      setUiMessageIsError(true)
+    })
+  }
+
+  /** The interface language saves immediately, like the pill toggle. */
+  const changeLanguage = (next: LanguageSetting): void => {
+    setLanguageChoice(next)
+    setUiMessage(''); setUiMessageIsError(false)
+    void saveSetting('language', next).catch((cause: unknown) => {
+      setLanguageChoice(normalizeLanguageSetting(snapshot.value?.language))
       setUiMessage(cause instanceof Error ? cause.message : String(cause))
       setUiMessageIsError(true)
     })
@@ -2008,7 +2027,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       <div key={target} className="dsh-ig-provider-row dsh-ig-compat-channel-row">
         <div className="dsh-ig-provider-head-row">
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateRow(target, { expanded: !row.expanded }) }}>
-            <span className="dsh-ig-provider-name">{localizeChannelLabel(channel.label, lang === 'en' ? 'en' : 'zh')}</span>
+            <span className="dsh-ig-provider-name">{localizeChannelLabel(channel.label, lang)}</span>
             <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
             <span className={`dsh-ig-provider-chevron ${row.expanded ? 'dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
@@ -2099,6 +2118,21 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           </div>
           <div className="dsh-ig-section">
             <span className="dsh-ig-section-title">{t('uiSection')}</span>
+            <label className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('languageLabel')}</span>
+              <select
+                className="dsh-ig-input"
+                value={languageChoice}
+                onChange={event => { changeLanguage(event.target.value as LanguageSetting) }}
+                disabled={!settingsWritable}
+              >
+                <option value="auto">{t('languageAuto')}</option>
+                <option value="zh">中文</option>
+                <option value="en">English</option>
+                <option value="ru">Русский</option>
+              </select>
+              <span className="dsh-ig-hint">{t('languageHint')}</span>
+            </label>
             <div className="dsh-ig-field">
               <label className="dsh-ig-check-row">
                 <input
