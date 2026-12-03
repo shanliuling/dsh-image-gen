@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState, type FC } from 'react'
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { Check, ImagePlus, LoaderCircle, X } from 'lucide-react'
-import { localizeChannelLabel, PROVIDER_ENGLISH_NAMES, thumbUrlFor, type StudioProviderProfile } from '../shared.js'
+import { localizeChannelLabel, providerNameForLanguage, thumbUrlFor, type StudioProviderProfile } from '../shared.js'
+import { pickLocaleText, type AppLanguage } from '../app-language.js'
 import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
 import { fetchAttachmentBlob } from './image-cache.js'
@@ -53,43 +54,50 @@ export function hasSubscriptionRatioMismatch(item: GalleryItem): boolean {
 
 export const FieldSelect: FC<{ label: string; value: string; options: Array<{ value: string; label: string }>; onChange(value: string): void }> = ({ label, value, options, onChange }) => <label className="dsh-ig-field-select"><span>{label}</span><select value={value} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
 
-const LOCALIZED_QUALITIES: Record<string, { zh: string; en: string }> = {
-  standard: { zh: '标准（推荐）', en: 'Standard (Recommended)' },
-  auto: { zh: '自动', en: 'Auto' },
-  low: { zh: '低（快速）', en: 'Low (Fast)' },
-  medium: { zh: '中', en: 'Medium' },
-  high: { zh: '高', en: 'High' },
-  xhigh: { zh: '超高', en: 'Extra High' },
-  max: { zh: '最高', en: 'Max' },
-  hd: { zh: '高清', en: 'HD' },
+const LOCALIZED_QUALITIES: Record<string, { zh: string; en: string; ru: string }> = {
+  standard: { zh: '标准（推荐）', en: 'Standard (Recommended)', ru: 'Стандартное (рекомендуется)' },
+  auto: { zh: '自动', en: 'Auto', ru: 'Авто' },
+  low: { zh: '低（快速）', en: 'Low (Fast)', ru: 'Низкое (быстрое)' },
+  medium: { zh: '中', en: 'Medium', ru: 'Среднее' },
+  high: { zh: '高', en: 'High', ru: 'Высокое' },
+  xhigh: { zh: '超高', en: 'Extra High', ru: 'Очень высокое' },
+  max: { zh: '最高', en: 'Max', ru: 'Максимальное' },
+  hd: { zh: '高清', en: 'HD', ru: 'HD' },
 }
 
-export function localizeRatioOptions(options: Array<{ value: string; label: string }>, lang: 'zh' | 'en'): Array<{ value: string; label: string }> {
+/** The openai-compat "do not send this field" option. */
+const PROVIDER_DEFAULT_QUALITY_LABELS: Record<AppLanguage, string> = {
+  zh: '渠道默认（不发送）', en: 'Provider default (omit)', ru: 'По умолчанию (не отправлять)',
+}
+
+const STANDARD_RESOLUTION_LABELS: Record<AppLanguage, string> = { zh: '标准', en: 'Standard', ru: 'Стандартное' }
+
+export function localizeRatioOptions(options: Array<{ value: string; label: string }>, lang: AppLanguage): Array<{ value: string; label: string }> {
   return options.map(opt => ({
     value: opt.value,
     label: ratioLabel(opt.value, lang),
   }))
 }
 
-export function localizeQualityOptions(options: Array<{ value: string; label: string }>, lang: 'zh' | 'en'): Array<{ value: string; label: string }> {
+export function localizeQualityOptions(options: Array<{ value: string; label: string }>, lang: AppLanguage): Array<{ value: string; label: string }> {
   return options.map(opt => ({
     value: opt.value,
-    label: opt.value === PROVIDER_DEFAULT_QUALITY ? (lang === 'en' ? 'Provider default (omit)' : '渠道默认（不发送）') : LOCALIZED_QUALITIES[opt.value]?.[lang] ?? opt.label,
+    label: opt.value === PROVIDER_DEFAULT_QUALITY ? PROVIDER_DEFAULT_QUALITY_LABELS[lang] : LOCALIZED_QUALITIES[opt.value] === undefined ? opt.label : pickLocaleText(LOCALIZED_QUALITIES[opt.value]!, lang),
   }))
 }
 
 /** The host labels Studio providers in Chinese; channel names the user typed pass through. */
-export function studioProfileLabel(profile: Pick<StudioProviderProfile, 'provider' | 'channel' | 'label'>, lang: 'zh' | 'en'): string {
+export function studioProfileLabel(profile: Pick<StudioProviderProfile, 'provider' | 'channel' | 'label'>, lang: AppLanguage): string {
   if (profile.channel !== undefined) return localizeChannelLabel(profile.label, lang)
-  return lang === 'en' ? PROVIDER_ENGLISH_NAMES[profile.provider] : profile.label
+  return lang === 'zh' ? profile.label : providerNameForLanguage(profile.provider, lang)
 }
 
 /** Re-localize the host's `standard · WxH` tier label; other tier labels are language-neutral. */
-export function localizeResolutionOptions(options: Array<{ value: string; label: string }>, lang: 'zh' | 'en'): Array<{ value: string; label: string }> {
+export function localizeResolutionOptions(options: Array<{ value: string; label: string }>, lang: AppLanguage): Array<{ value: string; label: string }> {
   return options.map(opt => {
     const size = opt.value === 'standard' ? /\s·\s(.+)$/.exec(opt.label)?.[1] : undefined
-    if (size !== undefined) return { value: opt.value, label: (lang === 'en' ? 'Standard' : '标准') + ' · ' + size }
-    return { value: opt.value, label: LOCALIZED_QUALITIES[opt.value]?.[lang] ?? opt.label }
+    if (size !== undefined) return { value: opt.value, label: STANDARD_RESOLUTION_LABELS[lang] + ' · ' + size }
+    return { value: opt.value, label: LOCALIZED_QUALITIES[opt.value] === undefined ? opt.label : pickLocaleText(LOCALIZED_QUALITIES[opt.value]!, lang) }
   })
 }
 
@@ -103,7 +111,7 @@ export const RecentItem = memo(function RecentItem({ item, active, mode, lang, a
   item: GalleryItem
   active: boolean
   mode: 'select' | 'favorite'
-  lang: 'zh' | 'en'
+  lang: AppLanguage
   actions: RecentItemActions
 }) {
   const [setRef, inView] = useInView<HTMLButtonElement>()

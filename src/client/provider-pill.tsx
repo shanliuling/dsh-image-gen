@@ -30,6 +30,8 @@ import {
   type ImageProvider,
   type SubscriptionProvider,
 } from '../shared.js'
+import { type AppLanguage } from '../app-language.js'
+import { usePluginLanguage } from './plugin-i18n.js'
 import type { SettingsScope } from './index.js'
 import type { LocaleService } from './gallery-view.js'
 import { writeSetting } from './settings-write.js'
@@ -88,6 +90,7 @@ const PILL_DICT = {
     switchFailed: '切换失败',
     writeRejected: '设置未保存，请重试',
     noneReady: '还没有可用的生图渠道。在插件设置里填好 Key 或登录订阅后，会显示在这里。',
+    errorJoin: '：',
   },
   en: {
     pillLabel: 'Image',
@@ -104,15 +107,33 @@ const PILL_DICT = {
     switchFailed: 'Switch failed',
     writeRejected: 'Setting was not saved. Please try again',
     noneReady: 'No image provider is ready yet. Add a key or sign in to a subscription in the plugin settings to see it here.',
+    errorJoin: ': ',
+  },
+  ru: {
+    pillLabel: 'Изображения',
+    menuTitle: 'Модель генерации',
+    keyConfigured: 'Ключ задан',
+    keyMissing: 'Ключ не задан',
+    noKeyNeeded: 'Ключ не нужен',
+    noWorkflow: 'Нет импортированных воркфлоу',
+    subNoKey: 'Подписка',
+    subSignedIn: 'Выполнен вход',
+    subSignedOut: 'Вход не выполнен',
+    subStatusUnknown: 'Статус неизвестен',
+    readOnly: 'Настройки изображений доступны только для чтения: измените их в источнике настроек',
+    switchFailed: 'Не удалось переключить',
+    writeRejected: 'Настройка не сохранена. Повторите попытку',
+    noneReady: 'Здесь пока нет провайдеров, готовых к генерации. Укажите ключ или войдите в подписку в настройках плагина — они появятся в этом списке.',
+    errorJoin: ': ',
   },
 } as const
 
 type PillDictKey = keyof typeof PILL_DICT.zh
 
 /** Provider row names, per locale. Brand words stay untranslated; only the
- * qualifier ("订阅" / "Sub") localizes, so the pill and the menu agree with the
- * settings card in both languages. */
-const PILL_PROVIDER_LABELS: Record<'zh' | 'en', Record<ImageProvider, string>> = {
+ * qualifier ("订阅" / "Sub" / "Подписка") localizes, so the pill and the menu agree
+ * with the settings card in every language. */
+const PILL_PROVIDER_LABELS: Record<AppLanguage, Record<ImageProvider, string>> = {
   zh: {
     google: 'Gemini',
     openai: 'OpenAI',
@@ -138,6 +159,19 @@ const PILL_PROVIDER_LABELS: Record<'zh' | 'en', Record<ImageProvider, string>> =
     'chatgpt-sub': 'ChatGPT Sub',
     'grok-sub': 'Grok Sub',
     'google-sub': 'Google Sub',
+  },
+  ru: {
+    google: 'Gemini',
+    openai: 'OpenAI',
+    'openai-compat': 'OpenAI-совместимый',
+    seedream: 'Seedream',
+    dashscope: 'DashScope',
+    xai: 'Grok',
+    zhipu: 'Zhipu GLM',
+    comfyui: 'ComfyUI',
+    'chatgpt-sub': 'Подписка ChatGPT',
+    'grok-sub': 'Подписка Grok',
+    'google-sub': 'Подписка Google',
   },
 }
 
@@ -273,7 +307,7 @@ export function pillButtonLabel(provider: ImageProvider, providerLabel: string, 
 /** One fixed-position provider menu anchored to the pill button. */
 export function ImageProviderPill(props: ProviderPillFace) {
   const [snapshot, setSnapshot] = useState(() => props.scope.getSnapshot())
-  const [lang, setLang] = useState<'zh' | 'en'>(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const lang = usePluginLanguage(props.locale)
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<string | undefined>(undefined)
   const [pending, setPending] = useState<ImageProvider | undefined>(undefined)
@@ -308,9 +342,6 @@ export function ImageProviderPill(props: ProviderPillFace) {
   const [menuStyle, setMenuStyle] = useState<{ left: number; bottom?: number; top?: number } | null>(null)
 
   useEffect(() => props.scope.subscribe(() => { setSnapshot(props.scope.getSnapshot()) }), [props.scope])
-  useEffect(() => props.locale?.subscribe?.(() => {
-    setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
-  }), [props.locale])
   useEffect(() => props.credentialEvents?.listen(() => { setKeyTick(tick => tick + 1) }), [props.credentialEvents])
 
   useEffect(() => {
@@ -364,7 +395,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
     return () => { active = false }
   }, [open, keyTick])
 
-  const t = (keyName: PillDictKey): string => (lang === 'en' ? PILL_DICT.en : PILL_DICT.zh)[keyName]
+  const t = (keyName: PillDictKey): string => PILL_DICT[lang][keyName]
 
   const current = snapshot.value?.provider ?? 'google'
   const currentChannel = current === 'openai-compat' ? resolveOpenAICompatChannel(snapshot.value ?? {}) : undefined
@@ -591,7 +622,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
             )
           })}
           {!anyReady ? <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">{t('noneReady')}</div> : null}
-          {error.length > 0 ? <div className="dsh-ig-pill-error" role="alert">{t('switchFailed')}：{error}</div> : null}
+          {error.length > 0 ? <div className="dsh-ig-pill-error" role="alert">{t('switchFailed')}{t('errorJoin')}{error}</div> : null}
         </div>
       ) : null}
     </div>

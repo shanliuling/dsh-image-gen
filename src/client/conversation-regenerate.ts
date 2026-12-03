@@ -13,6 +13,7 @@ import {
 import { gifFrameDurationMs, type GifInfo } from '../gif-info.js'
 import { CLOUD_CAPABILITIES } from '../capabilities.js'
 import { officialSizeTable } from '../openai-output.js'
+import { pickLocaleText, type AppLanguage } from '../app-language.js'
 
 export interface RegeneratableImage {
   provider: string
@@ -26,9 +27,14 @@ export function conversationRegenerateRequest(
   image: RegeneratableImage,
   prompt: string,
   remembered?: { ratio: string; quality: string; resolution?: string | undefined; generationQuality?: string | undefined; watermark?: StudioWatermark | undefined } | undefined,
+  lang?: AppLanguage,
 ): StudioGenerateRequest {
   if (!(CLOUD_IMAGE_PROVIDERS as readonly string[]).includes(image.provider)) {
-    throw new Error('当前图片使用的 Provider 暂不支持重新生成')
+    throw new Error(pickLocaleText({
+      zh: '当前图片使用的 Provider 暂不支持重新生成',
+      en: 'The provider of this image does not support regeneration',
+      ru: 'Провайдер этой картинки пока не умеет повторную генерацию',
+    }, lang ?? 'zh'))
   }
   const provider = image.provider as CloudImageProvider
   const settings = remembered ?? outputSettings(provider, image.output, image.model)

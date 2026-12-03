@@ -14,6 +14,7 @@ import { persistGalleryRecord, type GalleryRecord } from './gallery-media.js'
 import { copyImageBlob, type LocaleService } from './gallery-view.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { DICT, usePluginLanguage, type DictKey } from './plugin-i18n.js'
+import { pickLocaleText, type AppLanguage } from '../app-language.js'
 import { CLOUD_IMAGE_PROVIDERS, STUDIO_ROUTE, type ImageProvider, type StudioGenerateResponse } from '../shared.js'
 import { conversationRegenerateRequest, gifOutputRequest } from './conversation-regenerate.js'
 import { GifCardOverlay, GifToolbarDownload, useGifCard } from './gif-card.js'
@@ -84,7 +85,7 @@ export function PromotedImageResultNode(props: ImageResultNodeProps) {
 }
 
 function PromotedResultNotice({ locale }: { locale?: LocaleService | undefined }) {
-  const lang = usePluginLanguage(locale)
+  const lang: AppLanguage = usePluginLanguage(locale)
   return <div className="dsh-ig-loading">{DICT[lang].resultShown}</div>
 }
 
@@ -141,10 +142,10 @@ function ImageResultCard({
   const [isRegenerating, setIsRegenerating] = useState(false)
   const regenerateControllerRef = useRef<AbortController>()
   const regenerateTextareaRef = useRef<HTMLTextAreaElement>(null)
-  const lang = usePluginLanguage(locale)
+  const lang: AppLanguage = usePluginLanguage(locale)
 
   const t = (keyName: DictKey, params?: Record<string, string>): string => {
-    const dict = lang === 'en' ? DICT.en : DICT.zh
+    const dict = lang === 'en' ? DICT.en : lang === 'ru' ? DICT.ru : DICT.zh
     let text: string = dict[keyName] || DICT.zh[keyName] || keyName
     if (params) {
       for (const [k, v] of Object.entries(params)) {
@@ -390,6 +391,7 @@ function ImageResultCard({
         activeResult,
         regeneratePrompt,
         selectedRevision === undefined ? undefined : { ratio: selectedRevision.ratio, quality: selectedRevision.quality, resolution: selectedRevision.resolution, generationQuality: selectedRevision.generationQuality, watermark: selectedRevision.watermark },
+        lang,
       )
       // An animated card asks for an animation again, with the frames and frame size it has.
       const request = gif.animated ? { ...base, output: gifOutputRequest(await gif.info()) } : base
@@ -559,7 +561,7 @@ function SvgResultCard({ result, locale, openFile }: {
   locale?: LocaleService | undefined
   openFile?: ((path: string) => void) | undefined
 }) {
-  const lang = usePluginLanguage(locale)
+  const lang: AppLanguage = usePluginLanguage(locale)
   const t = (keyName: DictKey): string => DICT[lang][keyName] || DICT.zh[keyName] || keyName
   const markup = result.svg ?? ''
   const [previewOpen, setPreviewOpen] = useState(false)

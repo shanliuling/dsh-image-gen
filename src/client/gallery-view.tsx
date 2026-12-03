@@ -1,6 +1,6 @@
 /**
  * Native Workspace Gallery & Studio View Component for DSH `conversation.view` slot.
- * Fully i18n-reactive (Chinese & English) with modular tabs, multi-dimensional filters,
+ * Fully i18n-reactive (Chinese, English & Russian) with modular tabs, multi-dimensional filters,
  * responsive image grid, and placeholder routes.
  */
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useState, useMemo, useRef, type FC, type MouseEvent } from 'react'
@@ -52,6 +52,8 @@ import { imageVersionKey, originalFromMeta } from './image-result-node.js'
 import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } from '../shared.js'
 
 import { DICT, type DictKey } from './gallery-i18n.js'
+import { pickLocaleText } from '../app-language.js'
+import { usePluginLanguage } from './plugin-i18n.js'
 import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBlob, formatStorageBytes, galleryDownloadName, imageMediaTypeOf, persistGalleryRecord, postZipDownload, syncVaultRefs, vaultKeysOf, vaultProfileId, type GalleryStorageStats } from './gallery-media.js'
 import { formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
 import { GalleryCard, type GalleryCardActions } from './gallery-card.js'
@@ -227,20 +229,9 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     lastSelectedIndexRef.current = null
   }, [activeTab, search, selectedProvider, selectedRatio, sortBy, onlyCurrentWorkspace])
 
-  const [lang, setLang] = useState<'zh' | 'en'>(() => {
-    const active = locale?.getSnapshot?.()?.active
-    return active?.startsWith('en') ? 'en' : 'zh'
-  })
+  const lang = usePluginLanguage(locale)
 
-  useEffect(() => {
-    if (!locale?.subscribe) return
-    return locale.subscribe(() => {
-      const active = locale.getSnapshot?.()?.active
-      setLang(active?.startsWith('en') ? 'en' : 'zh')
-    })
-  }, [locale])
-
-  const dict = lang === 'en' ? DICT.en : DICT.zh
+  const dict = lang === 'en' ? DICT.en : lang === 'ru' ? DICT.ru : DICT.zh
   const gifPreview = useGalleryGifPreview(previewItem, lang)
   // Stable identity: memoized cards only re-render when their own state changes.
   const t = useMemo(() => {
@@ -607,6 +598,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         previewItem.aspectRatio
           ? { ratio: previewItem.aspectRatio, quality: previewItem.imageSize || 'standard', resolution: previewItem.resolution, generationQuality: previewItem.generationQuality, watermark: previewItem.watermark }
           : undefined,
+        lang,
       )
       if (activeWorkspace?.path) {
         request.workspaceRoot = activeWorkspace.path
@@ -1142,7 +1134,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         })
         if (!res.ok) {
           setIsDeleting(false)
-          showToast(`工作区文件删除失败 (${res.status})`)
+          showToast(`${pickLocaleText({ zh: '工作区文件删除失败', en: 'Workspace file deletion failed', ru: 'Не удалось удалить файлы рабочей папки' }, lang)} (${res.status})`)
           return
         }
         const data = (await res.json().catch(() => null)) as {
@@ -1152,14 +1144,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         } | null
         if (!data || data.ok === false || (Array.isArray(data.failedFiles) && data.failedFiles.length > 0)) {
           setIsDeleting(false)
-          const reason = data?.failedFiles?.[0]?.error || '工作区文件未能删除'
-          showToast(`删除失败：${reason}`)
+          const reason = data?.failedFiles?.[0]?.error || pickLocaleText({ zh: '工作区文件未能删除', en: 'Workspace files could not be deleted', ru: 'Файлы рабочей папки не удалены' }, lang)
+          showToast(`${pickLocaleText({ zh: '删除失败：', en: 'Deletion failed: ', ru: 'Удаление не удалось: ' }, lang)}${reason}`)
           return
         }
         deletedFiles = data.deletedCount ?? 0
       } catch (err) {
         setIsDeleting(false)
-        showToast(err instanceof Error ? err.message : '工作区文件删除网络异常')
+        showToast(err instanceof Error ? err.message : pickLocaleText({ zh: '工作区文件删除网络异常', en: 'Network error while deleting workspace files', ru: 'Сетевая ошибка при удалении файлов рабочей папки' }, lang))
         return
       }
     }

@@ -3,6 +3,8 @@
  * Completely decoupled from gallery-view and studio-view to prevent circular dependencies.
  */
 
+import { pickLocaleText, type AppLanguage } from '../app-language.js'
+
 /** Convert a Blob to a data URL. Used for tldraw image assets, which need a
  *  self-contained src; the session canvas keeps them in memory only (no
  *  persistenceKey, nothing touches disk). */
@@ -86,21 +88,25 @@ export function downloadBlobUrl(url: string, filename: string): void {
   }
 }
 
-/** Human-readable relative time formatter supporting zh and en. */
-export function formatRelativeTime(timestamp: number, lang: 'zh' | 'en'): string {
+/** Relative-time patterns per language; `{n}` is filled with the counted amount. */
+const RELATIVE_TIME_PATTERNS = {
+  justNow: { zh: '刚刚', en: 'Just now', ru: 'только что' },
+  minutes: { zh: '{n} 分钟前', en: '{n}m ago', ru: '{n} мин назад' },
+  hours: { zh: '{n} 小时前', en: '{n}h ago', ru: '{n} ч назад' },
+  days: { zh: '{n} 天前', en: '{n}d ago', ru: '{n} дн назад' },
+} as const
+
+/** Human-readable relative time formatter supporting zh, en and ru. */
+export function formatRelativeTime(timestamp: number, lang: AppLanguage): string {
   const diff = Math.max(0, Date.now() - timestamp)
-  if (lang === 'zh') {
-    if (diff < 60_000) return '刚刚'
-    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
-    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
-    if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`
-    const d = new Date(timestamp)
-    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
+  const phrase = (key: keyof typeof RELATIVE_TIME_PATTERNS, count?: number): string => {
+    const text = pickLocaleText(RELATIVE_TIME_PATTERNS[key], lang)
+    return count === undefined ? text : text.replace('{n}', String(count))
   }
-  if (diff < 60_000) return 'Just now'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
-  if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`
+  if (diff < 60_000) return phrase('justNow')
+  if (diff < 3_600_000) return phrase('minutes', Math.floor(diff / 60_000))
+  if (diff < 86_400_000) return phrase('hours', Math.floor(diff / 3_600_000))
+  if (diff < 30 * 86_400_000) return phrase('days', Math.floor(diff / 86_400_000))
   const d = new Date(timestamp)
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
 }

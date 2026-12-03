@@ -65,6 +65,8 @@ import {
 } from './studio-helpers.js'
 import { evictAttachmentCache, fetchAttachmentBlob } from './image-cache.js'
 import { workbenchGifOutput, PROVIDER_DEFAULT_QUALITY } from '../openai-output.js'
+import { type AppLanguage } from '../app-language.js'
+import { usePluginLanguage } from './plugin-i18n.js'
 
 
 const PAGE_SIZE = 12
@@ -89,7 +91,7 @@ export interface StudioReferenceItem {
   previewUrl: string
 }
 
-const COPY = {
+export const COPY = {
   zh: {
     title: '云端生图工作台', configured: 'API 已配置', unconfigured: '未配置', recent: '最近生成', empty: '暂无生成历史',
     railTabRecent: '最新生成', railTabFavorites: '收藏', favImages: '收藏图片', favPrompts: '收藏提示词',
@@ -129,6 +131,9 @@ const COPY = {
     findInspiration: '找灵感',
     infiniteCanvasHint: '无限画布与侧边栏会话联动，才是完整功能。打开 DSH 右侧边栏的「图像工作台」即可解锁。',
     clearCanvas: '清空画布', clearCanvasDescription: '将永久清空所有画布页面的内容、图片资产和撤销历史。画廊已保存的卡片及原图不受影响，此操作无法撤销。', canvasCleared: '画布已清空，画廊不受影响',
+    resolution: '分辨率', generationQuality: '生成质量', watermarkNote: '水印选项仅用于已确认支持当前操作的模型。',
+    invalidReference: '无效参考图', deleteWorkspaceNetworkError: '删除请求网络异常 ({status})', deleteWorkspaceFailed: '工作区文件删除失败',
+    prevImage: '上一张', nextImage: '下一张',
   },
   en: {
     title: 'Cloud Image Studio', configured: 'API configured', unconfigured: 'Not configured', recent: 'Recent generations', empty: 'No generated images yet',
@@ -169,6 +174,52 @@ const COPY = {
     findInspiration: 'Find inspiration',
     infiniteCanvasHint: 'The infinite canvas is at its best when linked with the sidebar conversation. Open Image Studio from the DSH right sidebar to unlock the full experience.',
     clearCanvas: 'Clear canvas', clearCanvasDescription: 'Permanently clear all canvas pages, image assets, and undo history. Saved gallery cards and original images are unaffected. This cannot be undone.', canvasCleared: 'Canvas cleared. Gallery unchanged.',
+    resolution: 'Resolution', generationQuality: 'Generation quality', watermarkNote: 'Watermark applies only to models with confirmed support for this operation.',
+    invalidReference: 'Invalid reference image', deleteWorkspaceNetworkError: 'Delete request failed ({status})', deleteWorkspaceFailed: 'Failed to delete workspace files',
+    prevImage: 'Previous image', nextImage: 'Next image',
+  },
+  ru: {
+    title: 'Студия генерации изображений', configured: 'API настроен', unconfigured: 'Не настроен', recent: 'Недавние генерации', empty: 'Пока нет изображений',
+    railTabRecent: 'Недавние', railTabFavorites: 'Избранное', favImages: 'Изображения в избранном', favPrompts: 'Промпты в избранном',
+    favNewFolder: 'Новая папка', favFolderPlaceholder: 'Название папки', favCreate: 'Создать', favCancel: 'Отмена',
+    favMoveTo: 'Переместить в папку', favNoFolder: 'Без папки', favMove: 'Переместить', favDeleteFolder: 'Удалить папку',
+    favEditPrompt: 'Изменить промпт', favUse: 'Применить', favSave: 'Сохранить', favEditPromptPlaceholder: 'Текст промпта…', favFolder: 'Папка',
+    favEmptyImages: 'Нажмите «Избранное» на изображении — оно появится здесь', favEmptyPrompts: 'Нажмите ☆ Сохранить рядом с полем промпта',
+    favoritePrompt: 'Сохранить промпт', favActionShort: 'Сохранить', favPromptSaved: 'Промпт сохранён',
+    favPromptApplied: 'Промпт применён', favRefApplied: 'Референс добавлен', favSaveFailed: 'Не удалось сохранить, попробуйте ещё раз',
+    generate: 'По тексту', edit: 'По референсу', reference: 'Референс', optional: 'необязательно', upload: 'Нажмите или перетащите изображения сюда',
+    uploadHint: 'JPG / PNG / WebP / GIF, до 10 МБ (максимум 5)', prompt: 'Промпт', clear: 'Очистить', promptPlaceholder: 'Опишите объект, композицию, стиль, свет и текст, который должен появиться… (Ctrl+Enter — генерация)',
+    provider: 'Провайдер', model: 'Модель', ratio: 'Соотношение сторон', quality: 'Качество', subscriptionParameterHint: 'Выбранное соотношение сторон автоматически добавляется в промпт генерации. Итоговые размеры и качество по-прежнему определяет ChatGPT — ориентируйтесь на результат.', subscriptionRatioMismatch: 'Подписка ChatGPT выдала другое соотношение сторон. Проверьте фактические размеры.', start: 'Сгенерировать', generating: 'Генерация…', cancelGenerate: 'Отмена',
+    gif: 'Настройка GIF-анимации', frames: 'Кадров (2–16)', duration: 'Длительность кадра (20–2000 мс)', channelDefault: 'По умолчанию в канале',
+    invalidGif: 'Укажите целое число кадров от 2 до 16 и длительность кадра от 20 до 2000 мс с шагом 10 мс; можно оставить поля пустыми.', gifReference: 'Для анимации подходит только один референс — удалите лишние изображения.', gifStill: 'Канал вернул статичное изображение, результат сохранён.',
+    count: 'Количество изображений', countUnit: '{n}', partialSuccess: 'Сгенерировано {success}, {failed} с ошибками', generatingCount: 'Генерация ({count})…',
+    batchResult: 'Сгенерировано {count}',
+    singleModel: 'Одна модель', compareModels: 'Сравнение моделей', compareHint: 'Один промпт сразу для нескольких моделей', compareSelect: 'Выбрать модели', compareSelected: 'Выбрано моделей: {count}',
+    compareNeedTwo: 'Выберите минимум две настроенные модели', compareParameterHint: 'Модели без поддержки параметров возьмут свои значения по умолчанию', compareAdjusted: 'Адаптировано', comparePartial: '{success} моделей успешно, {failed} с ошибками',
+    comparing: 'Сравнение {count} моделей…', compareStart: 'Сравнить модели',
+    saveToGallery: 'Сохранить в галерею', saveSelected: 'Сохранить выбранное ({count})', savedToGallery: 'Сохранено в галерею', savedSelected: 'Сохранено {count}', inGallery: 'В галерее', needSelectResult: 'Сначала отметьте изображения для сохранения',
+    retry: 'Повторить', configLoadFailed: 'Не удалось загрузить конфигурацию студии.',
+    noProvider: 'В настройках укажите API-ключ хотя бы одного облачного провайдера изображений.', selectConfigured: 'Этот провайдер не настроен — сначала добавьте его API-ключ в настройках.',
+    needPrompt: 'Введите промпт', needReference: 'Сначала добавьте хотя бы один референс', result: 'Текущий результат', continueEdit: 'Продолжить редактирование', regenerate: 'Перегенерировать',
+    copy: 'Копировать', copied: 'Скопировано в буфер обмена', copyFailed: 'Не удалось скопировать', download: 'Скачать', remove: 'Удалить', fit: 'по размеру окна', infiniteCanvas: 'Бесконечный холст', canvasLoading: 'Загрузка холста…', loading: 'Загрузка изображения…', generationFailed: 'Генерация не удалась', gatewayTimeout: 'Обратный прокси прервал запрос по таймауту: попробуйте ещё раз; если повторяется, увеличьте таймаут прокси или подключитесь напрямую.', requestFailed: 'Запрос не выполнен (HTTP {status})',
+    selectHistory: 'Выберите изображение слева или начните новую генерацию справа.', created: 'Создано', elapsed: 'Затрачено', dimensions: 'Размер', output: 'Параметры вывода',
+    closeReference: 'Удалить референс', uploadInvalid: 'Выберите корректный файл изображения до 10 МБ.', uploadUnreadable: 'Часть изображений не удалось прочитать, выберите их заново.', imageLoadFailed: 'Не удалось загрузить изображение',
+    fullscreen: 'Просмотр', close: 'Закрыть', copyPpt: 'Копировать промпт', copiedPrompt: 'Промпт скопирован', copiedImage: 'Изображение скопировано',
+    favorite: 'В избранное', favorited: 'В избранном', favoriteAdded: 'Добавлено в избранное', favoriteRemoved: 'Удалено из избранного', gallerySaveFailed: 'Не удалось сохранить в галерею, попробуйте ещё раз',
+    loadMore: 'Загрузить ещё ({n})', deleteModalTitle: 'Удалить из галереи', deleteModalDesc: 'Удалить это изображение из локальной галереи? (История переписки не изменится)',
+    deleteWorkspaceFilesLabel: 'Также удалить локальные файлы рабочей папки', confirm: 'Удалить', cancel: 'Отмена', deletedToast: 'Удалено из галереи',
+    referencesCount: 'Референсы ({current}/{max})', addMoreRef: '+ Добавить референс', maxReferencesExceeded: 'Можно добавить не более {max} референсов',
+    newGeneration: 'Новая генерация', new: 'Создать',
+    configuredCount: 'API настроен · {count}', unconfiguredStatus: 'API не настроен', providerStatus: 'Состояние провайдеров и моделей',
+    configuredSplit: 'API {api} · подписка {sub}', subSignedIn: 'Вход выполнен', subSignedOut: 'Вход не выполнен',
+    collapseSidebar: 'Свернуть панель недавних', expandSidebar: 'Развернуть список недавних',
+    collapseGenerate: 'Свернуть панель генерации', expandGenerate: 'Развернуть панель генерации', generatePanel: 'Генерация',
+    findInspiration: 'Найти идею',
+    infiniteCanvasHint: 'Бесконечный холст раскрывается в связке с диалогом в боковой панели. Откройте «Студию изображений» в правой боковой панели DSH, чтобы использовать его полностью.',
+    clearCanvas: 'Очистить холст', clearCanvasDescription: 'Полностью и безвозвратно удаляет содержимое всех страниц холста, изображения и историю отмен. Карточки, сохранённые в галерее, и оригиналы не затрагиваются.', canvasCleared: 'Холст очищён, галерея не затронута',
+    resolution: 'Разрешение', generationQuality: 'Качество генерации', watermarkNote: 'Водяной знак применяется только к моделям с подтверждённой поддержкой этой операции.',
+    invalidReference: 'Некорректный референс', deleteWorkspaceNetworkError: 'Не удалось выполнить запрос на удаление ({status})', deleteWorkspaceFailed: 'Не удалось удалить файлы рабочей папки',
+    prevImage: 'Предыдущее изображение', nextImage: 'Следующее изображение',
   },
 } as const
 
@@ -219,7 +270,7 @@ export const StudioView: FC<{
   onInitialReferenceApplied?(): void
   onOpenInspiration?(): void
 }> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
-  const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
+  const lang = usePluginLanguage(locale)
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
   const [configError, setConfigError] = useState<string | null>(null)
@@ -409,8 +460,6 @@ export const StudioView: FC<{
       return { error: response.status === 502 || response.status === 504 ? t('gatewayTimeout') : t('requestFailed', { status: String(response.status) }) }
     }
   }
-
-  useEffect(() => locale?.subscribe?.(() => setLang(locale.getSnapshot().active?.startsWith('en') ? 'en' : 'zh')), [locale])
 
   // Latest form state for the silent refresher, kept in refs so loadConfig's
   // identity stays stable and a refresh never re-runs the initial load.
@@ -988,7 +1037,7 @@ export const StudioView: FC<{
                 ...(ref.file.name ? { name: ref.file.name } : {}),
               }
             }
-            throw new Error('无效参考图')
+            throw new Error(t('invalidReference'))
           }))
         : undefined
 
@@ -1279,11 +1328,11 @@ export const StudioView: FC<{
           body: JSON.stringify({ paths: [savedPath] }),
         })
         if (!res.ok) {
-          throw new Error(`删除请求网络异常 (${res.status})`)
+          throw new Error(t('deleteWorkspaceNetworkError', { status: String(res.status) }))
         }
         const data = await res.json().catch(() => null) as { ok?: boolean; failedFiles?: Array<{ path: string; error: string }> } | null
         if (!data || data.ok === false || (Array.isArray(data.failedFiles) && data.failedFiles.length > 0)) {
-          const reason = data?.failedFiles?.[0]?.error || '工作区文件删除失败'
+          const reason = data?.failedFiles?.[0]?.error || t('deleteWorkspaceFailed')
           throw new Error(reason)
         }
       }
@@ -1918,19 +1967,19 @@ export const StudioView: FC<{
                 </div>
                 <div className="dsh-ig-field-grid is-output-grid">
                   <FieldSelect label={t('ratio')} value={ratio} onChange={setRatio} options={comparisonRatioOpts} />
-                  {comparisonResolutionOpts.length > 0 ? <FieldSelect label={lang === 'en' ? 'Resolution' : '分辨率'} value={comparisonResolution} onChange={setResolution} options={localizeResolutionOptions(comparisonResolutionOpts, lang)} /> : null}
-                  {comparisonGenerationQualityOpts.length > 0 ? <FieldSelect label={lang === 'en' ? 'Generation quality' : '生成质量'} value={comparisonGenerationQuality} onChange={setGenerationQuality} options={comparisonGenerationQualityOpts} /> : null}
+                  {comparisonResolutionOpts.length > 0 ? <FieldSelect label={t('resolution')} value={comparisonResolution} onChange={setResolution} options={localizeResolutionOptions(comparisonResolutionOpts, lang)} /> : null}
+                  {comparisonGenerationQualityOpts.length > 0 ? <FieldSelect label={t('generationQuality')} value={comparisonGenerationQuality} onChange={setGenerationQuality} options={comparisonGenerationQualityOpts} /> : null}
                   <WatermarkControl capability={comparisonWatermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
-                {comparisonWatermarkCapability.status === 'supported' ? <div className="dsh-ig-inline-note">{lang === 'en' ? 'Watermark applies only to models with confirmed support for this operation.' : '水印选项仅用于已确认支持当前操作的模型。'}</div> : null}
+                {comparisonWatermarkCapability.status === 'supported' ? <div className="dsh-ig-inline-note">{t('watermarkNote')}</div> : null}
                 {comparisonTargets.some(target => target.profile.provider === 'chatgpt-sub') && <div className="dsh-ig-inline-note">{t('subscriptionParameterHint')}</div>}
               </> : <>
                 <div className="dsh-ig-field-grid"><FieldSelect label={t('provider')} value={studioTargetKey(provider, channel)} onChange={changeProfile} options={config.providers.map(item => ({ value: studioTargetKey(item.provider, item.channel), label: `${studioProfileLabel(item, lang)}${item.configured ? '' : ` · ${t('unconfigured')}`}` }))} /><FieldSelect label={t('model')} value={requestModel} onChange={setModel} options={activeProfile === undefined ? [] : studioModelOptionsForMode(activeProfile, mode)} /></div>
                 <div className="dsh-ig-field-grid is-output-grid">
                   <FieldSelect label={t('ratio')} value={ratio} onChange={setRatio} options={localizeRatioOptions(activeProfile?.ratioOptions ?? [], lang)} />
-                  {resolutionOpts.length > 0 ? <FieldSelect label={lang === 'en' ? 'Resolution' : '分辨率'} value={selectedResolution ?? ''} onChange={setResolution} options={resolutionOpts} /> : null}
-                  <FieldSelect label={['openai', 'chatgpt-sub', 'zhipu'].includes(provider) ? (lang === 'en' ? 'Generation quality' : '生成质量') : (lang === 'en' ? 'Resolution' : '分辨率')} value={selectedQuality} onChange={value => { setQuality(value); if (provider === 'openai') setGenerationQuality(value); else setResolution(value) }} options={provider === 'openai-compat' ? localizeResolutionOptions(singleQualityOpts, lang) : localizeQualityOptions(singleQualityOpts, lang)} />
-                  {activeProfile?.generationQualityOptions ? <FieldSelect label={lang === 'en' ? 'Generation quality' : '生成质量'} value={selectedGenerationQuality} onChange={setGenerationQuality} options={localizeQualityOptions(activeProfile.generationQualityOptions, lang)} /> : null}
+                  {resolutionOpts.length > 0 ? <FieldSelect label={t('resolution')} value={selectedResolution ?? ''} onChange={setResolution} options={resolutionOpts} /> : null}
+                  <FieldSelect label={['openai', 'chatgpt-sub', 'zhipu'].includes(provider) ? (t('generationQuality')) : (t('resolution'))} value={selectedQuality} onChange={value => { setQuality(value); if (provider === 'openai') setGenerationQuality(value); else setResolution(value) }} options={provider === 'openai-compat' ? localizeResolutionOptions(singleQualityOpts, lang) : localizeQualityOptions(singleQualityOpts, lang)} />
+                  {activeProfile?.generationQualityOptions ? <FieldSelect label={t('generationQuality')} value={selectedGenerationQuality} onChange={setGenerationQuality} options={localizeQualityOptions(activeProfile.generationQualityOptions, lang)} /> : null}
                   <WatermarkControl capability={watermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
                 {provider === 'chatgpt-sub' && <div className="dsh-ig-inline-note">{t('subscriptionParameterHint')}</div>}
@@ -1997,7 +2046,7 @@ export const StudioView: FC<{
                   e.stopPropagation()
                   stepLightbox(-1)
                 }}
-                title="上一张"
+                title={t('prevImage')}
               >
                 <ChevronLeft size={24} />
               </button>
@@ -2008,7 +2057,7 @@ export const StudioView: FC<{
                   e.stopPropagation()
                   stepLightbox(1)
                 }}
-                title="下一张"
+                title={t('nextImage')}
               >
                 <ChevronRight size={24} />
               </button>

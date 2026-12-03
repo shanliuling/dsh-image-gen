@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { type AppLanguage } from '../app-language.js'
 import { readGifInfo, retimeGif, type GifInfo } from '../gif-info.js'
 import { vaultUrlFor } from '../shared.js'
 import { downloadBlobUrl } from './browser-image-utils.js'
@@ -9,7 +10,7 @@ import { GifStage, gifKeyboardAction, speedSuffix, useGifPlayer, useGifSpeed, us
 import { copyImageBlob } from './gallery-view.js'
 
 export interface GifCardInput {
-  lang: 'zh' | 'en'
+  lang: AppLanguage
   /** The vault copy of the version on display, when the host normalized its attachment. */
   original: { key: string; mediaType: string } | undefined
   /** The attachment on display; a GIF attachment is itself the raw file. */
