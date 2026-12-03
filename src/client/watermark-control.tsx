@@ -31,13 +31,13 @@ const COPY = {
     noConfirmedControl: 'No confirmed control',
   },
   ru: {
-    label: 'Видимый водяной знак',
+    label: 'Видимый водяной знак',
     tooltip: 'Управляет видимым водяным знаком, который добавляется при генерации.',
-    channelDefault: 'Как в канале',
+    channelDefault: 'Как в канале',
     off: 'Выключен',
     on: 'Включён',
-    supportUnconfirmed: 'Поддержка не подтверждена',
-    noConfirmedControl: 'Нет подтверждённого переключателя',
+    supportUnconfirmed: 'Поддержка не подтверждена',
+    noConfirmedControl: 'Нет подтверждённого переключателя',
   },
 } as const
 

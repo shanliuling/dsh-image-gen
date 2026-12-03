@@ -55,19 +55,19 @@ export function hasSubscriptionRatioMismatch(item: GalleryItem): boolean {
 export const FieldSelect: FC<{ label: string; value: string; options: Array<{ value: string; label: string }>; onChange(value: string): void }> = ({ label, value, options, onChange }) => <label className="dsh-ig-field-select"><span>{label}</span><select value={value} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
 
 const LOCALIZED_QUALITIES: Record<string, { zh: string; en: string; ru: string }> = {
-  standard: { zh: '标准（推荐）', en: 'Standard (Recommended)', ru: 'Стандартное (рекомендуется)' },
+  standard: { zh: '标准（推荐）', en: 'Standard (Recommended)', ru: 'Стандартное (рекомендуется)' },
   auto: { zh: '自动', en: 'Auto', ru: 'Авто' },
-  low: { zh: '低（快速）', en: 'Low (Fast)', ru: 'Низкое (быстрое)' },
+  low: { zh: '低（快速）', en: 'Low (Fast)', ru: 'Низкое (быстрое)' },
   medium: { zh: '中', en: 'Medium', ru: 'Среднее' },
   high: { zh: '高', en: 'High', ru: 'Высокое' },
-  xhigh: { zh: '超高', en: 'Extra High', ru: 'Очень высокое' },
+  xhigh: { zh: '超高', en: 'Extra High', ru: 'Очень высокое' },
   max: { zh: '最高', en: 'Max', ru: 'Максимальное' },
   hd: { zh: '高清', en: 'HD', ru: 'HD' },
 }
 
 /** The openai-compat "do not send this field" option. */
 const PROVIDER_DEFAULT_QUALITY_LABELS: Record<AppLanguage, string> = {
-  zh: '渠道默认（不发送）', en: 'Provider default (omit)', ru: 'По умолчанию (не отправлять)',
+  zh: '渠道默认（不发送）', en: 'Provider default (omit)', ru: 'По умолчанию (не отправлять)',
 }
 
 const STANDARD_RESOLUTION_LABELS: Record<AppLanguage, string> = { zh: '标准', en: 'Standard', ru: 'Стандартное' }

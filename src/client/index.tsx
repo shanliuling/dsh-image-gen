@@ -468,7 +468,7 @@ export function apply(ctx: Context): void {
     (owner) => {
       const sidebarTabs = owner.get('sidebarRightTabs') as SidebarRightTabsFace
       const sidebarTitle = (): string => {
-        return pickLocaleText({ zh: '图像工作台', en: 'Image Studio', ru: 'Студия изображений' }, resolveLanguage(getLanguageSetting(), locale?.getSnapshot?.()?.active))
+        return pickLocaleText({ zh: '图像工作台', en: 'Image Studio', ru: 'Студия изображений' }, resolveLanguage(getLanguageSetting(), locale?.getSnapshot?.()?.active))
       }
       // Stage one - the page type. The guide entry is the only one registered
       // (the shipped guide declares none), so `defaultSeed` lands every new

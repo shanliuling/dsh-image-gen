@@ -90,10 +90,10 @@ export function downloadBlobUrl(url: string, filename: string): void {
 
 /** Relative-time patterns per language; `{n}` is filled with the counted amount. */
 const RELATIVE_TIME_PATTERNS = {
-  justNow: { zh: '刚刚', en: 'Just now', ru: 'только что' },
-  minutes: { zh: '{n} 分钟前', en: '{n}m ago', ru: '{n} мин назад' },
-  hours: { zh: '{n} 小时前', en: '{n}h ago', ru: '{n} ч назад' },
-  days: { zh: '{n} 天前', en: '{n}d ago', ru: '{n} дн назад' },
+  justNow: { zh: '刚刚', en: 'Just now', ru: 'только что' },
+  minutes: { zh: '{n} 分钟前', en: '{n}m ago', ru: '{n} мин назад' },
+  hours: { zh: '{n} 小时前', en: '{n}h ago', ru: '{n} ч назад' },
+  days: { zh: '{n} 天前', en: '{n}d ago', ru: '{n} дн назад' },
 } as const
 
 /** Human-readable relative time formatter supporting zh, en and ru. */

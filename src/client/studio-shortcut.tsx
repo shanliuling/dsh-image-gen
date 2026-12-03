@@ -57,8 +57,8 @@ function useShortcutVisible(scope: ShortcutVisibilityScope | undefined): boolean
 }
 
 const SHORTCUT_TEXT = {
-  open: { zh: '打开图像工作台', en: 'Open Image Studio', ru: 'Открыть студию изображений' },
-  close: { zh: '关闭图像工作台', en: 'Close Image Studio', ru: 'Закрыть студию изображений' },
+  open: { zh: '打开图像工作台', en: 'Open Image Studio', ru: 'Открыть студию изображений' },
+  close: { zh: '关闭图像工作台', en: 'Close Image Studio', ru: 'Закрыть студию изображений' },
 } as const
 
 export type ShortcutLang = AppLanguage

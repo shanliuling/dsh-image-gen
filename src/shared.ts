@@ -461,9 +461,9 @@ export const PROVIDER_RUSSIAN_NAMES: Record<ImageProvider, string> = {
   xai: 'xAI Grok',
   zhipu: 'Zhipu GLM',
   comfyui: 'ComfyUI',
-  'chatgpt-sub': 'Подписка ChatGPT',
-  'grok-sub': 'Подписка Grok',
-  'google-sub': 'Подписка Google',
+  'chatgpt-sub': 'Подписка ChatGPT',
+  'grok-sub': 'Подписка Grok',
+  'google-sub': 'Подписка Google',
 }
 
 /** Provider names localized to the UI language; Chinese is the untouched source. */

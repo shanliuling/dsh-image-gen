@@ -4,6 +4,10 @@ import { localizeRatioOptions, localizeResolutionOptions, studioProfileLabel } f
 import { localizeChannelLabel } from '../src/shared.js'
 import { CLOUD_CAPABILITIES } from '../src/capabilities.js'
 
+// Russian labels use non-breaking spaces on purpose; compare with plain spaces.
+const flat = (label: string) => label.replaceAll('\u00A0', ' ')
+const flatOptions = (options: Array<{ value: string; label: string }>) => options.map(o => ({ value: o.value, label: flat(o.label) }))
+
 describe('Studio ratio labels', () => {
   it.each([
     ['2:1', 'Panorama'], ['1:2', 'Portrait'], ['3:1', 'Panorama'], ['1:3', 'Tall'],
@@ -22,7 +26,7 @@ describe('Studio ratio labels', () => {
     ['9:19.5', 'вертикальная'], ['19.5:9', 'широкая'], ['9:20', 'вертикальная'], ['20:9', 'широкая'],
     ['4:1', 'панорама'], ['1:4', 'вытянутая'], ['8:1', 'панорама'], ['1:8', 'вытянутая'], ['2.35:1', 'сверхширокая'],
   ])('localizes relay ratio %s in Russian', (value, name) => {
-    expect(localizeRatioOptions([{ value, label: '中文标签' }], 'ru')).toEqual([
+    expect(flatOptions(localizeRatioOptions([{ value, label: '中文标签' }], 'ru'))).toEqual([
       { value, label: `${value} ${name}` },
     ])
   })
@@ -75,12 +79,12 @@ describe('localizeResolutionOptions', () => {
   })
 
   it('localizes the standard tier in Russian and keeps size-table tiers untouched', () => {
-    expect(localizeResolutionOptions(options, 'ru')).toEqual([{ value: 'standard', label: 'Стандартное · 1536x1024' }])
+    expect(flatOptions(localizeResolutionOptions(options, 'ru'))).toEqual([{ value: 'standard', label: 'Стандартное · 1536x1024' }])
     const mixed = [{ value: '2K', label: '2K · 2048x2048' }, { value: 'standard', label: '标准（推荐）' }]
     const localized = localizeResolutionOptions(mixed, 'ru')
     expect(localized[0]).toEqual({ value: '2K', label: '2K · 2048x2048' })
     expect(localized[1]!.label).not.toMatch(/\p{Script=Han}/u)
-    expect(localized[1]!.label).toBe('Стандартное (рекомендуется)')
+    expect(flat(localized[1]!.label)).toBe('Стандартное (рекомендуется)')
   })
 })
 
@@ -93,7 +97,7 @@ describe('studioProfileLabel', () => {
 
   it('shows host provider labels in Russian', () => {
     expect(studioProfileLabel({ provider: 'zhipu', label: '智谱 GLM' }, 'ru')).toBe('Zhipu GLM')
-    expect(studioProfileLabel({ provider: 'chatgpt-sub', label: 'ChatGPT 订阅' }, 'ru')).toBe('Подписка ChatGPT')
+    expect(flat(studioProfileLabel({ provider: 'chatgpt-sub', label: 'ChatGPT 订阅' }, 'ru'))).toBe('Подписка ChatGPT')
     expect(studioProfileLabel({ provider: 'openai-compat', channel: 'default', label: 'OpenAI 兼容' }, 'ru')).toBe('OpenAI-совместимый')
     expect(studioProfileLabel({ provider: 'openai-compat', channel: 'b', label: 'OpenAI 兼容 2' }, 'ru')).toBe('OpenAI-совместимый 2')
     expect(localizeChannelLabel('OpenAI 兼容 2', 'ru')).toBe('OpenAI-совместимый 2')
