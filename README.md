@@ -4,13 +4,15 @@
 
 <br />
 
-<p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+<p><strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="README.ru.md">Русский</a></p>
 
 # <img src="docs/assets/readme/logo-icon.webp" alt="鲸鱼娘" width="58" height="58" align="middle" /> dsh-image-gen
 
 ### 在 DeepSeek Harness 里，用说话的方式画图
 
 <p><b>对话批量生图 · GIF 动图 · 看得懂草图的 AI 画布 · Agent 自动套用 500+ Prompt 灵感 · 订阅账号免 Key</b></p>
+
+<p>🌐 界面支持中文、英语、俄语</p>
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -351,6 +353,12 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
   <br />
   <sub>为不同用途维护独立工作流，并通过名称让 Agent 精确选择。</sub>
 </div>
+
+<br />
+
+### 🌐 界面语言：中文 / 英文 / Русский
+
+插件界面跟随 DSH Host 的语言设置，支持中文、英文与俄语。
 
 <br />
 
