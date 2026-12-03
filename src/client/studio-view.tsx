@@ -197,7 +197,7 @@ export const COPY = {
     singleModel: 'Одна модель', compareModels: 'Сравнение моделей', compareHint: 'Один промпт сразу для нескольких моделей', compareSelect: 'Выбрать модели', compareSelected: 'Выбрано моделей: {count}',
     compareNeedTwo: 'Выберите минимум две настроенные модели', compareParameterHint: 'Модели без поддержки параметров возьмут свои значения по умолчанию', compareAdjusted: 'Адаптировано', comparePartial: '{success} моделей успешно, {failed} с ошибками',
     comparing: 'Сравнение {count} моделей…', compareStart: 'Сравнить модели',
-    saveToGallery: 'Сохранить в галерею', saveSelected: 'Сохранить выбранное ({count})', savedToGallery: 'Сохранено в галерею', savedSelected: 'Сохранено {count}', inGallery: 'В галерее', needSelectResult: 'Сначала отметьте изображения для сохранения',
+    saveToGallery: 'Сохранить в галерею', saveSelected: 'Сохранить ({count})', savedToGallery: 'Сохранено в галерею', savedSelected: 'Сохранено {count}', inGallery: 'В галерее', needSelectResult: 'Сначала отметьте изображения для сохранения',
     retry: 'Повторить', configLoadFailed: 'Не удалось загрузить конфигурацию студии.',
     noProvider: 'В настройках укажите API-ключ хотя бы одного облачного провайдера изображений.', selectConfigured: 'Этот провайдер не настроен — сначала добавьте его API-ключ в настройках.',
     needPrompt: 'Введите промпт', needReference: 'Сначала добавьте хотя бы один референс', result: 'Текущий результат', continueEdit: 'Продолжить редактирование', regenerate: 'Перегенерировать',
