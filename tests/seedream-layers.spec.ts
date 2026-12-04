@@ -16,7 +16,7 @@ let workspaceRoot: string
 const input = () => ({
   model: 'doubao-seedream-5-0-flash-260915', baseURL: 'https://ark.example/v3', apiKey: 'mock',
   source: { data: png, mediaType: 'image/png' as const }, workspaceRoot, maxBytes: 10000, signal: new AbortController().signal,
-  watermark: false, requestTimeoutMs: 60_000,
+  watermark: false, requestTimeoutMs: 60_000, strictImageDownloads: true,
 })
 beforeEach(async () => {
   workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-layer-test-'))
@@ -86,6 +86,43 @@ describe('Seedream layer decomposition', () => {
     })
     await expect(decomposeSeedreamLayers({ ...input(), signal: controller.signal })).rejects.toThrow()
     expect(await readdir(workspaceRoot)).toEqual([])
+  })
+
+  it('downloads layers like other results unless strict downloads are on', async () => {
+    // Fake-IP proxies answer 198.18.0.0/15, which the strict downloader refuses (#111).
+    const download = vi.fn(async (resource: unknown) => String(resource).startsWith('https://ark.example/')
+      ? Response.json({ data: layers })
+      : new Response(png, { headers: { 'content-type': 'image/png' } }))
+    vi.stubGlobal('fetch', download)
+    const result = await decomposeSeedreamLayers({ ...input(), strictImageDownloads: false })
+    expect(result).toMatchObject({ imageCount: 2, missingCount: 0 })
+    expect(await readFile(join(result.directory, 'layer-3.png'))).toEqual(png)
+    expect(downloadPublicImage).not.toHaveBeenCalled()
+    expect(download.mock.calls.map(([resource]) => String(resource))).toEqual([
+      'https://ark.example/v3/images/generations', 'https://images.example/base', 'https://images.example/subject',
+    ])
+  })
+
+  it('sends ordinary layer downloads through the provider proxy, and refuses it for strict ones', async () => {
+    const proxied = vi.fn(async (resource: unknown) => String(resource).startsWith('https://ark.example/')
+      ? Response.json({ data: layers })
+      : new Response(png))
+    const transport = { proxied: true, fetch: proxied as unknown as typeof fetch }
+    await expect(decomposeSeedreamLayers({ ...input(), transport })).rejects.toThrow('provider proxy')
+    expect(proxied).not.toHaveBeenCalled()
+    const result = await decomposeSeedreamLayers({ ...input(), transport, strictImageDownloads: false })
+    expect(result).toMatchObject({ imageCount: 2, missingCount: 0 })
+    expect(proxied).toHaveBeenCalledTimes(3)
+  })
+
+  it('lists a layer whose ordinary download fails and keeps the rest', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (resource: unknown) => String(resource).startsWith('https://ark.example/')
+      ? Response.json({ data: layers })
+      : String(resource).endsWith('/subject') ? new Response('gone', { status: 404 }) : new Response(png)))
+    const result = await decomposeSeedreamLayers({ ...input(), strictImageDownloads: false })
+    expect(result).toMatchObject({ imageCount: 1, missingCount: 1 })
+    const manifest = JSON.parse(await readFile(result.manifest, 'utf8'))
+    expect(manifest.missing).toEqual([{ z_index: 3, name: '主角', url: 'https://images.example/subject', error: 'Seedream layer download failed (404)' }])
   })
 
   it('times only the upstream call, not the layer downloads', async () => {
