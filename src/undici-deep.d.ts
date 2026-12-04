@@ -5,6 +5,14 @@
  * Agent over the host's configured dispatchers when the v2 symbol is unset.
  * Types still come from the package's public entry.
  */
+declare module 'undici/lib/api/api-connect.js' {
+  const connect: import('undici').Dispatcher['connect']
+  export default connect
+}
+declare module 'undici/lib/dispatcher/pool.js' {
+  const Pool: typeof import('undici').Pool
+  export default Pool
+}
 declare module 'undici/lib/dispatcher/agent.js' {
   const Agent: typeof import('undici').Agent
   export default Agent

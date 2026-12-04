@@ -3,8 +3,10 @@
 // global dispatcher symbols when `undici.globalDispatcher.2` is unset —
 // silently replacing a host that only seeded the legacy symbol (#180 review).
 // Types come from the public entry; these adapters never touch global state.
+import connectTunnel from 'undici/lib/api/api-connect.js'
 import Agent from 'undici/lib/dispatcher/agent.js'
 import Dispatcher1Wrapper from 'undici/lib/dispatcher/dispatcher1-wrapper.js'
+import Pool from 'undici/lib/dispatcher/pool.js'
 import ProxyAgent from 'undici/lib/dispatcher/proxy-agent.js'
 import Socks5ProxyAgent from 'undici/lib/dispatcher/socks5-proxy-agent.js'
 import type { Dispatcher } from 'undici'
@@ -25,6 +27,12 @@ const direct = new Dispatcher1Wrapper(new Agent())
 const proxyAgents = new Map<string, Dispatcher>()
 const MAX_PROXY_AGENTS = 32
 
+// The Undici entry normally adds connect() to Dispatcher.prototype. Give only
+// the HTTP proxy's upstream pool that method so HTTPS CONNECT works on cold load.
+class ProxyTunnelPool extends Pool {
+  override connect = connectTunnel
+}
+
 function proxyAgent(url: URL): Dispatcher {
   const key = url.href
   const cached = proxyAgents.get(key)
@@ -33,7 +41,9 @@ function proxyAgent(url: URL): Dispatcher {
     proxyAgents.set(key, cached)
     return cached
   }
-  const agent = new Dispatcher1Wrapper(url.protocol === 'socks5:' ? new Socks5ProxyAgent(key) : new ProxyAgent(key))
+  const agent = new Dispatcher1Wrapper(url.protocol === 'socks5:'
+    ? new Socks5ProxyAgent(key)
+    : new ProxyAgent({ uri: key, clientFactory: (origin, options) => new ProxyTunnelPool(origin, options) }))
   proxyAgents.set(key, agent)
   if (proxyAgents.size > MAX_PROXY_AGENTS) {
     const oldest = proxyAgents.keys().next().value!
