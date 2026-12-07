@@ -36,7 +36,7 @@ import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GI
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
-import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, shouldAutoSaveStudioResult, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioSession, type StudioFormState, type StudioViewState } from './studio-session.js'
+import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioSession, studioUnmountView, type StudioFormState, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
@@ -589,7 +589,7 @@ export const StudioView: FC<{
   // providerConfirmed stays false until then, so the next load can still apply
   // the active provider without dropping the draft.
   useEffect(() => () => {
-    session.keepView(viewRef.current)
+    session.keepView(studioUnmountView(session.view(), viewRef.current))
     if (formRef.current === null) return
     session.keepForm(formRef.current)
   }, [session])
@@ -1118,21 +1118,14 @@ export const StudioView: FC<{
       const published = session.settle(controller, { view, notice: generationNotice })
       outcome = undefined
       if (!published || resultId === undefined) return
-      const watching = shouldAutoSaveStudioResult({ comparison, requestedCount: requested, succeeded: galleryEntries.length })
-      if (watching) session.markAutoSave(resultId)
-      let auto: Awaited<ReturnType<typeof autoSaveStudioResult<GalleryItem>>> | undefined
-      try {
-        auto = await autoSaveStudioResult({
-          comparison,
-          requestedCount: requested,
-          entries: galleryEntries,
-          galleryIds: new Set(itemsRef.current.map(entry => entry.id)),
-          save: entry => saveGalleryEntry(entry),
-        })
-      } finally {
-        if (watching) session.finishAutoSave(resultId, auto?.saved === true)
-      }
-      if (auto === undefined) return
+      const auto = await autoSaveStudioResult({
+        comparison,
+        requestedCount: requested,
+        entries: galleryEntries,
+        galleryIds: new Set(itemsRef.current.map(entry => entry.id)),
+        save: entry => saveGalleryEntry(entry),
+      })
+      if (session.resultDropped(resultId)) return
       if (auto.error !== undefined) {
         session.revise(resultId, { error: auto.error })
         return
@@ -1345,27 +1338,36 @@ export const StudioView: FC<{
     : selectedBatchItems.length > 0 && pendingGalleryItems.length === 0
 
   const saveGalleryEntry = async (item: GalleryItem): Promise<GalleryItem> => {
+    if (session.resultDropped(item.id)) return item
     const workspaceRoot = workspace?.path || config?.workspaceRoot
-    return saveStudioGalleryEntry(item, {
-      ...(workspaceRoot ? { workspaceRoot } : {}),
-      ...(workspace?.workspaceId ? { workspaceId: workspace.workspaceId } : {}),
-      writeWorkspace: async (entry, root) => {
-        const res = await fetch(SAVE_WORKSPACE_ROUTE, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            attachment: entry.attachment,
-            ...(root ? { workspaceRoot: root } : {}),
-          }),
-        })
-        if (!res.ok) return undefined
-        const data = await res.json() as { ok: boolean; savedTo?: string }
-        return data.savedTo
-      },
-      persist: persistGalleryRecord,
-      failureMessage: t('gallerySaveFailed'),
-    })
+    session.beginSave(item.id)
+    try {
+      const saved = await saveStudioGalleryEntry(item, {
+        ...(workspaceRoot ? { workspaceRoot } : {}),
+        ...(workspace?.workspaceId ? { workspaceId: workspace.workspaceId } : {}),
+        writeWorkspace: async (entry, root) => {
+          const res = await fetch(SAVE_WORKSPACE_ROUTE, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              attachment: entry.attachment,
+              ...(root ? { workspaceRoot: root } : {}),
+            }),
+          })
+          if (!res.ok) return undefined
+          const data = await res.json() as { ok: boolean; savedTo?: string }
+          return data.savedTo
+        },
+        persist: async record => session.resultDropped(record.id) ? true : persistGalleryRecord(record),
+        failureMessage: t('gallerySaveFailed'),
+      })
+      session.endSave(item.id, !session.resultDropped(item.id))
+      return saved
+    } catch (error) {
+      session.endSave(item.id, false)
+      throw error
+    }
   }
 
   const handleSaveToGallery = async () => {
@@ -1376,9 +1378,12 @@ export const StudioView: FC<{
     const activeId = selected.id
     const settled = await Promise.allSettled(pendingGalleryItems.map(saveGalleryEntry))
     const saved = settled.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+      .filter(item => !session.resultDropped(item.id))
+    if (session.resultDropped(activeId)) return
     if (saved.length === 0) {
       const failed = settled.find(result => result.status === 'rejected')
-      setError(failed?.status === 'rejected' ? messageOf(failed.reason) : t('generationFailed'))
+      if (failed === undefined) return
+      setError(failed.status === 'rejected' ? messageOf(failed.reason) : t('generationFailed'))
       return
     }
     const savedById = new Map(saved.map(item => [item.id, item]))
@@ -1403,7 +1408,8 @@ export const StudioView: FC<{
     const idToDelete = selected.id
     const attachmentId = selected.attachment.attachmentId
     const savedPath = selected.savedTo
-    const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.autoSaveState(idToDelete))
+    session.dropResult(idToDelete)
+    const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.savePending(idToDelete), session.saveStored(idToDelete))
     const remaining = currentBatch?.filter(item => item.id !== idToDelete) ?? null
     const previousView: StudioViewState = { selected, currentBatch, selectedBatchIds, batchKind }
     const nextView: StudioViewState = currentBatch === null
@@ -1434,13 +1440,14 @@ export const StudioView: FC<{
       }
       if (tombstone) await deleteGalleryItem(idToDelete)
       evictAttachmentCache(attachmentId)
-      if (!studioDeleteStillOwns(session.view(), nextView, aliveRef.current)) return
+      if (!studioDeleteStillOwns(session.view(), nextView)) return
+      if (!aliveRef.current) return
       showView(nextView)
       flash(t('deletedToast'))
     } catch (delError) {
-      if (!studioDeleteStillOwns(session.view(), nextView, aliveRef.current)) return
+      if (!studioDeleteStillOwns(session.view(), nextView)) return
       session.keepView(previousView)
-      setError(messageOf(delError))
+      if (aliveRef.current) setError(messageOf(delError))
     }
   }
 

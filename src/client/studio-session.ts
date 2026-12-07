@@ -22,9 +22,6 @@ import { studioModelOptionsForMode, type StudioConfigResponse, type StudioProvid
 
 export type StudioBatchKind = 'multi-model' | 'multi-image'
 
-/** Gallery write for one auto-saved result. */
-export type StudioAutoSaveState = 'pending' | 'saved' | 'failed'
-
 /** What the workbench shows: the result in view and the batch around it. */
 export interface StudioViewState {
   selected: GalleryItem | null
@@ -114,12 +111,17 @@ export interface StudioSession {
    * Selection changes call `keepView` immediately, so this sees the live choice.
    */
   revise(resultId: string, update: Omit<StudioOutcome, 'seq'>): boolean
-  /** The gallery write for this result has started. */
-  markAutoSave(id: string): void
-  /** The gallery write finished. A failure does not keep requiring a tombstone. */
-  finishAutoSave(id: string, saved: boolean): void
-  /** `pending` while the write is in flight, then `saved` or `failed`. */
-  autoSaveState(id: string): StudioAutoSaveState | undefined
+  /** A gallery write for this result has started. Overlapping writes are counted. */
+  beginSave(id: string): void
+  /** One gallery write finished. A failure leaves the id pending while another write is outstanding. */
+  endSave(id: string, saved: boolean): void
+  /** Whether a gallery write for this result is still running. */
+  savePending(id: string): boolean
+  /** Whether a gallery write for this result has already stored it. */
+  saveStored(id: string): boolean
+  /** The user removed this result. A write that finishes later must not select it again. */
+  dropResult(id: string): void
+  resultDropped(id: string): boolean
   /** Abort the running generation at the user's request. */
   cancel(): void
   /** Whether a mounted workbench already showed this outcome, so a remount does not repeat its error or notice. */
@@ -146,7 +148,9 @@ export function createStudioSession(): StudioSession {
   let controller: AbortController | undefined
   let view: StudioViewState | undefined
   let form: StudioFormState | undefined
-  const autoSaves = new Map<string, StudioAutoSaveState>()
+  const saveCounts = new Map<string, number>()
+  const storedSaves = new Set<string>()
+  const droppedResults = new Set<string>()
   let seq = 0
   let deliveredSeq = 0
   const publish = (next: StudioSessionSnapshot): void => {
@@ -179,9 +183,17 @@ export function createStudioSession(): StudioSession {
       })
       return true
     },
-    markAutoSave: id => { if (autoSaves.get(id) !== 'saved') autoSaves.set(id, 'pending') },
-    finishAutoSave: (id, saved) => { if (autoSaves.get(id) !== 'saved') autoSaves.set(id, saved ? 'saved' : 'failed') },
-    autoSaveState: id => autoSaves.get(id),
+    beginSave: id => { saveCounts.set(id, (saveCounts.get(id) ?? 0) + 1) },
+    endSave: (id, saved) => {
+      const left = (saveCounts.get(id) ?? 1) - 1
+      if (left <= 0) saveCounts.delete(id)
+      else saveCounts.set(id, left)
+      if (saved) storedSaves.add(id)
+    },
+    savePending: id => (saveCounts.get(id) ?? 0) > 0,
+    saveStored: id => storedSaves.has(id),
+    dropResult: id => { droppedResults.add(id) },
+    resultDropped: id => droppedResults.has(id),
     revise: (resultId, update) => {
       if (controller !== undefined) return false
       if (view?.selected?.id !== resultId) return false
@@ -310,18 +322,28 @@ export function confirmedProviderSelection(form: Pick<StudioFormState, 'provider
 }
 
 /**
- * Delete must write a tombstone when the gallery has the item, or when its
- * auto-save is still in flight or already stored. A finished failure has
- * nothing to tombstone, so Delete can drop the local result without IndexedDB.
+ * Delete must write a tombstone when the gallery has the item, or when a
+ * write for it is still running or has already stored it. A finished failure
+ * with nothing outstanding can be removed locally.
  */
-export function studioDeleteNeedsTombstone(inGallery: boolean, autoSave: StudioAutoSaveState | undefined): boolean {
+export function studioDeleteNeedsTombstone(inGallery: boolean, pending: boolean, stored: boolean): boolean {
   if (inGallery) return true
-  return autoSave === 'pending' || autoSave === 'saved'
+  return pending || stored
 }
 
 /** A delete may still change the view when nothing newer has replaced the one it prepared. */
-export function studioDeleteStillOwns(current: StudioViewState | undefined, expected: StudioViewState, alive: boolean): boolean {
-  return alive && current === expected
+export function studioDeleteStillOwns(current: StudioViewState | undefined, expected: StudioViewState): boolean {
+  return current === expected
+}
+
+/**
+ * The view to keep when the workbench unmounts. A delete may already have
+ * moved the session off the image React still has selected; that prepared
+ * view wins over the stale snapshot.
+ */
+export function studioUnmountView(sessionView: StudioViewState | undefined, reactView: StudioViewState): StudioViewState {
+  if (sessionView !== undefined && sessionView.selected?.id !== reactView.selected?.id) return sessionView
+  return reactView
 }
 
 /** A comparison stays selected until config shows fewer than two usable providers. */

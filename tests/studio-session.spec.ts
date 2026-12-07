@@ -8,6 +8,7 @@ import {
   keepStudioComparison,
   studioDeleteNeedsTombstone,
   studioDeleteStillOwns,
+  studioUnmountView,
   recreateStudioReferencePreview,
   revokeStudioReferencePreviews,
   saveStudioGalleryEntry,
@@ -266,27 +267,32 @@ describe('workbench result before auto-save (#190)', () => {
     expect(session.view()).toBe(saved)
   })
 
-  it('tombstones a pending or stored auto-save, and lets a failed one be removed locally', () => {
+  it('tombstones a pending or stored write, and lets a finished failure be removed locally', () => {
     const session = createStudioSession()
-    session.markAutoSave('result')
-    expect(session.autoSaveState('result')).toBe('pending')
-    expect(studioDeleteNeedsTombstone(false, session.autoSaveState('result'))).toBe(true)
-    session.finishAutoSave('result', false)
-    expect(session.autoSaveState('result')).toBe('failed')
-    expect(studioDeleteNeedsTombstone(false, session.autoSaveState('result'))).toBe(false)
-    expect(studioDeleteNeedsTombstone(true, session.autoSaveState('result'))).toBe(true)
-    session.markAutoSave('kept')
-    session.finishAutoSave('kept', true)
-    expect(studioDeleteNeedsTombstone(false, session.autoSaveState('kept'))).toBe(true)
-    expect(studioDeleteNeedsTombstone(false, undefined)).toBe(false)
+    const needs = (id: string) => studioDeleteNeedsTombstone(false, session.savePending(id), session.saveStored(id))
+    session.beginSave('result')
+    session.beginSave('result')
+    expect(needs('result')).toBe(true)
+    session.endSave('result', false)
+    expect(session.savePending('result')).toBe(true)
+    expect(needs('result')).toBe(true)
+    session.endSave('result', false)
+    expect(needs('result')).toBe(false)
+    expect(studioDeleteNeedsTombstone(true, false, false)).toBe(true)
+    session.beginSave('kept')
+    session.endSave('kept', true)
+    expect(needs('kept')).toBe(true)
+    expect(needs('other')).toBe(false)
   })
 
-  it('does not let a finished delete replace a newer selection', () => {
+  it('keeps a prepared delete when the workbench unmounts, and does not override a newer selection', () => {
     const prepared = viewOf('deleted')
+    const stale = viewOf('result')
     const newer = viewOf('other')
-    expect(studioDeleteStillOwns(prepared, prepared, true)).toBe(true)
-    expect(studioDeleteStillOwns(newer, prepared, true)).toBe(false)
-    expect(studioDeleteStillOwns(prepared, prepared, false)).toBe(false)
+    expect(studioDeleteStillOwns(prepared, prepared)).toBe(true)
+    expect(studioDeleteStillOwns(newer, prepared)).toBe(false)
+    expect(studioUnmountView(prepared, stale)).toBe(prepared)
+    expect(studioUnmountView(stale, stale)?.selected?.id).toBe('result')
   })
 
   it('does not put a saved result back after the user selected another image', () => {
