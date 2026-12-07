@@ -36,7 +36,7 @@ import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GI
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
-import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioFormActionAfterConfigLoad, studioFormReference, studioSession, type StudioFormState, type StudioViewState } from './studio-session.js'
+import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, shouldAutoSaveStudioResult, studioDeleteNeedsTombstone, studioFormActionAfterConfigLoad, studioFormReference, studioSession, type StudioFormState, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
@@ -795,21 +795,23 @@ export const StudioView: FC<{
     setOffset({ x: 0, y: 0 })
   }
 
+  const showView = (next: StudioViewState) => {
+    session.keepView(next)
+    setCurrentBatch(next.currentBatch)
+    setSelectedBatchIds(next.selectedBatchIds)
+    setBatchKind(next.batchKind)
+    setSelected(next.selected)
+  }
+
   const selectItem = (item: GalleryItem) => {
-    setCurrentBatch(null)
-    setSelectedBatchIds([])
-    setBatchKind(null)
-    setSelected(item)
+    showView({ selected: item, currentBatch: null, selectedBatchIds: [], batchKind: null })
     // No tab switch: the middle canvas shows the selection; the right panel
     // stays on whatever the user is working in (form or chat).
     resetFit()
   }
 
   const startNew = () => {
-    setCurrentBatch(null)
-    setSelectedBatchIds([])
-    setBatchKind(null)
-    setSelected(null)
+    showView({ selected: null, currentBatch: null, selectedBatchIds: [], batchKind: null })
     resetFit()
   }
 
@@ -1114,6 +1116,9 @@ export const StudioView: FC<{
       const published = session.settle(controller, { view, notice: generationNotice })
       outcome = undefined
       if (!published || resultId === undefined) return
+      if (shouldAutoSaveStudioResult({ comparison, requestedCount: requested, succeeded: galleryEntries.length })) {
+        session.markAutoSave(resultId)
+      }
       const auto = await autoSaveStudioResult({
         comparison,
         requestedCount: requested,
@@ -1391,6 +1396,18 @@ export const StudioView: FC<{
     const idToDelete = selected.id
     const attachmentId = selected.attachment.attachmentId
     const savedPath = selected.savedTo
+    const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.autoSaveMarked(idToDelete))
+    const remaining = currentBatch?.filter(item => item.id !== idToDelete) ?? null
+    const previousView: StudioViewState = { selected, currentBatch, selectedBatchIds, batchKind }
+    const nextView: StudioViewState = currentBatch === null
+      ? { currentBatch: null, selected: null, selectedBatchIds: selectedBatchIds.filter(id => id !== idToDelete), batchKind }
+      : remaining !== null && remaining.length > 1
+        ? { currentBatch: remaining, selected: remaining[0]!, selectedBatchIds: selectedBatchIds.filter(id => id !== idToDelete), batchKind }
+        : remaining !== null && remaining.length === 1
+          ? { currentBatch: null, selected: remaining[0]!, selectedBatchIds: selectedBatchIds.filter(id => id !== idToDelete), batchKind }
+          : { currentBatch: null, selected: null, selectedBatchIds: [], batchKind }
+    // Block an in-flight auto-save from putting this image back before the tombstone lands.
+    session.keepView(nextView)
     setShowDeleteModal(false)
     try {
       if (deleteWorkspaceFiles && typeof savedPath === 'string' && savedPath.trim().length > 0) {
@@ -1408,28 +1425,12 @@ export const StudioView: FC<{
           throw new Error(reason)
         }
       }
-      if (isSelectedInGallery) {
-        await deleteGalleryItem(idToDelete)
-      }
+      if (tombstone) await deleteGalleryItem(idToDelete)
       evictAttachmentCache(attachmentId)
-      setSelectedBatchIds(current => current.filter(id => id !== idToDelete))
-      if (currentBatch) {
-        const remaining = currentBatch.filter(i => i.id !== idToDelete)
-        if (remaining.length > 1) {
-          setCurrentBatch(remaining)
-          setSelected(remaining[0]!)
-        } else if (remaining.length === 1) {
-          setCurrentBatch(null)
-          setSelected(remaining[0]!)
-        } else {
-          setCurrentBatch(null)
-          setSelected(null)
-        }
-      } else {
-        setSelected(null)
-      }
+      showView(nextView)
       flash(t('deletedToast'))
     } catch (delError) {
+      session.keepView(previousView)
       setError(messageOf(delError))
     }
   }
@@ -1487,7 +1488,7 @@ export const StudioView: FC<{
     const currIdx = currentBatch.findIndex(i => i.id === selected.id)
     if (currIdx === -1) return
     const nextIdx = (currIdx + delta + currentBatch.length) % currentBatch.length
-    setSelected(currentBatch[nextIdx]!)
+    showView({ selected: currentBatch[nextIdx]!, currentBatch, selectedBatchIds, batchKind })
   }
 
   useEffect(() => {
@@ -1815,12 +1816,11 @@ export const StudioView: FC<{
                     isActive={selected?.id === batchItem.id}
                     isChecked={selectedBatchIds.includes(batchItem.id)}
                     onSelect={() => {
-                      if (!hasDraggedRef.current) {
-                        setSelected(batchItem)
-                        setSelectedBatchIds(current => current.includes(batchItem.id)
-                          ? current.filter(id => id !== batchItem.id)
-                          : [...current, batchItem.id])
-                      }
+                      if (hasDraggedRef.current || currentBatch === null) return
+                      const nextIds = selectedBatchIds.includes(batchItem.id)
+                        ? selectedBatchIds.filter(id => id !== batchItem.id)
+                        : [...selectedBatchIds, batchItem.id]
+                      showView({ selected: batchItem, currentBatch, selectedBatchIds: nextIds, batchKind })
                     }}
                   />
                 ))}

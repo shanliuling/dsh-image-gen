@@ -108,8 +108,13 @@ export interface StudioSession {
   /**
    * Update the result already on screen after the generation settled.
    * Ignored once another generation is running, or once a different result is selected.
+   * Selection changes call `keepView` immediately, so this sees the live choice.
    */
   revise(resultId: string, update: Omit<StudioOutcome, 'seq'>): boolean
+  /** Remember a result whose gallery write is in flight or already attempted. */
+  markAutoSave(id: string): void
+  /** Whether `markAutoSave` has seen this id. A delete can tombstone it before the write lands. */
+  autoSaveMarked(id: string): boolean
   /** Abort the running generation at the user's request. */
   cancel(): void
   /** Whether a mounted workbench already showed this outcome, so a remount does not repeat its error or notice. */
@@ -136,6 +141,7 @@ export function createStudioSession(): StudioSession {
   let controller: AbortController | undefined
   let view: StudioViewState | undefined
   let form: StudioFormState | undefined
+  const autoSaved = new Set<string>()
   let seq = 0
   let deliveredSeq = 0
   const publish = (next: StudioSessionSnapshot): void => {
@@ -168,6 +174,8 @@ export function createStudioSession(): StudioSession {
       })
       return true
     },
+    markAutoSave: id => { autoSaved.add(id) },
+    autoSaveMarked: id => autoSaved.has(id),
     revise: (resultId, update) => {
       if (controller !== undefined) return false
       if (view?.selected?.id !== resultId) return false
@@ -293,6 +301,15 @@ export function confirmedProviderSelection(form: Pick<StudioFormState, 'provider
     ...(form.channel === undefined ? {} : { channel: form.channel }),
     model: form.model,
   }
+}
+
+/**
+ * Delete must write a tombstone when the gallery already has the item, or when
+ * its auto-save has not landed yet. Otherwise the in-flight write inserts it
+ * after the user removed it.
+ */
+export function studioDeleteNeedsTombstone(inGallery: boolean, autoSaveMarked: boolean): boolean {
+  return inGallery || autoSaveMarked
 }
 
 /** A comparison stays selected until config shows fewer than two usable providers. */

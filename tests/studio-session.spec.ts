@@ -6,6 +6,7 @@ import {
   confirmedProviderSelection,
   createStudioSession,
   keepStudioComparison,
+  studioDeleteNeedsTombstone,
   recreateStudioReferencePreview,
   revokeStudioReferencePreviews,
   saveStudioGalleryEntry,
@@ -262,6 +263,28 @@ describe('workbench result before auto-save (#190)', () => {
     const saved = viewOf('result')
     expect(session.revise('result', { view: saved, notice: 'saved' })).toBe(true)
     expect(session.view()).toBe(saved)
+  })
+
+  it('tombstones a delete while auto-save has not landed, and leaves an untouched preview alone', () => {
+    const session = createStudioSession()
+    session.markAutoSave('result')
+    expect(session.autoSaveMarked('result')).toBe(true)
+    expect(studioDeleteNeedsTombstone(false, session.autoSaveMarked('result'))).toBe(true)
+    expect(studioDeleteNeedsTombstone(true, false)).toBe(true)
+    expect(studioDeleteNeedsTombstone(false, session.autoSaveMarked('other'))).toBe(false)
+  })
+
+  it('does not put a saved result back after the user selected another image', () => {
+    const session = createStudioSession()
+    const controller = new AbortController()
+    session.start(controller)
+    session.settle(controller, { view: viewOf('result') })
+    session.keepView(viewOf('other'))
+    expect(session.revise('result', { view: viewOf('result'), notice: 'saved' })).toBe(false)
+    expect(session.view()?.selected?.id).toBe('other')
+    session.keepView(viewOf('result'))
+    expect(session.revise('result', { view: viewOf('result'), notice: 'saved' })).toBe(true)
+    expect(session.view()?.selected?.id).toBe('result')
   })
 
   it('ignores a save update once another generation is running or the result changed', () => {
