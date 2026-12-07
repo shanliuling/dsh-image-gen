@@ -25,10 +25,13 @@ const LOOPBACK_ADDRESSES: ReadonlySet<string> = new Set([
 /**
  * Listen on the redirect_uri's port and resolve when the provider calls back.
  * Rejects on port conflicts, network errors, or when nothing arrives in time.
+ * An `AbortSignal` closes the server early (plugin unload, superseded login);
+ * the wait rejects with `loopback aborted`. (#191)
  */
 export function startLoopback(options: {
   redirectUri: string
   timeoutMs?: number
+  signal?: AbortSignal
   onCode: (params: URLSearchParams) => Promise<string>
 }): Promise<{ ok: true }> {
   const parsed = new URL(options.redirectUri)
@@ -39,6 +42,9 @@ export function startLoopback(options: {
   const path = parsed.pathname
   const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000
   const state = { done: false }
+  if (options.signal?.aborted === true) {
+    return Promise.reject(new Error('loopback aborted'))
+  }
 
   return new Promise<{ ok: true }>((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -66,19 +72,32 @@ export function startLoopback(options: {
         .catch(() => { res.end(ERR_HTML) })
         .finally(() => {
           clearTimeout(timer)
+          options.signal?.removeEventListener('abort', onAbort)
           server.close()
           resolve({ ok: true })
         })
     })
+    const onAbort = (): void => {
+      // A callback already in flight owns the settle; anything earlier just
+      // stops waiting so the port is released for the next login. (#191)
+      if (state.done) return
+      state.done = true
+      clearTimeout(timer)
+      server.close()
+      reject(new Error('loopback aborted'))
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true })
     server.on('error', error => {
       if (state.done) return
       state.done = true
       clearTimeout(timer)
+      options.signal?.removeEventListener('abort', onAbort)
       reject(error)
     })
     const timer = setTimeout(() => {
       if (state.done) return
       state.done = true
+      options.signal?.removeEventListener('abort', onAbort)
       server.close()
       reject(new Error('loopback timeout: no callback received'))
     }, timeoutMs)

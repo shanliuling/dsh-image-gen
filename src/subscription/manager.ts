@@ -117,6 +117,8 @@ function providerNameOf(vendor: SubscriptionVendor, lang: 'zh' | 'en' = 'zh'): s
 export class SubscriptionManager {
   private readonly pending = new Map<string, { vendor: SubscriptionVendor; pkce: Pkce }>()
   private readonly refreshLocks = new Map<SubscriptionVendor, Promise<SubscriptionBlob>>()
+  /** Abort controllers for logins still waiting on their loopback callback. */
+  private readonly loginAbort = new Map<SubscriptionVendor, AbortController>()
   /** Cheap in-memory expiry cache so badges do not hit credentials on read. */
   private readonly blobCache = new Map<SubscriptionVendor, SubscriptionBlob>()
   /** Antigravity needs a per-account project id on every generation call. */
@@ -156,11 +158,18 @@ export class SubscriptionManager {
    * Begin a login: registers PKCE state, starts the loopback catch server on
    * the vendor-fixed redirect port, and returns the authorize URL for the
    * browser to open. Completion lands in the loopback callback.
+   *
+   * A re-login supersedes a login still waiting for its callback: the stale
+   * server is aborted first, so the new listen cannot collide with
+   * EADDRINUSE and a late callback cannot land on the old session. (#191)
    */
   async beginLogin(vendor: SubscriptionVendor): Promise<{ url: string }> {
     const redirectUri = vendor === 'codex' ? CODEX_REDIRECT_URI
       : vendor === 'antigravity' ? ANTIGRAVITY_REDIRECT_URI
       : GROK_REDIRECT_URI
+    this.loginAbort.get(vendor)?.abort()
+    const loginAbort = new AbortController()
+    this.loginAbort.set(vendor, loginAbort)
     const pkce = await createPkce()
     this.pending.set(pkce.state, { vendor, pkce })
     const url = vendor === 'codex' ? codexAuthorizeUrl(codexConfig(), pkce)
@@ -170,9 +179,26 @@ export class SubscriptionManager {
     // the redirect to localhost:<port> hits a dead port and the login hangs.
     startLoopback({
       redirectUri,
+      signal: loginAbort.signal,
       onCode: async params => await this.completeLoginFromCallback(vendor, params.get('code') ?? '', params.get('state') ?? ''),
     }).catch(() => { /* the HTTP response already carries the failure */ })
+      .finally(() => {
+        if (this.loginAbort.get(vendor) === loginAbort) this.loginAbort.delete(vendor)
+        // The callback path already removed its own state; an aborted or
+        // timed-out login must not leave a stale session behind either.
+        this.pending.delete(pkce.state)
+      })
     return { url }
+  }
+
+  /**
+   * Abort every login still waiting for its OAuth callback, closing its
+   * loopback server. Called when the plugin unloads so a catch server never
+   * outlives the plugin instance that started it. (#191)
+   */
+  dispose(): void {
+    for (const controller of this.loginAbort.values()) controller.abort()
+    this.loginAbort.clear()
   }
 
   /** Loopback callback: validate state, exchange the code, store the blob. */
