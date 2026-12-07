@@ -268,6 +268,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Subscription image accounts: login flows, blob storage, refresh, and the
   // vendor wire calls. One instance per application; tokens stay host-side.
   const subscriptionManager = new SubscriptionManager(ctx, provider => providerTransport(current().providerProxies, provider)?.fetch ?? fetch)
+  // A login's loopback server must not outlive the plugin: abort every
+  // in-flight login when the plugin unloads. (#191)
+  ctx.effect(() => () => subscriptionManager.dispose(), 'dsh-image-gen: subscription login cleanup')
   // Prompt contexts are synchronous, while credential and login reads are not.
   let configuredImageProviders: readonly string[] | undefined
   let imageContextRevision = 0
