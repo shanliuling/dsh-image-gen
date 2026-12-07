@@ -22,6 +22,9 @@ import { studioModelOptionsForMode, type StudioConfigResponse, type StudioProvid
 
 export type StudioBatchKind = 'multi-model' | 'multi-image'
 
+/** Gallery write for one auto-saved result. */
+export type StudioAutoSaveState = 'pending' | 'saved' | 'failed'
+
 /** What the workbench shows: the result in view and the batch around it. */
 export interface StudioViewState {
   selected: GalleryItem | null
@@ -111,10 +114,12 @@ export interface StudioSession {
    * Selection changes call `keepView` immediately, so this sees the live choice.
    */
   revise(resultId: string, update: Omit<StudioOutcome, 'seq'>): boolean
-  /** Remember a result whose gallery write is in flight or already attempted. */
+  /** The gallery write for this result has started. */
   markAutoSave(id: string): void
-  /** Whether `markAutoSave` has seen this id. A delete can tombstone it before the write lands. */
-  autoSaveMarked(id: string): boolean
+  /** The gallery write finished. A failure does not keep requiring a tombstone. */
+  finishAutoSave(id: string, saved: boolean): void
+  /** `pending` while the write is in flight, then `saved` or `failed`. */
+  autoSaveState(id: string): StudioAutoSaveState | undefined
   /** Abort the running generation at the user's request. */
   cancel(): void
   /** Whether a mounted workbench already showed this outcome, so a remount does not repeat its error or notice. */
@@ -141,7 +146,7 @@ export function createStudioSession(): StudioSession {
   let controller: AbortController | undefined
   let view: StudioViewState | undefined
   let form: StudioFormState | undefined
-  const autoSaved = new Set<string>()
+  const autoSaves = new Map<string, StudioAutoSaveState>()
   let seq = 0
   let deliveredSeq = 0
   const publish = (next: StudioSessionSnapshot): void => {
@@ -174,8 +179,9 @@ export function createStudioSession(): StudioSession {
       })
       return true
     },
-    markAutoSave: id => { autoSaved.add(id) },
-    autoSaveMarked: id => autoSaved.has(id),
+    markAutoSave: id => { if (autoSaves.get(id) !== 'saved') autoSaves.set(id, 'pending') },
+    finishAutoSave: (id, saved) => { if (autoSaves.get(id) !== 'saved') autoSaves.set(id, saved ? 'saved' : 'failed') },
+    autoSaveState: id => autoSaves.get(id),
     revise: (resultId, update) => {
       if (controller !== undefined) return false
       if (view?.selected?.id !== resultId) return false
@@ -304,12 +310,18 @@ export function confirmedProviderSelection(form: Pick<StudioFormState, 'provider
 }
 
 /**
- * Delete must write a tombstone when the gallery already has the item, or when
- * its auto-save has not landed yet. Otherwise the in-flight write inserts it
- * after the user removed it.
+ * Delete must write a tombstone when the gallery has the item, or when its
+ * auto-save is still in flight or already stored. A finished failure has
+ * nothing to tombstone, so Delete can drop the local result without IndexedDB.
  */
-export function studioDeleteNeedsTombstone(inGallery: boolean, autoSaveMarked: boolean): boolean {
-  return inGallery || autoSaveMarked
+export function studioDeleteNeedsTombstone(inGallery: boolean, autoSave: StudioAutoSaveState | undefined): boolean {
+  if (inGallery) return true
+  return autoSave === 'pending' || autoSave === 'saved'
+}
+
+/** A delete may still change the view when nothing newer has replaced the one it prepared. */
+export function studioDeleteStillOwns(current: StudioViewState | undefined, expected: StudioViewState, alive: boolean): boolean {
+  return alive && current === expected
 }
 
 /** A comparison stays selected until config shows fewer than two usable providers. */

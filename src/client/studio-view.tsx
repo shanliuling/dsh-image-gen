@@ -36,7 +36,7 @@ import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GI
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
-import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, shouldAutoSaveStudioResult, studioDeleteNeedsTombstone, studioFormActionAfterConfigLoad, studioFormReference, studioSession, type StudioFormState, type StudioViewState } from './studio-session.js'
+import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, shouldAutoSaveStudioResult, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioSession, type StudioFormState, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
@@ -598,6 +598,8 @@ export const StudioView: FC<{
   // the next mount creates new URLs. The revoke waits a microtask so a cleanup
   // that is immediately followed by the effect running again (the URLs are
   // still on screen) leaves them in place.
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
   const previewLifetimeRef = useRef(0)
   useEffect(() => {
     const generation = ++previewLifetimeRef.current
@@ -1116,16 +1118,21 @@ export const StudioView: FC<{
       const published = session.settle(controller, { view, notice: generationNotice })
       outcome = undefined
       if (!published || resultId === undefined) return
-      if (shouldAutoSaveStudioResult({ comparison, requestedCount: requested, succeeded: galleryEntries.length })) {
-        session.markAutoSave(resultId)
+      const watching = shouldAutoSaveStudioResult({ comparison, requestedCount: requested, succeeded: galleryEntries.length })
+      if (watching) session.markAutoSave(resultId)
+      let auto: Awaited<ReturnType<typeof autoSaveStudioResult<GalleryItem>>> | undefined
+      try {
+        auto = await autoSaveStudioResult({
+          comparison,
+          requestedCount: requested,
+          entries: galleryEntries,
+          galleryIds: new Set(itemsRef.current.map(entry => entry.id)),
+          save: entry => saveGalleryEntry(entry),
+        })
+      } finally {
+        if (watching) session.finishAutoSave(resultId, auto?.saved === true)
       }
-      const auto = await autoSaveStudioResult({
-        comparison,
-        requestedCount: requested,
-        entries: galleryEntries,
-        galleryIds: new Set(itemsRef.current.map(entry => entry.id)),
-        save: entry => saveGalleryEntry(entry),
-      })
+      if (auto === undefined) return
       if (auto.error !== undefined) {
         session.revise(resultId, { error: auto.error })
         return
@@ -1396,7 +1403,7 @@ export const StudioView: FC<{
     const idToDelete = selected.id
     const attachmentId = selected.attachment.attachmentId
     const savedPath = selected.savedTo
-    const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.autoSaveMarked(idToDelete))
+    const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.autoSaveState(idToDelete))
     const remaining = currentBatch?.filter(item => item.id !== idToDelete) ?? null
     const previousView: StudioViewState = { selected, currentBatch, selectedBatchIds, batchKind }
     const nextView: StudioViewState = currentBatch === null
@@ -1427,9 +1434,11 @@ export const StudioView: FC<{
       }
       if (tombstone) await deleteGalleryItem(idToDelete)
       evictAttachmentCache(attachmentId)
+      if (!studioDeleteStillOwns(session.view(), nextView, aliveRef.current)) return
       showView(nextView)
       flash(t('deletedToast'))
     } catch (delError) {
+      if (!studioDeleteStillOwns(session.view(), nextView, aliveRef.current)) return
       session.keepView(previousView)
       setError(messageOf(delError))
     }

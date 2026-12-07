@@ -7,6 +7,7 @@ import {
   createStudioSession,
   keepStudioComparison,
   studioDeleteNeedsTombstone,
+  studioDeleteStillOwns,
   recreateStudioReferencePreview,
   revokeStudioReferencePreviews,
   saveStudioGalleryEntry,
@@ -265,13 +266,27 @@ describe('workbench result before auto-save (#190)', () => {
     expect(session.view()).toBe(saved)
   })
 
-  it('tombstones a delete while auto-save has not landed, and leaves an untouched preview alone', () => {
+  it('tombstones a pending or stored auto-save, and lets a failed one be removed locally', () => {
     const session = createStudioSession()
     session.markAutoSave('result')
-    expect(session.autoSaveMarked('result')).toBe(true)
-    expect(studioDeleteNeedsTombstone(false, session.autoSaveMarked('result'))).toBe(true)
-    expect(studioDeleteNeedsTombstone(true, false)).toBe(true)
-    expect(studioDeleteNeedsTombstone(false, session.autoSaveMarked('other'))).toBe(false)
+    expect(session.autoSaveState('result')).toBe('pending')
+    expect(studioDeleteNeedsTombstone(false, session.autoSaveState('result'))).toBe(true)
+    session.finishAutoSave('result', false)
+    expect(session.autoSaveState('result')).toBe('failed')
+    expect(studioDeleteNeedsTombstone(false, session.autoSaveState('result'))).toBe(false)
+    expect(studioDeleteNeedsTombstone(true, session.autoSaveState('result'))).toBe(true)
+    session.markAutoSave('kept')
+    session.finishAutoSave('kept', true)
+    expect(studioDeleteNeedsTombstone(false, session.autoSaveState('kept'))).toBe(true)
+    expect(studioDeleteNeedsTombstone(false, undefined)).toBe(false)
+  })
+
+  it('does not let a finished delete replace a newer selection', () => {
+    const prepared = viewOf('deleted')
+    const newer = viewOf('other')
+    expect(studioDeleteStillOwns(prepared, prepared, true)).toBe(true)
+    expect(studioDeleteStillOwns(newer, prepared, true)).toBe(false)
+    expect(studioDeleteStillOwns(prepared, prepared, false)).toBe(false)
   })
 
   it('does not put a saved result back after the user selected another image', () => {
