@@ -1,6 +1,23 @@
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { describe, expect, it, vi } from 'vitest'
-import { createStudioSession, studioSession, type StudioViewState } from '../src/client/studio-session.js'
 import type { GalleryItem } from '../src/client/gallery-store.js'
+import {
+  autoSaveStudioResult,
+  confirmedProviderSelection,
+  createStudioSession,
+  keepStudioComparison,
+  studioDeleteNeedsTombstone,
+  studioDeleteStillOwns,
+  studioUnmountView,
+  recreateStudioReferencePreview,
+  revokeStudioReferencePreviews,
+  saveStudioGalleryEntry,
+  studioFormActionAfterConfigLoad,
+  studioSession,
+  type StudioFormState,
+  type StudioViewState,
+} from '../src/client/studio-session.js'
+import type { StudioProvider, StudioProviderProfile } from '../src/shared.js'
 
 const item = (id: string) => ({ id, attachment: { attachmentId: id }, prompt: 'p', provider: 'google', model: 'm', createdAt: 1 }) as unknown as GalleryItem
 const viewOf = (id: string): StudioViewState => ({ selected: item(id), currentBatch: null, selectedBatchIds: [], batchKind: null })
@@ -58,6 +75,372 @@ describe('workbench session (#99)', () => {
   it('gives the main workbench and the sidebar workbench separate sessions', () => {
     expect(studioSession('preview')).toBe(studioSession('preview'))
     expect(studioSession('preview')).not.toBe(studioSession('infinite'))
+  })
+})
+
+function formWith(overrides: Partial<StudioFormState> = {}): StudioFormState {
+  return {
+    mode: 'edit',
+    provider: 'openai',
+    model: 'gpt-image-alt',
+    ratio: '16:9',
+    quality: 'high',
+    resolution: '2K',
+    generationQuality: 'high',
+    watermark: 'off',
+    prompt: 'a red boat',
+    references: [],
+    requestedCount: 1,
+    gifTarget: '',
+    frameCount: '',
+    frameDuration: '',
+    comparisonEnabled: false,
+    comparisonProviderKeys: [],
+    providerConfirmed: true,
+    ...overrides,
+  }
+}
+
+function profile(provider: StudioProvider, model: string, channel?: string): StudioProviderProfile {
+  return {
+    provider,
+    ...(channel === undefined ? {} : { channel }),
+    label: model,
+    model,
+    configured: true,
+    supportsEditing: true,
+    ratioOptions: [{ value: '1:1', label: '1:1' }, { value: '16:9', label: '16:9' }],
+    qualityOptions: [{ value: '1K', label: '1K' }],
+    defaultRatio: '1:1',
+    defaultQuality: '1K',
+    modelOptions: [{ value: model, label: model }, { value: `${model}-alt`, label: `${model}-alt` }],
+  }
+}
+
+describe('workbench form across unmount (#190)', () => {
+  it('restores prompt, parameters, and reference bytes after a simulated unmount', () => {
+    const session = createStudioSession()
+    const file = new File([Uint8Array.from([1, 2, 3])], 'boat.png', { type: 'image/png' })
+    const attachment = { attachmentId: 'att-1', mediaType: 'image/png' } as ImageAttachmentRef
+    // The mounted workbench leaves. Blob URLs stay behind with the component.
+    session.keepView(viewOf('result'))
+    session.keepForm(formWith({
+      references: [{ id: 'file-ref', file }, { id: 'att-ref', attachment }],
+    }))
+    const revoked: string[] = []
+    expect(revokeStudioReferencePreviews(
+      ['blob:file-old', 'blob:att-old'],
+      new Set(),
+      url => { revoked.push(url) },
+    )).toEqual(['blob:file-old', 'blob:att-old'])
+
+    // The next mount reads the same session and mints new preview URLs.
+    const restored = session.form()
+    expect(restored?.prompt).toBe('a red boat')
+    expect(restored?.provider).toBe('openai')
+    expect(restored?.model).toBe('gpt-image-alt')
+    expect(restored?.ratio).toBe('16:9')
+    expect(restored?.mode).toBe('edit')
+    expect(restored?.references[0]?.file).toBe(file)
+    expect(restored?.references[0]).not.toHaveProperty('previewUrl')
+    expect(session.view()?.selected?.id).toBe('result')
+    const fileUrl = recreateStudioReferencePreview(restored!.references[0]!, () => 'blob:file-new')
+    const attachmentBlob = new Blob(['png'], { type: 'image/png' })
+    const attachmentUrl = recreateStudioReferencePreview(restored!.references[1]!, blob => {
+      expect(blob).toBe(attachmentBlob)
+      return 'blob:att-new'
+    }, attachmentBlob)
+    expect(fileUrl).toBe('blob:file-new')
+    expect(attachmentUrl).toBe('blob:att-new')
+    expect(revokeStudioReferencePreviews(
+      ['blob:file-old', fileUrl],
+      new Set([fileUrl]),
+      url => { revoked.push(url) },
+    )).toEqual(['blob:file-old'])
+    expect(revoked).toEqual(['blob:file-old', 'blob:att-old', 'blob:file-old'])
+  })
+
+  it('keeps the gallery tab and the sidebar workbench forms apart', () => {
+    const preview = studioSession('preview')
+    const sidebar = studioSession('infinite')
+    preview.keepForm(formWith({ prompt: 'gallery tab' }))
+    sidebar.keepForm(formWith({ prompt: 'right sidebar', provider: 'google', model: 'gemini', ratio: '1:1' }))
+    expect(preview.form()?.prompt).toBe('gallery tab')
+    expect(preview.form()?.ratio).toBe('16:9')
+    expect(sidebar.form()?.prompt).toBe('right sidebar')
+    expect(sidebar.form()?.provider).toBe('google')
+    preview.keepForm(formWith({ prompt: 'gallery tab again' }))
+    expect(sidebar.form()?.prompt).toBe('right sidebar')
+  })
+
+  it('leaves a still-valid provider in place when config reloads', () => {
+    const google = profile('google', 'gemini')
+    const openai = profile('openai', 'gpt-image')
+    const payload = { providers: [google, openai], activeProvider: 'google' as const }
+    const restored = { provider: 'openai', model: 'gpt-image-alt' }
+    // Active provider is google, whose default ratio is 1:1. Keeping openai
+    // leaves the user's 16:9 and model selection untouched.
+    expect(studioFormActionAfterConfigLoad({
+      silent: false,
+      restored,
+      current: restored,
+      payload,
+    })).toEqual({ kind: 'keep' })
+    expect(studioFormActionAfterConfigLoad({
+      silent: true,
+      restored: undefined,
+      current: restored,
+      payload,
+    })).toEqual({ kind: 'keep' })
+    // The provider is still offered; only a model the host removed is corrected.
+    expect(studioFormActionAfterConfigLoad({
+      silent: false,
+      restored: { provider: 'openai', model: 'retired' },
+      current: { provider: 'openai', model: 'retired' },
+      payload,
+    })).toEqual({ kind: 'retarget-model', model: 'gpt-image' })
+    // A first visit still follows the active provider.
+    expect(studioFormActionAfterConfigLoad({
+      silent: false,
+      restored: undefined,
+      current: { provider: 'google', model: '' },
+      payload,
+    })).toEqual({ kind: 'apply', profile: google })
+    // A provider that disappeared falls back to the active one.
+    expect(studioFormActionAfterConfigLoad({
+      silent: false,
+      restored: { provider: 'dashscope', model: 'wan' },
+      current: { provider: 'dashscope', model: 'wan' },
+      payload,
+    })).toEqual({ kind: 'apply', profile: google })
+  })
+
+  it('keeps a draft typed before configuration succeeds and still lets the active provider apply', () => {
+    const session = createStudioSession()
+    const file = new File([Uint8Array.from([9])], 'draft.png', { type: 'image/png' })
+    session.keepForm(formWith({
+      providerConfirmed: false,
+      provider: 'google',
+      model: '',
+      ratio: '1:1',
+      prompt: 'draft before config',
+      references: [{ id: 'draft-ref', file }],
+    }))
+    const draft = session.form()
+    expect(draft?.prompt).toBe('draft before config')
+    expect(draft?.references[0]?.file).toBe(file)
+    expect(confirmedProviderSelection(draft)).toBeUndefined()
+    const google = profile('google', 'gemini')
+    const openai = profile('openai', 'gpt-image')
+    expect(studioFormActionAfterConfigLoad({
+      silent: false,
+      restored: confirmedProviderSelection(draft),
+      current: { provider: 'google', model: '' },
+      payload: { providers: [google, openai], activeProvider: 'openai' },
+    })).toEqual({ kind: 'apply', profile: openai })
+    expect(confirmedProviderSelection(formWith())).toEqual({ provider: 'openai', model: 'gpt-image-alt' })
+  })
+
+  it('drops a restored comparison once fewer than two providers can run it', () => {
+    expect(keepStudioComparison(true, 0, false)).toBe(true)
+    expect(keepStudioComparison(true, 2, true)).toBe(true)
+    expect(keepStudioComparison(true, 1, true)).toBe(false)
+    expect(keepStudioComparison(false, 3, true)).toBe(false)
+  })
+})
+
+describe('workbench result before auto-save (#190)', () => {
+  it('keeps a settled result when cancel runs during the gallery write, and a failed write leaves it unsaved', () => {
+    const session = createStudioSession()
+    const controller = new AbortController()
+    const result = viewOf('result')
+    expect(session.start(controller)).toBe(true)
+    expect(session.settle(controller, { view: result })).toBe(true)
+    session.cancel()
+    expect(controller.signal.aborted).toBe(false)
+    expect(session.view()?.selected?.id).toBe('result')
+    expect(session.revise('result', { error: 'gallery failed' })).toBe(true)
+    expect(session.view()?.selected?.id).toBe('result')
+    expect(session.getSnapshot().outcome?.error).toBe('gallery failed')
+    const saved = viewOf('result')
+    expect(session.revise('result', { view: saved, notice: 'saved' })).toBe(true)
+    expect(session.view()).toBe(saved)
+  })
+
+  it('suppresses only the writes that were already running when the result was deleted', () => {
+    const session = createStudioSession()
+    const first = session.beginSave('same')
+    const second = session.beginSave('same')
+    session.dropResult('same')
+    expect(session.resultDropped(first)).toBe(true)
+    expect(session.resultDropped(second)).toBe(true)
+    const later = session.beginSave('same')
+    expect(session.resultDropped(later)).toBe(false)
+    session.restoreResult('same')
+    expect(session.resultDropped(first)).toBe(false)
+    expect(session.savePending('same')).toBe(true)
+    session.endSave('same', first, false)
+    session.endSave('same', second, false)
+    expect(session.savePending('same')).toBe(true)
+    expect(studioDeleteNeedsTombstone(false, session.saveStored('same'))).toBe(false)
+    session.endSave('same', later, true)
+    expect(studioDeleteNeedsTombstone(false, session.saveStored('same'))).toBe(true)
+    expect(studioDeleteNeedsTombstone(true, false)).toBe(true)
+  })
+
+  it('keeps a prepared delete when the workbench unmounts, and keeps a newer selection otherwise', () => {
+    const prepared = viewOf('deleted')
+    const stale = viewOf('result')
+    const newer = viewOf('other')
+    expect(studioDeleteStillOwns(prepared, prepared)).toBe(true)
+    expect(studioDeleteStillOwns(newer, prepared)).toBe(false)
+    expect(studioUnmountView(prepared, stale, prepared)).toBe(prepared)
+    expect(studioUnmountView(stale, newer, undefined)).toBe(newer)
+  })
+
+  it('does not put a saved result back after the user selected another image', () => {
+    const session = createStudioSession()
+    const controller = new AbortController()
+    session.start(controller)
+    session.settle(controller, { view: viewOf('result') })
+    session.keepView(viewOf('other'))
+    expect(session.revise('result', { view: viewOf('result'), notice: 'saved' })).toBe(false)
+    expect(session.view()?.selected?.id).toBe('other')
+    session.keepView(viewOf('result'))
+    expect(session.revise('result', { view: viewOf('result'), notice: 'saved' })).toBe(true)
+    expect(session.view()?.selected?.id).toBe('result')
+  })
+
+  it('ignores a save update once another generation is running or the result changed', () => {
+    const session = createStudioSession()
+    const first = new AbortController()
+    session.start(first)
+    session.settle(first, { view: viewOf('result') })
+    const next = new AbortController()
+    session.start(next)
+    expect(session.revise('result', { error: 'late' })).toBe(false)
+    expect(session.getSnapshot().outcome?.error).toBeUndefined()
+    session.settle(next)
+    session.keepView(viewOf('other'))
+    expect(session.revise('result', { error: 'late' })).toBe(false)
+    expect(session.view()?.selected?.id).toBe('other')
+  })
+})
+
+describe('workbench auto-save (#190)', () => {
+  it('saves a successful single result and leaves a comparison or a multi-image batch unsaved', async () => {
+    const save = vi.fn(async (entry: GalleryItem) => ({ ...entry, savedTo: '/ws/one.png' }))
+    const one = item('one')
+    const two = item('two')
+    const single = await autoSaveStudioResult({
+      comparison: false,
+      requestedCount: 1,
+      entries: [one],
+      galleryIds: new Set(),
+      save,
+    })
+    expect(single.saved).toBe(true)
+    expect(single.entries).toEqual([{ ...one, savedTo: '/ws/one.png' }])
+
+    const comparison = await autoSaveStudioResult({
+      comparison: true,
+      requestedCount: 2,
+      entries: [one, two],
+      galleryIds: new Set(),
+      save,
+    })
+    expect(comparison.saved).toBe(false)
+    expect(comparison.entries.map(entry => entry.id)).toEqual(['one', 'two'])
+
+    const oneOfComparison = await autoSaveStudioResult({
+      comparison: true,
+      requestedCount: 2,
+      entries: [one],
+      galleryIds: new Set(),
+      save,
+    })
+    expect(oneOfComparison.saved).toBe(false)
+
+    const batch = await autoSaveStudioResult({
+      comparison: false,
+      requestedCount: 2,
+      entries: [one, two],
+      galleryIds: new Set(),
+      save,
+    })
+    expect(batch.saved).toBe(false)
+
+    const partialBatch = await autoSaveStudioResult({
+      comparison: false,
+      requestedCount: 2,
+      entries: [one],
+      galleryIds: new Set(),
+      save,
+    })
+    expect(partialBatch.saved).toBe(false)
+
+    const failed = await autoSaveStudioResult({
+      comparison: false,
+      requestedCount: 1,
+      entries: [],
+      galleryIds: new Set(),
+      save,
+    })
+    expect(failed.saved).toBe(false)
+
+    const already = await autoSaveStudioResult({
+      comparison: false,
+      requestedCount: 1,
+      entries: [one],
+      galleryIds: new Set(['one']),
+      save,
+    })
+    expect(already.saved).toBe(false)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('still writes the gallery record when the workspace save warns, and leaves the item unsaved when the gallery write fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const persisted: GalleryItem[] = []
+      const warned = await autoSaveStudioResult({
+        comparison: false,
+        requestedCount: 1,
+        entries: [item('solo')],
+        galleryIds: new Set(),
+        save: entry => saveStudioGalleryEntry(entry, {
+          workspaceRoot: '/ws',
+          writeWorkspace: async () => { throw new Error('disk full') },
+          persist: async record => { persisted.push(record); return true },
+          failureMessage: 'gallery failed',
+        }),
+      })
+      expect(warned.saved).toBe(true)
+      expect(warned.error).toBeUndefined()
+      expect(persisted.map(entry => entry.id)).toEqual(['solo'])
+      expect(persisted[0]?.workspacePath).toBe('/ws')
+      expect(persisted[0]?.savedTo).toBeUndefined()
+      expect(warn).toHaveBeenCalled()
+
+      const original = item('blocked')
+      const refused = await autoSaveStudioResult({
+        comparison: false,
+        requestedCount: 1,
+        entries: [original],
+        galleryIds: new Set(),
+        save: entry => saveStudioGalleryEntry(entry, {
+          writeWorkspace: async () => '/ws/blocked.png',
+          persist: async () => false,
+          failureMessage: 'gallery failed',
+        }),
+      })
+      expect(refused.saved).toBe(false)
+      expect(refused.error).toBe('gallery failed')
+      expect(refused.entries[0]).toBe(original)
+      expect(refused.entries[0]?.savedTo).toBeUndefined()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 
