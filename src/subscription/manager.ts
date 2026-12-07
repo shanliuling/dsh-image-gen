@@ -114,8 +114,20 @@ function providerNameOf(vendor: SubscriptionVendor, lang: 'zh' | 'en' = 'zh'): s
   return lang === 'en' ? PROVIDER_ENGLISH_NAMES[provider] : SUBSCRIPTION_PROVIDER_DISPLAY_NAMES[provider]
 }
 
+/** One in-flight loopback. Aborted when a newer login for that vendor starts, or when the plugin unloads. */
+interface LoginSession {
+  state: string
+  controller: AbortController
+  done: Promise<{ ok: true }>
+}
+
 export class SubscriptionManager {
   private readonly pending = new Map<string, { vendor: SubscriptionVendor; pkce: Pkce }>()
+  private readonly sessions = new Map<SubscriptionVendor, LoginSession>()
+  /** Per-vendor queue so two beginLogin calls cannot both bind before either is tracked. */
+  private readonly loginTails = new Map<SubscriptionVendor, Promise<{ url: string }>>()
+  /** Plugin unload aborts every session. Terminal: a disabled instance must not bind again. */
+  private readonly unload = new AbortController()
   private readonly refreshLocks = new Map<SubscriptionVendor, Promise<SubscriptionBlob>>()
   /** Cheap in-memory expiry cache so badges do not hit credentials on read. */
   private readonly blobCache = new Map<SubscriptionVendor, SubscriptionBlob>()
@@ -153,26 +165,106 @@ export class SubscriptionManager {
   }
 
   /**
+   * Close every OAuth loopback and drop login state that has not reached
+   * token exchange. Waits until each port is free. In-flight exchanges keep
+   * running: the loopback ignores abort once the callback has been accepted.
+   * Plugin unload awaits this so disable does not leave 1455/56121/51121 bound.
+   */
+  dispose(): Promise<void> {
+    this.unload.abort()
+    const running = [...this.sessions.values()]
+    this.sessions.clear()
+    return Promise.all(running.map(session => session.done.then(() => undefined, () => undefined))).then(() => undefined)
+  }
+
+  /**
    * Begin a login: registers PKCE state, starts the loopback catch server on
    * the vendor-fixed redirect port, and returns the authorize URL for the
    * browser to open. Completion lands in the loopback callback.
+   *
+   * The URL is withheld until the port is bound, and listen errors such as
+   * EADDRINUSE propagate to the login route. Same-vendor calls run one at a
+   * time: the later call observes the earlier session and replaces it, so two
+   * overlapping POSTs cannot each bind and then drop the winner from tracking.
    */
   async beginLogin(vendor: SubscriptionVendor): Promise<{ url: string }> {
+    const previous = this.loginTails.get(vendor) ?? Promise.resolve({ url: '' })
+    const run = previous.then(() => undefined, () => undefined).then(() => this.openLogin(vendor))
+    this.loginTails.set(vendor, run)
+    try {
+      return await run
+    } finally {
+      if (this.loginTails.get(vendor) === run) this.loginTails.delete(vendor)
+    }
+  }
+
+  /** Bind one vendor login after any earlier beginLogin for that vendor has settled. */
+  private async openLogin(vendor: SubscriptionVendor): Promise<{ url: string }> {
+    if (this.unload.signal.aborted) throw new Error('loopback aborted')
+    await this.cancelVendor(vendor)
+    if (this.unload.signal.aborted) throw new Error('loopback aborted')
     const redirectUri = vendor === 'codex' ? CODEX_REDIRECT_URI
       : vendor === 'antigravity' ? ANTIGRAVITY_REDIRECT_URI
       : GROK_REDIRECT_URI
     const pkce = await createPkce()
+    if (this.unload.signal.aborted) throw new Error('loopback aborted')
+    // Synchronous from here through listen(): unload during an await above
+    // already threw, and a dispose() call cannot interleave before the session is tracked.
     this.pending.set(pkce.state, { vendor, pkce })
     const url = vendor === 'codex' ? codexAuthorizeUrl(codexConfig(), pkce)
       : vendor === 'antigravity' ? antigravityAuthorizeUrl(antigravityConfig(), pkce)
       : grokAuthorizeUrl(grokConfig(), pkce)
-    // The catch server must be listening before the browser opens, otherwise
-    // the redirect to localhost:<port> hits a dead port and the login hangs.
-    startLoopback({
+    const controller = new AbortController()
+    const unlink = linkAbort(this.unload.signal, controller)
+    const loop = startLoopback({
       redirectUri,
-      onCode: async params => await this.completeLoginFromCallback(vendor, params.get('code') ?? '', params.get('state') ?? ''),
-    }).catch(() => { /* the HTTP response already carries the failure */ })
+      signal: controller.signal,
+      onCode: async params => {
+        try {
+          return await this.completeLoginFromCallback(vendor, params.get('code') ?? '', params.get('state') ?? '')
+        } finally {
+          // Drop this attempt's row on every exit, including a rejected code
+          // exchange. A callback that already passed the pending read keeps
+          // its local PKCE and still writes the blob.
+          this.pending.delete(pkce.state)
+        }
+      },
+    })
+    const session: LoginSession = { state: pkce.state, controller, done: loop.done }
+    this.sessions.set(vendor, session)
+    void loop.done.then(() => undefined, () => {
+      this.pending.delete(pkce.state)
+    }).finally(() => {
+      unlink()
+      if (this.sessions.get(vendor) === session) this.sessions.delete(vendor)
+    })
+    try {
+      await loop.ready
+    } catch (error) {
+      this.pending.delete(pkce.state)
+      await loop.done.then(() => undefined, () => undefined)
+      if (this.sessions.get(vendor) === session) this.sessions.delete(vendor)
+      throw error
+    }
     return { url }
+  }
+
+  /**
+   * Stop this vendor's current loopback and wait until its port is free.
+   * The session stays tracked for that wait: once the callback has been
+   * accepted, abort does not cancel token exchange, and plugin unload must
+   * still be able to see the server and wait for it to close.
+   */
+  private async cancelVendor(vendor: SubscriptionVendor): Promise<void> {
+    const existing = this.sessions.get(vendor)
+    if (existing === undefined) return
+    existing.controller.abort()
+    try {
+      await existing.done
+    } catch {
+      this.pending.delete(existing.state)
+    }
+    if (this.sessions.get(vendor) === existing) this.sessions.delete(vendor)
   }
 
   /** Loopback callback: validate state, exchange the code, store the blob. */
@@ -420,6 +512,17 @@ function extractErrorMessage(payload: unknown): string | undefined {
   if (typeof row.message === 'string') return row.message
   if (typeof row.code === 'string') return row.code
   return undefined
+}
+
+/** Forward parent unload to one login. Returns a remover for when that login settles. */
+function linkAbort(parent: AbortSignal, child: AbortController): () => void {
+  if (parent.aborted) {
+    child.abort()
+    return () => {}
+  }
+  const onAbort = () => { child.abort() }
+  parent.addEventListener('abort', onAbort)
+  return () => { parent.removeEventListener('abort', onAbort) }
 }
 
 function notLoggedInError(vendor: SubscriptionVendor): Error {

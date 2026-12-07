@@ -268,6 +268,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Subscription image accounts: login flows, blob storage, refresh, and the
   // vendor wire calls. One instance per application; tokens stay host-side.
   const subscriptionManager = new SubscriptionManager(ctx, provider => providerTransport(current().providerProxies, provider)?.fetch ?? fetch)
+  // The loopback catch server used to outlive disable for up to 10 minutes
+  // and keep the vendor port (ChatGPT 1455, Grok 56121, Antigravity 51121).
+  // Unload awaits close so a re-enabled login can bind the same port. (#191)
+  ctx.effect(() => () => subscriptionManager.dispose(), 'dsh-image-gen: subscription oauth loopback')
   // Prompt contexts are synchronous, while credential and login reads are not.
   let configuredImageProviders: readonly string[] | undefined
   let imageContextRevision = 0
