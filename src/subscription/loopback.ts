@@ -26,12 +26,17 @@ const LOOPBACK_ADDRESSES: ReadonlySet<string> = new Set([
  * Listen on the redirect_uri's port and resolve when the provider calls back.
  * Rejects on port conflicts, network errors, or when nothing arrives in time.
  * An `AbortSignal` closes the server early (plugin unload, superseded login);
- * the wait rejects with `loopback aborted`. (#191)
+ * the wait rejects with `loopback aborted` — even after the callback already
+ * started, so the exchange cannot hold the port past unload. `shouldAccept`
+ * can refuse a callback for a login that no longer exists, so it does not
+ * consume this listener. (#191, #192)
  */
 export function startLoopback(options: {
   redirectUri: string
   timeoutMs?: number
   signal?: AbortSignal
+  /** Refuse callbacks this listener must not consume (stale login state). */
+  shouldAccept?: (params: URLSearchParams) => boolean
   onCode: (params: URLSearchParams) => Promise<string>
 }): Promise<{ ok: true }> {
   const parsed = new URL(options.redirectUri)
@@ -65,6 +70,14 @@ export function startLoopback(options: {
         return
       }
       if (state.done) return
+      // A callback for a login that no longer exists (superseded, timed out)
+      // must not consume this listener: leave the server open for the
+      // current login's own callback. (#192)
+      if (options.shouldAccept !== undefined && !options.shouldAccept(url.searchParams)) {
+        res.writeHead(410, { 'Content-Type': 'text/html; charset=utf-8' })
+        res.end(ERR_HTML)
+        return
+      }
       state.done = true
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       Promise.resolve(options.onCode(url.searchParams))
@@ -78,10 +91,12 @@ export function startLoopback(options: {
         })
     })
     const onAbort = (): void => {
-      // A callback already in flight owns the settle; anything earlier just
-      // stops waiting so the port is released for the next login. (#191)
-      if (state.done) return
-      state.done = true
+      // Abort wins even after a callback started: the plugin is unloading (or
+      // the login was superseded), so stop listening and reject the wait
+      // instead of letting the token exchange hold the port. The in-flight
+      // callback still runs to completion, but the manager refuses to save
+      // its credentials (see completeLoginFromCallback). (#192)
+      if (!state.done) state.done = true
       clearTimeout(timer)
       server.close()
       reject(new Error('loopback aborted'))

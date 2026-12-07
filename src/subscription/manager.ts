@@ -180,7 +180,13 @@ export class SubscriptionManager {
     startLoopback({
       redirectUri,
       signal: loginAbort.signal,
-      onCode: async params => await this.completeLoginFromCallback(vendor, params.get('code') ?? '', params.get('state') ?? ''),
+      // A late redirect for the login this one superseded must not consume
+      // the new listener: only the current attempt's state is accepted. (#192)
+      shouldAccept: params => {
+        const row = this.pending.get(params.get('state') ?? '')
+        return row !== undefined && row.vendor === vendor
+      },
+      onCode: async params => await this.completeLoginFromCallback(vendor, params.get('code') ?? '', params.get('state') ?? '', loginAbort.signal),
     }).catch(() => { /* the HTTP response already carries the failure */ })
       .finally(() => {
         if (this.loginAbort.get(vendor) === loginAbort) this.loginAbort.delete(vendor)
@@ -202,7 +208,7 @@ export class SubscriptionManager {
   }
 
   /** Loopback callback: validate state, exchange the code, store the blob. */
-  private async completeLoginFromCallback(vendor: SubscriptionVendor, code: string, state: string): Promise<string> {
+  private async completeLoginFromCallback(vendor: SubscriptionVendor, code: string, state: string, signal?: AbortSignal): Promise<string> {
     if (code.length === 0) throw new Error('callback carried no authorization code')
     const row = this.pending.get(state)
     if (row === undefined || row.vendor !== vendor) throw new Error('login session expired; start again')
@@ -212,6 +218,10 @@ export class SubscriptionManager {
       : vendor === 'antigravity'
         ? await antigravityExchangeCode(antigravityConfig(), row.pkce, code, this.fetchFor(vendor))
         : await grokExchangeCode(grokConfig(), row.pkce, code, this.fetchFor(vendor))
+    // The login may have been aborted while the exchange was in flight
+    // (plugin unload, superseding login): never persist credentials for a
+    // cancelled login. (#192)
+    if (signal?.aborted === true) throw new Error('login aborted; credentials not saved')
     await this.saveBlob(vendor, blob)
     return `<!doctype html><meta charset="utf-8"><title>dsh-image-gen</title><p lang="zh-CN">${providerNameOf(vendor)} 登录成功（${escapeHtml(blob.email)}），可以关闭此页返回设置。</p><p lang="en">${providerNameOf(vendor, 'en')} sign-in successful (${escapeHtml(blob.email)}). You can close this page and return to settings.</p>`
   }
