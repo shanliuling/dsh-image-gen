@@ -124,6 +124,8 @@ interface LoginSession {
 export class SubscriptionManager {
   private readonly pending = new Map<string, { vendor: SubscriptionVendor; pkce: Pkce }>()
   private readonly sessions = new Map<SubscriptionVendor, LoginSession>()
+  /** Per-vendor queue so two beginLogin calls cannot both bind before either is tracked. */
+  private readonly loginTails = new Map<SubscriptionVendor, Promise<{ url: string }>>()
   /** Plugin unload aborts every session. Terminal: a disabled instance must not bind again. */
   private readonly unload = new AbortController()
   private readonly refreshLocks = new Map<SubscriptionVendor, Promise<SubscriptionBlob>>()
@@ -180,12 +182,24 @@ export class SubscriptionManager {
    * the vendor-fixed redirect port, and returns the authorize URL for the
    * browser to open. Completion lands in the loopback callback.
    *
-   * The URL is withheld until the port is bound, and listen errors (including
-   * EADDRINUSE) propagate to the login route. A previous login for this vendor
-   * is aborted and its port is released first; its PKCE row is dropped unless
-   * that callback already entered token exchange.
+   * The URL is withheld until the port is bound, and listen errors such as
+   * EADDRINUSE propagate to the login route. Same-vendor calls run one at a
+   * time: the later call observes the earlier session and replaces it, so two
+   * overlapping POSTs cannot each bind and then drop the winner from tracking.
    */
   async beginLogin(vendor: SubscriptionVendor): Promise<{ url: string }> {
+    const previous = this.loginTails.get(vendor) ?? Promise.resolve({ url: '' })
+    const run = previous.then(() => undefined, () => undefined).then(() => this.openLogin(vendor))
+    this.loginTails.set(vendor, run)
+    try {
+      return await run
+    } finally {
+      if (this.loginTails.get(vendor) === run) this.loginTails.delete(vendor)
+    }
+  }
+
+  /** Bind one vendor login after any earlier beginLogin for that vendor has settled. */
+  private async openLogin(vendor: SubscriptionVendor): Promise<{ url: string }> {
     if (this.unload.signal.aborted) throw new Error('loopback aborted')
     await this.cancelVendor(vendor)
     if (this.unload.signal.aborted) throw new Error('loopback aborted')

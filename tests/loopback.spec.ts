@@ -252,6 +252,15 @@ describe('subscription login lifecycle', () => {
     expect(await portBusy(codexPort)).toBe(true)
   })
 
+  it('serializes overlapping same-vendor logins so the first listener stays tracked', async () => {
+    const manager = managerOf(async () => oauthOk())
+    const [first, second] = await Promise.all([manager.beginLogin('codex'), manager.beginLogin('codex')])
+    expect(new URL(first.url).searchParams.get('state')).not.toBe(new URL(second.url).searchParams.get('state'))
+    expect(await portBusy(codexPort)).toBe(true)
+    await manager.dispose()
+    expect(await portBusy(codexPort)).toBe(false)
+  })
+
   it('aborts the previous same-vendor server and drops its pending state', async () => {
     const fetchMock = vi.fn(async () => oauthOk())
     const manager = managerOf(fetchMock)
