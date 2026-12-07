@@ -589,7 +589,7 @@ export const StudioView: FC<{
   // providerConfirmed stays false until then, so the next load can still apply
   // the active provider without dropping the draft.
   useEffect(() => () => {
-    session.keepView(studioUnmountView(session.view(), viewRef.current))
+    session.keepView(studioUnmountView(session.view(), viewRef.current, session.pendingDelete()))
     if (formRef.current === null) return
     session.keepForm(formRef.current)
   }, [session])
@@ -798,6 +798,7 @@ export const StudioView: FC<{
   }
 
   const showView = (next: StudioViewState) => {
+    viewRef.current = next
     session.keepView(next)
     setCurrentBatch(next.currentBatch)
     setSelectedBatchIds(next.selectedBatchIds)
@@ -1123,9 +1124,8 @@ export const StudioView: FC<{
         requestedCount: requested,
         entries: galleryEntries,
         galleryIds: new Set(itemsRef.current.map(entry => entry.id)),
-        save: entry => saveGalleryEntry(entry),
+        save: async entry => (await saveGalleryEntry(entry)) ?? entry,
       })
-      if (session.resultDropped(resultId)) return
       if (auto.error !== undefined) {
         session.revise(resultId, { error: auto.error })
         return
@@ -1337,10 +1337,9 @@ export const StudioView: FC<{
     ? pendingGalleryItems.length === 0
     : selectedBatchItems.length > 0 && pendingGalleryItems.length === 0
 
-  const saveGalleryEntry = async (item: GalleryItem): Promise<GalleryItem> => {
-    if (session.resultDropped(item.id)) return item
+  const saveGalleryEntry = async (item: GalleryItem): Promise<GalleryItem | null> => {
     const workspaceRoot = workspace?.path || config?.workspaceRoot
-    session.beginSave(item.id)
+    const token = session.beginSave(item.id)
     try {
       const saved = await saveStudioGalleryEntry(item, {
         ...(workspaceRoot ? { workspaceRoot } : {}),
@@ -1359,13 +1358,14 @@ export const StudioView: FC<{
           const data = await res.json() as { ok: boolean; savedTo?: string }
           return data.savedTo
         },
-        persist: async record => session.resultDropped(record.id) ? true : persistGalleryRecord(record),
+        persist: async record => session.resultDropped(token) ? true : persistGalleryRecord(record),
         failureMessage: t('gallerySaveFailed'),
       })
-      session.endSave(item.id, !session.resultDropped(item.id))
-      return saved
+      const dropped = session.resultDropped(token)
+      session.endSave(item.id, token, !dropped)
+      return dropped ? null : saved
     } catch (error) {
-      session.endSave(item.id, false)
+      session.endSave(item.id, token, false)
       throw error
     }
   }
@@ -1377,9 +1377,7 @@ export const StudioView: FC<{
 
     const activeId = selected.id
     const settled = await Promise.allSettled(pendingGalleryItems.map(saveGalleryEntry))
-    const saved = settled.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-      .filter(item => !session.resultDropped(item.id))
-    if (session.resultDropped(activeId)) return
+    const saved = settled.flatMap(result => result.status === 'fulfilled' && result.value !== null ? [result.value] : [])
     if (saved.length === 0) {
       const failed = settled.find(result => result.status === 'rejected')
       if (failed === undefined) return
@@ -1387,8 +1385,13 @@ export const StudioView: FC<{
       return
     }
     const savedById = new Map(saved.map(item => [item.id, item]))
-    setCurrentBatch(current => current?.map(item => savedById.get(item.id) ?? item) ?? null)
-    setSelected(savedById.get(activeId) ?? saved[0]!)
+    const live = viewRef.current
+    showView({
+      selected: live.selected?.id === activeId ? (savedById.get(activeId) ?? live.selected) : live.selected,
+      currentBatch: live.currentBatch?.map(item => savedById.get(item.id) ?? item) ?? null,
+      selectedBatchIds: live.selectedBatchIds,
+      batchKind: live.batchKind,
+    })
     setError(null)
     // Saving is the "keep this" signal: land the saved images on the infinite
     // canvas even if they were generated in preview mode (dedupe keeps
@@ -1409,7 +1412,7 @@ export const StudioView: FC<{
     const attachmentId = selected.attachment.attachmentId
     const savedPath = selected.savedTo
     session.dropResult(idToDelete)
-    const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.savePending(idToDelete), session.saveStored(idToDelete))
+    const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.saveStored(idToDelete))
     const remaining = currentBatch?.filter(item => item.id !== idToDelete) ?? null
     const previousView: StudioViewState = { selected, currentBatch, selectedBatchIds, batchKind }
     const nextView: StudioViewState = currentBatch === null
@@ -1419,8 +1422,9 @@ export const StudioView: FC<{
         : remaining !== null && remaining.length === 1
           ? { currentBatch: null, selected: remaining[0]!, selectedBatchIds: selectedBatchIds.filter(id => id !== idToDelete), batchKind }
           : { currentBatch: null, selected: null, selectedBatchIds: [], batchKind }
-    // Block an in-flight auto-save from putting this image back before the tombstone lands.
-    session.keepView(nextView)
+    // Block an in-flight save from putting this image back. The prepared view
+    // stays in the session if the workbench unmounts before this finishes.
+    session.prepareDelete(nextView)
     setShowDeleteModal(false)
     try {
       if (deleteWorkspaceFiles && typeof savedPath === 'string' && savedPath.trim().length > 0) {
@@ -1440,14 +1444,21 @@ export const StudioView: FC<{
       }
       if (tombstone) await deleteGalleryItem(idToDelete)
       evictAttachmentCache(attachmentId)
-      if (!studioDeleteStillOwns(session.view(), nextView)) return
-      if (!aliveRef.current) return
-      showView(nextView)
-      flash(t('deletedToast'))
+      const owns = studioDeleteStillOwns(session.view(), nextView)
+      if (owns && aliveRef.current) {
+        showView(nextView)
+        flash(t('deletedToast'))
+      }
+      session.finishDelete()
     } catch (delError) {
-      if (!studioDeleteStillOwns(session.view(), nextView)) return
-      session.keepView(previousView)
-      if (aliveRef.current) setError(messageOf(delError))
+      const owns = studioDeleteStillOwns(session.view(), nextView)
+      if (owns) {
+        session.restoreResult(idToDelete)
+        viewRef.current = previousView
+        session.keepView(previousView)
+        if (aliveRef.current) setError(messageOf(delError))
+      }
+      session.finishDelete()
     }
   }
 
@@ -1488,6 +1499,7 @@ export const StudioView: FC<{
       // succeeded (so a failed write cannot silently drop the favorite).
       try {
         const updated = await saveGalleryEntry({ ...selected, isFavorite: true })
+        if (updated === null) return
         setSelected(curr => (curr !== null && curr.id === targetId ? updated : curr))
         if (currentBatch) {
           setCurrentBatch(prev => prev ? prev.map(i => i.id === targetId ? updated : i) : prev)

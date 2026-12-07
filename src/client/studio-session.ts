@@ -111,17 +111,24 @@ export interface StudioSession {
    * Selection changes call `keepView` immediately, so this sees the live choice.
    */
   revise(resultId: string, update: Omit<StudioOutcome, 'seq'>): boolean
-  /** A gallery write for this result has started. Overlapping writes are counted. */
-  beginSave(id: string): void
-  /** One gallery write finished. A failure leaves the id pending while another write is outstanding. */
-  endSave(id: string, saved: boolean): void
+  /** A gallery write for this result has started. The token identifies this attempt. */
+  beginSave(id: string): number
+  /** One gallery write finished. Other attempts for the same id stay pending. */
+  endSave(id: string, token: number, saved: boolean): void
   /** Whether a gallery write for this result is still running. */
   savePending(id: string): boolean
   /** Whether a gallery write for this result has already stored it. */
   saveStored(id: string): boolean
-  /** The user removed this result. A write that finishes later must not select it again. */
+  /** Suppress gallery writes that are already in flight for this result. */
   dropResult(id: string): void
-  resultDropped(id: string): boolean
+  /** Undo `dropResult` after a failed delete. Later attempts are unaffected. */
+  restoreResult(id: string): void
+  /** Whether this write attempt was suppressed by a delete that is still in effect. */
+  resultDropped(token: number): boolean
+  /** The view a delete prepared, while that delete is still the one on screen. */
+  prepareDelete(next: StudioViewState): void
+  finishDelete(): void
+  pendingDelete(): StudioViewState | undefined
   /** Abort the running generation at the user's request. */
   cancel(): void
   /** Whether a mounted workbench already showed this outcome, so a remount does not repeat its error or notice. */
@@ -148,9 +155,11 @@ export function createStudioSession(): StudioSession {
   let controller: AbortController | undefined
   let view: StudioViewState | undefined
   let form: StudioFormState | undefined
-  const saveCounts = new Map<string, number>()
+  const saveTokens = new Map<string, Set<number>>()
   const storedSaves = new Set<string>()
-  const droppedResults = new Set<string>()
+  const droppedTokens = new Set<number>()
+  let nextSaveToken = 0
+  let deletePrepared: StudioViewState | undefined
   let seq = 0
   let deliveredSeq = 0
   const publish = (next: StudioSessionSnapshot): void => {
@@ -183,17 +192,28 @@ export function createStudioSession(): StudioSession {
       })
       return true
     },
-    beginSave: id => { saveCounts.set(id, (saveCounts.get(id) ?? 0) + 1) },
-    endSave: (id, saved) => {
-      const left = (saveCounts.get(id) ?? 1) - 1
-      if (left <= 0) saveCounts.delete(id)
-      else saveCounts.set(id, left)
-      if (saved) storedSaves.add(id)
+    beginSave: id => {
+      const token = ++nextSaveToken
+      const tokens = saveTokens.get(id) ?? new Set<number>()
+      tokens.add(token)
+      saveTokens.set(id, tokens)
+      return token
     },
-    savePending: id => (saveCounts.get(id) ?? 0) > 0,
+    endSave: (id, token, saved) => {
+      const tokens = saveTokens.get(id)
+      tokens?.delete(token)
+      if (tokens !== undefined && tokens.size === 0) saveTokens.delete(id)
+      if (saved && !droppedTokens.has(token)) storedSaves.add(id)
+      droppedTokens.delete(token)
+    },
+    savePending: id => (saveTokens.get(id)?.size ?? 0) > 0,
     saveStored: id => storedSaves.has(id),
-    dropResult: id => { droppedResults.add(id) },
-    resultDropped: id => droppedResults.has(id),
+    dropResult: id => { for (const token of saveTokens.get(id) ?? []) droppedTokens.add(token) },
+    restoreResult: id => { for (const token of saveTokens.get(id) ?? []) droppedTokens.delete(token) },
+    resultDropped: token => droppedTokens.has(token),
+    prepareDelete: next => { deletePrepared = next; view = next },
+    finishDelete: () => { deletePrepared = undefined },
+    pendingDelete: () => deletePrepared,
     revise: (resultId, update) => {
       if (controller !== undefined) return false
       if (view?.selected?.id !== resultId) return false
@@ -322,13 +342,12 @@ export function confirmedProviderSelection(form: Pick<StudioFormState, 'provider
 }
 
 /**
- * Delete must write a tombstone when the gallery has the item, or when a
- * write for it is still running or has already stored it. A finished failure
- * with nothing outstanding can be removed locally.
+ * Delete writes a tombstone when the gallery has the item or a write has
+ * already stored it. An in-flight write is suppressed by its own token, so a
+ * later result that reuses the id can still be saved.
  */
-export function studioDeleteNeedsTombstone(inGallery: boolean, pending: boolean, stored: boolean): boolean {
-  if (inGallery) return true
-  return pending || stored
+export function studioDeleteNeedsTombstone(inGallery: boolean, stored: boolean): boolean {
+  return inGallery || stored
 }
 
 /** A delete may still change the view when nothing newer has replaced the one it prepared. */
@@ -337,12 +356,12 @@ export function studioDeleteStillOwns(current: StudioViewState | undefined, expe
 }
 
 /**
- * The view to keep when the workbench unmounts. A delete may already have
- * moved the session off the image React still has selected; that prepared
- * view wins over the stale snapshot.
+ * The view to keep when the workbench unmounts. Only a delete that still owns
+ * the session keeps its prepared view. Any other selection difference uses the
+ * React snapshot, which is what the user last saw.
  */
-export function studioUnmountView(sessionView: StudioViewState | undefined, reactView: StudioViewState): StudioViewState {
-  if (sessionView !== undefined && sessionView.selected?.id !== reactView.selected?.id) return sessionView
+export function studioUnmountView(sessionView: StudioViewState | undefined, reactView: StudioViewState, pendingDelete: StudioViewState | undefined): StudioViewState {
+  if (pendingDelete !== undefined && sessionView === pendingDelete) return pendingDelete
   return reactView
 }
 
