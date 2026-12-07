@@ -36,7 +36,7 @@ import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GI
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
-import { autoSaveStudioResult, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioFormActionAfterConfigLoad, studioFormReference, studioSession, type StudioFormState, type StudioViewState } from './studio-session.js'
+import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioFormActionAfterConfigLoad, studioFormReference, studioSession, type StudioFormState, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
@@ -300,6 +300,7 @@ export const StudioView: FC<{
   const [batchKind, setBatchKind] = useState<BatchKind | null>(() => restoredView?.batchKind ?? null)
   const [comparisonEnabled, setComparisonEnabled] = useState(() => restoredForm?.comparisonEnabled ?? false)
   const [comparisonProviderKeys, setComparisonProviderKeys] = useState<string[]>(() => restoredForm?.comparisonProviderKeys ?? [])
+  const [providerConfirmed, setProviderConfirmed] = useState(() => restoredForm?.providerConfirmed === true)
   const isGenerating = sessionState.generating
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -442,7 +443,6 @@ export const StudioView: FC<{
   // The form captured for this mount. Cleared after the first successful
   // non-silent load so a later manual retry still applies the active provider.
   const restoredFormRef = useRef(restoredForm)
-  const initialConfigSettledRef = useRef(false)
 
   const loadConfig = useCallback(async (options?: { silent?: boolean; signal?: AbortSignal }) => {
     const silent = options?.silent === true
@@ -457,17 +457,19 @@ export const StudioView: FC<{
       if (signal?.aborted) return
       if (!response.ok || !('providers' in payload)) throw new Error('error' in payload && payload.error ? payload.error : 'Studio unavailable')
       setConfig(payload)
-      const restored = restoredFormRef.current
       const decision = studioFormActionAfterConfigLoad({
         silent,
-        restored: silent || restored === undefined ? undefined : { provider: restored.provider, channel: restored.channel, model: restored.model },
+        restored: silent ? undefined : confirmedProviderSelection(restoredFormRef.current ?? undefined),
         current: formStateRef.current,
         payload,
         // Match the previous silent refresh: the model field is the generate
         // model. Edit mode displays the edit model separately.
         mode: 'generate',
       })
-      if (!silent) restoredFormRef.current = undefined
+      if (!silent) {
+        restoredFormRef.current = undefined
+        setProviderConfirmed(true)
+      }
       if (decision.kind === 'apply') {
         applyProvider(decision.profile)
         if (!silent) setComparisonProviderKeys(initialComparisonProviders(payload.providers, decision.profile.provider, decision.profile.channel))
@@ -480,7 +482,6 @@ export const StudioView: FC<{
         setComparisonProviderKeys(current => current.filter(selectedKey =>
           payload.providers.some(item => studioTargetKey(item.provider, item.channel) === selectedKey && item.configured)))
       }
-      if (!silent) initialConfigSettledRef.current = true
       return payload
     } catch (fetchError) {
       if (!silent && !signal?.aborted) setConfigError(messageOf(fetchError))
@@ -582,15 +583,14 @@ export const StudioView: FC<{
     frameDuration,
     comparisonEnabled,
     comparisonProviderKeys,
+    providerConfirmed,
   }
-  // A seat that already had a form keeps it even if this mount is left before
-  // config returns. A first visit waits until config has been applied, so the
-  // placeholder provider is not what comes back.
-  const formCommittedRef = useRef(restoredForm !== undefined)
+  // Prompt and references are kept even when configuration has not succeeded.
+  // providerConfirmed stays false until then, so the next load can still apply
+  // the active provider without dropping the draft.
   useEffect(() => () => {
     session.keepView(viewRef.current)
     if (formRef.current === null) return
-    if (!formCommittedRef.current && !initialConfigSettledRef.current) return
     session.keepForm(formRef.current)
   }, [session])
 
@@ -747,6 +747,13 @@ export const StudioView: FC<{
     () => localizeRatioOptions(comparisonOptionUnion(comparisonProfiles, 'ratioOptions'), lang),
     [comparisonProfiles, lang],
   )
+  // A restored comparison with fewer than two usable providers cannot run and
+  // would hide the single-model control. Drop back to single model once config
+  // is known; before that, keep the restored choice.
+  useEffect(() => {
+    const next = keepStudioComparison(comparisonEnabled, comparisonProfiles.length, config !== null)
+    if (next !== comparisonEnabled) setComparisonEnabled(next)
+  }, [comparisonEnabled, comparisonProfiles.length, config])
 
   const applyProvider = (profile: StudioProviderProfile) => {
     setProvider(profile.provider)
@@ -763,6 +770,7 @@ export const StudioView: FC<{
   const changeProvider = (value: string, channelId?: string) => {
     const profile = config?.providers.find(item => item.provider === value && (channelId === undefined || item.channel === channelId))
     if (profile !== undefined) {
+      setProviderConfirmed(true)
       applyProvider(profile)
       const providerMax = value === 'dashscope' ? 3 : 5
       if (referencesRef.current.length > providerMax) {
@@ -1085,6 +1093,7 @@ export const StudioView: FC<{
       manyKind: 'multi-model' | 'multi-image',
       generationNotice: string | undefined,
     ): Promise<void> => {
+      if (controller.signal.aborted) return
       if (startedOnInfinite && galleryEntries.length > 0) {
         pushTlLandings(galleryEntries.map(entry => ({
           galleryId: entry.id,
@@ -1094,7 +1103,17 @@ export const StudioView: FC<{
           model: entry.model,
         })))
       }
-      if (controller.signal.aborted) return
+      const view: StudioViewState | undefined = galleryEntries.length > 1
+        ? { currentBatch: galleryEntries, selectedBatchIds: [galleryEntries[0]!.id], batchKind: manyKind, selected: galleryEntries[0]! }
+        : galleryEntries.length === 1
+          ? { currentBatch: null, selectedBatchIds: [], batchKind: null, selected: galleryEntries[0]! }
+          : undefined
+      const resultId = view?.selected?.id
+      // Show the result before the gallery write. Cancel during that write
+      // must not drop the image, and a failed write leaves it unsaved.
+      const published = session.settle(controller, { view, notice: generationNotice })
+      outcome = undefined
+      if (!published || resultId === undefined) return
       const auto = await autoSaveStudioResult({
         comparison,
         requestedCount: requested,
@@ -1102,17 +1121,21 @@ export const StudioView: FC<{
         galleryIds: new Set(itemsRef.current.map(entry => entry.id)),
         save: entry => saveGalleryEntry(entry),
       })
-      const entries = auto.entries
-      const view: StudioViewState | undefined = entries.length > 1
-        ? { currentBatch: entries, selectedBatchIds: [entries[0]!.id], batchKind: manyKind, selected: entries[0]! }
-        : entries.length === 1
-          ? { currentBatch: null, selectedBatchIds: [], batchKind: null, selected: entries[0]! }
-          : undefined
-      outcome = {
-        view,
-        error: auto.error,
-        notice: generationNotice ?? (auto.saved ? t('savedToGallery') : undefined),
+      if (auto.error !== undefined) {
+        session.revise(resultId, { error: auto.error })
+        return
       }
+      if (!auto.saved) return
+      const savedEntry = auto.entries[0]
+      const savedView: StudioViewState | undefined = view === undefined || savedEntry === undefined ? undefined : {
+        ...view,
+        selected: view.selected?.id === savedEntry.id ? savedEntry : view.selected,
+        currentBatch: view.currentBatch?.map(item => item.id === savedEntry.id ? savedEntry : item) ?? null,
+      }
+      session.revise(resultId, {
+        ...(savedView === undefined ? {} : { view: savedView }),
+        ...(generationNotice === undefined ? { notice: t('savedToGallery') } : {}),
+      })
     }
     try {
       const referencesPayload: StudioReference[] | undefined = mode === 'edit' && references.length > 0
@@ -1272,11 +1295,12 @@ export const StudioView: FC<{
     if (outcome === undefined || session.delivered(outcome.seq)) return
     session.markDelivered(outcome.seq)
     if (outcome.view !== undefined) {
+      const sameResult = outcome.view.selected?.id !== undefined && outcome.view.selected.id === selected?.id
       setCurrentBatch(outcome.view.currentBatch)
       setSelectedBatchIds(outcome.view.selectedBatchIds)
       setBatchKind(outcome.view.batchKind)
       setSelected(outcome.view.selected)
-      resetFit()
+      if (!sameResult) resetFit()
     }
     if (outcome.error !== undefined) setError(outcome.error)
     if (outcome.notice !== undefined) flash(outcome.notice)
@@ -1986,7 +2010,7 @@ export const StudioView: FC<{
                 </div>
               )
             ) : <>
-              {comparisonProfiles.length >= 2 && (
+              {(comparisonProfiles.length >= 2 || comparisonEnabled) && (
                 <div className="dsh-ig-generation-kind" role="group" aria-label={t('compareModels')}>
                   <button type="button" className={!comparisonEnabled ? 'is-active' : ''} onClick={() => toggleComparison(false)}>{t('singleModel')}</button>
                   <button type="button" className={comparisonEnabled ? 'is-active' : ''} onClick={() => toggleComparison(true)}><Copy size={13} />{t('compareModels')}</button>

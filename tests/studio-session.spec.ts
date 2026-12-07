@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { GalleryItem } from '../src/client/gallery-store.js'
 import {
   autoSaveStudioResult,
+  confirmedProviderSelection,
   createStudioSession,
+  keepStudioComparison,
   recreateStudioReferencePreview,
   revokeStudioReferencePreviews,
   saveStudioGalleryEntry,
@@ -91,6 +93,7 @@ function formWith(overrides: Partial<StudioFormState> = {}): StudioFormState {
     frameDuration: '',
     comparisonEnabled: false,
     comparisonProviderKeys: [],
+    providerConfirmed: true,
     ...overrides,
   }
 }
@@ -207,6 +210,73 @@ describe('workbench form across unmount (#190)', () => {
       current: { provider: 'dashscope', model: 'wan' },
       payload,
     })).toEqual({ kind: 'apply', profile: google })
+  })
+
+  it('keeps a draft typed before configuration succeeds and still lets the active provider apply', () => {
+    const session = createStudioSession()
+    const file = new File([Uint8Array.from([9])], 'draft.png', { type: 'image/png' })
+    session.keepForm(formWith({
+      providerConfirmed: false,
+      provider: 'google',
+      model: '',
+      ratio: '1:1',
+      prompt: 'draft before config',
+      references: [{ id: 'draft-ref', file }],
+    }))
+    const draft = session.form()
+    expect(draft?.prompt).toBe('draft before config')
+    expect(draft?.references[0]?.file).toBe(file)
+    expect(confirmedProviderSelection(draft)).toBeUndefined()
+    const google = profile('google', 'gemini')
+    const openai = profile('openai', 'gpt-image')
+    expect(studioFormActionAfterConfigLoad({
+      silent: false,
+      restored: confirmedProviderSelection(draft),
+      current: { provider: 'google', model: '' },
+      payload: { providers: [google, openai], activeProvider: 'openai' },
+    })).toEqual({ kind: 'apply', profile: openai })
+    expect(confirmedProviderSelection(formWith())).toEqual({ provider: 'openai', model: 'gpt-image-alt' })
+  })
+
+  it('drops a restored comparison once fewer than two providers can run it', () => {
+    expect(keepStudioComparison(true, 0, false)).toBe(true)
+    expect(keepStudioComparison(true, 2, true)).toBe(true)
+    expect(keepStudioComparison(true, 1, true)).toBe(false)
+    expect(keepStudioComparison(false, 3, true)).toBe(false)
+  })
+})
+
+describe('workbench result before auto-save (#190)', () => {
+  it('keeps a settled result when cancel runs during the gallery write, and a failed write leaves it unsaved', () => {
+    const session = createStudioSession()
+    const controller = new AbortController()
+    const result = viewOf('result')
+    expect(session.start(controller)).toBe(true)
+    expect(session.settle(controller, { view: result })).toBe(true)
+    session.cancel()
+    expect(controller.signal.aborted).toBe(false)
+    expect(session.view()?.selected?.id).toBe('result')
+    expect(session.revise('result', { error: 'gallery failed' })).toBe(true)
+    expect(session.view()?.selected?.id).toBe('result')
+    expect(session.getSnapshot().outcome?.error).toBe('gallery failed')
+    const saved = viewOf('result')
+    expect(session.revise('result', { view: saved, notice: 'saved' })).toBe(true)
+    expect(session.view()).toBe(saved)
+  })
+
+  it('ignores a save update once another generation is running or the result changed', () => {
+    const session = createStudioSession()
+    const first = new AbortController()
+    session.start(first)
+    session.settle(first, { view: viewOf('result') })
+    const next = new AbortController()
+    session.start(next)
+    expect(session.revise('result', { error: 'late' })).toBe(false)
+    expect(session.getSnapshot().outcome?.error).toBeUndefined()
+    session.settle(next)
+    session.keepView(viewOf('other'))
+    expect(session.revise('result', { error: 'late' })).toBe(false)
+    expect(session.view()?.selected?.id).toBe('other')
   })
 })
 

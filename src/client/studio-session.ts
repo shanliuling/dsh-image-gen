@@ -56,6 +56,12 @@ export interface StudioFormState {
   frameDuration: string
   comparisonEnabled: boolean
   comparisonProviderKeys: string[]
+  /**
+   * True after a config load applied the provider, or the user picked one.
+   * A draft kept before that still restores the prompt and references; the
+   * next load may apply the active provider.
+   */
+  providerConfirmed: boolean
 }
 
 /** Provider fields a config reload is allowed to reconcile. */
@@ -98,7 +104,12 @@ export interface StudioSession {
   /** Begin a generation owned by this controller; false while another is running. */
   start(controller: AbortController): boolean
   /** End the generation of this controller; a stale or cancelled one changes nothing. */
-  settle(controller: AbortController, outcome?: Omit<StudioOutcome, 'seq'>): void
+  settle(controller: AbortController, outcome?: Omit<StudioOutcome, 'seq'>): boolean
+  /**
+   * Update the result already on screen after the generation settled.
+   * Ignored once another generation is running, or once a different result is selected.
+   */
+  revise(resultId: string, update: Omit<StudioOutcome, 'seq'>): boolean
   /** Abort the running generation at the user's request. */
   cancel(): void
   /** Whether a mounted workbench already showed this outcome, so a remount does not repeat its error or notice. */
@@ -148,13 +159,24 @@ export function createStudioSession(): StudioSession {
       return true
     },
     settle: (owner, outcome) => {
-      if (controller !== owner) return
+      if (controller !== owner) return false
       controller = undefined
       if (outcome?.view !== undefined) view = outcome.view
       publish({
         generating: false,
         outcome: outcome === undefined ? snapshot.outcome : { ...outcome, seq: ++seq },
       })
+      return true
+    },
+    revise: (resultId, update) => {
+      if (controller !== undefined) return false
+      if (view?.selected?.id !== resultId) return false
+      if (update.view !== undefined) {
+        if (update.view.selected?.id !== resultId) return false
+        view = update.view
+      }
+      publish({ generating: false, outcome: { ...update, seq: ++seq } })
+      return true
     },
     cancel: () => {
       const running = controller
@@ -257,6 +279,27 @@ export function studioFormActionAfterConfigLoad(options: {
     return fallback === undefined ? { kind: 'keep' } : { kind: 'apply', profile: fallback }
   }
   return modelAction(profile, subject.model, mode)
+}
+
+/**
+ * Provider fields a config load should restore. An unconfirmed draft keeps
+ * its prompt and references on the form, and this returns undefined so the
+ * load can still apply the active provider.
+ */
+export function confirmedProviderSelection(form: Pick<StudioFormState, 'provider' | 'channel' | 'model' | 'providerConfirmed'> | undefined): StudioProviderSelection | undefined {
+  if (form === undefined || form.providerConfirmed !== true) return undefined
+  return {
+    provider: form.provider,
+    ...(form.channel === undefined ? {} : { channel: form.channel }),
+    model: form.model,
+  }
+}
+
+/** A comparison stays selected until config shows fewer than two usable providers. */
+export function keepStudioComparison(enabled: boolean, usableProviders: number, configReady: boolean): boolean {
+  if (!enabled) return false
+  if (!configReady) return true
+  return usableProviders >= 2
 }
 
 /** Single successful result. Comparisons and multi-image requests stay on the manual save path. */
