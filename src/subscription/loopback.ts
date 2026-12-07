@@ -171,8 +171,13 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reje
   return { promise, resolve, reject }
 }
 
-/** Wait until the response bytes are flushed or the socket is already gone. */
+/**
+ * Wait until the response bytes are flushed. A browser that already
+ * disconnected during token exchange has destroyed the response; `end`
+ * never calls back in that case, so waiting would leave the port bound.
+ */
 function finishResponse(res: http.ServerResponse, body: string): Promise<void> {
+  if (res.destroyed) return Promise.resolve()
   return new Promise(resolve => {
     let settled = false
     const done = () => {
@@ -182,6 +187,10 @@ function finishResponse(res: http.ServerResponse, body: string): Promise<void> {
     }
     res.once('error', done)
     res.once('close', done)
+    if (res.destroyed) {
+      done()
+      return
+    }
     res.end(body, done)
   })
 }

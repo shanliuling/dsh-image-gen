@@ -1,5 +1,6 @@
 import http from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import net from 'node:net'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -191,6 +192,39 @@ describe('OAuth loopback server', () => {
     await expect(loop.done).resolves.toEqual({ ok: true })
     expect(await portBusy(port)).toBe(false)
   })
+
+  it('releases the port when the browser disconnects during token exchange', async () => {
+    const port = await freePort()
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let started = false
+    const loop = startLoopback({
+      redirectUri: redirect(port),
+      onCode: async () => {
+        started = true
+        await gate
+        return 'LATE'
+      },
+    })
+    trackLoop(loop)
+    await loop.ready
+    const socket = net.connect(port, '127.0.0.1')
+    cleanup.push(() => new Promise(resolve => {
+      socket.destroy()
+      resolve()
+    }))
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject)
+      socket.once('connect', () => resolve())
+    })
+    socket.write(`GET /auth/callback?code=1&state=s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`)
+    await vi.waitFor(() => expect(started).toBe(true))
+    socket.destroy()
+    await new Promise<void>(resolve => socket.once('close', () => resolve()))
+    release()
+    await expect(loop.done).resolves.toEqual({ ok: true })
+    expect(await portBusy(port)).toBe(false)
+  })
 })
 
 describe('subscription login lifecycle', () => {
@@ -255,6 +289,31 @@ describe('subscription login lifecycle', () => {
     const next = await second
     expect(new URL(next.url).searchParams.get('state')).not.toBe(state)
     expect(await portBusy(codexPort)).toBe(true)
+  })
+
+  it('keeps a replacement wait visible so unload still releases the port', async () => {
+    let release: (response: Response) => void = () => {}
+    const gate = new Promise<Response>(resolve => { release = resolve })
+    const fetchMock = vi.fn(() => gate)
+    const set = vi.fn(async () => {})
+    const manager = managerOf(fetchMock, set)
+    const first = await manager.beginLogin('codex')
+    const state = new URL(first.url).searchParams.get('state') ?? ''
+    const page = hit(codexPort, new URL(CODEX_REDIRECT_URI).pathname, { code: 'abc', state })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const replacement = expect(manager.beginLogin('codex')).rejects.toThrow('loopback aborted')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    let disposed = false
+    const stopping = manager.dispose().then(() => { disposed = true })
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(disposed).toBe(false)
+    expect(set).not.toHaveBeenCalled()
+    release(oauthOk())
+    expect(await page).toContain('登录成功')
+    expect(set).toHaveBeenCalledTimes(1)
+    await stopping
+    expect(await portBusy(codexPort)).toBe(false)
+    await replacement
   })
 
   it('dispose releases every vendor loopback and refuses another login', async () => {

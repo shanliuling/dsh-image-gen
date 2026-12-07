@@ -228,8 +228,8 @@ export class SubscriptionManager {
       await loop.ready
     } catch (error) {
       this.pending.delete(pkce.state)
-      if (this.sessions.get(vendor) === session) this.sessions.delete(vendor)
       await loop.done.then(() => undefined, () => undefined)
+      if (this.sessions.get(vendor) === session) this.sessions.delete(vendor)
       throw error
     }
     return { url }
@@ -237,19 +237,20 @@ export class SubscriptionManager {
 
   /**
    * Stop this vendor's current loopback and wait until its port is free.
-   * When the callback already won, this waits for token exchange instead of
-   * cancelling it, and leaves that pending row for the callback to consume.
+   * The session stays tracked for that wait: once the callback has been
+   * accepted, abort does not cancel token exchange, and plugin unload must
+   * still be able to see the server and wait for it to close.
    */
   private async cancelVendor(vendor: SubscriptionVendor): Promise<void> {
     const existing = this.sessions.get(vendor)
     if (existing === undefined) return
-    this.sessions.delete(vendor)
     existing.controller.abort()
     try {
       await existing.done
     } catch {
       this.pending.delete(existing.state)
     }
+    if (this.sessions.get(vendor) === existing) this.sessions.delete(vendor)
   }
 
   /** Loopback callback: validate state, exchange the code, store the blob. */
