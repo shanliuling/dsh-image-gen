@@ -389,6 +389,27 @@ describe('DSH client compatibility', () => {
     await fiber.dispose()
   })
 
+  it('registers the gallery as a global left-sidebar panel', async () => {
+    const harness = clientHarness({ connection: {}, remote: { credentials: { describe: vi.fn(), set: vi.fn() } } })
+    const fiber = harness.ctx.plugin(plugin)
+    await fiber.await()
+
+    expect(harness.registrations.has('main')).toBe(true)
+    expect(harness.registrations.has('sidebar.panellist')).toBe(true)
+    harness.registrations.get('main')?.()
+    harness.registrations.get('sidebar.panellist')?.()
+
+    const main = harness.slotRegistrations.find(({ options }) => options.name === 'main' && options.key === 'image-gen')
+    expect(main).toBeDefined()
+    expect((main?.options.inject as () => unknown)()).toMatchObject({ inSidebar: false, defaultTab: 'gallery' })
+
+    const panel = harness.slotRegistrations.find(({ options }) => options.name === 'sidebar.panellist' && options.id === 'image-gen')
+    expect(panel?.options).toMatchObject({ order: 15 })
+    expect((panel?.options.label as () => string)()).toBe('画廊')
+
+    await fiber.dispose()
+  })
+
   it('puts the studio shortcut beside the model select only when the host has a right sidebar', async () => {
     const harness = clientHarness({ connection: {}, remote: { credentials: { describe: vi.fn(), set: vi.fn() } } })
     const fiber = harness.ctx.plugin(plugin)

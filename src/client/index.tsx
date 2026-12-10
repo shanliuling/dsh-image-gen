@@ -4,6 +4,7 @@ import './tl/css-supports-shim.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
 import { useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
+import { Image as ImageIcon } from 'lucide-react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { fetchSettingsHealth, settingsState, type SettingsScopeSnapshot, type SettingsState } from './settings-state.js'
@@ -201,10 +202,16 @@ interface SidebarRightTabsFace {
   }): () => void
 }
 
+/** Owner props supplied by DSH's root-scoped `sidebar.panellist` icon slot. */
+interface SidebarPanelIconProps {
+  size: number
+  active?: boolean
+}
 
-
-
-
+/** Decorative gallery glyph; the sidebar row owns the accessible label and active styling. */
+function ImageGenSidebarIcon({ size }: SidebarPanelIconProps) {
+  return <ImageIcon size={size} aria-hidden />
+}
 
 /**
  * Required browser services. The settings form reader is deliberately absent:
@@ -450,7 +457,30 @@ export function apply(ctx: Context): void {
     inject: () => ({ locale, credentialEvents }),
   }, GalleryViewTab))
 
-  // 4. Right-sidebar studio tab (DSH 0.1.5 official `sidebar.right.pane.tab`
+  // 4. Global left-sidebar panel (DSH `main` + `sidebar.panellist`). Both
+  // injections are deferred seats: hosts without the global sidebar never call
+  // the factories, so older hosts keep only the conversation-view entry above.
+  ;(ctx.slots.inject as SlotInject)('main', () => register({
+    name: 'main',
+    key: 'image-gen',
+    inject: (): GalleryViewTabProps => ({
+      locale,
+      credentialEvents,
+      inSidebar: false,
+      defaultTab: 'gallery',
+    }),
+  }, GalleryViewTab))
+  ;(ctx.slots.inject as SlotInject)('sidebar.panellist', () => register({
+    name: 'sidebar.panellist',
+    id: 'image-gen',
+    order: 15,
+    label: () => {
+      const active = locale?.getSnapshot?.()?.active
+      return active?.startsWith('en') ? 'Images' : '画廊'
+    },
+  }, ImageGenSidebarIcon))
+
+  // 5. Right-sidebar studio tab (DSH 0.1.5 official `sidebar.right.pane.tab`
   // seat): the native conversation keeps the main column while the workbench -
   // tldraw infinite canvas + generate form + recent list - docks beside it in
   // the old image-details seat. Two-stage registration, exactly as
