@@ -155,6 +155,57 @@ describe('generateGoogleImage', () => {
     })).resolves.toMatchObject({ mediaType: 'image/jpeg' })
   })
 
+  it('downloads a native fileData reference instead of failing on missing inline bytes', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
+    const fetchMock = vi.fn(async (url: string) => url === 'https://obj.example/media/abc'
+      ? new Response(png, { status: 200, headers: { 'content-type': 'image/jpeg' } })
+      : response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'https://obj.example/media/abc', mimeType: 'image/jpeg' } }] } }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 4096, signal,
+    })).resolves.toEqual({ data: new Uint8Array(png), mediaType: 'image/png' })
+    const [fileUrl, fileInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(fileUrl).toBe('https://obj.example/media/abc')
+    expect(fileInit.headers).toEqual({})
+  })
+
+  it('sends the API key to a fileData reference on the endpoint origin and reads snake_case refs', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
+    const fetchMock = vi.fn(async (url: string) => url === 'https://relay.example/media/abc'
+      ? new Response(png, { status: 200, headers: { 'content-type': 'application/octet-stream' } })
+      : response({ candidates: [{ content: { parts: [{ file_data: { file_uri: 'https://relay.example/media/abc' } }] } }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint: 'https://relay.example/v1beta', native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 4096, signal,
+    })).resolves.toMatchObject({ mediaType: 'image/png' })
+    expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].headers).toEqual({ 'x-goog-api-key': 'key' })
+  })
+
+  it('enforces the byte limit and aborts on an oversized fileData download', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === 'https://obj.example/huge'
+      ? new Response(new Uint8Array(2048), { status: 200 })
+      : response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'https://obj.example/huge' } }] } }] })))
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal,
+    })).rejects.toThrow('Google image generation exceeded the 1024 byte image limit')
+  })
+
+  it('reports a failed fileData download', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === 'https://obj.example/gone'
+      ? new Response('expired', { status: 403 })
+      : response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'https://obj.example/gone' } }] } }] })))
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal,
+    })).rejects.toThrow('Google image generation file request failed (403)')
+  })
+
+  it('rejects a fileData reference that is not an HTTP URL', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'gs://bucket/image.png' } }] } }] })))
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal,
+    })).rejects.toThrow('Google image generation returned a non-HTTP file URI')
+  })
+
   it('includes an upstream error body in the diagnostic', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response({ error: { message: 'bad key' } }, { status: 403 })))
     await expect(generateGoogleImage({
