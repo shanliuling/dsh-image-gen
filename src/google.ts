@@ -1,8 +1,9 @@
 /** Google Gemini Interactions and opt-in generateContent adapters. */
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { AspectRatio, ImageSize } from './config.js'
-import type { WithProviderTransport } from './provider-transport.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
+import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
+import { downloadPublicImage } from './public-image-download.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
 
@@ -24,6 +25,7 @@ interface GoogleRequestBase extends WithProviderTransport {
   imageSize: ImageSize
   maxBytes: number
   signal: AbortSignal
+  strictImageDownloads?: boolean
 }
 
 /** Send one native Google text-to-image request. */
@@ -180,13 +182,28 @@ async function downloadGoogleFile(input: GoogleRequestBase, url: string, label: 
   try { target = new URL(url) } catch { throw new Error(`${label} returned an invalid file URI`) }
   if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error(`${label} returned a non-HTTP file URI`)
   const sameOrigin = target.origin === endpointOrigin(input.endpoint)
+  // The same public-HTTPS policy as every other provider's result download:
+  // pinned DNS, no redirects, and no provider proxy behind it.
+  if (input.strictImageDownloads === true) {
+    assertStrictDownloadTransport(input.transport)
+    const { data, contentType } = await downloadPublicImage(target.toString(), {
+      maxBytes: input.maxBytes,
+      signal: input.signal,
+      ...(sameOrigin ? { headers: { 'x-goog-api-key': input.apiKey } } : {}),
+    })
+    return { data, mimeType: mediaTypeOf(contentType?.split(';')[0]?.trim()) }
+  }
   const response = await guardedFetch(`${label} file request`, input.signal, () => (input.transport?.fetch ?? fetch)(target.toString(), {
     method: 'GET',
     redirect: 'error',
     signal: input.signal,
     headers: sameOrigin ? { 'x-goog-api-key': input.apiKey } : {},
   }), input.apiKey)
-  if (!response.ok) throw new Error(`${label} file request failed (${response.status})`)
+  if (!response.ok) {
+    // An unconsumed body keeps its connection alive; release it with the error.
+    if (response.body !== null) await response.body.cancel().catch(() => undefined)
+    throw new Error(`${label} file request failed (${response.status})`)
+  }
   const reader = response.body?.getReader()
   const chunks: Uint8Array[] = []
   let bytes = 0
@@ -199,6 +216,11 @@ async function downloadGoogleFile(input: GoogleRequestBase, url: string, label: 
       if (bytes > input.maxBytes) throw new Error(`${label} exceeded the ${String(input.maxBytes)} byte image limit`)
       chunks.push(next.value)
     }
+  } catch (error) {
+    // Releasing the lock alone leaves the transfer running; cancel it so an
+    // oversized or aborted read stops at the remote instead of draining.
+    if (reader !== undefined) await reader.cancel().catch(() => undefined)
+    throw error
   } finally {
     reader?.releaseLock()
   }

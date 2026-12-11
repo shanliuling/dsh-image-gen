@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { editGoogleImage, generateGoogleImage } from '../src/google.js'
+import { providerTransport } from '../src/provider-transport.js'
 
 const signal = new AbortController().signal
 const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions'
@@ -199,11 +200,62 @@ describe('generateGoogleImage', () => {
     })).rejects.toThrow('Google image generation file request failed (403)')
   })
 
+  it('cancels the response body of a failed fileData download', async () => {
+    let cancelled = false
+    const body = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])) }, cancel() { cancelled = true } })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === 'https://obj.example/gone'
+      ? new Response(body, { status: 403 })
+      : response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'https://obj.example/gone' } }] } }] })))
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal,
+    })).rejects.toThrow('file request failed (403)')
+    expect(cancelled).toBe(true)
+  })
+
+  it('cancels an oversized fileData download before releasing its reader', async () => {
+    let cancelled = false
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(2048)) },
+      cancel() { cancelled = true },
+    })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === 'https://obj.example/huge'
+      ? new Response(body, { status: 200 })
+      : response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'https://obj.example/huge' } }] } }] })))
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal,
+    })).rejects.toThrow('exceeded the 1024 byte image limit')
+    expect(cancelled).toBe(true)
+  })
+
   it('rejects a fileData reference that is not an HTTP URL', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'gs://bucket/image.png' } }] } }] })))
     await expect(generateGoogleImage({
       apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal,
     })).rejects.toThrow('Google image generation returned a non-HTTP file URI')
+  })
+
+  it('refuses a private fileData destination under strict downloads without fetching it', async () => {
+    const fetchMock = vi.fn(async () => response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'http://127.0.0.1:8080/private' } }] } }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal, strictImageDownloads: true,
+    })).rejects.toThrow('Image download requires a public HTTPS URL on port 443')
+    // Only the generateContent call happened; the file URI was never requested.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps inline strict responses with a proxied transport but never downloads fileData', async () => {
+    const transport = providerTransport({ google: { mode: 'proxy', url: 'http://127.0.0.1:9' } }, 'google')
+    vi.stubGlobal('fetch', vi.fn(async () => response({ candidates: [{ content: { parts: [{ inlineData: { data: image, mimeType: 'image/png' } }] } }] })))
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal, strictImageDownloads: true, transport,
+    })).resolves.toMatchObject({ mediaType: 'image/png' })
+    const fetchMock = vi.fn(async () => response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'https://obj.example/media/abc' } }] } }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal, strictImageDownloads: true, transport,
+    })).rejects.toThrow('Strict image downloads cannot use a provider proxy')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('includes an upstream error body in the diagnostic', async () => {

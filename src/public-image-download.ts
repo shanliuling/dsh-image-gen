@@ -24,7 +24,7 @@ export function isPublicAddress(address: string): boolean {
     : family === 6 && public6.check(address, 'ipv6') && !denied6.check(address, 'ipv6')
 }
 
-interface DownloadOptions { maxBytes: number; signal?: AbortSignal; authorization?: string; acceptSvg?: boolean }
+interface DownloadOptions { maxBytes: number; signal?: AbortSignal; authorization?: string; acceptSvg?: boolean; headers?: Record<string, string> }
 interface DownloadDeps {
   lookup?: (host: string, options: { all: true; verbatim: true }) => Promise<LookupAddress[]>
   request?: typeof httpsRequest
@@ -73,7 +73,7 @@ export async function downloadPublicImage(value: string, options: DownloadOption
   return await new Promise((resolveResult, reject) => {
     const req = request(url, {
       signal, lookup: pinnedLookup, agent: false,
-      headers: { accept, ...(options.authorization ? { authorization: options.authorization } : {}) },
+      headers: { accept, ...options.headers, ...(options.authorization ? { authorization: options.authorization } : {}) },
     }, res => {
       void (async () => {
         const status = res.statusCode ?? 0
