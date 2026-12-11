@@ -61,6 +61,12 @@ describe('public result-image transport', () => {
     expect(streamed.destroyed).toBe(true)
   })
 
+  it('sends caller headers on the pinned request', async () => {
+    const t = transport(200, [Buffer.from('image')], { 'content-type': 'image/png' })
+    await downloadPublicImage('https://example.test/a', { maxBytes: 8, headers: { 'x-goog-api-key': 'k' } }, t.deps)
+    expect(t.options.headers).toMatchObject({ 'x-goog-api-key': 'k', accept: expect.stringContaining('image/png') })
+  })
+
   it('negotiates SVG when the generation asked for a vector result', async () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')
     const t = transport(200, [svg], { 'content-type': 'image/svg+xml' })

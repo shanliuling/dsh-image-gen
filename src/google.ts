@@ -1,8 +1,9 @@
 /** Google Gemini Interactions and opt-in generateContent adapters. */
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { AspectRatio, ImageSize } from './config.js'
-import type { WithProviderTransport } from './provider-transport.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
+import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
+import { downloadPublicImage } from './public-image-download.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
 
@@ -24,6 +25,7 @@ interface GoogleRequestBase extends WithProviderTransport {
   imageSize: ImageSize
   maxBytes: number
   signal: AbortSignal
+  strictImageDownloads?: boolean
 }
 
 /** Send one native Google text-to-image request. */
@@ -113,15 +115,28 @@ async function requestGoogleImage(input: GoogleRequestBase & {
   }
   const image = input.native ? nativeOutputImage(payload) : outputImage(payload)
   if (image === undefined) throw new Error(`${label} returned no image: ${redactSecrets(text, input.apiKey).slice(0, ERROR_LIMIT)}`)
-  const data = decodeBase64(image.data, label)
-  if (data.byteLength > input.maxBytes) throw new Error(`${label} exceeded the ${String(input.maxBytes)} byte image limit`)
+  const located = 'url' in image
+    ? await downloadGoogleFile(input, image.url, label)
+    : decodeBase64(image.data, label)
+  return enforceImageLimits(located.data, located.mimeType ?? image.mime_type, input.maxBytes, label)
+}
+
+/** Apply the shared byte limit and MIME sniffing to inline and downloaded results alike. */
+function enforceImageLimits(data: Uint8Array, declaredMimeType: unknown, maxBytes: number, label: string): GeneratedImage {
+  // A 200 response can still carry no body (or only an empty one); without this
+  // check a zero-byte payload would pass with a declared image MIME type.
+  if (data.byteLength === 0) throw new Error(`${label} returned an empty image`)
+  if (data.byteLength > maxBytes) throw new Error(`${label} exceeded the ${String(maxBytes)} byte image limit`)
   // Bytes are the ground truth: sniff before honoring the declared type so a
   // proxy that drops or lies about mime_type cannot fail the host attachment
   // service with IMAGE_TYPE_MISMATCH (#61).
-  const mediaType = detectImageMediaType(data) ?? mediaTypeOf(image.mime_type ?? REQUESTED_MEDIA_TYPE)
-  if (mediaType === undefined) throw new Error(`${label} returned unsupported media type ${JSON.stringify(image.mime_type)}`)
+  const mediaType = detectImageMediaType(data) ?? mediaTypeOf(declaredMimeType ?? REQUESTED_MEDIA_TYPE)
+  if (mediaType === undefined) throw new Error(`${label} returned unsupported media type ${JSON.stringify(declaredMimeType)}`)
   return { data, mediaType }
 }
+
+/** What a native response can carry: inline base64 bytes, or a link to them. */
+type NativeImage = { data: string; mime_type?: unknown } | { url: string; mime_type?: unknown }
 
 /** Accept a versioned base, the existing interactions URL, or a full native URL. */
 function nativeGoogleUrl(endpoint: string, model?: string): URL {
@@ -143,7 +158,7 @@ export function googleModelsEndpoint(endpoint: string, native: boolean): string 
   return url.toString()
 }
 
-function nativeOutputImage(value: unknown): { data: string; mime_type?: unknown } | undefined {
+function nativeOutputImage(value: unknown): NativeImage | undefined {
   const candidates = record(value)?.candidates
   if (!Array.isArray(candidates)) return undefined
   for (const candidate of candidates) {
@@ -154,9 +169,76 @@ function nativeOutputImage(value: unknown): { data: string; mime_type?: unknown 
       if (part?.thought === true) continue
       const image = record(part?.inlineData ?? part?.inline_data)
       if (typeof image?.data === 'string') return { data: image.data, mime_type: image.mimeType ?? image.mime_type }
+      // Gemini's standard file reference. Relays that offload generated media
+      // to object storage answer with this instead of inline base64.
+      const file = record(part?.fileData ?? part?.file_data)
+      const url = [file?.fileUri, file?.file_uri, file?.url, part?.url].find(candidate => typeof candidate === 'string' && candidate.trim().length > 0)
+      if (typeof url === 'string') return { url: url.trim(), mime_type: file?.mimeType ?? file?.mime_type }
     }
   }
   return undefined
+}
+
+/** Fetch a native `fileData` reference; the API key only travels to the same origin as the endpoint. */
+async function downloadGoogleFile(input: GoogleRequestBase, url: string, label: string): Promise<{ data: Uint8Array; mimeType: ImageMediaType | undefined }> {
+  let target: URL
+  try { target = new URL(url) } catch { throw new Error(`${label} returned an invalid file URI`) }
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error(`${label} returned a non-HTTP file URI`)
+  const sameOrigin = target.origin === endpointOrigin(input.endpoint)
+  // The same public-HTTPS policy as every other provider's result download:
+  // pinned DNS, no redirects, and no provider proxy behind it.
+  if (input.strictImageDownloads === true) {
+    assertStrictDownloadTransport(input.transport)
+    const { data, contentType } = await downloadPublicImage(target.toString(), {
+      maxBytes: input.maxBytes,
+      signal: input.signal,
+      ...(sameOrigin ? { headers: { 'x-goog-api-key': input.apiKey } } : {}),
+    })
+    return { data, mimeType: mediaTypeOf(contentType?.split(';')[0]?.trim()) }
+  }
+  const response = await guardedFetch(`${label} file request`, input.signal, () => (input.transport?.fetch ?? fetch)(target.toString(), {
+    method: 'GET',
+    redirect: 'error',
+    signal: input.signal,
+    headers: sameOrigin ? { 'x-goog-api-key': input.apiKey } : {},
+  }), input.apiKey)
+  if (!response.ok) {
+    // An unconsumed body keeps its connection alive; release it with the error.
+    if (response.body !== null) await response.body.cancel().catch(() => undefined)
+    throw new Error(`${label} file request failed (${response.status})`)
+  }
+  const reader = response.body?.getReader()
+  const chunks: Uint8Array[] = []
+  let bytes = 0
+  try {
+    if (reader !== undefined) for (;;) {
+      const next = await readResponseBody(response, () => reader.read())
+      if (next.done) break
+      bytes += next.value.byteLength
+      // Object storage may not enforce maxBytes before the transfer completes.
+      if (bytes > input.maxBytes) throw new Error(`${label} exceeded the ${String(input.maxBytes)} byte image limit`)
+      chunks.push(next.value)
+    }
+  } catch (error) {
+    // Releasing the lock alone leaves the transfer running; cancel it so an
+    // oversized or aborted read stops at the remote instead of draining.
+    if (reader !== undefined) await reader.cancel().catch(() => undefined)
+    throw error
+  } finally {
+    reader?.releaseLock()
+  }
+  const joined = new Uint8Array(bytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    joined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return { data: joined, mimeType: mediaTypeOf(response.headers.get('content-type')?.split(';')[0]?.trim()) }
+}
+
+/** The endpoint origin, or `undefined` when the endpoint is missing or unparsable. */
+function endpointOrigin(endpoint: string | undefined): string | undefined {
+  try { return endpoint === undefined ? undefined : new URL(endpoint).origin } catch { return undefined }
 }
 
 function outputImage(value: unknown): { data: string; mime_type?: unknown } | undefined {
@@ -190,12 +272,12 @@ function mediaTypeOf(value: unknown): ImageMediaType | undefined {
   return value === 'image/png' || value === 'image/jpeg' || value === 'image/webp' || value === 'image/gif' ? value : undefined
 }
 
-function decodeBase64(data: string, label: string): Uint8Array {
+function decodeBase64(data: string, label: string): { data: Uint8Array; mimeType: ImageMediaType | undefined } {
   const clean = data.replace(/\s+/g, '')
   if (clean.length === 0) throw new Error(`${label} returned invalid base64 image data`)
   const decoded = Buffer.from(clean, 'base64')
   if (decoded.length === 0) throw new Error(`${label} returned invalid base64 image data`)
-  return new Uint8Array(decoded)
+  return { data: new Uint8Array(decoded), mimeType: undefined }
 }
 
 async function readBoundedText(response: Response, maxBytes: number, label: string): Promise<string> {
