@@ -432,7 +432,7 @@ In Google Gemini settings, select “Native generateContent” under “Request 
 
 The configuration field is `googleNative: true`. It defaults to `false`, keeping existing users on the Interactions protocol.
 
-Some relays answer native requests with a `fileData` file reference instead of inline base64. The plugin downloads that reference before saving it, and with `strictImageDownloads` on, the download follows the same public-HTTPS policy as every other provider and refuses a provider proxy.
+Some relays answer native requests with a `fileData` file reference instead of inline base64. The plugin downloads that reference before saving it, but only HTTP(S) references are supported: schemes such as `gs://` are rejected in both download modes. With `strictImageDownloads` on, the download follows the same public-HTTPS policy as every other provider and refuses a provider proxy.
 
 </details>
 

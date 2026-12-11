@@ -123,6 +123,9 @@ async function requestGoogleImage(input: GoogleRequestBase & {
 
 /** Apply the shared byte limit and MIME sniffing to inline and downloaded results alike. */
 function enforceImageLimits(data: Uint8Array, declaredMimeType: unknown, maxBytes: number, label: string): GeneratedImage {
+  // A 200 response can still carry no body (or only an empty one); without this
+  // check a zero-byte payload would pass with a declared image MIME type.
+  if (data.byteLength === 0) throw new Error(`${label} returned an empty image`)
   if (data.byteLength > maxBytes) throw new Error(`${label} exceeded the ${String(maxBytes)} byte image limit`)
   // Bytes are the ground truth: sniff before honoring the declared type so a
   // proxy that drops or lies about mime_type cannot fail the host attachment
@@ -230,7 +233,6 @@ async function downloadGoogleFile(input: GoogleRequestBase, url: string, label: 
     joined.set(chunk, offset)
     offset += chunk.byteLength
   }
-  if (joined.byteLength === 0) throw new Error(`${label} returned an empty file`)
   return { data: joined, mimeType: mediaTypeOf(response.headers.get('content-type')?.split(';')[0]?.trim()) }
 }
 

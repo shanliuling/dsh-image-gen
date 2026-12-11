@@ -49,4 +49,10 @@ describe('strict Google file downloads', () => {
     const options = vi.mocked(downloadPublicImage).mock.calls[0]?.[1]
     expect(options).not.toHaveProperty('headers')
   })
+
+  it('rejects an empty strict download instead of saving zero bytes', async () => {
+    vi.mocked(downloadPublicImage).mockResolvedValue({ data: new Uint8Array(0), contentType: 'image/png' })
+    vi.stubGlobal('fetch', vi.fn(async () => native('https://relay.example/media/empty')))
+    await expect(run()).rejects.toThrow('Google image generation returned an empty image')
+  })
 })

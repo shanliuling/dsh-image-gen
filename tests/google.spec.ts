@@ -227,6 +227,15 @@ describe('generateGoogleImage', () => {
     expect(cancelled).toBe(true)
   })
 
+  it('rejects an empty fileData download', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === 'https://obj.example/empty'
+      ? new Response(new Uint8Array(0), { status: 200, headers: { 'content-type': 'image/png' } })
+      : response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'https://obj.example/empty' } }] } }] })))
+    await expect(generateGoogleImage({
+      apiKey: 'key', endpoint, native: true, model: 'gemini', prompt: 'cat', aspectRatio: '1:1', imageSize: '1K', maxBytes: 1024, signal,
+    })).rejects.toThrow('Google image generation returned an empty image')
+  })
+
   it('rejects a fileData reference that is not an HTTP URL', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response({ candidates: [{ content: { parts: [{ fileData: { fileUri: 'gs://bucket/image.png' } }] } }] })))
     await expect(generateGoogleImage({
