@@ -11,7 +11,7 @@ import { DEFAULT_GOOGLE_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_SEEDREAM_MODEL, DEF
 import { channelSelectsGif, generateFromStudio, runPool, studioProfile, describeStudio, openAIRequestSize, withGenerationModel } from '../src/studio.js'
 import { parseStudioGenerateRequest, serveStudio } from '../src/studio-route.js'
 import { SUBSCRIPTION_PROVIDERS, DEFAULT_SUBSCRIPTION_MODELS, SUBSCRIPTION_TIMEOUT_MS, STUDIO_PROVIDERS, CLOUD_IMAGE_PROVIDERS, studioModelOptionsForMode, type StudioProvider, type SubscriptionProvider } from '../src/shared.js'
-import { CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES } from '../src/capabilities.js'
+import { CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES, cloudCapability } from '../src/capabilities.js'
 import type { SubscriptionManager, SubscriptionVendor } from '../src/subscription/manager.js'
 import {
   fetchAttachmentBlob,
@@ -135,6 +135,17 @@ describe('image workbench provider capabilities', () => {
     expect(zhipu).toMatchObject({ model: DEFAULT_ZHIPU_MODEL, defaultRatio: '1:1', defaultQuality: 'hd', configured: true })
     expect(zhipu.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'])
     expect(zhipu.qualityOptions.map(o => o.value)).toEqual(['hd'])
+  })
+
+  it('selects the Wan 2.7 DashScope capability without the sub-minimum 512 tier', () => {
+    const wan = cloudCapability('dashscope', 'wan2.7-image')
+    expect(wan.qualityOptions.map(option => option.value)).toEqual(['1K', '2K'])
+    expect(wan.defaultQuality).toBe('1K')
+    expect(wan.sizeFor?.('16:9', '512')).toBe('1664x928')
+    expect(wan.sizeFor?.('16:9', 'standard')).toBe('1664x928')
+    expect(wan.sizeFor?.('16:9', 'unknown')).toBe('1664x928')
+    expect(cloudCapability('dashscope', 'wan2.7-image-pro').qualityOptions.map(option => option.value)).toEqual(['1K', '2K'])
+    expect(cloudCapability('dashscope', 'qwen-image-3.0')).toBe(CLOUD_CAPABILITIES.dashscope)
   })
 
   it('sends DashScope 1:1 sizes from 512 through 2048 and keeps the historical mid size', async () => {

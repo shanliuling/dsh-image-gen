@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolveProvider } from '../src/config.js'
-import { compatEditExtraBody, compatEditFormat, compatGenerationExtraBody, compatWatermarkField } from '../src/watermark.js'
+import { compatEditExtraBody, compatEditFormat, compatGenerationExtraBody, compatWatermarkField, watermarkProfile } from '../src/watermark.js'
 import { studioProfile } from '../src/studio.js'
 import { studioWatermarkCapability } from '../src/shared.js'
 
@@ -16,6 +16,10 @@ describe('operation-specific watermark contracts', () => {
     }
     expect(studioWatermarkCapability(studioProfile({}, 'zhipu', true), 'generate')).toEqual({ status: 'unknown', reason: 'account-unconfirmed' })
     expect(studioWatermarkCapability(studioProfile({}, 'google', true), 'generate').status).toBe('unavailable')
+  })
+  it('marks Wan 2.7 image models as watermark-capable and other DashScope models as unconfirmed', () => {
+    expect(watermarkProfile({}, 'dashscope', 'wan2.7-image').watermarkCapabilities).toEqual({ generate: { status: 'supported' }, edit: { status: 'supported' } })
+    expect(watermarkProfile({}, 'dashscope', 'wan2.7-video').watermarkCapabilities.generate).toEqual({ status: 'unknown', reason: 'model-unconfirmed' })
   })
   it('recognizes official Qwen workspace endpoints in each documented region', () => {
     for (const region of ['cn-beijing', 'ap-southeast-1', 'us-east-1', 'eu-central-1', 'ap-northeast-1', 'cn-hongkong']) {
