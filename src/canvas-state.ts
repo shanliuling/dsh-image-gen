@@ -180,6 +180,11 @@ export class CanvasMirror {
     return this.latest() !== undefined
   }
 
+  /** Whether this browser instance currently has a connected entry. */
+  has(clientInstance: string): boolean {
+    return this.entries.has(clientInstance)
+  }
+
   /**
    * Compact one-screen digest of the canvas for the system prompt and tools.
    * Evaluated per call so the "updated N ago" line stays current between pushes.

@@ -173,6 +173,15 @@ describe('canvas mirror digest', () => {
     expect(mirror.latest()?.selectionItems).toEqual([{ kind: 'image', name: 'monster', width: 1024, height: 1024 }])
   })
 
+  it('tracks whether a client instance is known', () => {
+    const mirror = new CanvasMirror()
+    expect(mirror.has('editor-1')).toBe(false)
+    mirror.apply(validPush())
+    expect(mirror.has('editor-1')).toBe(true)
+    mirror.apply({ clientInstance: 'editor-1', connected: false, nodeCount: 0, updatedAt: Date.now() })
+    expect(mirror.has('editor-1')).toBe(false)
+  })
+
   it('removes an instance on disconnect and prefers the freshest instance', () => {
     const mirror = new CanvasMirror()
     mirror.apply(validPush())
@@ -398,13 +407,36 @@ describe('canvas state route', () => {
 
   it('rejects wrong methods, content types, and cross-origin calls', async () => {
     await start()
-    expect((await fetch(serverUrl, { method: 'GET' })).status).toBe(405)
+    expect((await fetch(serverUrl, { method: 'PUT' })).status).toBe(405)
     expect((await fetch(serverUrl, { method: 'POST', body: 'x' })).status).toBe(415)
     expect((await fetch(serverUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'http://evil.example.com' },
       body: JSON.stringify(validPush()),
     })).status).toBe(403)
+  })
+
+  it('reports whether a heartbeat client instance is known', async () => {
+    await start()
+    const unknown = await fetch(`${serverUrl}?clientInstance=editor-1`)
+    expect(unknown.status).toBe(200)
+    expect(unknown.headers.get('cache-control')).toBe('no-store')
+    await expect(unknown.json()).resolves.toEqual({ known: false })
+
+    await fetch(serverUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(validPush()),
+    })
+    const known = await fetch(`${serverUrl}?clientInstance=editor-1`)
+    await expect(known.json()).resolves.toEqual({ known: true })
+  })
+
+  it('rejects malformed and cross-origin heartbeat checks', async () => {
+    await start()
+    expect((await fetch(serverUrl)).status).toBe(400)
+    expect((await fetch(`${serverUrl}?clientInstance=${'x'.repeat(65)}`)).status).toBe(400)
+    expect((await fetch(`${serverUrl}?clientInstance=editor-1`, { headers: { origin: 'http://evil.example.com' } })).status).toBe(403)
   })
 
   it('rejects invalid payloads and oversized screenshots', async () => {
