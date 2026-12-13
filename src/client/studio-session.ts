@@ -30,6 +30,16 @@ export interface StudioViewState {
   batchKind: StudioBatchKind | null
 }
 
+/**
+ * The selection after the gallery reloaded: the fresh record of a saved item,
+ * null for a saved item that was deleted, and an unsaved result unchanged.
+ */
+export function keepSelection(current: GalleryItem, next: readonly GalleryItem[], previousIds: ReadonlySet<string> | undefined): GalleryItem | null {
+  const fresh = next.find(item => item.id === current.id)
+  if (fresh !== undefined) return fresh
+  return previousIds?.has(current.id) === true ? null : current
+}
+
 /** A reference image kept across unmount. Blob URLs are not part of this. */
 export interface StudioFormReference {
   id: string

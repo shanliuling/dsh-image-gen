@@ -34,9 +34,9 @@ import {
 } from 'lucide-react'
 import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark } from '../shared.js'
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
-import { persistGalleryRecord } from './gallery-media.js'
+import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
-import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioSession, studioUnmountView, type StudioFormState, type StudioViewState } from './studio-session.js'
+import { autoSaveStudioResult, confirmedProviderSelection, keepSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioSession, studioUnmountView, type StudioFormState, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
@@ -182,16 +182,6 @@ export interface StudioWorkspaceProps {
   path?: string | undefined
   title?: string | undefined
   sessionIds?: readonly string[] | undefined
-}
-
-/**
- * The selection after the gallery reloaded: the fresh record of a saved item,
- * null for a saved item that was deleted, and an unsaved result unchanged.
- */
-export function keepSelection(current: GalleryItem, next: readonly GalleryItem[], previousIds: ReadonlySet<string> | undefined): GalleryItem | null {
-  const fresh = next.find(item => item.id === current.id)
-  if (fresh !== undefined) return fresh
-  return previousIds?.has(current.id) === true ? null : current
 }
 
 export const StudioView: FC<{
@@ -1463,14 +1453,32 @@ export const StudioView: FC<{
   }
 
   const copySelected = async () => {
-    if (image.blob === null) return
-    const ok = await copyImageBlob(image.blob)
+    if (image.blob === null || selected === null) return
+    const delivered = selected.original !== undefined && selected.original.mediaType !== 'image/gif'
+      ? await fetchGalleryItemBlob(selected).catch(() => null)
+      : null
+    const ok = await copyImageBlob(delivered ?? image.blob)
     flash(ok ? t('copiedImage') : t('copyFailed'))
   }
 
   const downloadSelected = () => {
     if (image.url === null || selected === null) return
-    downloadBlobUrl(image.url, `dsh-${selected.provider}-${selected.id.slice(-8)}.${extension(selected.attachment.mediaType)}`)
+    const item = selected
+    if (item.original === undefined || item.original.mediaType === 'image/gif') {
+      downloadBlobUrl(image.url, `dsh-${item.provider}-${item.id.slice(-8)}.${extension(item.attachment.mediaType)}`)
+      return
+    }
+    const displayBlob = image.blob
+    void (async () => {
+      const blob = await fetchGalleryItemBlob(item).catch(() => displayBlob)
+      if (blob === null) return
+      const url = URL.createObjectURL(blob)
+      try {
+        downloadBlobUrl(url, `dsh-${item.provider}-${item.id.slice(-8)}.${extensionFor(blob.type || item.attachment.mediaType)}`)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    })()
   }
 
   const toggleFavorite = async () => {
@@ -2200,11 +2208,7 @@ export const StudioView: FC<{
                 type="button"
                 className="dsh-ig-lightbox-btn"
                 title={t('copy')}
-                onClick={async () => {
-                  if (!image.blob) return
-                  const ok = await copyImageBlob(image.blob)
-                  flash(ok ? t('copiedImage') : t('copyFailed'))
-                }}
+                onClick={() => void copySelected()}
               >
                 <Copy size={14} />
                 <span>{t('copy')}</span>

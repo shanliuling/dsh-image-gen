@@ -1852,6 +1852,35 @@ describe('workbench GIF output and originals', () => {
     expect(off.items?.[0]).not.toHaveProperty('original')
   })
 
+  it('keeps a requested Seedream PNG original when the host attachment normalizes it', async () => {
+    const { ctx } = setup()
+    ctx.attachments.saveImage.mockResolvedValue({ attachmentId: 'att-normalized', mediaType: 'image/jpeg', bytes: 100 })
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-studio-vault-'))
+    dirs.push(dir)
+    const result = await generateFromStudio(ctx, {
+      saveToWorkspace: false,
+      seedreamBaseURL: 'https://ark.example/v1', seedreamModel: 'doubao-seedream-5-0-pro-260628', seedreamOutputFormat: 'png', vaultDir: dir,
+    }, { mode: 'generate', provider: 'seedream', model: 'doubao-seedream-5-0-pro-260628', prompt: 'lossless', ratio: '1:1', quality: '2K' }, signal)
+    expect(result.original).toMatchObject({ bytes: 8, mediaType: 'image/png' })
+    expect(result.items?.[0]?.original).toEqual(result.original)
+  })
+
+  it('logs a Seedream transparent-background fallback in the workbench without adding UI copy', async () => {
+    const { ctx, fetch } = setup()
+    fetch.mockReset()
+      .mockResolvedValueOnce(new Response('transparent background requires a PNG input with transparent pixels', { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: TINY_PNG }] }), { headers: { 'content-type': 'application/json' } }))
+    await generateFromStudio(ctx, {
+      saveToWorkspace: false,
+      seedreamBaseURL: 'https://ark.example/v1', seedreamModel: 'doubao-seedream-5-0-pro-260628', seedreamBackground: 'transparent',
+    }, {
+      mode: 'edit', provider: 'seedream', model: 'doubao-seedream-5-0-pro-260628', prompt: 'cut it out', ratio: '1:1', quality: '2K',
+      reference: { mediaType: 'image/png', data: TINY_PNG },
+    }, signal)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('transparent background'))
+  })
+
   it('takes exactly one reference for a GIF edit and leaves still edits their five', () => {
     const ref = { mediaType: 'image/png' as const, data: TINY_PNG }
     const edit = { ...request, mode: 'edit' as const }

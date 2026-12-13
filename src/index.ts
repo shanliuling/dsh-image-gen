@@ -1,7 +1,7 @@
 /** Multi-provider image-generation Bundle for DeepSeek Harness. */
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { SettingsForms } from '@deepseek-ai/dsh-settings'
@@ -26,7 +26,7 @@ import { serveZipCancel, serveZipProgress } from './zip-progress.js'
 import { serveStorageStats } from './storage-stats.js'
 import { serveVault, serveVaultDelete, serveVaultRefs } from './vault-route.js'
 import { readOriginal, vaultConfigOf, type SavedOriginal } from './vault-store.js'
-import { keepGifOriginal, saveImportedOriginal } from './vault-registry.js'
+import { keepGeneratedOriginal, saveImportedOriginal } from './vault-registry.js'
 import { servePreview, serveThumb } from './thumb-route.js'
 import { durableAttachmentsRoot, pruneRequestImageCache, resolveRequestImageCacheDir } from './request-cache.js'
 import { editOpenAICompatibleImage, generateOpenAICompatibleImage } from './openai-compatible.js'
@@ -78,7 +78,7 @@ interface GeneratedValue {
   seed?: number
   /** Frame facts read from an animated GIF result; absent for still images. */
   animation?: { frames: number; frameDurationMs: number; durationMs: number }
-  /** Raw GIF bytes kept in the vault when the attachment layer normalized the animation away. */
+  /** Raw bytes kept in the vault when the attachment layer normalized away animation or an explicitly requested format. */
   original?: SavedOriginal
   /** Full SVG markup returned by `output_format: 'svg'`; the raster attachment is absent. */
   svg?: string
@@ -630,6 +630,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // Ark output controls exist only on the Seedream profile; every other
     // provider in this branch ignores them.
     const arkOptions = active.provider === 'seedream' ? active.arkOptions : undefined
+    const requestedMediaType = active.provider === 'seedream' && arkOptions?.outputFormat === 'png' ? 'image/png' as const : undefined
     if (active.provider === 'openai' && size !== undefined) {
       if (gifRequested) validateGifFrameSize(size)
       else validateOfficialSize(active.model, size)
@@ -679,7 +680,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // output_format returns a bitmap, and the card must not claim 'svg'.
     const deliveredSvg = generated.mediaType === 'image/svg+xml'
     const output = deliveredSvg ? 'svg' : size ?? 'auto'
-    const value = await saveGenerated(ctx, generated, active.provider, active.model, quality === undefined ? output : `${output}, quality=${quality}`, current(), exec, knownWorkspaceRoots)
+    const value = await saveGenerated(ctx, generated, active.provider, active.model, quality === undefined ? output : `${output}, quality=${quality}`, current(), exec, knownWorkspaceRoots, requestedMediaType)
     if (sizeNotice !== undefined) value.notice = value.notice === undefined ? sizeNotice : `${value.notice} ${sizeNotice}`
     if (frameNotice !== undefined) value.notice = value.notice === undefined ? frameNotice : `${value.notice} ${frameNotice}`
     const svgFallback = svgRequested && !deliveredSvg
@@ -938,8 +939,23 @@ export function apply(ctx: Context, config: Config = {}): void {
         return active.provider === 'openai-compat' ? { ...value, channel: resolveOpenAICompatChannel(requestConfig, args.channel).id } : value
       }
       if (active.provider === 'seedream') {
-        const generated = await editSeedreamImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: active.baseURL, model: active.model, prompt: args.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal: exec.signal, arkOptions: active.arkOptions })
-        return saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots)
+        let transparentBackgroundDropped = false
+        const generated = await editSeedreamImage({
+          transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: active.baseURL,
+          model: active.model, prompt: args.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes,
+          signal: exec.signal, arkOptions: active.arkOptions,
+          onTransparentBackgroundDropped: () => {
+            transparentBackgroundDropped = true
+            ctx.logger.warn('dsh-image-gen: Seedream rejected the transparent background because the reference has no transparent pixels; retrying with an opaque background')
+          },
+        })
+        const requestedMediaType = active.arkOptions.outputFormat === 'png' ? 'image/png' as const : undefined
+        const value = await saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots, requestedMediaType)
+        if (transparentBackgroundDropped) {
+          const notice = 'Note for the user: Seedream returned an opaque image because a transparent background needs reference images that already contain transparent pixels.'
+          value.notice = value.notice === undefined ? notice : `${value.notice} ${notice}`
+        }
+        return value
       }
       const generated = await editDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: active.endpoint, model: active.model, prompt: args.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal: exec.signal })
       return saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots)
@@ -1135,7 +1151,7 @@ function cardNote(value: GeneratedValue): string {
  */
 function originalNote(value: GeneratedValue): string {
   const original = value.original
-  return original === undefined ? '' : ` Original animation (for the result card only): vault ${original.key}, ${String(original.bytes)} bytes, ${original.mediaType}.`
+  return original === undefined || original.mediaType !== 'image/gif' ? '' : ` Original animation (for the result card only): vault ${original.key}, ${String(original.bytes)} bytes, ${original.mediaType}.`
 }
 
 /** Frame facts for a GIF result; a single-frame GIF is a still image and gets none. */
@@ -1163,6 +1179,7 @@ async function saveGenerated(
   config: Config,
   exec: { agent?: { session: { header: { cwd?: string } } }; signal: AbortSignal },
   knownRoots?: Set<string>,
+  requestedMediaType?: ImageMediaType,
 ): Promise<GeneratedValue> {
   if (generated.mediaType === 'image/svg+xml') {
     if (generated.data.byteLength > ctx.attachments.imageLimits.maxImageBytes) throw new Error('SVG response exceeds the image byte limit')
@@ -1173,8 +1190,8 @@ async function saveGenerated(
   const attachment = await ctx.attachments.saveImage({ data: raster.data, mediaType: raster.mediaType, name: 'generated-image' })
   const animation = animationOf(raster)
   // Kept before the workspace step so a result without a file (or a disabled
-  // workspace) still carries the animation the card plays.
-  const original = await keepGifOriginal(vaultConfigOf(config), raster, attachment, message => { ctx.logger.warn(message) })
+  // workspace) still carries animation or explicitly requested original bytes.
+  const original = await keepGeneratedOriginal(vaultConfigOf(config), raster, attachment, requestedMediaType, message => { ctx.logger.warn(message) })
   const value: GeneratedValue = {
     attachment, provider, model, output,
     ...(typeof generated.seed === 'number' ? { seed: generated.seed } : {}),
