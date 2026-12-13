@@ -432,6 +432,8 @@ dsh --profile web --dump-config
 
 配置文件对应 `googleNative: true`；默认值为 `false`，现有用户仍使用 Interactions 协议。
 
+部分中转的原生响应不返回内联 base64，而是返回 `fileData` 文件引用。插件会先下载该引用再入库，但仅支持 HTTP(S) 引用：`gs://` 等其他协议在两种下载模式下都会直接报错。开启 `strictImageDownloads` 时，该下载与其他 Provider 的结果下载一样要求公网 HTTPS，且不支持显式代理。
+
 </details>
 
 <details>
