@@ -323,6 +323,10 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
       event.stopPropagation()
       event.dataTransfer.dropEffect = 'copy'
     }} onDropCapture={event => {
+      // tldraw and the gallery drop below stop propagation, so the host's
+      // document-level drop listener never sees the drag end and keeps its
+      // full-page drop overlay (#202). The host also resets on window dragend.
+      if (event.dataTransfer.types.includes('Files')) window.dispatchEvent(new DragEvent('dragend'))
       const item = readGalleryImageDrop(event.dataTransfer)
       const editor = editorRef.current
       if (!item || !editor) return

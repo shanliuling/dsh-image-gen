@@ -24,7 +24,7 @@ const item = { id: 'g-123', prompt: 'a cat', provider: 'google' as const, model:
   attachment: { attachmentId: 'sha256:cat', mediaType: 'image/png' as const, bytes: 3, width: 32, height: 24 } }
 const stops: Array<() => void> = []
 beforeEach(() => vi.mocked(fetchAttachmentBlob).mockReset().mockResolvedValue(new Blob(['png'], { type: 'image/png' })))
-afterEach(() => { for (const stop of stops.splice(0).reverse()) stop(); clearTlLandings() })
+afterEach(() => { for (const stop of stops.splice(0).reverse()) stop(); clearTlLandings(); vi.unstubAllGlobals() })
 
 function mountedCanvas() {
   const component: any = (StudioTlCanvas as any)({ lang: 'zh' })
@@ -41,8 +41,22 @@ function mountedCanvas() {
   return { component, shapes }
 }
 
-function dropEvent(raw = '') {
-  return { dataTransfer: { getData: (type: string) => type === GALLERY_IMAGE_MIME ? raw : '' }, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+function dropEvent(raw = '', types = raw.length > 0 ? [GALLERY_IMAGE_MIME] : []) {
+  return {
+    dataTransfer: { types, getData: (type: string) => type === GALLERY_IMAGE_MIME ? raw : '' },
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+  }
+}
+
+function stubWindowDragend() {
+  class TestDragEvent {
+    constructor(public type: string) {}
+  }
+  const dispatchEvent = vi.fn()
+  vi.stubGlobal('DragEvent', TestDragEvent)
+  vi.stubGlobal('window', { dispatchEvent })
+  return dispatchEvent
 }
 
 describe('history canvas action wiring', () => {
@@ -115,6 +129,29 @@ describe('history canvas action wiring', () => {
     c.component.props.onDropCapture(event)
     await Promise.resolve()
     expect(c.shapes).toHaveLength(1)
+  })
+
+  it.each([
+    { name: 'an external file drop', raw: '', types: ['Files'], intercepted: false },
+    { name: 'a gallery drop carrying files', raw: JSON.stringify({ galleryId: item.id, ...item }), types: ['Files', GALLERY_IMAGE_MIME], intercepted: true },
+  ])('dispatches window dragend for $name', async ({ raw, types, intercepted }) => {
+    const c = mountedCanvas(), dispatchEvent = stubWindowDragend()
+    const event = dropEvent(raw, types)
+    c.component.props.onDropCapture(event)
+    expect(dispatchEvent).toHaveBeenCalledOnce()
+    expect(dispatchEvent.mock.calls[0]?.[0]).toMatchObject({ type: 'dragend' })
+    if (intercepted) {
+      expect(event.stopPropagation).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(c.shapes).toHaveLength(1))
+    } else {
+      expect(event.stopPropagation).not.toHaveBeenCalled()
+    }
+  })
+
+  it.each([{ types: [GALLERY_IMAGE_MIME] }, { types: [] }])('does not dispatch window dragend for drop types $types', ({ types }) => {
+    const c = mountedCanvas(), dispatchEvent = stubWindowDragend()
+    c.component.props.onDropCapture(dropEvent('', types))
+    expect(dispatchEvent).not.toHaveBeenCalled()
   })
 
   it.each(['', 'bad json', '{}'])('leaves external files and non-plugin drops to the original tldraw handler', raw => {
