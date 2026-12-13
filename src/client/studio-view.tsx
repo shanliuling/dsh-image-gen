@@ -36,7 +36,7 @@ import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GI
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
-import { autoSaveStudioResult, confirmedProviderSelection, keepSelection, keepStudioComparison, readStudioProviderParams, recreateStudioReferencePreview, rememberStudioProviderParams, resolveStudioProviderPicker, restoreStudioProviderParams, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioProviderOutputParamsEqual, studioSession, studioUnmountView, writeStudioProviderParams, type StudioFormState, type StudioProviderOutputParams, type StudioProviderOutputParamsMap, type StudioViewState } from './studio-session.js'
+import { autoSaveStudioResult, canvasToolbarCenteredGridFitWidth, confirmedProviderSelection, keepSelection, keepStudioComparison, readStudioProviderParams, recreateStudioReferencePreview, rememberStudioProviderParams, resolveStudioProviderPicker, restoreStudioProviderParams, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioProviderOutputParamsEqual, studioSession, studioUnmountView, writeStudioProviderParams, type StudioFormState, type StudioProviderOutputParams, type StudioProviderOutputParamsMap, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
@@ -76,8 +76,11 @@ const MODEL_DISCOVERY_WINDOW_MS = 12_000
 // three columns: with the rail open the canvas column shrank to ~200 px and its
 // toolbar labels wrapped one glyph per line.
 const WORKBENCH_NARROW_WIDTH = 760
-/** Below this canvas-column width the toolbar drops its labels and keeps icons, with the text in each title. */
-const CANVAS_TOOLBAR_COMPACT_WIDTH = 520
+
+function cssPixels(value: string): number {
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
 
 type Mode = 'generate' | 'edit'
 type BatchKind = StudioViewState['batchKind'] & string
@@ -238,6 +241,8 @@ export const StudioView: FC<{
   /** Workbench root, observed so a narrow column (right sidebar) can fold the recent rail. */
   const workbenchRootRef = useRef<HTMLElement | null>(null)
   const canvasColumnRef = useRef<HTMLElement | null>(null)
+  const canvasToolbarRef = useRef<HTMLDivElement | null>(null)
+  const canvasToolbarNaturalWidthRef = useRef(0)
   const [canvasToolbarCompact, setCanvasToolbarCompact] = useState(false)
   /** Set once the user toggles the rail by hand; auto-folding then stands down for this mount. */
   const railToggledByUserRef = useRef(false)
@@ -388,19 +393,51 @@ export const StudioView: FC<{
     return () => { observer.disconnect() }
   }, [])
 
+  const updateCanvasToolbarCompact = useCallback((measureNatural: boolean, columnWidth?: number) => {
+    const column = canvasColumnRef.current
+    const toolbar = canvasToolbarRef.current
+    if (column === null || toolbar === null) return
+    if (measureNatural) {
+      const wasCompact = toolbar.classList.contains('is-compact')
+      if (wasCompact) toolbar.classList.remove('is-compact')
+      const toolbarStyle = getComputedStyle(toolbar)
+      const groups = ['left', 'center', 'right'].map(position => {
+        const group = toolbar.querySelector<HTMLElement>(`.dsh-ig-canvas-toolbar-${position}`)
+        if (group === null) return { gap: 0, childWidths: [] }
+        const groupStyle = getComputedStyle(group)
+        const childWidths = Array.from(group.children)
+          .filter((child): child is HTMLElement => child instanceof HTMLElement)
+          .filter(child => {
+            const childPosition = getComputedStyle(child).position
+            return childPosition !== 'absolute' && childPosition !== 'fixed'
+          })
+          .map(child => child.offsetWidth)
+        return { gap: cssPixels(groupStyle.columnGap), childWidths }
+      })
+      const naturalWidth = canvasToolbarCenteredGridFitWidth({
+        paddingX: cssPixels(toolbarStyle.paddingLeft) + cssPixels(toolbarStyle.paddingRight),
+        gridGap: cssPixels(toolbarStyle.columnGap),
+        groups,
+      })
+      if (naturalWidth > 0) canvasToolbarNaturalWidthRef.current = naturalWidth
+      if (wasCompact) toolbar.classList.add('is-compact')
+    }
+    const naturalWidth = canvasToolbarNaturalWidthRef.current
+    if (naturalWidth <= 0) return
+    const compact = (columnWidth ?? column.clientWidth) < naturalWidth
+    setCanvasToolbarCompact(previous => previous === compact ? previous : compact)
+  }, [])
+
   // The canvas column is what the toolbar must fit, whatever the panels beside it do.
   useEffect(() => {
     const column = canvasColumnRef.current
     if (column === null || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const compact = entry.contentRect.width < CANVAS_TOOLBAR_COMPACT_WIDTH
-        setCanvasToolbarCompact(prev => (prev === compact ? prev : compact))
-      }
+      for (const entry of entries) updateCanvasToolbarCompact(false, entry.contentRect.width)
     })
     observer.observe(column)
     return () => { observer.disconnect() }
-  }, [])
+  }, [updateCanvasToolbarCompact])
 
   const activeProfile = useMemo(() => config?.providers.find(item => item.provider === provider && item.channel === channel), [config, provider, channel])
   const gifAvailable = !comparisonEnabled && (mode === 'edit' ? activeProfile?.supportsGifEditing : activeProfile?.supportsGif)
@@ -739,6 +776,9 @@ export const StudioView: FC<{
   // visible so a number is never a mixed bag of semantics.
   const apiConfiguredCount = config?.providers.filter(item => item.configured && !isSubscriptionProvider(item.provider)).length ?? 0
   const subscriptionSignedInCount = config?.providers.filter(item => item.configured && isSubscriptionProvider(item.provider)).length ?? 0
+  useLayoutEffect(() => {
+    updateCanvasToolbarCompact(true)
+  }, [updateCanvasToolbarCompact, selected, canvasSurface, generateCollapsed, sidebarCollapsed, lang, fit, zoom, configuredCount, apiConfiguredCount, subscriptionSignedInCount])
   const displayItems = useMemo(() => items.slice(0, visibleLimit), [items, visibleLimit])
   const comparisonProfiles = useMemo(
     () => (config?.providers ?? []).filter(item => item.configured && (mode === 'generate' || item.supportsEditing)),
@@ -1727,7 +1767,7 @@ export const StudioView: FC<{
         )}
 
         <main ref={canvasColumnRef} className="dsh-ig-canvas-column">
-          <div className={`dsh-ig-canvas-toolbar${canvasToolbarCompact ? ' is-compact' : ''}`}>
+          <div ref={canvasToolbarRef} className={`dsh-ig-canvas-toolbar${canvasToolbarCompact ? ' is-compact' : ''}`}>
             <div className="dsh-ig-canvas-toolbar-left">
               {sidebarCollapsed && (
                 <button

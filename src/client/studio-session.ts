@@ -92,6 +92,41 @@ export interface StudioProviderOutputParams {
 
 export type StudioProviderOutputParamsMap = Record<string, StudioProviderOutputParams>
 
+export interface CanvasToolbarNaturalWidthGroup {
+  gap: number
+  childWidths: readonly number[]
+}
+
+function canvasToolbarGroupWidths(groups: readonly CanvasToolbarNaturalWidthGroup[]): number[] {
+  return groups.map(group =>
+    group.childWidths.reduce((sum, width) => sum + width, 0) + Math.max(0, group.childWidths.length - 1) * group.gap)
+}
+
+/** Width occupied by the canvas toolbar's currently visible full-mode controls. */
+export function canvasToolbarNaturalWidth(options: {
+  paddingX: number
+  gridGap: number
+  groups: readonly CanvasToolbarNaturalWidthGroup[]
+}): number {
+  return options.paddingX
+    + canvasToolbarGroupWidths(options.groups).reduce((sum, width) => sum + width, 0)
+    + Math.max(0, options.groups.length - 1) * options.gridGap
+}
+
+export function canvasToolbarCenteredGridFitWidth(options: {
+  paddingX: number
+  gridGap: number
+  groups: readonly CanvasToolbarNaturalWidthGroup[]
+}): number {
+  const groupWidths = canvasToolbarGroupWidths(options.groups)
+  const centerWidth = groupWidths[1] ?? 0
+  const outerWidth = Math.max(groupWidths[0] ?? 0, groupWidths[2] ?? 0)
+  return Math.max(
+    canvasToolbarNaturalWidth(options),
+    options.paddingX + centerWidth + outerWidth * 2 + options.gridGap * 2,
+  )
+}
+
 export function studioProviderOutputParamsEqual(left: StudioProviderOutputParams | undefined, right: StudioProviderOutputParams): boolean {
   return left !== undefined
     && left.ratio === right.ratio

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { GalleryItem } from '../src/client/gallery-store.js'
 import {
   autoSaveStudioResult,
+  canvasToolbarCenteredGridFitWidth,
+  canvasToolbarNaturalWidth,
   confirmedProviderSelection,
   createStudioSession,
   keepSelection,
@@ -499,6 +501,58 @@ function outputProfile(overrides: Partial<StudioProviderProfile> = {}): StudioPr
     ...overrides,
   }
 }
+
+describe('canvas toolbar natural width', () => {
+  it('matches the measured Chinese preview toolbar shape', () => {
+    expect(canvasToolbarNaturalWidth({
+      paddingX: 28,
+      gridGap: 8,
+      groups: [
+        { gap: 0, childWidths: [123] },
+        { gap: 0, childWidths: [314] },
+        { gap: 0, childWidths: [126] },
+      ],
+    })).toBe(607)
+  })
+
+  it('adds internal gaps only between children in the same group', () => {
+    expect(canvasToolbarNaturalWidth({
+      paddingX: 10,
+      gridGap: 4,
+      groups: [
+        { gap: 2, childWidths: [10, 20, 30] },
+        { gap: 3, childWidths: [5, 5] },
+      ],
+    })).toBe(91)
+  })
+
+  it('keeps the centered grid clear of wider outer groups', () => {
+    const measurement = {
+      paddingX: 28,
+      gridGap: 8,
+      groups: [
+        { gap: 0, childWidths: [123] },
+        { gap: 0, childWidths: [310] },
+        { gap: 0, childWidths: [36] },
+      ],
+    }
+    expect(canvasToolbarNaturalWidth(measurement)).toBe(513)
+    expect(canvasToolbarCenteredGridFitWidth(measurement)).toBe(600)
+  })
+
+  it('uses the wider outer group on either side of the centered grid', () => {
+    const measurement = {
+      paddingX: 28,
+      gridGap: 8,
+      groups: [
+        { gap: 0, childWidths: [120] },
+        { gap: 0, childWidths: [306] },
+        { gap: 0, childWidths: [164] },
+      ],
+    }
+    expect(canvasToolbarCenteredGridFitWidth(measurement)).toBe(678)
+  })
+})
 
 describe('provider output parameter memory (#197)', () => {
   it('parses garbage and malformed entries safely', () => {
