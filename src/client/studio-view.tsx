@@ -36,11 +36,12 @@ import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GI
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
-import { autoSaveStudioResult, confirmedProviderSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioSession, studioUnmountView, type StudioFormState, type StudioViewState } from './studio-session.js'
+import { autoSaveStudioResult, confirmedProviderSelection, keepSelection, keepStudioComparison, recreateStudioReferencePreview, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioSession, studioUnmountView, type StudioFormState, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
 import { clearStudioTlCanvases, StudioTlCanvas } from './tl/studio-tl-canvas.js'
+import type { CanvasEraseTarget } from './tl/canvas-erase.js'
 import { StudioCanvasGate, studioCanvasLicenseState } from './tl/studio-canvas-gate.js'
 import { pushTlLandings } from './tl/tl-canvas-bridge.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
@@ -182,16 +183,6 @@ export interface StudioWorkspaceProps {
   path?: string | undefined
   title?: string | undefined
   sessionIds?: readonly string[] | undefined
-}
-
-/**
- * The selection after the gallery reloaded: the fresh record of a saved item,
- * null for a saved item that was deleted, and an unsaved result unchanged.
- */
-export function keepSelection(current: GalleryItem, next: readonly GalleryItem[], previousIds: ReadonlySet<string> | undefined): GalleryItem | null {
-  const fresh = next.find(item => item.id === current.id)
-  if (fresh !== undefined) return fresh
-  return previousIds?.has(current.id) === true ? null : current
 }
 
 export const StudioView: FC<{
@@ -740,6 +731,20 @@ export const StudioView: FC<{
   const selectedQuality = singleQualityOpts.some(option => option.value === quality) ? quality : singleQualityOpts[0]?.value ?? quality
   const selectedResolution = resolutionOpts.some(option => option.value === resolution) ? resolution : resolutionOpts[0]?.value
   const selectedGenerationQuality = activeProfile?.generationQualityOptions?.some(option => option.value === generationQuality) ? generationQuality : activeProfile?.defaultGenerationQuality ?? PROVIDER_DEFAULT_QUALITY
+  const canvasEraseTarget = useMemo<CanvasEraseTarget | undefined>(() => {
+    if (activeProfile === undefined) return undefined
+    return {
+      profile: activeProfile,
+      form: {
+        provider,
+        ...(channel === undefined ? {} : { channel }),
+        model: requestModel,
+        quality: selectedQuality,
+        resolution: selectedResolution ?? resolution,
+        generationQuality: selectedGenerationQuality,
+      },
+    }
+  }, [activeProfile, provider, channel, requestModel, selectedQuality, selectedResolution, resolution, selectedGenerationQuality])
   const watermarkCapability = studioWatermarkCapability(activeProfile, mode)
   const comparisonWatermarkCapabilities = selectedComparisonProfiles.map(profile => studioWatermarkCapability(profile, mode))
   const comparisonWatermarkCapability = comparisonWatermarkCapabilities.find(capability => capability.status === 'supported')
@@ -1810,7 +1815,7 @@ export const StudioView: FC<{
           )}
           {canvasSurface === 'infinite' ? (
             <StudioCanvasGate state={canvasLicenseState} loadingLabel={t('canvasLoading')}>
-              <StudioTlCanvas lang={lang} licenseKey={config?.tldrawLicenseKey} />
+              <StudioTlCanvas lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
             </StudioCanvasGate>
           ) : (
           <div

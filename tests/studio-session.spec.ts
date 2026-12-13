@@ -5,6 +5,7 @@ import {
   autoSaveStudioResult,
   confirmedProviderSelection,
   createStudioSession,
+  keepSelection,
   keepStudioComparison,
   studioDeleteNeedsTombstone,
   studioDeleteStillOwns,
@@ -446,7 +447,6 @@ describe('workbench auto-save (#190)', () => {
 
 describe('workbench selection across gallery reloads (#99)', () => {
   it('keeps an unsaved result, refreshes a saved one and drops a deleted one', async () => {
-    const { keepSelection } = await import('../src/client/studio-view.js')
     const saved = item('saved')
     const unsaved = item('unsaved')
     // First load after a remount: nothing known yet, the unsaved result stays.

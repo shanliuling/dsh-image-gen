@@ -76,7 +76,7 @@ No parameters to learn, no pages to switch. Just say it in a DSH chat:
 | "Make 4 illustrations for my *Coffee Shop Grand Opening* post, consistent flat style, 16:9" | 🔁 **Batch generation in chat**: the Agent splits the request into 4 prompts and generates them one by one, all delivered in a single reply |
 | "Draw a coffee shop menu in hand-drawn style #123" | ✨ **Inspiration on autopilot**: the Agent searches the 500+ example library for that style, then applies the template |
 | "Turn the sketch I drew on the canvas into a finished illustration" | ✏️ **Reads the canvas**: the Agent looks at your canvas selection and turns the draft into an image |
-| "Turn the sword I circled into an axe, keep everything else" | 🎯 **Edit what you circle**: only the marked area changes |
+| "Turn the sword I circled into an axe, keep everything else" | 🎯 **Edit what you circle**: the Agent edits the area you marked |
 | "Keep this character exactly the same, but put them in a snowy scene" | 🎭 **Identity consistency**: edits keep the same person or object instead of a lookalike |
 | "Same prompt, one from GPT and one from Gemini, side by side" | ⚖️ **Multi-model comparison**: runs several models concurrently and lays the results out on one canvas |
 | "Turn this character into a looping GIF of them waving" | 🎞️ **Animated GIFs**: generates a looping animation that plays in the card, with speed control and per-frame edit notes |
@@ -212,7 +212,8 @@ Post illustrations, storyboards, series art, or several variations on a theme—
 Sketch on an infinite canvas, lay out references, circle what should change, then just tell the AI what you want. **The Agent sees what is on the canvas and what you have selected**, so there is no need to screenshot, upload, or describe positions.
 
 - **Sketch → image**: draw a rough outline, select it, and say "make this a cartoon character".
-- **Edit what you circle**: mark an area on an existing image and say "turn this into an axe"; only the circled part changes.
+- **Edit what you circle**: mark an area on an existing image and say "turn this into an axe"; the Agent edits the circled area. The model regenerates the whole image, so the rest usually stays the same but is not guaranteed to.
+- **Erase / Local redraw**: select an image on the canvas, click **Erase** or **Local redraw**, and paint over the area with the red brush (a closed loop fills its interior). Erase runs right away; Local redraw also takes one line describing the change. **Every pixel outside the painted area stays byte-identical to the original**; the result replaces the image in place, one Ctrl+Z restores the original, and the result is saved to the Gallery. Requires a workbench channel that supports image editing.
 - **Combine references**: drag images from Recent generations or the Gallery onto the canvas, or click Send to canvas on a thumbnail, then select several together as references. Repeated imports of the same history item are deduplicated.
 - Every result stays on the canvas, so you can keep iterating from any version.
 
@@ -221,7 +222,7 @@ Sketch on an infinite canvas, lay out references, circle what should change, the
 <div align="center">
   <img src="docs/assets/readme/canvas-edit.webp" alt="Circle the sword on the canvas, say one sentence, and the Agent swaps only the sword for an axe" width="100%" />
   <br />
-  <sub><b>Edit what you circle</b>: circle the swordswoman's blade, ask for an axe, and the Agent confirms what you marked, then changes only that.</sub>
+  <sub><b>Edit what you circle</b>: circle the swordswoman's blade, ask for an axe, and the Agent confirms what you marked, then edits that area.</sub>
   <br /><br />
   <img src="docs/assets/readme/canvas-sketch.webp" alt="Draw a stick-figure sketch on the canvas and the Agent turns it into an anime swordswoman with the same pose" width="100%" />
   <br />

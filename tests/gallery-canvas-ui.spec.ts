@@ -10,11 +10,11 @@ import { clearTlLandings, registerTlLandingConsumer } from '../src/client/tl/tl-
 // Execute the actual component event callbacks without a browser or a DSH host.
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
   memo: (fn: unknown) => fn, useId: () => 'test-canvas', useCallback: (fn: unknown) => fn,
-  useRef: (current: unknown) => ({ current }), useState: (initial: unknown) => [initial, vi.fn()],
+  useRef: (current: unknown) => ({ current }), useMemo: (fn: () => unknown) => fn(), useState: (initial: unknown) => [initial, vi.fn()],
   useEffect: vi.fn(),
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
 }))
-vi.mock('tldraw', () => ({ Tldraw: () => null, DefaultToolbar: () => null, createShapeId: (id: string) => `shape:${id}` }))
+vi.mock('tldraw', () => ({ Tldraw: () => null, DefaultToolbar: () => null, DefaultStylePanel: () => null, createShapeId: (id: string) => `shape:${id}` }))
 vi.mock('../src/client/tl/tl-brand-theme.js', () => ({ applyBrandTheme: vi.fn(), syncTldrawThemeWithHost: () => vi.fn() }))
 vi.mock('../src/client/tl/canvas-sync.js', () => ({ startCanvasSync: () => Object.assign(vi.fn(), { retry: vi.fn() }) }))
 vi.mock('../src/client/image-cache.js', () => ({ fetchAttachmentBlob: vi.fn(), clearAttachmentCache: vi.fn() }))
@@ -25,6 +25,11 @@ const item = { id: 'g-123', prompt: 'a cat', provider: 'google' as const, model:
 const stops: Array<() => void> = []
 beforeEach(() => vi.mocked(fetchAttachmentBlob).mockReset().mockResolvedValue(new Blob(['png'], { type: 'image/png' })))
 afterEach(() => { for (const stop of stops.splice(0).reverse()) stop(); clearTlLandings() })
+
+/** The Tldraw element, inside the erase-target context provider. */
+function tldrawOf(component: any): any {
+  return component.props.children[0].props.children
+}
 
 function mountedCanvas() {
   const component: any = (StudioTlCanvas as any)({ lang: 'zh' })
@@ -37,7 +42,7 @@ function mountedCanvas() {
     getViewportPageBounds: () => ({ minX: 0, minY: 0, maxX: 1200, maxY: 800, w: 1200, h: 800, center: { x: 600, y: 400 } }),
     getCurrentPageShapes: () => shapes, getShapePageBounds: () => ({ minX: 0, minY: 0, maxX: 0, maxY: 0 }),
   }
-  stops.push(component.props.children[0].props.onMount(editor))
+  stops.push(tldrawOf(component).props.onMount(editor))
   return { component, shapes }
 }
 
@@ -173,14 +178,14 @@ describe('history canvas action wiring', () => {
 describe('tldraw license wiring', () => {
   it('passes the configured license key to the editor', () => {
     const component: any = (StudioTlCanvas as any)({ lang: 'zh', licenseKey: 'tldraw-abc123' })
-    const editor = component.props.children[0]
+    const editor = tldrawOf(component)
     expect(editor.props.licenseKey).toBe('tldraw-abc123')
     expect(editor.key).toBe('tldraw-abc123')
   })
 
   it('leaves the license prop absent when no key is configured', () => {
     const component: any = (StudioTlCanvas as any)({ lang: 'zh' })
-    const editor = component.props.children[0]
+    const editor = tldrawOf(component)
     expect(editor.props).not.toHaveProperty('licenseKey')
     expect(editor.key).toBe('')
   })

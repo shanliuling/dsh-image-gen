@@ -169,6 +169,28 @@ body[data-ds-dark-theme] .dsh-ig-workbench{--ig-danger:#f08c8c;--ig-warn:#e5b76a
 .dsh-ig-canvas-sync-status{position:absolute;z-index:500;bottom:48px;left:60px;right:16px;display:flex;align-items:center;justify-content:center;gap:8px;max-width:560px;margin:auto;padding:7px 12px;border:1px solid var(--ig-line);border-radius:10px;background:var(--ig-bg);color:var(--ig-fg-2);box-shadow:0 2px 8px #0001;font-size:12px;pointer-events:none}
 .dsh-ig-canvas-sync-status[data-phase='error']{color:var(--ig-danger);border-color:rgba(239,68,68,.4)}
 .dsh-ig-canvas-sync-status button{pointer-events:auto;flex-shrink:0;border:1px solid currentColor;border-radius:6px;padding:3px 9px;background:transparent;color:inherit;cursor:pointer}
+.dsh-ig-canvas-erase-actions{position:absolute;z-index:520;transform:translateX(-50%);pointer-events:auto;display:flex;align-items:center;gap:6px}
+.dsh-ig-canvas-erase-button{border:1px solid var(--ig-line);border-radius:8px;padding:5px 10px;background:var(--ig-bg);color:var(--ig-fg-2);box-shadow:0 2px 8px #0001;font-size:12px;cursor:pointer;white-space:nowrap}
+.dsh-ig-canvas-erase-button:disabled{cursor:not-allowed;opacity:.55}
+.dsh-ig-canvas-erase-panel{position:absolute;z-index:520;transform:translateX(-50%);pointer-events:auto;display:flex;align-items:center;gap:6px;box-sizing:border-box;max-width:calc(100% - 80px);padding:7px 9px;border:1px solid var(--ig-line);border-radius:10px;background:var(--ig-bg);color:var(--ig-fg-2);box-shadow:0 2px 8px #0001;font-size:12px;white-space:nowrap}
+.dsh-ig-canvas-erase-panel.is-redraw{flex-direction:column;align-items:stretch;gap:4px}
+.dsh-ig-canvas-erase-panel.is-error{width:520px}
+.dsh-ig-canvas-erase-row{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+.dsh-ig-canvas-erase-input{flex:1 1 180px;min-width:160px;border:1px solid var(--ig-line);border-radius:6px;padding:4px 7px;background:var(--ig-bg);color:var(--ig-fg);font:inherit;outline:none}
+.dsh-ig-canvas-erase-input:focus{border-color:var(--ig-blue)}
+.dsh-ig-canvas-erase-caption{overflow:hidden;color:var(--ig-fg-cap);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.dsh-ig-canvas-erase-panel button{flex-shrink:0;border:1px solid var(--ig-line);border-radius:6px;padding:3px 8px;background:transparent;color:inherit;font-size:12px;cursor:pointer}
+.dsh-ig-canvas-erase-panel button:disabled{cursor:not-allowed;opacity:.5}
+.dsh-ig-canvas-erase-panel button.is-active{border-color:var(--ig-blue);color:var(--ig-blue)}
+.dsh-ig-canvas-erase-panel button.is-primary{border-color:var(--ig-blue);background:var(--ig-blue);color:#fff}
+.dsh-ig-canvas-erase-label{color:var(--ig-fg-cap)}
+.dsh-ig-canvas-erase-divider{width:1px;height:18px;background:var(--ig-line)}
+.dsh-ig-canvas-erase-error{display:-webkit-box;flex:0 1 420px;min-width:160px;max-width:420px;overflow:hidden;color:var(--ig-danger);white-space:normal;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.dsh-ig-canvas-erase-running{position:absolute;z-index:521;pointer-events:auto;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--ig-bg) 58%,transparent);border:1px solid var(--ig-line);border-radius:8px}
+.dsh-ig-canvas-erase-running-card{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--ig-line);border-radius:10px;background:var(--ig-bg);color:var(--ig-fg-2);box-shadow:0 2px 8px #0001;font-size:12px}
+.dsh-ig-canvas-erase-running-card button{border:1px solid currentColor;border-radius:6px;padding:3px 9px;background:transparent;color:inherit;cursor:pointer}
+.dsh-ig-canvas-erase-spinner{width:14px;height:14px;border:2px solid var(--ig-line);border-top-color:var(--ig-blue);border-radius:50%;animation:dsh-ig-erase-spin .8s linear infinite}
+@keyframes dsh-ig-erase-spin{to{transform:rotate(360deg)}}
 
 /* ---- Right-sidebar seat variant (DSH 0.1.5 'sidebar.right.pane.tab') ----
    The seat is a narrow panel beside the conversation column, not a full

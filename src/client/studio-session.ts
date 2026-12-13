@@ -365,6 +365,16 @@ export function studioUnmountView(sessionView: StudioViewState | undefined, reac
   return reactView
 }
 
+/**
+ * The selection after the gallery reloaded: the fresh record of a saved item,
+ * null for a saved item that was deleted, and an unsaved result unchanged.
+ */
+export function keepSelection(current: GalleryItem, next: readonly GalleryItem[], previousIds: ReadonlySet<string> | undefined): GalleryItem | null {
+  const fresh = next.find(item => item.id === current.id)
+  if (fresh !== undefined) return fresh
+  return previousIds?.has(current.id) === true ? null : current
+}
+
 /** A comparison stays selected until config shows fewer than two usable providers. */
 export function keepStudioComparison(enabled: boolean, usableProviders: number, configReady: boolean): boolean {
   if (!enabled) return false

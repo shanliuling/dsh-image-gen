@@ -1,6 +1,7 @@
-import { memo, useCallback, useId, useRef, useState, type FC } from 'react'
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type FC } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
+  DefaultStylePanel,
   DefaultToolbar,
   Tldraw,
   createShapeId,
@@ -17,6 +18,7 @@ import { applyBrandTheme, syncTldrawThemeWithHost } from './tl-brand-theme.js'
 import { startCanvasSync, type CanvasSyncStatus } from './canvas-sync.js'
 import { clearTlLandings, getTlLandingGeneration, registerTlLandingConsumer, type TlLandingItem } from './tl-canvas-bridge.js'
 import { GALLERY_IMAGE_MIME, readGalleryImageDrop } from './gallery-image-transfer.js'
+import { CanvasEraseInFront, CanvasEraseTargetContext, notifyCanvasEraseClear, type CanvasEraseTarget } from './canvas-erase.js'
 
 /**
  * Infinite canvas surface for the Studio workbench, backed by tldraw.
@@ -62,6 +64,11 @@ export function deselectStudioTlCanvases(): boolean {
  * screen edge like the other floating cards.
  */
 const StudioToolbar = () => <DefaultToolbar orientation="vertical" />
+
+const StudioStylePanel: FC = () => {
+  const { sessionActive } = useContext(CanvasEraseTargetContext)
+  return sessionActive ? null : <DefaultStylePanel />
+}
 
 function tlAssetIdFor(galleryId: string): TLAssetId {
   return `asset:ig-${galleryId.replace(/[^A-Za-z0-9_-]/g, '_')}` as TLAssetId
@@ -233,9 +240,9 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
   return true
 }
 
-const TL_COMPONENTS = { Toolbar: StudioToolbar }
+const TL_COMPONENTS = { Toolbar: StudioToolbar, StylePanel: StudioStylePanel, InFrontOfTheCanvas: CanvasEraseInFront }
 
-export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey }) {
+export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | undefined; editTarget?: CanvasEraseTarget | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey, editTarget }) {
   // tldraw 5.3.0 reads licenseKey once when LicenseProvider mounts; it has no
   // runtime update path. StudioView gates mounting until the config read
   // settles, so capture that one value here: a later config refresh must not
@@ -245,8 +252,14 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
   const sessionId = useId()
   const [syncStatus, setSyncStatus] = useState<CanvasSyncStatus>({ phase: 'idle', count: 0 })
   const [landingError, setLandingError] = useState(false)
+  const [eraseSessionActive, setEraseSessionActive] = useState(false)
   const retrySync = useRef<() => void>(() => {})
   const editorRef = useRef<Editor | null>(null)
+  const editTargetRef = useRef<CanvasEraseTarget | undefined>(editTarget)
+  useEffect(() => {
+    editTargetRef.current = editTarget
+  }, [editTarget])
+  const eraseContextValue = useMemo(() => ({ lang, editTarget, editTargetRef, sessionActive: eraseSessionActive, setSessionActive: setEraseSessionActive }), [lang, editTarget, eraseSessionActive])
   const onMount = useCallback((editor: Editor) => {
           let active = true
           editorRef.current = editor
@@ -278,6 +291,7 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
           retrySync.current = () => stopSync.retry()
           const clear = (): void => {
             setLandingError(false)
+            notifyCanvasEraseClear(editor)
             // Stop outstanding screenshots as well as the old host selection.
             stopSync()
             editor.complete()
@@ -336,14 +350,16 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
           console.warn('[dsh-image-gen] history image drop failed:', error)
         })
     }}>
-      <Tldraw
-        key={initialLicenseKey ?? ''}
-        persistenceKey="dsh-image-gen-workbench-v1"
-        sessionId={sessionId}
-        components={TL_COMPONENTS}
-        onMount={onMount}
-        {...(initialLicenseKey === undefined || initialLicenseKey.length === 0 ? {} : { licenseKey: initialLicenseKey })}
-      />
+      <CanvasEraseTargetContext.Provider value={eraseContextValue}>
+        <Tldraw
+          key={initialLicenseKey ?? ''}
+          persistenceKey="dsh-image-gen-workbench-v1"
+          sessionId={sessionId}
+          components={TL_COMPONENTS}
+          onMount={onMount}
+          {...(initialLicenseKey === undefined || initialLicenseKey.length === 0 ? {} : { licenseKey: initialLicenseKey })}
+        />
+      </CanvasEraseTargetContext.Provider>
       {(landingError || syncStatus.phase !== 'idle') && (
         <div className="dsh-ig-canvas-sync-status" data-phase={landingError ? 'error' : syncStatus.phase} role="status" aria-live="polite">
           <span>{landingError
