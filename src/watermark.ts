@@ -1,7 +1,7 @@
 /** Visible-watermark contracts, resolved separately for generation and editing. */
 import type { Config } from './config.js'
 import type { CompatEditFormat } from './openai-compatible.js'
-import type { StudioOption, StudioProvider, StudioWatermark, StudioWatermarkCapability } from './shared.js'
+import { isDashScopeImageModel, type StudioOption, type StudioProvider, type StudioWatermark, type StudioWatermarkCapability } from './shared.js'
 
 type Mode = 'generate' | 'edit'
 type WatermarkField = 'watermark' | 'watermark_enabled' | 'parameters.watermark'
@@ -98,7 +98,7 @@ export function watermarkProfile(config: Config, provider: StudioProvider, model
   watermarkOptions?: StudioOption[]
 } {
   const capability = (mode: Mode): StudioWatermarkCapability => {
-    if (provider === 'seedream' || (provider === 'dashscope' && /^qwen-image(?:$|-)/.test(model))) return { status: 'supported' }
+    if (provider === 'seedream' || (provider === 'dashscope' && isDashScopeImageModel(model))) return { status: 'supported' }
     if (provider === 'openai-compat') return compatWatermarkField(config, mode) === undefined
       ? { status: 'unknown', reason: mode === 'edit' && configuredField(config.openaiCompatEditExtra) !== undefined ? 'edit-format' : 'channel-unconfirmed' }
       : { status: 'supported' }

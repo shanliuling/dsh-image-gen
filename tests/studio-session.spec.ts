@@ -3,9 +3,17 @@ import { describe, expect, it, vi } from 'vitest'
 import type { GalleryItem } from '../src/client/gallery-store.js'
 import {
   autoSaveStudioResult,
+  canvasToolbarCenteredGridFitWidth,
+  canvasToolbarNaturalWidth,
   confirmedProviderSelection,
   createStudioSession,
+  keepSelection,
   keepStudioComparison,
+  parseStudioProviderParamsJson,
+  readStudioProviderParams,
+  rememberStudioProviderParams,
+  resolveStudioProviderPicker,
+  restoreStudioProviderParams,
   studioDeleteNeedsTombstone,
   studioDeleteStillOwns,
   studioUnmountView,
@@ -13,8 +21,11 @@ import {
   revokeStudioReferencePreviews,
   saveStudioGalleryEntry,
   studioFormActionAfterConfigLoad,
+  studioProviderOutputParamsEqual,
   studioSession,
+  writeStudioProviderParams,
   type StudioFormState,
+  type StudioProviderOutputParams,
   type StudioViewState,
 } from '../src/client/studio-session.js'
 import type { StudioProvider, StudioProviderProfile } from '../src/shared.js'
@@ -445,8 +456,7 @@ describe('workbench auto-save (#190)', () => {
 })
 
 describe('workbench selection across gallery reloads (#99)', () => {
-  it('keeps an unsaved result, refreshes a saved one and drops a deleted one', async () => {
-    const { keepSelection } = await import('../src/client/studio-view.js')
+  it('keeps an unsaved result, refreshes a saved one and drops a deleted one', () => {
     const saved = item('saved')
     const unsaved = item('unsaved')
     // First load after a remount: nothing known yet, the unsaved result stays.
@@ -456,5 +466,182 @@ describe('workbench selection across gallery reloads (#99)', () => {
     const refreshed = { ...saved, isFavorite: true }
     expect(keepSelection(saved, [refreshed], new Set(['saved']))).toBe(refreshed)
     expect(keepSelection(saved, [], new Set(['saved']))).toBeNull()
+  })
+})
+
+function outputParams(overrides: Partial<StudioProviderOutputParams> = {}): StudioProviderOutputParams {
+  return {
+    ratio: '16:9',
+    quality: '2K',
+    resolution: '1536',
+    generationQuality: 'high',
+    watermark: 'on',
+    ...overrides,
+  }
+}
+
+function outputProfile(overrides: Partial<StudioProviderProfile> = {}): StudioProviderProfile {
+  return {
+    ...profile('openai', 'gpt-image'),
+    ratioOptions: [{ value: '1:1', label: '1:1' }, { value: '16:9', label: '16:9' }],
+    qualityOptions: [{ value: '1K', label: '1K' }, { value: '2K', label: '2K' }],
+    resolutionOptions: {
+      '1:1': [{ value: '1024', label: '1024' }],
+      '16:9': [{ value: '1536', label: '1536' }],
+    },
+    defaultRatio: '1:1',
+    defaultQuality: '1K',
+    defaultResolution: '1024',
+    generationQualityOptions: [{ value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }],
+    defaultGenerationQuality: 'medium',
+    watermarkCapabilities: {
+      generate: { status: 'supported' },
+      edit: { status: 'supported' },
+    },
+    ...overrides,
+  }
+}
+
+describe('canvas toolbar natural width', () => {
+  it('matches the measured Chinese preview toolbar shape', () => {
+    expect(canvasToolbarNaturalWidth({
+      paddingX: 28,
+      gridGap: 8,
+      groups: [
+        { gap: 0, childWidths: [123] },
+        { gap: 0, childWidths: [314] },
+        { gap: 0, childWidths: [126] },
+      ],
+    })).toBe(607)
+  })
+
+  it('adds internal gaps only between children in the same group', () => {
+    expect(canvasToolbarNaturalWidth({
+      paddingX: 10,
+      gridGap: 4,
+      groups: [
+        { gap: 2, childWidths: [10, 20, 30] },
+        { gap: 3, childWidths: [5, 5] },
+      ],
+    })).toBe(91)
+  })
+
+  it('keeps the centered grid clear of wider outer groups', () => {
+    const measurement = {
+      paddingX: 28,
+      gridGap: 8,
+      groups: [
+        { gap: 0, childWidths: [123] },
+        { gap: 0, childWidths: [310] },
+        { gap: 0, childWidths: [36] },
+      ],
+    }
+    expect(canvasToolbarNaturalWidth(measurement)).toBe(513)
+    expect(canvasToolbarCenteredGridFitWidth(measurement)).toBe(600)
+  })
+
+  it('uses the wider outer group on either side of the centered grid', () => {
+    const measurement = {
+      paddingX: 28,
+      gridGap: 8,
+      groups: [
+        { gap: 0, childWidths: [120] },
+        { gap: 0, childWidths: [306] },
+        { gap: 0, childWidths: [164] },
+      ],
+    }
+    expect(canvasToolbarCenteredGridFitWidth(measurement)).toBe(678)
+  })
+})
+
+describe('provider output parameter memory (#197)', () => {
+  it('parses garbage and malformed entries safely', () => {
+    expect(parseStudioProviderParamsJson('not json')).toEqual({})
+    expect(parseStudioProviderParamsJson('[]')).toEqual({})
+    const parsed = parseStudioProviderParamsJson(JSON.stringify({
+      good: outputParams(),
+      partial: { ratio: '16:9' },
+      wrongType: '16:9',
+      badWatermark: outputParams({ watermark: 'sometimes' as StudioProviderOutputParams['watermark'] }),
+    }))
+    expect(Object.keys(parsed)).toEqual(['good'])
+    expect(parsed.good).toEqual(outputParams())
+  })
+
+  it('compares entries before rewriting storage', () => {
+    expect(studioProviderOutputParamsEqual(undefined, outputParams())).toBe(false)
+    expect(studioProviderOutputParamsEqual(outputParams(), outputParams())).toBe(true)
+    expect(studioProviderOutputParamsEqual(outputParams({ ratio: '1:1' }), outputParams())).toBe(false)
+  })
+
+  it('round trips the persisted map through storage', () => {
+    const data = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value) },
+    }
+    const remembered = rememberStudioProviderParams({}, 'openai', outputParams())
+    writeStudioProviderParams(remembered, storage)
+    expect(readStudioProviderParams(storage)).toEqual(remembered)
+  })
+
+  it('restores valid values and falls back for ratio or quality outside the current profile', () => {
+    const target = outputProfile()
+    expect(restoreStudioProviderParams(target, outputParams())).toEqual(outputParams())
+    expect(restoreStudioProviderParams(target, outputParams({ ratio: '9:16', quality: '4K' }))).toEqual(outputParams({
+      ratio: '1:1',
+      quality: '1K',
+      resolution: '1024',
+    }))
+    expect(restoreStudioProviderParams(target, undefined)).toEqual({
+      ratio: '1:1',
+      quality: '1K',
+      resolution: '1024',
+      generationQuality: 'medium',
+      watermark: 'default',
+    })
+  })
+
+  it('restores a watermark when either generate or edit supports it', () => {
+    expect(restoreStudioProviderParams(outputProfile(), outputParams({ watermark: 'off' })).watermark).toBe('off')
+    const generateOnly = outputProfile({
+      watermarkCapabilities: {
+        generate: { status: 'supported' },
+        edit: { status: 'unavailable', reason: 'no-api-control' },
+      },
+    })
+    expect(restoreStudioProviderParams(generateOnly, outputParams({ watermark: 'off' })).watermark).toBe('off')
+    const unsupported = outputProfile({
+      watermarkCapabilities: {
+        generate: { status: 'unavailable', reason: 'no-api-control' },
+        edit: { status: 'unavailable', reason: 'no-api-control' },
+      },
+    })
+    expect(restoreStudioProviderParams(unsupported, outputParams({ watermark: 'off' })).watermark).toBe('default')
+  })
+})
+
+describe('single-model provider picker filtering (#197)', () => {
+  const google = profile('google', 'gemini')
+  const seedream = { ...profile('seedream', 'seedream-5'), configured: false }
+  const dashscope = profile('dashscope', 'qwen-image')
+  const openai = { ...profile('openai', 'gpt-image'), configured: false }
+  const profiles = [google, seedream, dashscope, openai]
+
+  it('lists configured profiles by default and keeps an unconfigured selection in position', () => {
+    const picker = resolveStudioProviderPicker(profiles, 'seedream', false)
+    expect(picker.showFilter).toBe(true)
+    expect(picker.options.map(item => item.provider)).toEqual(['google', 'seedream', 'dashscope'])
+  })
+
+  it('lists every profile when show-all is checked', () => {
+    expect(resolveStudioProviderPicker(profiles, 'google', true).options).toEqual(profiles)
+  })
+
+  it('lists every profile and hides the checkbox when none is configured', () => {
+    const zero = profiles.map(item => ({ ...item, configured: false }))
+    const picker = resolveStudioProviderPicker(zero, 'google', false)
+    expect(picker.showFilter).toBe(false)
+    expect(picker.options).toEqual(zero)
   })
 })

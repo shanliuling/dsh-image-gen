@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateDashScopeImage } from '../src/dashscope.js'
+import { editDashScopeImage, generateDashScopeImage } from '../src/dashscope.js'
 
 const signal = new AbortController().signal
 const endpoint = 'https://dashscope.aliyuncs.com/api/v1'
@@ -120,9 +120,29 @@ describe('generateDashScopeImage', () => {
       prompt: 'test',
       maxBytes: 1024 * 1024,
       signal,
-    })).rejects.toThrow('Unsupported DashScope image model wanx2.1-t2i-turbo. Configure a qwen-image model.')
+    })).rejects.toThrow('Unsupported DashScope image model wanx2.1-t2i-turbo. Configure a qwen-image or wan2.7-image model.')
 
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('accepts wan2.7-image generation on the synchronous multimodal endpoint', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url)
+      if (urlStr.includes('/services/aigc/multimodal-generation/generation')) {
+        return jsonResponse({ output: { choices: [{ message: { content: [{ image: 'https://dashscope-result.oss.aliyuncs.com/wan.png' }] } }] } })
+      }
+      return imageResponse(imagePngBytes, 'image/png')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await generateDashScopeImage({
+      apiKey: 'sk-dashscope-test', endpoint, model: 'wan2.7-image', prompt: 'mountain river', size: '1664x928', maxBytes: 1024 * 1024, signal,
+    })
+
+    expect(result.mediaType).toBe('image/png')
+    expect(result.data).toEqual(new Uint8Array(imagePngBytes))
+    const [, submitInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(JSON.parse(submitInit.body as string).model).toBe('wan2.7-image')
   })
 
   it('throws upstream error on submit failure', async () => {
@@ -149,5 +169,28 @@ describe('generateDashScopeImage', () => {
       maxBytes: 1024 * 1024,
       signal,
     })).rejects.toThrow('DashScope image generation returned no image URL')
+  })
+})
+
+describe('editDashScopeImage Wan 2.7', () => {
+  it('accepts wan2.7-image-pro edits and parses the returned image', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ output: { choices: [{ message: { content: [{ image: 'https://dashscope-result.oss.aliyuncs.com/wan-edit.png' }] } }] } }))
+      .mockResolvedValueOnce(imageResponse(imagePngBytes, 'image/png'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await editDashScopeImage({
+      apiKey: 'sk-dashscope-test', endpoint, model: 'wan2.7-image-pro', prompt: 'make it sunset',
+      sourceImages: [{ data: new Uint8Array(Buffer.from('source')), mediaType: 'image/png' }],
+      size: '1024x1024', maxBytes: 1024 * 1024, signal,
+    })
+
+    expect(result.mediaType).toBe('image/png')
+    expect(result.data).toEqual(new Uint8Array(imagePngBytes))
+    const [, submitInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const body = JSON.parse(submitInit.body as string)
+    expect(body.model).toBe('wan2.7-image-pro')
+    expect(body.input.messages[0].content[0].image).toMatch(/^data:image\/png;base64,/)
+    expect(body.input.messages[0].content[1]).toEqual({ text: 'make it sunset' })
   })
 })

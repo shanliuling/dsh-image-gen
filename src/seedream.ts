@@ -27,25 +27,35 @@ export async function editSeedreamImage(input: WithProviderTransport & {
    * image to carry an alpha channel — see `arkOutputBody`.
    */
   arkOptions?: ArkOutputOptions
+  /** Called once when Ark rejects a transparent edit and the request is retried without `background`. */
+  onTransparentBackgroundDropped?: () => void
 }): Promise<GeneratedCompatibleImage> {
   // No entry assertion: the edit request asks for `b64_json`, so an inline
   // result never touches the URL downloader. The strict guard lives in
   // `downloadImage`, where a URL fallback under a proxied transport is
   // rejected instead of bypassing the pinned downloader (#180 review).
-  const response = await guardedFetch('seedream image editing', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {
+  const body: Record<string, unknown> = {
+    model: input.model,
+    prompt: input.prompt,
+    image: input.sourceImages.map(toDataUrl),
+    ...(input.size === undefined || input.size.length === 0 ? {} : { size: input.size }),
+    ...arkOutputBody(input.arkOptions, { explicitOpaque: seedreamGeneratesTransparent(input.model) }),
+    response_format: 'b64_json',
+  }
+  const post = (requestBody: Record<string, unknown>) => guardedFetch('seedream image editing', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {
     method: 'POST', redirect: 'error', signal: input.signal,
     headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: input.model,
-      prompt: input.prompt,
-      image: input.sourceImages.map(toDataUrl),
-      ...(input.size === undefined || input.size.length === 0 ? {} : { size: input.size }),
-      ...arkOutputBody(input.arkOptions, { explicitOpaque: seedreamGeneratesTransparent(input.model) }),
-      response_format: 'b64_json',
-    }),
+    body: JSON.stringify(requestBody),
   }), input.apiKey)
-
-  const text = await readBoundedText(response, Math.ceil(input.maxBytes * 1.4) + ERROR_LIMIT)
+  let response = await post(body)
+  let text = await readBoundedText(response, Math.ceil(input.maxBytes * 1.4) + ERROR_LIMIT)
+  if (!response.ok && body.background === 'transparent' && response.status === 400 && /transparent background/i.test(text)) {
+    input.onTransparentBackgroundDropped?.()
+    const retryBody = { ...body }
+    delete retryBody.background
+    response = await post(retryBody)
+    text = await readBoundedText(response, Math.ceil(input.maxBytes * 1.4) + ERROR_LIMIT)
+  }
   if (!response.ok) throw new Error(`seedream image editing failed (${response.status}): ${redactSecrets(text, input.apiKey).slice(0, ERROR_LIMIT)}`)
   let payload: unknown
   try { payload = JSON.parse(text) } catch { throw new Error('seedream image editing returned invalid JSON') }

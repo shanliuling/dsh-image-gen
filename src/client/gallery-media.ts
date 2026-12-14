@@ -69,8 +69,8 @@ export function deleteVaultOriginals(deleteKeys: string[], remainingKeys: string
 export type GalleryRecord = Parameters<typeof saveGalleryItem>[0]
 
 /**
- * Persist a gallery record and, when it carries an animated original, claim
- * that original for this browser profile at once. Every profile that renders
+ * Persist a gallery record and, when it carries an original, claim it for
+ * this browser profile at once. Every profile that renders
  * the card writes the record; without an immediate claim another profile
  * could delete the file first and leave this one syncing a dangling key (410)
  * until the record is removed. A deleted (tombstoned) record is neither

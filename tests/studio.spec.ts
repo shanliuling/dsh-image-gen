@@ -11,7 +11,7 @@ import { DEFAULT_GOOGLE_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_SEEDREAM_MODEL, DEF
 import { channelSelectsGif, generateFromStudio, runPool, studioProfile, describeStudio, openAIRequestSize, withGenerationModel } from '../src/studio.js'
 import { parseStudioGenerateRequest, serveStudio } from '../src/studio-route.js'
 import { SUBSCRIPTION_PROVIDERS, DEFAULT_SUBSCRIPTION_MODELS, SUBSCRIPTION_TIMEOUT_MS, STUDIO_PROVIDERS, CLOUD_IMAGE_PROVIDERS, studioModelOptionsForMode, type StudioProvider, type SubscriptionProvider } from '../src/shared.js'
-import { CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES } from '../src/capabilities.js'
+import { CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES, cloudCapability } from '../src/capabilities.js'
 import type { SubscriptionManager, SubscriptionVendor } from '../src/subscription/manager.js'
 import {
   fetchAttachmentBlob,
@@ -135,6 +135,17 @@ describe('image workbench provider capabilities', () => {
     expect(zhipu).toMatchObject({ model: DEFAULT_ZHIPU_MODEL, defaultRatio: '1:1', defaultQuality: 'hd', configured: true })
     expect(zhipu.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'])
     expect(zhipu.qualityOptions.map(o => o.value)).toEqual(['hd'])
+  })
+
+  it('selects the Wan 2.7 DashScope capability without the sub-minimum 512 tier', () => {
+    const wan = cloudCapability('dashscope', 'wan2.7-image')
+    expect(wan.qualityOptions.map(option => option.value)).toEqual(['1K', '2K'])
+    expect(wan.defaultQuality).toBe('1K')
+    expect(wan.sizeFor?.('16:9', '512')).toBe('1664x928')
+    expect(wan.sizeFor?.('16:9', 'standard')).toBe('1664x928')
+    expect(wan.sizeFor?.('16:9', 'unknown')).toBe('1664x928')
+    expect(cloudCapability('dashscope', 'wan2.7-image-pro').qualityOptions.map(option => option.value)).toEqual(['1K', '2K'])
+    expect(cloudCapability('dashscope', 'qwen-image-3.0')).toBe(CLOUD_CAPABILITIES.dashscope)
   })
 
   it('sends DashScope 1:1 sizes from 512 through 2048 and keeps the historical mid size', async () => {
@@ -1850,6 +1861,35 @@ describe('workbench GIF output and originals', () => {
     const off = await generateFromStudio(ctx, { ...relay, vaultDir: dir, vaultEnabled: false }, { ...request, output: { format: 'gif' } }, signal)
     expect(off).not.toHaveProperty('original')
     expect(off.items?.[0]).not.toHaveProperty('original')
+  })
+
+  it('keeps a requested Seedream PNG original when the host attachment normalizes it', async () => {
+    const { ctx } = setup()
+    ctx.attachments.saveImage.mockResolvedValue({ attachmentId: 'att-normalized', mediaType: 'image/jpeg', bytes: 100 })
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-studio-vault-'))
+    dirs.push(dir)
+    const result = await generateFromStudio(ctx, {
+      saveToWorkspace: false,
+      seedreamBaseURL: 'https://ark.example/v1', seedreamModel: 'doubao-seedream-5-0-pro-260628', seedreamOutputFormat: 'png', vaultDir: dir,
+    }, { mode: 'generate', provider: 'seedream', model: 'doubao-seedream-5-0-pro-260628', prompt: 'lossless', ratio: '1:1', quality: '2K' }, signal)
+    expect(result.original).toMatchObject({ bytes: 8, mediaType: 'image/png' })
+    expect(result.items?.[0]?.original).toEqual(result.original)
+  })
+
+  it('logs a Seedream transparent-background fallback in the workbench without adding UI copy', async () => {
+    const { ctx, fetch } = setup()
+    fetch.mockReset()
+      .mockResolvedValueOnce(new Response('transparent background requires a PNG input with transparent pixels', { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: TINY_PNG }] }), { headers: { 'content-type': 'application/json' } }))
+    await generateFromStudio(ctx, {
+      saveToWorkspace: false,
+      seedreamBaseURL: 'https://ark.example/v1', seedreamModel: 'doubao-seedream-5-0-pro-260628', seedreamBackground: 'transparent',
+    }, {
+      mode: 'edit', provider: 'seedream', model: 'doubao-seedream-5-0-pro-260628', prompt: 'cut it out', ratio: '1:1', quality: '2K',
+      reference: { mediaType: 'image/png', data: TINY_PNG },
+    }, signal)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(ctx.logger.warn).toHaveBeenCalledWith('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background')
   })
 
   it('takes exactly one reference for a GIF edit and leaves still edits their five', () => {

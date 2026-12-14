@@ -45,7 +45,7 @@ import { CLOUD_CAPABILITIES, cloudCapability, SUBSCRIPTION_CAPABILITIES } from '
 import { ratioLabel } from './ratio-labels.js'
 import { readGifInfo } from './gif-info.js'
 import { compatGenerationExtraBody, compatQualityOptions, compatRequestQuality, gifRequestFields, officialQualityOptions, officialSizeTable, validateGifFrameSize, validateOfficialSize, PROVIDER_DEFAULT_QUALITY } from './openai-output.js'
-import { keepGifOriginal } from './vault-registry.js'
+import { keepGeneratedOriginal } from './vault-registry.js'
 import { vaultConfigOf } from './vault-store.js'
 import { refreshProfileModels, widenProfileModels, withCachedChannelModels } from './channel-model-discovery.js'
 import { compatEditExtraBody, compatEditFormat, selectedWatermark, watermarkProfile } from './watermark.js'
@@ -354,6 +354,7 @@ export async function generateFromStudio(
   const generateSingle = async (index: number): Promise<StudioGeneratedItem> => {
     let generated: { data: Uint8Array; mediaType: ImageMediaType }
     let output: string
+    let requestedMediaType: ImageMediaType | undefined
 
     if (wired.provider === 'google') {
       const aspectRatio = input.ratio as AspectRatio
@@ -410,15 +411,20 @@ export async function generateFromStudio(
     } else if (wired.provider === 'seedream') {
       const size = cloudCapability('seedream', wired.model).sizeFor?.(input.ratio, input.quality) ?? input.quality
       const arkOptions = { ...wired.arkOptions, watermark: selectedWatermark(input.watermark, wired.arkOptions.watermark)! }
+      requestedMediaType = arkOptions.outputFormat === 'png' ? 'image/png' : undefined
       generated = rasterOnly(input.mode === 'edit'
-        ? await editSeedreamImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, arkOptions })
+        ? await editSeedreamImage({
+          transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: wired.baseURL,
+          model: wired.model, prompt: input.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, arkOptions,
+          onTransparentBackgroundDropped: () => { ctx.logger.warn('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background') },
+        })
         : await generateOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, provider: 'seedream', apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, arkOptions }))
       output = size
     } else if (wired.provider === 'dashscope') {
       if (input.mode === 'edit' && sourceImages.length > 3) {
         throw new Error('DashScope (通义万相) 图生图目前最多支持 3 张参考图，请精简后重试')
       }
-      const size = CLOUD_CAPABILITIES.dashscope.sizeFor?.(input.ratio, input.quality) ?? '1024x1024'
+      const size = cloudCapability('dashscope', wired.model).sizeFor?.(input.ratio, input.quality) ?? '1024x1024'
       const watermark = selectedWatermark(input.watermark)
       generated = input.mode === 'edit'
         ? await editDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: wired.endpoint, model: wired.model, prompt: input.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(watermark === undefined ? {} : { watermark }) })
@@ -436,9 +442,9 @@ export async function generateFromStudio(
       mediaType: generated.mediaType,
       name: count > 1 ? `studio-image-${index + 1}` : 'studio-image',
     })
-    // The attachment is the host's normalized copy; an animated result keeps
-    // its raw bytes so the conversation card can play it (same rule as the chat tools).
-    const original = await keepGifOriginal(vaultConfigOf(requestConfig), generated, attachment, message => { ctx.logger.warn(message) })
+    // The attachment is the host's normalized copy; animation and an explicit
+    // still format keep their raw bytes (same rule as the chat tools).
+    const original = await keepGeneratedOriginal(vaultConfigOf(requestConfig), generated, attachment, requestedMediaType, message => { ctx.logger.warn(message) })
     // Studio generation is temporary on canvas; workspace file persistence occurs when user collects to gallery.
     return {
       attachment,
