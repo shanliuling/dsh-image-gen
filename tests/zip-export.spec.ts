@@ -229,6 +229,20 @@ describe('zip export writer', () => {
     expect(Buffer.byteLength(splitBoundaryEmoji, 'utf8')).toBeLessThanOrEqual(240)
   })
 
+  it('drops spaces and dots exposed by truncation', () => {
+    expect(sanitizeName('a'.repeat(239) + ' b')).toBe('a'.repeat(239))
+    expect(sanitizeName('a'.repeat(234) + ' .' + 'b'.repeat(20) + '.png')).toBe('a'.repeat(234) + '.png')
+  })
+
+  it('maps lone surrogates to U+FFFD so distinct inputs cannot collide as entry bytes', () => {
+    expect(sanitizeName('\ud800.png')).toBe('\ufffd.png')
+    expect(sanitizeName('\udc00x.png')).toBe('\ufffdx.png')
+    expect(sanitizeName('😀.png')).toBe('😀.png')
+    const writer = new ZipStreamWriter(new FakeResponse() as unknown as ServerResponse)
+    const names = ['\ud800.png', '\ud801.png'].map(name => (writer as unknown as { uniqueName(name: string): string }).uniqueName(name))
+    expect(names).toEqual(['\ufffd.png', '\ufffd-1.png'])
+  })
+
   it('writes UTF-8 Unicode entry names with the UTF-8 flag in local and central headers', async () => {
     const res = new FakeResponse()
     const writer = new ZipStreamWriter(res as unknown as ServerResponse)

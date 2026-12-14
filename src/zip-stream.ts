@@ -264,6 +264,8 @@ const WINDOWS_DEVICE_NAMES = new Set([
 /** Keep download names portable: no path separators or system-reserved characters, bounded length. */
 export function sanitizeName(raw: string): string {
   let cleaned = raw
+    // Lone surrogates all encode to U+FFFD, so distinct strings would collide as entry bytes.
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
     .replace(/[\\/<>:"|?*\u0000-\u001f\u007f]+/gu, '_')
     .replace(/^[. ]+/, '')
     .replace(/[. ]+$/, '')
@@ -284,9 +286,9 @@ function truncateUtf8Name(name: string, maxBytes: number): string {
   const extension = dot > 0 ? name.slice(dot) : ''
   const extensionBytes = Buffer.byteLength(extension, 'utf8')
   if (extension !== '' && extensionBytes <= maxBytes) {
-    return takeUtf8Bytes(name.slice(0, dot), maxBytes - extensionBytes) + extension
+    return takeUtf8Bytes(name.slice(0, dot), maxBytes - extensionBytes).replace(/[. ]+$/, '') + extension
   }
-  return takeUtf8Bytes(name, maxBytes)
+  return takeUtf8Bytes(name, maxBytes).replace(/[. ]+$/, '')
 }
 
 function takeUtf8Bytes(name: string, maxBytes: number): string {
