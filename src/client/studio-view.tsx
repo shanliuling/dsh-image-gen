@@ -211,8 +211,11 @@ export const StudioView: FC<{
   showInfiniteCanvasHint?: boolean
   onInitialPromptApplied?(): void
   onInitialReferenceApplied?(): void
+  /** Nonce asking the workbench to open the infinite canvas once. */
+  openInfiniteCanvasRequest?: number | undefined
+  onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
-}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
+}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
   const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -1059,6 +1062,18 @@ export const StudioView: FC<{
     setMode('edit')
     onInitialReferenceApplied?.()
   }, [initialReference, onInitialReferenceApplied])
+
+  const appliedOpenInfiniteRef = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (openInfiniteCanvasRequest === undefined || appliedOpenInfiniteRef.current === openInfiniteCanvasRequest) return
+    appliedOpenInfiniteRef.current = openInfiniteCanvasRequest
+    if (canvasSurface !== 'infinite') {
+      generatePanelBeforeInfiniteRef.current = generateCollapsed
+      setGenerateCollapsed(true)
+      setCanvasSurface('infinite')
+    }
+    onOpenInfiniteCanvasApplied?.()
+  }, [openInfiniteCanvasRequest, canvasSurface, generateCollapsed, onOpenInfiniteCanvasApplied])
 
   const removeReference = (id: string) => {
     const target = referencesRef.current.find(item => item.id === id)

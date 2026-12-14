@@ -80,12 +80,17 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   const find = (predicate: (element: Element) => boolean) => elements(row()).find(predicate)!
   const channelRow = () => elements(render()).find(element => element.props.className?.includes('dsh-ig-compat-channel-row'))
   const findChannel = (predicate: (element: Element) => boolean) => elements(channelRow()).find(predicate)
-  // The card renders open on the plugin's own page now, so only the provider
-  // row still needs a click to expand.
+  // The card renders open on the plugin's own page now, so the provider row
+  // and the advanced section (proxy, tldraw license) still need clicks to expand.
   find(element => element.props.className === 'dsh-ig-provider-head').props.onClick()
+  elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!.props.onClick()
   return {
     setKey, setSetting, hostSet,
     expand: () => find(element => element.props.className === 'dsh-ig-provider-head').props.onClick(),
+    expandAdvanced: () => {
+      const disclosure = elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!
+      if (disclosure.props['aria-expanded'] !== true) disclosure.props.onClick()
+    },
     cardText: () => text(render()),
     settingInput: (label: string) => {
       const field = elements(render()).find(element => element.type === 'label' && text(element).startsWith(label))!
@@ -172,6 +177,7 @@ describe('settings card credential actions', () => {
     form.settingInput(label).props.onBlur()
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('tldrawLicenseKey', 'tldraw-abc123'))
     hooks.values = []
+    form.expandAdvanced()
     expect(form.settingInput(label).props.value).toBe('tldraw-abc123')
     expect(form.cardText()).toContain(lang === 'zh' ? '约 5 秒后停止渲染' : 'stops rendering after about five seconds')
   })

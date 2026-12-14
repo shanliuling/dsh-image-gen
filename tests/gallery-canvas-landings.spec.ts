@@ -15,8 +15,13 @@ const image: TlLandingItem = {
 function canvas() {
   const assets = new Map<string, any>()
   const shapes: any[] = []
+  const state = { page: 'page:main' }
   const editor = {
     store: { allRecords: () => shapes },
+    getCurrentPageId: () => state.page,
+    setCurrentPage: vi.fn((page: string) => { state.page = page }),
+    select: vi.fn(),
+    zoomToSelection: vi.fn(),
     getAsset: (id: string) => assets.get(id),
     createAssets: vi.fn((values: any[]) => { for (const asset of values) assets.set(asset.id, asset) }),
     createShapes: vi.fn((values: any[]) => { shapes.push(...values.map(shape => ({ ...shape, typeName: 'shape' }))) }),
@@ -50,6 +55,46 @@ describe('history images landing in the persistent canvas', () => {
     await landTlItems(c.editor, [image], () => true)
     expect(c.shapes).toHaveLength(1)
     expect(fetchAttachmentBlob).toHaveBeenCalledTimes(1)
+  })
+
+  it('selects and zooms to a focused newly landed item', async () => {
+    const c = canvas()
+    expect(await landTlItems(c.editor, [{ ...image, focus: true }], () => true)).toBe(true)
+    expect(c.editor.select).toHaveBeenCalledWith(c.shapes[0].id)
+    expect(c.editor.zoomToSelection).toHaveBeenCalledWith({ animation: { duration: 240 } })
+  })
+
+  it('selects and zooms to a focused item that is already landed', async () => {
+    const c = canvas()
+    await landTlItems(c.editor, [image], () => true)
+    vi.mocked(c.editor.select).mockClear()
+    vi.mocked(c.editor.zoomToSelection).mockClear()
+    expect(await landTlItems(c.editor, [{ ...image, focus: true }], () => true)).toBe(true)
+    expect(c.shapes).toHaveLength(1)
+    expect(c.editor.select).toHaveBeenCalledWith(c.shapes[0].id)
+    expect(c.editor.zoomToSelection).toHaveBeenCalledOnce()
+  })
+
+  it('does not change the selection for items without focus', async () => {
+    const c = canvas()
+    expect(await landTlItems(c.editor, [image], () => true)).toBe(true)
+    expect(c.editor.select).not.toHaveBeenCalled()
+    expect(c.editor.zoomToSelection).not.toHaveBeenCalled()
+  })
+
+  it('switches to the page holding a focused item before selecting it', async () => {
+    const c = canvas()
+    await landTlItems(c.editor, [image], () => true)
+    c.shapes[0].page = 'page:other'
+    expect(await landTlItems(c.editor, [{ ...image, focus: true }], () => true)).toBe(true)
+    expect(c.editor.setCurrentPage).toHaveBeenCalledWith('page:other')
+    expect(c.editor.select).toHaveBeenCalledWith(c.shapes[0].id)
+  })
+
+  it('selects every focused item in a batch', async () => {
+    const c = canvas()
+    await landTlItems(c.editor, [{ ...image, focus: true }, { ...image, galleryId: 'g-456', focus: true }], () => true)
+    expect(c.editor.select).toHaveBeenCalledWith(c.shapes[0].id, c.shapes[1].id)
   })
 
   it('deduplicates simultaneous drops of the same image after the fetch completes', async () => {

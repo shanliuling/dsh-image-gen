@@ -424,7 +424,7 @@ dsh --profile web --dump-config
 <details>
 <summary><strong>生成图片保存在哪里？</strong></summary>
 
-开启“保存到工作区”后，对话生成结果默认保存在当前工作区的 `dsh-image-gen/` 子目录，也可以在设置中修改。Studio 候选图先留在临时画布，只有用户选中的结果才会进入图库并保存。
+开启“保存到工作区”后，对话生成结果默认保存在当前工作区的 `dsh-image-gen/` 子目录，也可以在设置中修改；兼容版本的 DSH 还可把这些文件列入回合结束时的交付卡片。Studio 候选图先留在临时画布，只有用户选中的结果才会进入图库并保存。
 
 </details>
 

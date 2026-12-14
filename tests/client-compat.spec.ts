@@ -37,6 +37,25 @@ it('connects a late uiSession service and cleans up both session subscriptions o
   expect(sources.s1.listeners.size).toBe(0)
 })
 
+it('registers the session panel activity and icon only with the optional DSH 0.3 service', async () => {
+  const h = clientHarness({ connection: {}, remote: { credentials: { describe: vi.fn(), set: vi.fn() } } })
+  const list = snapshotStore({ current: 's1' })
+  h.ctx.provide('sessions', { list, binding: vi.fn(() => undefined) })
+  const fiber = h.ctx.plugin(plugin)
+  await fiber.await()
+  const disposeActivity = vi.fn()
+  const register = vi.fn(() => disposeActivity)
+  h.ctx.provide('sessionPanelActivities', { register })
+  await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+  expect(register.mock.calls[0]?.[0]).toMatchObject({ id: 'dsh-image-gen', order: 350 })
+  const injection = h.slotInjections.find(candidate => candidate.name === 'conversation.session.panel.activity.icon')
+  expect(injection).toBeDefined()
+  injection?.factory()
+  expect(h.slotRegistrations.some(({ options }) => options.name === 'conversation.session.panel.activity.icon' && options.key === 'dsh-image-gen')).toBe(true)
+  await fiber.dispose()
+  expect(disposeActivity).toHaveBeenCalledOnce()
+})
+
 const imageResultNodeShape = expect.objectContaining({
   kind: IMAGE_RESULT_NODE_KIND,
   target: 'chat',

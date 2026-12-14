@@ -81,7 +81,9 @@ export const PLUGIN_STYLE = `
 .dsh-ig-btn-danger{color:#b91c1c;border-color:rgba(239,68,68,.4)}
 .dsh-ig-btn-danger:hover:not(:disabled){background:rgba(239,68,68,.08);border-color:rgba(239,68,68,.6)}
 
-/* Proxy disclosure reuses the provider list and form controls. */
+/* Advanced panel subsections reuse the provider list and form controls. */
+.dsh-ig-proxy-panel-head{display:flex;align-items:center;gap:8px;margin:14px 0 12px}
+.dsh-ig-proxy-panel-head:first-child{margin-top:0}
 .dsh-ig-proxy-toolbar{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:0 0 12px}
 .dsh-ig-proxy-row{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;border-top:1px solid var(--dsw-alias-border-l2,transparent);padding:8px 0}
 .dsh-ig-proxy-row:last-child{padding-bottom:0}
