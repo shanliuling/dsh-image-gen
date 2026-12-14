@@ -1521,7 +1521,7 @@ describe('GIF output through the conversation tools', () => {
   })
 })
 
-describe('GIF originals kept for the conversation card', () => {
+describe('generated originals kept for the conversation card', () => {
   const dirs: string[] = []
   afterEach(async () => {
     vi.unstubAllGlobals()
@@ -1554,6 +1554,62 @@ describe('GIF originals kept for the conversation card', () => {
     expect(schemaOf(toolByName(tools, 'generate_image')).properties.original).toEqual(expected)
     expect(schemaOf(toolByName(tools, 'edit_image')).properties.original).toEqual(expected)
     expect(schemaOf(toolByName(tools, 'generate_images')).properties.images?.items.properties.original).toEqual(expected)
+  })
+
+  it('stores a requested Seedream PNG the host normalized without calling it an animation in the model text', async () => {
+    const { ctx, tools } = harnessContext()
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    vi.mocked(ctx.attachments.saveImage).mockResolvedValue({ ...attachment('sha256:jpeg-normalized'), mediaType: 'image/jpeg', bytes: 20 })
+    const fetchMock = vi.fn(async () => jsonResponse(Buffer.from(png).toString('base64')))
+    vi.stubGlobal('fetch', fetchMock)
+    const dir = await vaultDir()
+    apply(ctx, {
+      provider: 'seedream', seedreamBaseURL: 'https://ark.example/v1', seedreamModel: 'doubao-seedream-5-0-260128',
+      seedreamOutputFormat: 'png', saveToWorkspace: false, vaultDir: dir,
+    })
+
+    const tool = toolByName(tools, 'generate_image')
+    const value = await tool.execute({ prompt: 'a lossless PNG' }, exec()) as Record<string, unknown>
+    const key = createHash('sha256').update(png).digest('hex')
+    expect(value.original).toEqual({ key, bytes: png.byteLength, mediaType: 'image/png' })
+    await expect(stat(join(dir, key.slice(0, 2), `${key}.png`))).resolves.toMatchObject({ size: png.byteLength })
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ output_format: 'png' })
+
+    const rendered = tool.output.render({ prompt: 'a lossless PNG' }, value as never)
+    const text = rendered[0]?.type === 'text' ? rendered[0].text : ''
+    expect(text).not.toContain('Original animation')
+    const gifRendered = tool.output.render({ prompt: 'wave' }, {
+      attachment: webp(), provider: 'openai-compat', model: 'relay', output: 'auto', original,
+      animation: { frames: 8, frameDurationMs: 120, durationMs: 960 },
+    } as never)
+    const gifText = gifRendered[0]?.type === 'text' ? gifRendered[0].text : ''
+    expect(gifText).toContain('Original animation')
+  })
+
+  it('reports when Seedream drops a transparent edit background after the Ark 400 fallback', async () => {
+    const { ctx, tools } = harnessContext()
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('transparent background requires exactly one input image', { status: 400 }))
+      .mockResolvedValueOnce(jsonResponse(Buffer.from(png).toString('base64')))
+    vi.stubGlobal('fetch', fetchMock)
+    vi.mocked(ctx.attachments.readImage).mockResolvedValue({ data: png, ref: attachment('source') } as never)
+    apply(ctx, {
+      provider: 'seedream', seedreamBaseURL: 'https://ark.example/v1', seedreamModel: 'doubao-seedream-5-0-260128',
+      seedreamBackground: 'transparent', saveToWorkspace: false, vaultDir: await vaultDir(),
+    })
+
+    const tool = toolByName(tools, 'edit_image')
+    const value = await tool.execute({ prompt: 'cut out the subject' }, execWithUserImages('source', 'second')) as { notice?: string }
+    const notice = 'Note for the user: Seedream rejected a transparent background for these reference images, so the result has an opaque background.'
+    expect(value.notice).toBe(notice)
+    expect(ctx.logger.warn).toHaveBeenCalledWith('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background')
+    const rendered = tool.output.render({ prompt: 'cut out the subject' }, value as never)
+    const text = rendered[0]?.type === 'text' ? rendered[0].text : ''
+    expect(text).toContain(notice)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as Record<string, unknown>
+    expect(secondBody.background).toBeUndefined()
   })
 
   it('carries the original through a run_code dispatch, whose card sees only the rendered text', async () => {

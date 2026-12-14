@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveVault, serveVaultDelete, serveVaultRefs } from '../src/vault-route.js'
-import { keepGifOriginal } from '../src/vault-registry.js'
+import { keepGeneratedOriginal } from '../src/vault-registry.js'
 import { readOriginal, saveOriginal, type VaultConfig } from '../src/vault-store.js'
 import { apply } from '../src/index.js'
 import { gifBytes } from './gif-fixture.js'
@@ -77,6 +77,33 @@ afterEach(async () => {
   io.beforeReadDirectory = undefined
   io.beforeRename = undefined
   for (const config of configs.splice(0)) await rm(config.dir, { recursive: true, force: true })
+})
+
+describe('generated original keeping', () => {
+  const generatedPng = { data: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), mediaType: 'image/png' as const }
+  const jpegAttachment = { attachmentId: 'sha256:jpeg' as never, mediaType: 'image/jpeg' as const, bytes: 20 }
+  const pngAttachment = { attachmentId: 'sha256:png' as never, mediaType: 'image/png' as const, bytes: generatedPng.data.byteLength }
+
+  it('saves a requested PNG original when the host attachment changed it to JPEG', async () => {
+    const config = await makeConfig()
+    const warn = vi.fn()
+    const saved = await keepGeneratedOriginal(config, generatedPng, jpegAttachment, 'image/png', warn)
+    expect(warn).not.toHaveBeenCalled()
+    expect(saved).toMatchObject({ bytes: generatedPng.data.byteLength, mediaType: 'image/png' })
+    const stored = await readOriginal(config, saved!.key, 'image/png')
+    expect(stored?.mediaType).toBe('image/png')
+    expect(new Uint8Array(stored!.data)).toEqual(generatedPng.data)
+  })
+
+  it('keeps nothing when the host preserved the requested PNG', async () => {
+    const config = await makeConfig()
+    await expect(keepGeneratedOriginal(config, generatedPng, pngAttachment, 'image/png', vi.fn())).resolves.toBeUndefined()
+  })
+
+  it('keeps nothing for a normalized still format nobody explicitly requested', async () => {
+    const config = await makeConfig()
+    await expect(keepGeneratedOriginal(config, generatedPng, jpegAttachment, undefined, vi.fn())).resolves.toBeUndefined()
+  })
 })
 
 describe('raw vault routes', () => {
@@ -252,7 +279,7 @@ describe('raw vault routes', () => {
     const warn = vi.fn()
     const keys: string[] = []
     for (const frames of [2, 3, 4]) {
-      const saved = await keepGifOriginal(config, { data: gifBytes(frames), mediaType: 'image/gif' }, webp, warn)
+      const saved = await keepGeneratedOriginal(config, { data: gifBytes(frames), mediaType: 'image/gif' }, webp, undefined, warn)
       keys.push(saved!.key)
     }
     expect(warn).not.toHaveBeenCalled()

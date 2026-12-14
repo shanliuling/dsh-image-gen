@@ -18,7 +18,7 @@
  */
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { GalleryItem } from './gallery-store.js'
-import { studioModelOptionsForMode, type StudioConfigResponse, type StudioProvider, type StudioProviderProfile, type StudioWatermark } from '../shared.js'
+import { STUDIO_WATERMARK_VALUES, studioModelOptionsForMode, studioTargetKey, studioWatermarkCapability, type StudioConfigResponse, type StudioProvider, type StudioProviderProfile, type StudioWatermark } from '../shared.js'
 
 export type StudioBatchKind = 'multi-model' | 'multi-image'
 
@@ -28,6 +28,16 @@ export interface StudioViewState {
   currentBatch: GalleryItem[] | null
   selectedBatchIds: string[]
   batchKind: StudioBatchKind | null
+}
+
+/**
+ * The selection after the gallery reloaded: the fresh record of a saved item,
+ * null for a saved item that was deleted, and an unsaved result unchanged.
+ */
+export function keepSelection(current: GalleryItem, next: readonly GalleryItem[], previousIds: ReadonlySet<string> | undefined): GalleryItem | null {
+  const fresh = next.find(item => item.id === current.id)
+  if (fresh !== undefined) return fresh
+  return previousIds?.has(current.id) === true ? null : current
 }
 
 /** A reference image kept across unmount. Blob URLs are not part of this. */
@@ -69,6 +79,189 @@ export interface StudioProviderSelection {
   provider: string
   channel?: string | undefined
   model: string
+}
+
+/** Output parameters remembered for one provider/channel target. */
+export interface StudioProviderOutputParams {
+  ratio: string
+  quality: string
+  resolution: string
+  generationQuality: string
+  watermark: StudioWatermark
+}
+
+export type StudioProviderOutputParamsMap = Record<string, StudioProviderOutputParams>
+
+export interface CanvasToolbarNaturalWidthGroup {
+  gap: number
+  childWidths: readonly number[]
+}
+
+function canvasToolbarGroupWidths(groups: readonly CanvasToolbarNaturalWidthGroup[]): number[] {
+  return groups.map(group =>
+    group.childWidths.reduce((sum, width) => sum + width, 0) + Math.max(0, group.childWidths.length - 1) * group.gap)
+}
+
+/** Width occupied by the canvas toolbar's currently visible full-mode controls. */
+export function canvasToolbarNaturalWidth(options: {
+  paddingX: number
+  gridGap: number
+  groups: readonly CanvasToolbarNaturalWidthGroup[]
+}): number {
+  return options.paddingX
+    + canvasToolbarGroupWidths(options.groups).reduce((sum, width) => sum + width, 0)
+    + Math.max(0, options.groups.length - 1) * options.gridGap
+}
+
+export function canvasToolbarCenteredGridFitWidth(options: {
+  paddingX: number
+  gridGap: number
+  groups: readonly CanvasToolbarNaturalWidthGroup[]
+}): number {
+  const groupWidths = canvasToolbarGroupWidths(options.groups)
+  const centerWidth = groupWidths[1] ?? 0
+  const outerWidth = Math.max(groupWidths[0] ?? 0, groupWidths[2] ?? 0)
+  return Math.max(
+    canvasToolbarNaturalWidth(options),
+    options.paddingX + centerWidth + outerWidth * 2 + options.gridGap * 2,
+  )
+}
+
+export function studioProviderOutputParamsEqual(left: StudioProviderOutputParams | undefined, right: StudioProviderOutputParams): boolean {
+  return left !== undefined
+    && left.ratio === right.ratio
+    && left.quality === right.quality
+    && left.resolution === right.resolution
+    && left.generationQuality === right.generationQuality
+    && left.watermark === right.watermark
+}
+
+export const STUDIO_PROVIDER_PARAMS_STORAGE_KEY = 'dsh-ig-studio-provider-params'
+
+type StudioLocalStorage = Pick<Storage, 'getItem' | 'setItem'>
+
+function browserStorage(): StudioLocalStorage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+function plainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseParamsEntry(value: unknown): StudioProviderOutputParams | undefined {
+  if (!plainObject(value)) return undefined
+  const { ratio, quality, resolution, generationQuality, watermark } = value
+  if (typeof ratio !== 'string' || typeof quality !== 'string' || typeof resolution !== 'string' || typeof generationQuality !== 'string') return undefined
+  if (typeof watermark !== 'string' || !STUDIO_WATERMARK_VALUES.includes(watermark as StudioWatermark)) return undefined
+  return { ratio, quality, resolution, generationQuality, watermark: watermark as StudioWatermark }
+}
+
+/** Parse the durable provider-parameter map, dropping malformed entries rather than failing the form. */
+export function parseStudioProviderParamsJson(raw: string | null): StudioProviderOutputParamsMap {
+  if (raw === null) return {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!plainObject(parsed)) return {}
+    const result: StudioProviderOutputParamsMap = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      const entry = parseParamsEntry(value)
+      if (entry !== undefined) result[key] = entry
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+export function readStudioProviderParams(storage: StudioLocalStorage | undefined = browserStorage()): StudioProviderOutputParamsMap {
+  try {
+    return parseStudioProviderParamsJson(storage?.getItem(STUDIO_PROVIDER_PARAMS_STORAGE_KEY) ?? null)
+  } catch {
+    return {}
+  }
+}
+
+export function writeStudioProviderParams(map: StudioProviderOutputParamsMap, storage: StudioLocalStorage | undefined = browserStorage()): void {
+  try {
+    storage?.setItem(STUDIO_PROVIDER_PARAMS_STORAGE_KEY, JSON.stringify(map))
+  } catch { /* best effort */ }
+}
+
+/** Remember one target's current output parameters without mutating the persisted map. */
+export function rememberStudioProviderParams(
+  map: StudioProviderOutputParamsMap,
+  key: string,
+  params: StudioProviderOutputParams,
+): StudioProviderOutputParamsMap {
+  return { ...map, [key]: { ...params } }
+}
+
+function validOption(value: string, options: readonly { value: string }[]): boolean {
+  return options.some(option => option.value === value)
+}
+
+function optionFallback(options: readonly { value: string }[], preferred: string): string {
+  return validOption(preferred, options) ? preferred : options[0]?.value ?? preferred
+}
+
+/** Default output values for a profile, matching the reset `applyProvider` used before per-provider memory. */
+export function studioProviderDefaultParams(profile: StudioProviderProfile): StudioProviderOutputParams {
+  return {
+    ratio: profile.defaultRatio,
+    quality: profile.defaultQuality,
+    resolution: profile.defaultResolution ?? profile.defaultQuality,
+    generationQuality: profile.defaultGenerationQuality ?? profile.defaultQuality,
+    watermark: 'default',
+  }
+}
+
+/**
+ * Restore a remembered entry for a profile, reconciling every field against the
+ * profile's current options. A watermark is meaningful only for a confirmed capability.
+ */
+export function restoreStudioProviderParams(
+  profile: StudioProviderProfile,
+  remembered: StudioProviderOutputParams | undefined,
+): StudioProviderOutputParams {
+  const defaults = studioProviderDefaultParams(profile)
+  if (remembered === undefined) return defaults
+  const ratio = validOption(remembered.ratio, profile.ratioOptions) ? remembered.ratio : defaults.ratio
+  const qualityOptions = profile.provider === 'openai-compat'
+    ? profile.resolutionOptions?.[ratio] ?? profile.qualityOptions
+    : profile.qualityOptions
+  const qualityFallback = optionFallback(qualityOptions, defaults.quality)
+  const quality = validOption(remembered.quality, qualityOptions) ? remembered.quality : qualityFallback
+  const resolutionOptions = profile.resolutionOptions?.[ratio] ?? []
+  const resolutionFallback = optionFallback(resolutionOptions, defaults.resolution)
+  const resolution = resolutionOptions.length > 0 && validOption(remembered.resolution, resolutionOptions) ? remembered.resolution : resolutionFallback
+  const generationQualityOptions = profile.generationQualityOptions ?? []
+  const generationQualityFallback = optionFallback(generationQualityOptions, defaults.generationQuality)
+  const generationQuality = generationQualityOptions.length > 0 && validOption(remembered.generationQuality, generationQualityOptions) ? remembered.generationQuality : generationQualityFallback
+  return {
+    ratio,
+    quality,
+    resolution,
+    generationQuality,
+    watermark: studioWatermarkCapability(profile, 'generate').status === 'supported' || studioWatermarkCapability(profile, 'edit').status === 'supported' ? remembered.watermark : 'default',
+  }
+}
+
+/** Provider rows visible in the single-model picker and whether the show-all control is meaningful. */
+export function resolveStudioProviderPicker(
+  profiles: readonly StudioProviderProfile[],
+  selectedKey: string,
+  showAll: boolean,
+): { options: StudioProviderProfile[]; showFilter: boolean } {
+  const showFilter = profiles.some(item => item.configured)
+  const includeAll = showAll || !showFilter
+  return {
+    options: profiles.filter(item => includeAll || item.configured || studioTargetKey(item.provider, item.channel) === selectedKey),
+    showFilter,
+  }
 }
 
 /** How a config response may touch the form. `keep` leaves parameters as they are. */
@@ -363,16 +556,6 @@ export function studioDeleteStillOwns(current: StudioViewState | undefined, expe
 export function studioUnmountView(sessionView: StudioViewState | undefined, reactView: StudioViewState, pendingDelete: StudioViewState | undefined): StudioViewState {
   if (pendingDelete !== undefined && sessionView === pendingDelete) return pendingDelete
   return reactView
-}
-
-/**
- * The selection after the gallery reloaded: the fresh record of a saved item,
- * null for a saved item that was deleted, and an unsaved result unchanged.
- */
-export function keepSelection(current: GalleryItem, next: readonly GalleryItem[], previousIds: ReadonlySet<string> | undefined): GalleryItem | null {
-  const fresh = next.find(item => item.id === current.id)
-  if (fresh !== undefined) return fresh
-  return previousIds?.has(current.id) === true ? null : current
 }
 
 /** A comparison stays selected until config shows fewer than two usable providers. */

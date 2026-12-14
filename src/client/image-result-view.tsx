@@ -10,7 +10,7 @@ import {
   type ConversationImageRevisionChain,
 } from './conversation-image-revisions.js'
 import { saveGalleryItem } from './gallery-store.js'
-import { persistGalleryRecord, type GalleryRecord } from './gallery-media.js'
+import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord, type GalleryRecord } from './gallery-media.js'
 import { copyImageBlob, type LocaleService } from './gallery-view.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { DICT, usePluginLanguage, type DictKey } from './plugin-i18n.js'
@@ -314,6 +314,13 @@ function ImageResultCard({
     }
   }, [activeAttachment?.attachmentId])
 
+  const fetchStillOriginalDelivery = async (): Promise<Blob | undefined> => {
+    if (activeOriginal === undefined || activeOriginal.mediaType === 'image/gif' || gif.player !== undefined) return undefined
+    const record = currentGalleryRecord()
+    if (record === undefined) return undefined
+    return fetchGalleryItemBlob({ createdAt: 0, ...record }).catch(() => undefined)
+  }
+
   const copy = async (e: React.MouseEvent) => {
     e.stopPropagation()
     if (gif.player !== undefined) {
@@ -323,21 +330,34 @@ function ImageResultCard({
       setTimeout(() => { setToast(undefined) }, 3500)
       return
     }
-    if (!blob) return
-    const ok = await copyImageBlob(blob)
+    const targetPromise = fetchStillOriginalDelivery().then(delivered => {
+      const target = delivered ?? blob
+      if (!target) throw new Error('No image is available to copy')
+      return target
+    })
+    const ok = await copyImageBlob(targetPromise)
     setToast(ok ? t('copiedImage') : t('copyFailed'))
     setTimeout(() => { setToast(undefined) }, 2000)
   }
 
-  const download = (e: React.MouseEvent) => {
+  const download = async (e: React.MouseEvent) => {
     e.stopPropagation()
-    if (!url) return
+    const delivered = await fetchStillOriginalDelivery()
+    const targetBlob = delivered ?? blob
+    if (targetBlob === undefined) return
+    // The displayed URL can be revoked while the original is fetched, so both paths download from their own URL.
+    const temporaryUrl = URL.createObjectURL(targetBlob)
+    const baseName = activeAttachment?.name?.replace(/\.[^.]+$/, '') || `dsh-image-${Date.now()}`
     const a = document.createElement('a')
-    a.href = url
-    a.download = activeAttachment?.name || `dsh-image-${Date.now()}.png`
+    a.href = temporaryUrl
+    a.download = `${baseName}.${extensionFor(targetBlob.type || activeAttachment?.mediaType || 'image/png')}`
     document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
+    try {
+      a.click()
+    } finally {
+      document.body.removeChild(a)
+      URL.revokeObjectURL(temporaryUrl)
+    }
   }
 
   // A host that opens files shows the saved one in its sidebar, and cannot open a new tab; only the conversation image has a saved file.
@@ -486,7 +506,7 @@ function ImageResultCard({
         <button type="button" className="dsh-ig-tool-btn" title={gif.player !== undefined ? gif.t('gifCopyFrame') : t('copyImg')} onClick={(e) => { void copy(e) }}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
         </button>
-        {gif.player !== undefined ? <GifToolbarDownload gif={gif} onOpenChange={setGifPopupOpen} /> : <button type="button" className="dsh-ig-tool-btn" title={t('download')} onClick={download}>
+        {gif.player !== undefined ? <GifToolbarDownload gif={gif} onOpenChange={setGifPopupOpen} /> : <button type="button" className="dsh-ig-tool-btn" title={t('download')} onClick={e => { void download(e) }}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </button>}
         <button type="button" className="dsh-ig-tool-btn" title={opensSavedFile ? gif.t('openInSidebar') : openFile !== undefined ? gif.t('notSavedVersion') : t('openNewTab')} disabled={openFile !== undefined && !opensSavedFile} onClick={openNewTab}>

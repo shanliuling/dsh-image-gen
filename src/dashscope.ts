@@ -1,5 +1,6 @@
-/** DashScope Qwen Image generation and editing adapter. */
+/** DashScope Qwen Image / Wan 2.7 image generation and editing adapter. */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
+import { isDashScopeImageModel } from './shared.js'
 import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
 import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
@@ -41,7 +42,7 @@ export async function generateDashScopeImage(options: DashScopeImageOptions): Pr
   data: Uint8Array
   mediaType: ImageAttachmentRef['mediaType']
 }> {
-  assertQwenImageModel(options.model)
+  assertDashScopeImageModel(options.model)
   const formattedSize = formatSize(options.size)
   return requestQwenImage({
     ...options,
@@ -64,7 +65,7 @@ export async function editDashScopeImage(options: DashScopeEditOptions): Promise
   mediaType: ImageAttachmentRef['mediaType']
 }> {
   if (options.sourceImages.length > 3) throw new Error(`DashScope image editing supports at most 3 reference images; this selection resolved ${options.sourceImages.length}. Select fewer images or choose a provider that supports more references. No images were omitted.`)
-  assertQwenImageModel(options.model)
+  assertDashScopeImageModel(options.model)
   const formattedSize = formatSize(options.size)
   return requestQwenImage({
     ...options,
@@ -89,9 +90,9 @@ export async function editDashScopeImage(options: DashScopeEditOptions): Promise
   })
 }
 
-function assertQwenImageModel(model: string): void {
-  if (!model.toLowerCase().startsWith('qwen-image')) {
-    throw new Error(`Unsupported DashScope image model ${model}. Configure a qwen-image model.`)
+function assertDashScopeImageModel(model: string): void {
+  if (!isDashScopeImageModel(model)) {
+    throw new Error(`Unsupported DashScope image model ${model}. Configure a qwen-image or wan2.7-image model.`)
   }
 }
 

@@ -702,6 +702,17 @@ export function currentSeedreamModel(model: string | undefined): string {
   return RETIRED_SEEDREAM_MODELS[trimmed] ?? trimmed
 }
 export const DEFAULT_DASHSCOPE_MODEL = 'qwen-image-3.0'
+
+/** Model families documented for DashScope's native multimodal image endpoint. */
+export function isDashScopeImageModel(model: string): boolean {
+  return /^(?:qwen-image|wan2\.7-image)(?:$|-)/i.test(model)
+}
+
+/** Wan 2.7 uses the same endpoint as Qwen Image with a higher minimum pixel count. */
+export function isDashScopeWan27ImageModel(model: string): boolean {
+  return /^wan2\.7-image(?:$|-)/i.test(model)
+}
+
 export const DEFAULT_XAI_MODEL = 'grok-imagine-image-2.0'
 export const DEFAULT_ZHIPU_MODEL = 'glm-image'
 
