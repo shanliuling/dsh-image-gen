@@ -22,6 +22,9 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 
 > Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on `doubao-seedream-5-0-pro-260628`, whose tiers are 1K / 1.5K / 2K.
 
+## Seedream PNG originals and transparent-background edits
+
+When PNG output is selected and the DSH attachment layer re-encodes the stored attachment as JPEG/WebP because the image is large or carries metadata, the plugin keeps the original PNG; gallery, workbench, and chat-card download, copy, and ZIP export use it. When a Seedream 5.0 edit is rejected for a transparent background, the plugin retries once without it; the result is opaque, and the chat reply says so.
 
 ## Seedream layer decomposition
 
@@ -39,7 +42,7 @@ Enable “This channel supports animated GIF output” in the settings for a com
 | OpenAI Images | gpt-image-2 family: 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | Resolution: 1K / 2K (also 4K for landscape/portrait widescreen); separate quality: auto / low / medium / high |
 | OpenAI Compatible | Driven by `openaiCompatSizes` (default 1:1 · 3:2 · 2:3) | Resolution from the size table; separate configurable quality, omitted by default |
 | ByteDance Seedream | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9 | 5.5, 5.0 pro / flash: 1K / 1.5K / 2K; earlier models: 2K / 3K / 4K |
-| Aliyun DashScope | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | standard |
+| Aliyun DashScope | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | standard; Wan 2.7: 1K / 2K |
 | xAI Grok Imagine | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9 | 1K / 2K |
 | Zhipu GLM-Image | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | hd |
 | ChatGPT subscription | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | auto / low / medium / high / xhigh / max |
@@ -47,6 +50,7 @@ Enable “This channel supports animated GIF output” in the settings for a com
 | Google subscription | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 4:5 · 5:4 · 16:9 · 9:16 · 21:9 | standard / HD (4K) |
 
 > An `auto` ratio lets the model pick the framing from the prompt; tiers the upstream dropped (e.g. Seedream 5.0's 1K) are never exposed.
+> DashScope also supports `wan2.7-image` and `wan2.7-image-pro`; they use the same multimodal-generation endpoint as Qwen Image. Wan 2.7's minimum size is 768×768, so the workbench offers only 1K / 2K and no 512 tier.
 > Google subscription discovers account projects with valid platform enums and includes the ordinary daily endpoint as a compatibility fallback. When discovery returns no project with `UNSUPPORTED_CLIENT`, it retries using the Antigravity client identity without automatically onboarding the account. If discovery still returns no project, the legacy compatibility project is still tried but is not cached as an actual account project. Generation failures retain redacted discovery, eligibility, and per-endpoint diagnostics instead of only the last 429. The subscription “Test connection” checks stored sign-in status; successful generation verifies image access for that account. A Code Assist `UNSUPPORTED_CLIENT` response alone does not establish that image generation is unavailable.
 > Studio exposes separate aspect ratio, resolution, and generation quality controls for OpenAI and compatible providers. Resolution labels show pixel dimensions. Comparison and regeneration preserve these separate parameters.
 > Official OpenAI size presets can be customized with `openaiSizes`, shaped as ratio → tier → pixels, e.g. `{ "16:9": { "2K": "2048x1152", "4K": "3840x2160" } }`. For the gpt-image-2 family, dimensions must be multiples of 16, the longest edge at most 3840, aspect ratio within 1:3–3:1, and total pixels within 655360–8294400. Outputs above 3686400 pixels have experimental upstream support. See the [official API reference](https://developers.openai.com/api/reference/resources/images/methods/generate). Older GPT Image models retain their three standard sizes.

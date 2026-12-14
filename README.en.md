@@ -178,7 +178,7 @@ Keep the character and composition unchanged, then add black sunglasses to the c
 
 <br />
 
-For more precise parameter control, open **Gallery** from the conversation header, then switch between **Gallery / Studio / Inspiration / Favorites**.
+For more precise parameter control, open **Gallery** from the conversation header, then switch between **Gallery / Studio / Inspiration / Favorites**. On DSH versions with the global left sidebar, the **Images** entry there opens the same gallery.
 
 ---
 
@@ -285,10 +285,12 @@ Ships with a hand-drawn style cookbook (styles / layouts / theme colors) and the
 
 ### 🎛️ Studio: hands-on control, no chat needed
 
-When you want precise control, open **Gallery → Studio** from the conversation header and every parameter is right there.
+When you want precise control, open **Gallery → Studio** from the conversation header or the sidebar's **Images** entry, and every parameter is right there.
 
 - **Start from inspiration**: click "Send to Studio" in the inspiration library and the prompt is filled in.
 - **Every parameter in view**: pick the Provider, model, aspect ratio, quality, and watermark separately; generate 1–4 candidates and save only the ones you like.
+- The provider picker shows configured providers by default; check "Show all providers" to see the rest.
+- Each provider remembers its aspect ratio, resolution, generation quality, and watermark choices.
 - **Keep editing past results**: drag an image in from Recent generations and click "Continue editing" to make it the image-to-image reference (up to 5).
 - Switch between single model and multi-model comparison in one click.
 
