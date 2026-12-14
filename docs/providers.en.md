@@ -24,7 +24,7 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 
 ## Seedream PNG originals and transparent-background edits
 
-When PNG output is selected and the DSH attachment layer re-encodes the stored attachment as JPEG/WebP because the image is large or carries metadata, the plugin keeps the original PNG; gallery, workbench, and chat-card download, copy, and ZIP export use it. When a Seedream 5.0 edit is rejected for a transparent background, the plugin retries once without it; the result is opaque, and the chat reply says so.
+When PNG output is selected and the DSH attachment layer re-encodes the stored attachment as JPEG/WebP because the image is large or carries metadata, the plugin keeps the original PNG; gallery, workbench, and chat-card download, copy, and ZIP export use it. This requires the original vault (`vaultEnabled`, on by default); with the vault disabled, download, copy, and ZIP export use DSH's stored, possibly re-encoded attachment. When a Seedream 5.0 edit is rejected for a transparent background, the plugin retries once without it; the result is opaque, and the chat reply says so.
 
 ## Seedream layer decomposition
 
