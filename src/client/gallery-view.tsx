@@ -1815,17 +1815,21 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             <ChevronRight size={24} />
           </button>
 
-          {/* Centered Image / Loading state */}
-          <div className="dsh-ig-lightbox-img-wrap" onClick={(e) => e.stopPropagation()}>
+          {/* Centered Image / Loading state. Clicks on the empty lane bubble
+              up to the backdrop and close the lightbox; only the image itself
+              swallows them. */}
+          <div className="dsh-ig-lightbox-img-wrap">
             {/* Render the image first: the GET route paints progressively, and
                 gating it on previewLoading left the spinner on screen forever
                 because the <img> never mounted to fire onLoad. */}
             {gifPreview !== undefined ? <GalleryGifStage preview={gifPreview} poster={previewUrl ?? undefined} /> : previewUrl ? (
               <img
+                key={previewItem.id}
                 className="dsh-ig-lightbox-img"
                 src={previewUrl}
                 alt={previewItem.prompt}
                 decoding="async"
+                onClick={(e) => e.stopPropagation()}
                 onLoad={() => setPreviewLoading(false)}
                 onError={() => {
                   const failedUrl = previewUrl

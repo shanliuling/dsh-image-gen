@@ -2298,12 +2298,14 @@ export const StudioView: FC<{
             </>
           )}
 
-          <div className="dsh-ig-lightbox-img-wrap" onClick={e => e.stopPropagation()}>
+          <div className="dsh-ig-lightbox-img-wrap">
             {image.url !== null ? (
               <img
+                key={selected.id}
                 className="dsh-ig-lightbox-img"
                 src={image.url}
                 alt={selected.prompt}
+                onClick={e => e.stopPropagation()}
               />
             ) : (
               <div className="dsh-ig-lightbox-loading">
