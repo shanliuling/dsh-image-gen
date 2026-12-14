@@ -345,22 +345,18 @@ function ImageResultCard({
     const delivered = await fetchStillOriginalDelivery()
     const targetBlob = delivered ?? blob
     if (targetBlob === undefined) return
-    const temporaryUrl = delivered !== undefined ? URL.createObjectURL(targetBlob) : undefined
-    const targetUrl = temporaryUrl ?? url
-    if (targetUrl === undefined) {
-      if (temporaryUrl !== undefined) URL.revokeObjectURL(temporaryUrl)
-      return
-    }
+    // The displayed URL can be revoked while the original is fetched, so both paths download from their own URL.
+    const temporaryUrl = URL.createObjectURL(targetBlob)
     const baseName = activeAttachment?.name?.replace(/\.[^.]+$/, '') || `dsh-image-${Date.now()}`
     const a = document.createElement('a')
-    a.href = targetUrl
+    a.href = temporaryUrl
     a.download = `${baseName}.${extensionFor(targetBlob.type || activeAttachment?.mediaType || 'image/png')}`
     document.body.appendChild(a)
     try {
       a.click()
     } finally {
       document.body.removeChild(a)
-      if (temporaryUrl !== undefined) URL.revokeObjectURL(temporaryUrl)
+      URL.revokeObjectURL(temporaryUrl)
     }
   }
 

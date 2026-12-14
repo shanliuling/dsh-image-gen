@@ -65,6 +65,8 @@ async function blobAsPng(blob: Blob): Promise<Blob> {
 export async function copyImageBlob(source: Blob | Promise<Blob>): Promise<boolean> {
   try {
     const png = Promise.resolve(source).then(blobAsPng)
+    // A clipboard API that throws during setup never consumes png; its rejection is reported by the catch below.
+    png.catch(() => undefined)
     await navigator.clipboard.write([
       new ClipboardItem({ 'image/png': png }),
     ])
