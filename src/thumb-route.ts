@@ -4,11 +4,18 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { parseImageAttachmentRef } from './reference-image.js'
 import { decodeImageRef } from './shared.js'
 
+/** A request-image target accepted by both host generations: DSH 0.2 reads `maxBytes`, DSH 0.3 reads `maxImageBytes` and `imageTargetBytes`. */
+export interface HostImageRequestTarget { width: number; height: number; maxBytes: number; maxImageBytes: number; imageTargetBytes: number }
+
+export function hostImageRequestTarget(width: number, height: number, maxBytes: number): HostImageRequestTarget {
+  return { width, height, maxBytes, maxImageBytes: maxBytes, imageTargetBytes: maxBytes }
+}
+
 /** Dependencies required by the thumbnail and preview routes. */
 export interface ThumbRouteDeps {
   readImageRequest(
     ref: ImageAttachmentRef,
-    target: { width: number; height: number; maxBytes: number },
+    target: HostImageRequestTarget,
     signal?: AbortSignal,
   ): Promise<{ variantId: string; data: Uint8Array; mediaType: ImageAttachmentRef['mediaType'] }>
 }
@@ -72,7 +79,7 @@ async function serveVariant(req: IncomingMessage, res: ServerResponse, deps: Thu
     : config.defaultWidth
 
   try {
-    const variant = await deps.readImageRequest(attachment, { width, height: width, maxBytes: config.maxBytes })
+    const variant = await deps.readImageRequest(attachment, hostImageRequestTarget(width, width, config.maxBytes))
     const etag = '"' + String(variant.variantId) + '"'
     const headers = {
       'cache-control': 'private, max-age=31536000, immutable',

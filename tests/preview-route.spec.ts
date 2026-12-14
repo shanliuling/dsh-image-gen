@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { previewUrlFor } from '../src/shared.js'
-import { servePreview } from '../src/thumb-route.js'
+import { hostImageRequestTarget, servePreview } from '../src/thumb-route.js'
 
 class FakeResponse {
   chunks: Buffer[] = []
@@ -57,17 +57,17 @@ describe('preview route', () => {
     expect(res.headers['cache-control']).toContain('immutable')
     expect(res.headers.etag).toBe('"' + VARIANT.variantId + '"')
     expect(res.body().toString()).toBe('jpeg-bytes')
-    expect(readImageRequest).toHaveBeenCalledWith(REF, { width: 1600, height: 1600, maxBytes: 512 * 1024 })
+    expect(readImageRequest).toHaveBeenCalledWith(REF, hostImageRequestTarget(1600, 1600, 512 * 1024))
   })
 
   it('clamps the requested width between 256 and 2048', async () => {
     const readImageRequest = vi.fn(async () => VARIANT)
     const url = previewUrlFor(REF) + '&w=9999'
     await servePreview(getRequest(url), new FakeResponse() as unknown as ServerResponse, { readImageRequest })
-    expect(readImageRequest).toHaveBeenLastCalledWith(REF, { width: 2048, height: 2048, maxBytes: 512 * 1024 })
+    expect(readImageRequest).toHaveBeenLastCalledWith(REF, hostImageRequestTarget(2048, 2048, 512 * 1024))
     const small = previewUrlFor(REF) + '&w=1'
     await servePreview(getRequest(small), new FakeResponse() as unknown as ServerResponse, { readImageRequest })
-    expect(readImageRequest).toHaveBeenLastCalledWith(REF, { width: 256, height: 256, maxBytes: 512 * 1024 })
+    expect(readImageRequest).toHaveBeenLastCalledWith(REF, hostImageRequestTarget(256, 256, 512 * 1024))
   })
 
   it('answers 304 when the variant ETag matches', async () => {

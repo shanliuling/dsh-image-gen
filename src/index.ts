@@ -27,7 +27,7 @@ import { serveStorageStats } from './storage-stats.js'
 import { serveVault, serveVaultDelete, serveVaultRefs } from './vault-route.js'
 import { readOriginal, vaultConfigOf, type SavedOriginal } from './vault-store.js'
 import { keepGeneratedOriginal, saveImportedOriginal } from './vault-registry.js'
-import { servePreview, serveThumb } from './thumb-route.js'
+import { hostImageRequestTarget, servePreview, serveThumb } from './thumb-route.js'
 import { durableAttachmentsRoot, pruneRequestImageCache, resolveRequestImageCacheDir } from './request-cache.js'
 import { editOpenAICompatibleImage, generateOpenAICompatibleImage } from './openai-compatible.js'
 import { type ResolvedReferenceImage, resolveReferenceImages } from './reference-image.js'
@@ -372,7 +372,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         // Warm the 320 px gallery tile while the import response is still fresh,
         // so the first gallery scroll hits the on-disk request-image cache.
         warmThumbnail: ref => {
-          void ctx.attachments.readImageRequest(ref, { width: 320, height: 320, maxBytes: 96 * 1024 }).catch(() => undefined)
+          void ctx.attachments.readImageRequest(ref, hostImageRequestTarget(320, 320, 96 * 1024)).catch(() => undefined)
         },
         saveOriginal: input => saveImportedOriginal(vaultConfig(), input, typeof req.headers['x-dsh-vault-profile'] === 'string' ? req.headers['x-dsh-vault-profile'] : undefined),
       }),
