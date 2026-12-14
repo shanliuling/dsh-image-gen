@@ -249,11 +249,22 @@ function zip64Extra(values: number[]): Buffer {
   return extra
 }
 
-/** Keep download names portable: no paths, no control characters, bounded length. */
+/** Keep download names portable: no path separators or system-reserved characters, bounded length. */
 export function sanitizeName(raw: string): string {
-  const base = raw.split(/[\\/]/).pop() ?? 'image'
-  const cleaned = base.replace(/[^A-Za-z0-9._@-]+/g, '_').replace(/^[._]+/, '').slice(0, 120)
-  return cleaned.length > 0 ? cleaned : 'image'
+  const cleaned = raw
+    .replace(/[\\/<>:"|?*\u0000-\u001f\u007f]+/gu, '_')
+    .replace(/^[. ]+/, '')
+    .replace(/[. ]+$/, '')
+  if (cleaned.length === 0) return 'image'
+  const chars = Array.from(cleaned)
+  if (chars.length <= 120) return cleaned
+
+  const dot = cleaned.lastIndexOf('.')
+  const extension = dot > 0 ? Array.from(cleaned.slice(dot)) : []
+  if (extension.length > 0 && extension.length < 120) {
+    return chars.slice(0, 120 - extension.length).join('') + extension.join('')
+  }
+  return chars.slice(0, 120).join('')
 }
 
 function dosDateTime(when = new Date()): { time: number; date: number } {

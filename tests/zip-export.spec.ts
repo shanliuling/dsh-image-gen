@@ -5,7 +5,7 @@ import { crc32 } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 
-import { ZipStreamWriter } from '../src/zip-stream.js'
+import { ZipStreamWriter, sanitizeName } from '../src/zip-stream.js'
 import { serveZip } from '../src/zip-route.js'
 
 class FakeResponse extends EventEmitter {
@@ -179,6 +179,45 @@ describe('zip export writer', () => {
     await writer.finish()
     const zip = res.body()
     expect(zip.includes(Buffer.from('same-1.png'))).toBe(true)
+  })
+
+  it.each([
+    ['猫咪.png', '猫咪.png'],
+    ['a/b\\c.png', 'a_b_c.png'],
+    ['con:te?st*.png', 'con_te_st_.png'],
+    ['a\u0001\u0002b\u007f.png', 'a_b_.png'],
+    ['  .  ', 'image'],
+  ])('sanitizes %j as %j', (input, expected) => {
+    expect(sanitizeName(input)).toBe(expected)
+  })
+
+  it('truncates by Unicode code points without splitting a surrogate pair', () => {
+    const input = 'a'.repeat(115) + '😀' + 'b'.repeat(10) + '.png'
+    const sanitized = sanitizeName(input)
+    expect(sanitized).toBe('a'.repeat(115) + '😀.png')
+    expect(Array.from(sanitized)).toHaveLength(120)
+  })
+
+  it('writes UTF-8 Unicode entry names with the UTF-8 flag in local and central headers', async () => {
+    const res = new FakeResponse()
+    const writer = new ZipStreamWriter(res as unknown as ServerResponse)
+    await writer.add('猫咪.png', Buffer.from('first'))
+    await writer.add('猫咪.png', Buffer.from('second'))
+    await writer.finish()
+
+    const zip = res.body()
+    expect(zip.readUInt16LE(6) & 0x0800).toBe(0x0800)
+    const localNameLength = zip.readUInt16LE(26)
+    expect(localNameLength).toBe(Buffer.byteLength('猫咪.png', 'utf8'))
+    expect(localNameLength).toBeGreaterThan('猫咪.png'.length)
+    expect(zip.subarray(30, 30 + localNameLength).toString('utf8')).toBe('猫咪.png')
+
+    const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+    expect(central).toBeGreaterThan(0)
+    expect(zip.readUInt16LE(central + 8) & 0x0800).toBe(0x0800)
+    const centralNameLength = zip.readUInt16LE(central + 28)
+    expect(zip.subarray(central + 46, central + 46 + centralNameLength).toString('utf8')).toBe('猫咪.png')
+    expect(zip.includes(Buffer.from('猫咪-1.png', 'utf8'))).toBe(true)
   })
 })
 
