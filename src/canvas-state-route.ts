@@ -34,15 +34,23 @@ const MAX_MODEL_CHARS = 128
 const MAX_NODE_COUNT = 100_000
 const MAX_SELECTION_COUNT = 1_000
 
-/** Serve one canvas-state push. */
+/** Serve one canvas-state push or instance-presence heartbeat. */
 export async function serveCanvasState(req: IncomingMessage, res: ServerResponse, deps: CanvasStateRouteDeps): Promise<void> {
-  if (req.method !== 'POST') return jsonError(res, 405, 'method-not-allowed')
-  if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return jsonError(res, 415, 'json-required')
   const origin = req.headers.origin
   const host = req.headers.host
   if (origin !== undefined && host !== undefined && origin !== `http://${host}` && origin !== `https://${host}`) {
     return jsonError(res, 403, 'origin-rejected')
   }
+  if (req.method === 'GET') {
+    const url = new URL(req.url ?? '/', `http://${host ?? 'localhost'}`)
+    const clientInstance = url.searchParams.get('clientInstance') ?? ''
+    if (clientInstance.length === 0 || clientInstance.length > MAX_CLIENT_INSTANCE_CHARS) return jsonError(res, 400, 'invalid-client-instance')
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(JSON.stringify({ known: deps.mirror.has(clientInstance) }))
+    return
+  }
+  if (req.method !== 'POST') return jsonError(res, 405, 'method-not-allowed')
+  if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return jsonError(res, 415, 'json-required')
   let body: unknown
   try {
     body = JSON.parse(await readBody(req, deps.maxBodyBytes))

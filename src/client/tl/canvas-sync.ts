@@ -22,6 +22,8 @@ import { exportSelectionPreview, readCanvasImageLimit, syncCanvasOriginal, type 
 const STATE_DEBOUNCE_MS = 600
 /** Extra settle time before an expensive selection screenshot export. */
 const SELECTION_EXPORT_DELAY_MS = 1200
+/** How often the browser asks the host whether this instance is still mirrored. */
+export const CANVAS_SYNC_HEARTBEAT_MS = 15_000
 const MAX_TEXT_CHARS = 96
 
 /** Map a tldraw shape type onto the coarse model-facing node kind. */
@@ -184,6 +186,8 @@ export function startCanvasSync(editor: Editor, onStatus: (status: CanvasSyncSta
   let inFlight = new AbortController()
   let exporting = false
   let exportAgain = false
+  let activePushes = 0
+  let heartbeatInFlight = false
   let prepared: Pick<CanvasStatePush, 'selectionImage' | 'selectionError' | 'selectionStatus'> = {}
   const originalCache = new Map<string, CanvasOriginalCacheEntry>()
   let preparedItems: CanvasNodeSummary[] | undefined
@@ -220,7 +224,7 @@ export function startCanvasSync(editor: Editor, onStatus: (status: CanvasSyncSta
     if (count > 0) exportTimer = setTimeout(() => { exportTimer = undefined; void prepare() }, SELECTION_EXPORT_DELAY_MS)
   }
 
-  async function pushState(force = false): Promise<void> {
+  async function pushStateInner(force = false): Promise<void> {
     if (disposed) return
     const currentRevision = revision
     const summary = summarize(editor)
@@ -255,6 +259,38 @@ export function startCanvasSync(editor: Editor, onStatus: (status: CanvasSyncSta
       if (disposed || revision !== currentRevision || sequence !== requestSequence) return
       lastPushKey = ''
       onStatus({ phase: 'error', count: summary.selectionCount, error: error instanceof Error ? error.message : 'state-sync-failed' })
+    }
+  }
+
+  async function pushState(force = false): Promise<void> {
+    activePushes++
+    try {
+      await pushStateInner(force)
+    } finally {
+      activePushes--
+    }
+  }
+
+  function resync(): void {
+    invalidate()
+    void pushState(true)
+  }
+
+  async function heartbeat(): Promise<void> {
+    if (disposed || heartbeatInFlight || activePushes > 0 || exporting) return
+    heartbeatInFlight = true
+    try {
+      const response = await fetch(`${CANVAS_STATE_ROUTE}?clientInstance=${encodeURIComponent(clientInstance)}`, {
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (disposed || !response.ok) return
+      const body: unknown = await response.json().catch(() => undefined)
+      if (!disposed && typeof body === 'object' && body !== null && 'known' in body && body.known === false) resync()
+    } catch {
+      // Heartbeats are best-effort; the next timer or focus event retries.
+    } finally {
+      heartbeatInFlight = false
     }
   }
 
@@ -307,12 +343,24 @@ export function startCanvasSync(editor: Editor, onStatus: (status: CanvasSyncSta
 
   invalidate()
   stateTimer = setTimeout(() => { stateTimer = undefined; void pushState() }, STATE_DEBOUNCE_MS)
+  const heartbeatTimer = setInterval(() => { void heartbeat() }, CANVAS_SYNC_HEARTBEAT_MS)
+  const visibilityTarget = typeof document === 'undefined' ? undefined : document
+  const focusTarget = typeof window === 'undefined' ? undefined : window
+  const onVisibilityChange = (): void => {
+    if (visibilityTarget?.visibilityState === 'visible') void heartbeat()
+  }
+  const onFocus = (): void => { void heartbeat() }
+  visibilityTarget?.addEventListener('visibilitychange', onVisibilityChange)
+  focusTarget?.addEventListener('focus', onFocus)
 
   const stop = (): void => {
     if (disposed) return
     disposed = true
     if (stateTimer !== undefined) clearTimeout(stateTimer)
     if (exportTimer !== undefined) clearTimeout(exportTimer)
+    clearInterval(heartbeatTimer)
+    visibilityTarget?.removeEventListener('visibilitychange', onVisibilityChange)
+    focusTarget?.removeEventListener('focus', onFocus)
     stopListening()
     inFlight.abort()
     originalCache.clear()
@@ -325,5 +373,5 @@ export function startCanvasSync(editor: Editor, onStatus: (status: CanvasSyncSta
       body: JSON.stringify({ clientInstance, connected: false, nodeCount: 0, sequence: ++sequence, updatedAt: Date.now() }),
     }).catch(() => {})
   }
-  return Object.assign(stop, { retry: () => { invalidate(); void pushState(true) } })
+  return Object.assign(stop, { retry: resync })
 }

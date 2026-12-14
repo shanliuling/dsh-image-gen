@@ -153,7 +153,7 @@ export function createZipBlob(files: ZipFileInput[]): Blob {
     const lv = new DataView(localHeader.buffer)
     lv.setUint32(0, 0x04034b50, true) // signature
     lv.setUint16(4, 20, true)         // version needed: 2.0
-    lv.setUint16(6, 0, true)          // flags
+    lv.setUint16(6, 0x0800, true)     // UTF-8 filename flag
     lv.setUint16(8, 0, true)          // compression: 0 (Store)
     lv.setUint16(10, 0, true)         // time
     lv.setUint16(12, 0, true)         // date
@@ -171,7 +171,7 @@ export function createZipBlob(files: ZipFileInput[]): Blob {
     cv.setUint32(0, 0x02014b50, true) // signature
     cv.setUint16(4, 20, true)         // version made by: 2.0
     cv.setUint16(6, 20, true)         // version needed: 2.0
-    cv.setUint16(8, 0, true)          // flags
+    cv.setUint16(8, 0x0800, true)     // UTF-8 filename flag
     cv.setUint16(10, 0, true)         // compression: 0 (Store)
     cv.setUint16(12, 0, true)         // time
     cv.setUint16(14, 0, true)         // date

@@ -41,6 +41,7 @@ import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-im
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
 import { clearStudioTlCanvases, StudioTlCanvas } from './tl/studio-tl-canvas.js'
+import type { CanvasEraseTarget } from './tl/canvas-erase.js'
 import { StudioCanvasGate, studioCanvasLicenseState } from './tl/studio-canvas-gate.js'
 import { pushTlLandings } from './tl/tl-canvas-bridge.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
@@ -798,6 +799,22 @@ export const StudioView: FC<{
   const selectedQuality = singleQualityOpts.some(option => option.value === quality) ? quality : singleQualityOpts[0]?.value ?? quality
   const selectedResolution = resolutionOpts.some(option => option.value === resolution) ? resolution : resolutionOpts[0]?.value
   const selectedGenerationQuality = activeProfile?.generationQualityOptions?.some(option => option.value === generationQuality) ? generationQuality : activeProfile?.defaultGenerationQuality ?? PROVIDER_DEFAULT_QUALITY
+  const canvasEraseTarget = useMemo<CanvasEraseTarget | undefined>(() => {
+    if (activeProfile === undefined) return undefined
+    return {
+      profile: activeProfile,
+      form: {
+        provider,
+        ...(channel === undefined ? {} : { channel }),
+        model: requestModel,
+        quality: selectedQuality,
+        resolution: selectedResolution ?? resolution,
+        generationQuality: selectedGenerationQuality,
+      },
+      ...(workspace?.workspaceId ? { workspaceId: workspace.workspaceId } : {}),
+      ...(workspace?.path ? { workspacePath: workspace.path } : {}),
+    }
+  }, [activeProfile, provider, channel, requestModel, selectedQuality, selectedResolution, resolution, selectedGenerationQuality, workspace?.workspaceId, workspace?.path])
   const watermarkCapability = studioWatermarkCapability(activeProfile, mode)
   const comparisonWatermarkCapabilities = selectedComparisonProfiles.map(profile => studioWatermarkCapability(profile, mode))
   const comparisonWatermarkCapability = comparisonWatermarkCapabilities.find(capability => capability.status === 'supported')
@@ -1904,7 +1921,7 @@ export const StudioView: FC<{
           )}
           {canvasSurface === 'infinite' ? (
             <StudioCanvasGate state={canvasLicenseState} loadingLabel={t('canvasLoading')}>
-              <StudioTlCanvas lang={lang} licenseKey={config?.tldrawLicenseKey} />
+              <StudioTlCanvas lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
             </StudioCanvasGate>
           ) : (
           <div

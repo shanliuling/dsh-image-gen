@@ -110,4 +110,19 @@ describe('history images landing in the persistent canvas', () => {
     expect(c.assets.size).toBe(1)
     expect(fetchAttachmentBlob).toHaveBeenCalledTimes(1)
   })
+
+  it('lands the original separately when only its edited replacement remains', async () => {
+    const c = canvas()
+    const edited = {
+      id: 'shape:ig-erase-1', typeName: 'shape', type: 'image', x: 20, y: 30,
+      props: { assetId: 'asset:ig-erase-1', w: 32, h: 24 },
+      meta: { galleryId: 'erase-1', attachmentId: 'sha256:edited' },
+    }
+    c.shapes.push(edited)
+    expect(await landTlItems(c.editor, [image], () => true)).toBe(true)
+    expect(c.shapes).toHaveLength(2)
+    expect(c.shapes[0]).toBe(edited)
+    expect(c.shapes[0].meta).toEqual({ galleryId: 'erase-1', attachmentId: 'sha256:edited' })
+    expect(c.shapes[1]).toMatchObject({ meta: { galleryId: 'g-123', attachmentId: 'sha256:cat' } })
+  })
 })
