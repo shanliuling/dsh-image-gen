@@ -416,7 +416,7 @@ export async function generateFromStudio(
         ? await editSeedreamImage({
           transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: wired.baseURL,
           model: wired.model, prompt: input.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, arkOptions,
-          onTransparentBackgroundDropped: () => { ctx.logger.warn('dsh-image-gen: Seedream rejected the transparent background because the reference has no transparent pixels; retrying with an opaque background') },
+          onTransparentBackgroundDropped: () => { ctx.logger.warn('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background') },
         })
         : await generateOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, provider: 'seedream', apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, arkOptions }))
       output = size

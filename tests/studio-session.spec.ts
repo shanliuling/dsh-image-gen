@@ -602,8 +602,15 @@ describe('provider output parameter memory (#197)', () => {
     })
   })
 
-  it('restores a watermark only when the profile capability is supported', () => {
+  it('restores a watermark when either generate or edit supports it', () => {
     expect(restoreStudioProviderParams(outputProfile(), outputParams({ watermark: 'off' })).watermark).toBe('off')
+    const generateOnly = outputProfile({
+      watermarkCapabilities: {
+        generate: { status: 'supported' },
+        edit: { status: 'unavailable', reason: 'no-api-control' },
+      },
+    })
+    expect(restoreStudioProviderParams(generateOnly, outputParams({ watermark: 'off' })).watermark).toBe('off')
     const unsupported = outputProfile({
       watermarkCapabilities: {
         generate: { status: 'unavailable', reason: 'no-api-control' },

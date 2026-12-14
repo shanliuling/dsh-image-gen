@@ -226,7 +226,6 @@ export function studioProviderDefaultParams(profile: StudioProviderProfile): Stu
 export function restoreStudioProviderParams(
   profile: StudioProviderProfile,
   remembered: StudioProviderOutputParams | undefined,
-  mode: 'generate' | 'edit' = 'generate',
 ): StudioProviderOutputParams {
   const defaults = studioProviderDefaultParams(profile)
   if (remembered === undefined) return defaults
@@ -247,7 +246,7 @@ export function restoreStudioProviderParams(
     quality,
     resolution,
     generationQuality,
-    watermark: studioWatermarkCapability(profile, mode).status === 'supported' ? remembered.watermark : 'default',
+    watermark: studioWatermarkCapability(profile, 'generate').status === 'supported' || studioWatermarkCapability(profile, 'edit').status === 'supported' ? remembered.watermark : 'default',
   }
 }
 

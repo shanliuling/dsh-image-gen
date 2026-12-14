@@ -1889,7 +1889,7 @@ describe('workbench GIF output and originals', () => {
       reference: { mediaType: 'image/png', data: TINY_PNG },
     }, signal)
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('transparent background'))
+    expect(ctx.logger.warn).toHaveBeenCalledWith('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background')
   })
 
   it('takes exactly one reference for a GIF edit and leaves still edits their five', () => {

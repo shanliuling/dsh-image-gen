@@ -1590,7 +1590,7 @@ describe('generated originals kept for the conversation card', () => {
     const { ctx, tools } = harnessContext()
     const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response('transparent background requires a PNG input with transparent pixels', { status: 400 }))
+      .mockResolvedValueOnce(new Response('transparent background requires exactly one input image', { status: 400 }))
       .mockResolvedValueOnce(jsonResponse(Buffer.from(png).toString('base64')))
     vi.stubGlobal('fetch', fetchMock)
     vi.mocked(ctx.attachments.readImage).mockResolvedValue({ data: png, ref: attachment('source') } as never)
@@ -1600,10 +1600,10 @@ describe('generated originals kept for the conversation card', () => {
     })
 
     const tool = toolByName(tools, 'edit_image')
-    const value = await tool.execute({ prompt: 'cut out the subject' }, execWithUserImages('source')) as { notice?: string }
-    const notice = 'Note for the user: Seedream returned an opaque image because a transparent background needs reference images that already contain transparent pixels.'
+    const value = await tool.execute({ prompt: 'cut out the subject' }, execWithUserImages('source', 'second')) as { notice?: string }
+    const notice = 'Note for the user: Seedream rejected a transparent background for these reference images, so the result has an opaque background.'
     expect(value.notice).toBe(notice)
-    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('transparent background'))
+    expect(ctx.logger.warn).toHaveBeenCalledWith('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background')
     const rendered = tool.output.render({ prompt: 'cut out the subject' }, value as never)
     const text = rendered[0]?.type === 'text' ? rendered[0].text : ''
     expect(text).toContain(notice)

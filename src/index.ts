@@ -946,13 +946,13 @@ export function apply(ctx: Context, config: Config = {}): void {
           signal: exec.signal, arkOptions: active.arkOptions,
           onTransparentBackgroundDropped: () => {
             transparentBackgroundDropped = true
-            ctx.logger.warn('dsh-image-gen: Seedream rejected the transparent background because the reference has no transparent pixels; retrying with an opaque background')
+            ctx.logger.warn('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background')
           },
         })
         const requestedMediaType = active.arkOptions.outputFormat === 'png' ? 'image/png' as const : undefined
         const value = await saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots, requestedMediaType)
         if (transparentBackgroundDropped) {
-          const notice = 'Note for the user: Seedream returned an opaque image because a transparent background needs reference images that already contain transparent pixels.'
+          const notice = 'Note for the user: Seedream rejected a transparent background for these reference images, so the result has an opaque background.'
           value.notice = value.notice === undefined ? notice : `${value.notice} ${notice}`
         }
         return value

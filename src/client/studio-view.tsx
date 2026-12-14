@@ -816,7 +816,7 @@ export const StudioView: FC<{
   }, [comparisonEnabled, comparisonProfiles.length, config])
 
   const applyProvider = (profile: StudioProviderProfile, remembered?: StudioProviderOutputParams) => {
-    const output = restoreStudioProviderParams(profile, remembered, mode)
+    const output = restoreStudioProviderParams(profile, remembered)
     setProvider(profile.provider)
     setChannel(profile.channel)
     setModel(profile.model)
@@ -1526,25 +1526,38 @@ export const StudioView: FC<{
   }
 
   const copySelected = async () => {
-    if (image.blob === null || selected === null) return
-    const delivered = selected.original !== undefined && selected.original.mediaType !== 'image/gif'
-      ? await fetchGalleryItemBlob(selected).catch(() => null)
-      : null
-    const ok = await copyImageBlob(delivered ?? image.blob)
+    if (selected === null) return
+    const item = selected
+    const fallbackBlob = image.blob
+    const useOriginal = item.original !== undefined && item.original.mediaType !== 'image/gif'
+    if (!useOriginal && fallbackBlob === null) return
+    const targetOrFallback = (delivered: Blob | null): Blob => {
+      const target = delivered ?? fallbackBlob
+      if (target === null) throw new Error('No image is available to copy')
+      return target
+    }
+    const targetPromise = useOriginal
+      ? fetchGalleryItemBlob(item).then(targetOrFallback, () => targetOrFallback(null))
+      : Promise.resolve(targetOrFallback(null))
+    const ok = await copyImageBlob(targetPromise)
     flash(ok ? t('copiedImage') : t('copyFailed'))
   }
 
   const downloadSelected = () => {
-    if (image.url === null || selected === null) return
+    if (selected === null) return
     const item = selected
     if (item.original === undefined || item.original.mediaType === 'image/gif') {
+      if (image.url === null) return
       downloadBlobUrl(image.url, `dsh-${item.provider}-${item.id.slice(-8)}.${extension(item.attachment.mediaType)}`)
       return
     }
     const displayBlob = image.blob
     void (async () => {
       const blob = await fetchGalleryItemBlob(item).catch(() => displayBlob)
-      if (blob === null) return
+      if (blob === null) {
+        if (image.url !== null) downloadBlobUrl(image.url, `dsh-${item.provider}-${item.id.slice(-8)}.${extension(item.attachment.mediaType)}`)
+        return
+      }
       const url = URL.createObjectURL(blob)
       try {
         downloadBlobUrl(url, `dsh-${item.provider}-${item.id.slice(-8)}.${extensionFor(blob.type || item.attachment.mediaType)}`)

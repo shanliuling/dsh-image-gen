@@ -330,10 +330,12 @@ function ImageResultCard({
       setTimeout(() => { setToast(undefined) }, 3500)
       return
     }
-    const delivered = await fetchStillOriginalDelivery()
-    const target = delivered ?? blob
-    if (!target) return
-    const ok = await copyImageBlob(target)
+    const targetPromise = fetchStillOriginalDelivery().then(delivered => {
+      const target = delivered ?? blob
+      if (!target) throw new Error('No image is available to copy')
+      return target
+    })
+    const ok = await copyImageBlob(targetPromise)
     setToast(ok ? t('copiedImage') : t('copyFailed'))
     setTimeout(() => { setToast(undefined) }, 2000)
   }
