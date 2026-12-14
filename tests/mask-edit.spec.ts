@@ -27,8 +27,12 @@ const form = {
 }
 
 describe('pickEditRatio', () => {
-  it('prefers auto when offered', () => {
-    expect(pickEditRatio(['1:1', 'auto', '3:2'], 1536, 1024)).toBe('auto')
+  it('prefers a matching fixed ratio over auto', () => {
+    expect(pickEditRatio(['1:1', 'auto', '3:2'], 1536, 1024)).toBe('3:2')
+  })
+
+  it('uses auto when no fixed ratio matches', () => {
+    expect(pickEditRatio(['1:1', 'auto', '3:2'], 1080, 1920)).toBe('auto')
   })
 
   it('picks the nearest ratio inside the aspect tolerance', () => {
@@ -70,7 +74,7 @@ describe('isSafetyRejection', () => {
 })
 
 describe('buildMaskEditRequest', () => {
-  it('uses auto for a subscription-like profile', () => {
+  it('uses the matching fixed ratio for a subscription-like profile', () => {
     const built = buildMaskEditRequest(profile({}), form, { width: 1254, height: 1254 }, 'png-data', ERASE_PROMPT)
     expect(built).toEqual({
       ok: true,
@@ -79,7 +83,7 @@ describe('buildMaskEditRequest', () => {
         provider: 'chatgpt-sub',
         model: 'gpt-image-2.6-flare',
         prompt: ERASE_PROMPT,
-        ratio: 'auto',
+        ratio: '1:1',
         quality: 'auto',
         references: [{ mediaType: 'image/png', data: 'png-data', name: 'mask-edit-marked.png' }],
       },
@@ -145,23 +149,33 @@ describe('buildMaskEditRequest', () => {
 })
 
 describe('mask image helpers', () => {
-  it('marks only painted pixels with translucent red and preserves alpha', () => {
+  it('composites the red mark over the source alpha and leaves unpainted bytes unchanged', () => {
     const original: RgbaImage = {
       width: 2,
       height: 1,
       data: new Uint8ClampedArray([100, 200, 50, 77, 1, 2, 3, 4]),
     }
     const marked = markImage(original, { width: 2, height: 1, data: new Uint8Array([255, 0]) })
-    expect(Array.from(marked)).toEqual([185, 90, 23, 77, 1, 2, 3, 4])
+    expect(Array.from(marked)).toEqual([224, 40, 10, 175, 1, 2, 3, 4])
     expect(Array.from(original.data)).toEqual([100, 200, 50, 77, 1, 2, 3, 4])
   })
 
-  it('converts positive alpha to painted mask bytes', () => {
+  it('makes the red mark visible over fully transparent pixels', () => {
+    const original: RgbaImage = {
+      width: 1,
+      height: 1,
+      data: new Uint8ClampedArray([0, 0, 0, 0]),
+    }
+    const marked = markImage(original, { width: 1, height: 1, data: new Uint8Array([255]) })
+    expect(Array.from(marked)).toEqual([255, 0, 0, 140])
+  })
+
+  it('preserves exported alpha coverage in mask bytes', () => {
     const image: RgbaImage = {
       width: 3,
       height: 1,
       data: new Uint8ClampedArray([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 255]),
     }
-    expect(Array.from(maskFromAlpha(image).data)).toEqual([0, 255, 255])
+    expect(Array.from(maskFromAlpha(image).data)).toEqual([0, 1, 255])
   })
 })

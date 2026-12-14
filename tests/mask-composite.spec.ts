@@ -47,16 +47,22 @@ describe('compositeMasked', () => {
     const original = randomImage(64, 48, random)
     const result = randomImage(64, 48, random)
     const mask = makeMask(64, 48, (x, y) => (x - 32) ** 2 + (y - 24) ** 2 <= 8 ** 2)
-    const alpha = blendAlpha(maskDistance(mask), { grow: 3, feather: 5 })
+    const alpha = blendAlpha(mask, { feather: 4 })
     const output = compositeMasked(original, result, alpha)
 
     let feathered = 0
+    let unpainted = 0
     for (let pixel = 0; pixel < 64 * 48; pixel += 1) {
       const a = alpha[pixel]!
-      if (a === 0) expect(bytesAt(output, pixel)).toEqual(bytesAt(original.data, pixel))
+      if (mask.data[pixel] === 0) {
+        unpainted += 1
+        expect(a).toBe(0)
+        expect(bytesAt(output, pixel)).toEqual(bytesAt(original.data, pixel))
+      }
       if (a === 1) expect(bytesAt(output, pixel)).toEqual(bytesAt(result.data, pixel))
       if (a > 0 && a < 1) feathered += 1
     }
+    expect(unpainted).toBeGreaterThan(0)
     expect(feathered).toBeGreaterThan(0)
   })
 
@@ -79,7 +85,7 @@ describe('maskDistance', () => {
     const distance = maskDistance(mask)
     expect(Array.from(distance).every(value => value === Infinity)).toBe(true)
 
-    const alpha = blendAlpha(distance, { grow: 3, feather: 5 })
+    const alpha = blendAlpha(mask, { feather: 4 })
     expect(Array.from(alpha).every(value => value === 0)).toBe(true)
 
     const original = randomImage(9, 7, mulberry32(3))
@@ -124,27 +130,30 @@ describe('maskDistance', () => {
 })
 
 describe('blendAlpha', () => {
-  it('ramps from grow to grow plus feather', () => {
-    const alpha = blendAlpha(new Float32Array([0, 2, 4, 6, Infinity]), { grow: 2, feather: 4 })
-    expect(alpha[0]).toBe(1)
-    expect(alpha[1]).toBe(1)
-    expect(alpha[2]).toBeCloseTo(0.5, 6)
-    expect(alpha[3]).toBe(0)
-    expect(alpha[4]).toBe(0)
+  it('ramps inside the mask boundary and is exactly zero outside it', () => {
+    const mask = makeMask(10, 1, x => x >= 3 && x <= 6)
+    const alpha = blendAlpha(mask, { feather: 2 })
+    expect(Array.from(alpha)).toEqual([0, 0, 0, 0.5, 1, 1, 0.5, 0, 0, 0])
+  })
+
+  it('multiplies the ramp by partial mask coverage', () => {
+    const mask: MaskPlane = { width: 3, height: 1, data: new Uint8Array([0, 128, 0]) }
+    const alpha = blendAlpha(mask, { feather: 2 })
+    expect(alpha[1]).toBeCloseTo((128 / 255) * 0.5, 6)
   })
 
   it('uses a hard edge when feather is zero', () => {
-    const alpha = blendAlpha(new Float32Array([2, 2.5]), { grow: 2, feather: 0 })
-    expect(alpha[0]).toBe(1)
-    expect(alpha[1]).toBe(0)
+    const mask: MaskPlane = { width: 3, height: 1, data: new Uint8Array([0, 255, 0]) }
+    const alpha = blendAlpha(mask, { feather: 0 })
+    expect(Array.from(alpha)).toEqual([0, 1, 0])
   })
 })
 
 describe('defaultBlendRadii', () => {
   it('scales with the shorter image side and keeps minimums', () => {
-    expect(defaultBlendRadii(1024, 1536)).toEqual({ grow: 10, feather: 20 })
-    expect(defaultBlendRadii(100, 100)).toEqual({ grow: 3, feather: 4 })
-    expect(defaultBlendRadii(1254, 1254)).toEqual({ grow: 13, feather: 25 })
+    expect(defaultBlendRadii(1024, 1536)).toEqual({ feather: 20 })
+    expect(defaultBlendRadii(100, 100)).toEqual({ feather: 4 })
+    expect(defaultBlendRadii(1254, 1254)).toEqual({ feather: 25 })
   })
 })
 
@@ -166,7 +175,7 @@ describe('checkAspect', () => {
 })
 
 describe('matchBoundaryColor', () => {
-  const radii = { grow: 3, feather: 5 }
+  const radii = { feather: 5 }
   const circleMask = () => makeMask(80, 60, (x, y) => (x - 40) ** 2 + (y - 30) ** 2 <= 12 ** 2)
 
   function solidImage(width: number, height: number, rgba: [number, number, number, number]): RgbaImage {
@@ -200,12 +209,12 @@ describe('matchBoundaryColor', () => {
     const distance = maskDistance(circleMask())
     const corrected = matchBoundaryColor(original, result, distance, radii)
     for (let pixel = 0; pixel < 80 * 60; pixel += 1) {
-      if (distance[pixel]! >= radii.grow + radii.feather) continue
+      if (distance[pixel]! >= radii.feather) continue
       for (let channel = 0; channel < 3; channel += 1) {
         expect(Math.abs(corrected.data[pixel * 4 + channel]! - 100)).toBeLessThanOrEqual(1)
       }
     }
-    const composited = compositeMasked(original, corrected, blendAlpha(distance, radii))
+    const composited = compositeMasked(original, corrected, blendAlpha(circleMask(), radii))
     for (let pixel = 0; pixel < 80 * 60; pixel += 1) {
       for (let channel = 0; channel < 3; channel += 1) {
         expect(Math.abs(composited[pixel * 4 + channel]! - 100)).toBeLessThanOrEqual(1)
@@ -218,7 +227,7 @@ describe('matchBoundaryColor', () => {
     const distance = maskDistance(circleMask())
     const corrected = matchBoundaryColor(original, result, distance, radii)
     for (let pixel = 0; pixel < 80 * 60; pixel += 1) {
-      if (distance[pixel]! >= radii.grow + radii.feather) continue
+      if (distance[pixel]! >= radii.feather) continue
       for (let channel = 0; channel < 3; channel += 1) {
         expect(Math.abs(corrected.data[pixel * 4 + channel]! - original.data[pixel * 4 + channel]!)).toBeLessThanOrEqual(2)
       }
@@ -267,7 +276,7 @@ describe('matchBoundaryColor', () => {
     const corrected = matchBoundaryColor(original, result, distance, radii)
     for (let pixel = 0; pixel < 80 * 60; pixel += 1) {
       expect(corrected.data[pixel * 4 + 3]).toBe(result.data[pixel * 4 + 3]!)
-      if (distance[pixel]! >= radii.grow + radii.feather) {
+      if (distance[pixel]! >= radii.feather) {
         expect(bytesAt(corrected.data, pixel)).toEqual(bytesAt(result.data, pixel))
       }
     }

@@ -40,6 +40,7 @@ import {
   type RgbaImage,
 } from '../mask-composite.js'
 import { buildMaskEditRequest, ERASE_PROMPT, isSafetyRejection, markImage, maskFromAlpha, REDRAW_MAX_CHARS, redrawPrompt } from '../mask-edit.js'
+import { encodeRgbaPng } from '../png-encode.js'
 
 export interface CanvasEraseForm {
   provider: StudioProvider
@@ -280,18 +281,6 @@ function rasterContext(canvas: HTMLCanvasElement | OffscreenCanvas): CanvasRende
   return context
 }
 
-function canvasToPngBlob(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<Blob> {
-  if (typeof OffscreenCanvas !== 'undefined' && canvas instanceof OffscreenCanvas) {
-    return canvas.convertToBlob({ type: 'image/png' })
-  }
-  return new Promise((resolve, reject) => {
-    ;(canvas as HTMLCanvasElement).toBlob(blob => {
-      if (blob) resolve(blob)
-      else reject(new Error('PNG encoding failed'))
-    }, 'image/png')
-  })
-}
-
 async function imageDataFromBlob(blob: Blob, width: number, height: number): Promise<RgbaImage> {
   const bitmap = await createImageBitmap(blob)
   try {
@@ -306,10 +295,7 @@ async function imageDataFromBlob(blob: Blob, width: number, height: number): Pro
 }
 
 async function rgbaToPngBlob(image: RgbaImage): Promise<Blob> {
-  const canvas = createRasterCanvas(image.width, image.height)
-  const context = rasterContext(canvas)
-  context.putImageData(new ImageData(new Uint8ClampedArray(image.data), image.width, image.height), 0, 0)
-  return canvasToPngBlob(canvas)
+  return new Blob([await encodeRgbaPng(image)], { type: 'image/png' })
 }
 
 function isAbortError(error: unknown): boolean {
@@ -682,7 +668,7 @@ export function CanvasEraseInFront() {
         const distance = maskDistance(mask)
         const radii = defaultBlendRadii(width, height)
         const corrected = matchBoundaryColor(original, result, distance, radii)
-        const composited = await rgbaToPngBlob({ width, height, data: compositeMasked(original, corrected, blendAlpha(distance, radii)) })
+        const composited = await rgbaToPngBlob({ width, height, data: compositeMasked(original, corrected, blendAlpha(mask, radii)) })
         const uploaded = await fetch(CANVAS_ASSET_ROUTE, {
           method: 'POST',
           credentials: 'same-origin',

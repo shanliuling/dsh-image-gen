@@ -134,33 +134,30 @@ export function fillMaskHoles(mask: MaskPlane): MaskPlane {
   return { width, height, data: filled }
 }
 
-/** Mask growth and feather distances in pixels. */
+/** Feather distance inside the painted mask, in pixels. */
 export interface BlendRadii {
-  grow: number
   feather: number
 }
 
-/** grow = max(3, round(0.01 * min(w,h))), feather = max(4, round(0.02 * min(w,h))). */
+/** feather = max(4, round(0.02 * min(w,h))). */
 export function defaultBlendRadii(width: number, height: number): BlendRadii {
   const shortest = Math.min(width, height)
   return {
-    grow: Math.max(3, Math.round(0.01 * shortest)),
     feather: Math.max(4, Math.round(0.02 * shortest)),
   }
 }
 
-/** alpha = 1 when d <= grow; (grow + feather - d) / feather when grow < d < grow + feather; 0 when d >= grow + feather (and for Infinity). feather === 0 means a hard edge: 1 when d <= grow else 0 (no division by zero). */
-export function blendAlpha(distance: Float32Array, radii: BlendRadii): Float32Array {
-  const alpha = new Float32Array(distance.length)
-  for (let i = 0; i < distance.length; i += 1) {
-    const d = distance[i]!
-    if (d <= radii.grow) {
-      alpha[i] = 1
-    } else if (radii.feather === 0 || d >= radii.grow + radii.feather) {
-      alpha[i] = 0
-    } else {
-      alpha[i] = (radii.grow + radii.feather - d) / radii.feather
-    }
+/** alpha = 0 outside the mask; inside it ramps from 0 at the boundary to 1 after feather pixels, multiplied by the mask coverage byte. */
+export function blendAlpha(mask: MaskPlane, radii: BlendRadii): Float32Array {
+  const inverted = new Uint8Array(mask.data.length)
+  for (let i = 0; i < inverted.length; i += 1) inverted[i] = mask.data[i] === 0 ? 255 : 0
+  const insideDistance = maskDistance({ width: mask.width, height: mask.height, data: inverted })
+  const alpha = new Float32Array(mask.data.length)
+  for (let i = 0; i < mask.data.length; i += 1) {
+    const coverage = mask.data[i]! / 255
+    if (coverage === 0) continue
+    const edge = radii.feather === 0 ? 1 : Math.min(1, insideDistance[i]! / radii.feather)
+    alpha[i] = coverage * edge
   }
   return alpha
 }
@@ -176,7 +173,7 @@ export function matchBoundaryColor(original: RgbaImage, result: RgbaImage, dista
     throw new Error('matchBoundaryColor distance length does not match image dimensions')
   }
   const output = new Uint8ClampedArray(result.data)
-  const edge = radii.grow + radii.feather
+  const edge = radii.feather
   const ring: number[] = []
   let minX = width
   let minY = height

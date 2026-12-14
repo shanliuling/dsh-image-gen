@@ -24,7 +24,7 @@ export function redrawPrompt(instruction: string): string {
 export function maskFromAlpha(image: RgbaImage): MaskPlane {
   const data = new Uint8Array(image.width * image.height)
   for (let pixel = 0; pixel < data.length; pixel += 1) {
-    if (image.data[pixel * 4 + 3]! > 0) data[pixel] = 255
+    data[pixel] = image.data[pixel * 4 + 3]!
   }
   return { width: image.width, height: image.height, data }
 }
@@ -34,21 +34,24 @@ export function markImage(original: RgbaImage, mask: MaskPlane): Uint8ClampedArr
   if (original.width !== mask.width || original.height !== mask.height) {
     throw new Error('markImage mask dimensions differ')
   }
-  const alpha = 140 / 255
+  const overlayAlpha = 140
   const output = new Uint8ClampedArray(original.data)
   for (let pixel = 0; pixel < mask.data.length; pixel += 1) {
     if (mask.data[pixel] === 0) continue
     const index = pixel * 4
-    output[index] = Math.round(original.data[index]! * (1 - alpha) + 255 * alpha)
-    output[index + 1] = Math.round(original.data[index + 1]! * (1 - alpha))
-    output[index + 2] = Math.round(original.data[index + 2]! * (1 - alpha))
+    const sourceAlpha = original.data[index + 3]!
+    const outputAlpha = Math.round(overlayAlpha + sourceAlpha * (1 - overlayAlpha / 255))
+    for (let channel = 0; channel < 3; channel += 1) {
+      const target = channel === 0 ? 255 : 0
+      output[index + channel] = Math.round((target * overlayAlpha + original.data[index + channel]! * sourceAlpha * (1 - overlayAlpha / 255)) / outputAlpha)
+    }
+    output[index + 3] = outputAlpha
   }
   return output
 }
 
-/** Pick the closest supported aspect ratio, preferring the provider's automatic mode. */
+/** Pick a matching fixed aspect ratio; use the provider's automatic mode only when no fixed ratio matches. */
 export function pickEditRatio(ratioOptions: readonly string[], width: number, height: number): string | undefined {
-  if (ratioOptions.includes('auto')) return 'auto'
   let best: { ratio: string; error: number } | undefined
   for (const ratio of ratioOptions) {
     const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(ratio)
@@ -59,7 +62,8 @@ export function pickEditRatio(ratioOptions: readonly string[], width: number, he
     const error = Math.abs((ratioWidth * height - ratioHeight * width) / (ratioHeight * width))
     if (best === undefined || error < best.error) best = { ratio, error }
   }
-  return best !== undefined && best.error <= ASPECT_TOLERANCE ? best.ratio : undefined
+  if (best !== undefined && best.error <= ASPECT_TOLERANCE) return best.ratio
+  return ratioOptions.includes('auto') ? 'auto' : undefined
 }
 
 /** Validation result for one masked edit request. */
