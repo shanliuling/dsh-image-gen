@@ -270,8 +270,9 @@ export function sanitizeName(raw: string): string {
     .replace(/^[. ]+/, '')
     .replace(/[. ]+$/, '')
   if (cleaned.length === 0) return 'image'
-  if (isWindowsDeviceName(cleaned)) cleaned = '_' + cleaned
-  return truncateUtf8Name(cleaned, MAX_NAME_BYTES)
+  // Truncation can expose a device basename, so check the final name and keep the prefix within the cap.
+  const truncated = truncateUtf8Name(cleaned, MAX_NAME_BYTES)
+  return isWindowsDeviceName(truncated) ? '_' + truncateUtf8Name(cleaned, MAX_NAME_BYTES - 1) : truncated
 }
 
 function isWindowsDeviceName(name: string): boolean {

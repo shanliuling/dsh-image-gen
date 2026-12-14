@@ -229,6 +229,12 @@ describe('zip export writer', () => {
     expect(Buffer.byteLength(splitBoundaryEmoji, 'utf8')).toBeLessThanOrEqual(240)
   })
 
+  it('prefixes a device basename exposed by truncation', () => {
+    const name = sanitizeName('CON' + ' '.repeat(233) + 'x.png')
+    expect(name).toBe('_CON.png')
+    expect(Buffer.byteLength(name, 'utf8')).toBeLessThanOrEqual(240)
+  })
+
   it('drops spaces and dots exposed by truncation', () => {
     expect(sanitizeName('a'.repeat(239) + ' b')).toBe('a'.repeat(239))
     expect(sanitizeName('a'.repeat(234) + ' .' + 'b'.repeat(20) + '.png')).toBe('a'.repeat(234) + '.png')
