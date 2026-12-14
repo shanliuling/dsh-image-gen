@@ -5,7 +5,7 @@ import { crc32 } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 
-import { ZipStreamWriter } from '../src/zip-stream.js'
+import { ZipStreamWriter, sanitizeName } from '../src/zip-stream.js'
 import { serveZip } from '../src/zip-route.js'
 
 class FakeResponse extends EventEmitter {
@@ -72,6 +72,24 @@ function endOfCentralDirectory(zip: Buffer): { entries: number; centralOffset: n
     centralSize: zip.readUInt32LE(eocd + 12),
     centralOffset: zip.readUInt32LE(eocd + 16),
   }
+}
+
+function localEntries(zip: Buffer): { name: string; flags: number; nameBytes: number }[] {
+  const entries: { name: string; flags: number; nameBytes: number }[] = []
+  for (let offset = 0; offset < zip.length - 30;) {
+    if (zip.readUInt32LE(offset) !== 0x04034b50) break
+    const flags = zip.readUInt16LE(offset + 6)
+    const size = zip.readUInt32LE(offset + 18)
+    const nameBytes = zip.readUInt16LE(offset + 26)
+    const extraBytes = zip.readUInt16LE(offset + 28)
+    entries.push({
+      name: zip.subarray(offset + 30, offset + 30 + nameBytes).toString('utf8'),
+      flags,
+      nameBytes,
+    })
+    offset += 30 + nameBytes + extraBytes + size
+  }
+  return entries
 }
 
 describe('zip export writer', () => {
@@ -179,6 +197,104 @@ describe('zip export writer', () => {
     await writer.finish()
     const zip = res.body()
     expect(zip.includes(Buffer.from('same-1.png'))).toBe(true)
+  })
+
+  it.each([
+    ['猫咪.png', '猫咪.png'],
+    ['a/b\\c.png', 'a_b_c.png'],
+    ['con:te?st*.png', 'con_te_st_.png'],
+    ['a\u0001\u0002b\u007f.png', 'a_b_.png'],
+    ['  .  ', 'image'],
+    ['con.png', '_con.png'],
+    ['nul', '_nul'],
+    ['Com1.txt', '_Com1.txt'],
+    ['LPT³.png', '_LPT³.png'],
+    ['COM¹.png', '_COM¹.png'],
+  ])('sanitizes %j as %j', (input, expected) => {
+    expect(sanitizeName(input)).toBe(expected)
+  })
+
+  it('caps names by UTF-8 bytes, keeps the extension, and does not split a surrogate pair', () => {
+    const cjk = sanitizeName('猫'.repeat(90) + '.png')
+    expect(cjk).toBe('猫'.repeat(78) + '.png')
+    expect(Buffer.byteLength(cjk, 'utf8')).toBe(238)
+    expect(cjk.endsWith('.png')).toBe(true)
+
+    const fittingEmoji = sanitizeName('a'.repeat(232) + '😀' + 'b'.repeat(10) + '.png')
+    expect(fittingEmoji).toBe('a'.repeat(232) + '😀.png')
+    expect(Buffer.byteLength(fittingEmoji, 'utf8')).toBe(240)
+
+    const splitBoundaryEmoji = sanitizeName('a'.repeat(233) + '😀' + 'b'.repeat(10) + '.png')
+    expect(splitBoundaryEmoji).toBe('a'.repeat(233) + '.png')
+    expect(Buffer.byteLength(splitBoundaryEmoji, 'utf8')).toBeLessThanOrEqual(240)
+  })
+
+  it('prefixes a device basename exposed by truncation', () => {
+    const name = sanitizeName('CON' + ' '.repeat(233) + 'x.png')
+    expect(name).toBe('_CON.png')
+    expect(Buffer.byteLength(name, 'utf8')).toBeLessThanOrEqual(240)
+  })
+
+  it('drops spaces and dots exposed by truncation', () => {
+    expect(sanitizeName('a'.repeat(239) + ' b')).toBe('a'.repeat(239))
+    expect(sanitizeName('a'.repeat(234) + ' .' + 'b'.repeat(20) + '.png')).toBe('a'.repeat(234) + '.png')
+  })
+
+  it('maps lone surrogates to U+FFFD so distinct inputs cannot collide as entry bytes', () => {
+    expect(sanitizeName('\ud800.png')).toBe('\ufffd.png')
+    expect(sanitizeName('\udc00x.png')).toBe('\ufffdx.png')
+    expect(sanitizeName('😀.png')).toBe('😀.png')
+    const writer = new ZipStreamWriter(new FakeResponse() as unknown as ServerResponse)
+    const names = ['\ud800.png', '\ud801.png'].map(name => (writer as unknown as { uniqueName(name: string): string }).uniqueName(name))
+    expect(names).toEqual(['\ufffd.png', '\ufffd-1.png'])
+  })
+
+  it('writes UTF-8 Unicode entry names with the UTF-8 flag in local and central headers', async () => {
+    const res = new FakeResponse()
+    const writer = new ZipStreamWriter(res as unknown as ServerResponse)
+    await writer.add('猫咪.png', Buffer.from('first'))
+    await writer.add('猫咪.png', Buffer.from('second'))
+    await writer.finish()
+
+    const zip = res.body()
+    expect(zip.readUInt16LE(6) & 0x0800).toBe(0x0800)
+    const localNameLength = zip.readUInt16LE(26)
+    expect(localNameLength).toBe(Buffer.byteLength('猫咪.png', 'utf8'))
+    expect(localNameLength).toBeGreaterThan('猫咪.png'.length)
+    expect(zip.subarray(30, 30 + localNameLength).toString('utf8')).toBe('猫咪.png')
+
+    const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+    expect(central).toBeGreaterThan(0)
+    expect(zip.readUInt16LE(central + 8) & 0x0800).toBe(0x0800)
+    const centralNameLength = zip.readUInt16LE(central + 28)
+    expect(zip.subarray(central + 46, central + 46 + centralNameLength).toString('utf8')).toBe('猫咪.png')
+    expect(zip.includes(Buffer.from('猫咪-1.png', 'utf8'))).toBe(true)
+  })
+
+  it('keeps deduplicated maximum-length Unicode names within the UTF-8 byte cap', async () => {
+    const res = new FakeResponse()
+    const writer = new ZipStreamWriter(res as unknown as ServerResponse)
+    const raw = '猫'.repeat(90) + '.png'
+    await writer.add(raw, Buffer.from('first'))
+    await writer.add(raw, Buffer.from('second'))
+    await writer.finish()
+
+    const names = localEntries(res.body()).map(entry => entry.name)
+    expect(names).toEqual(['猫'.repeat(78) + '.png', '猫'.repeat(78) + '-1.png'])
+    expect(names.map(name => Buffer.byteLength(name, 'utf8'))).toEqual([238, 240])
+  })
+
+  it('keeps the dedupe suffix when a maximum-length name has no extension', async () => {
+    const res = new FakeResponse()
+    const writer = new ZipStreamWriter(res as unknown as ServerResponse)
+    const raw = 'a'.repeat(300)
+    await writer.add(raw, Buffer.from('first'))
+    await writer.add(raw, Buffer.from('second'))
+    await writer.finish()
+
+    const names = localEntries(res.body()).map(entry => entry.name)
+    expect(names).toEqual(['a'.repeat(240), 'a'.repeat(238) + '-1'])
+    expect(names.map(name => Buffer.byteLength(name, 'utf8'))).toEqual([240, 240])
   })
 })
 

@@ -13,6 +13,7 @@ const ZIP32_VERSION = 20
 const UINT32_MAX = 0xffff_ffff
 const UINT16_MAX = 0xffff
 const MAX_ENTRIES = 0xffff_fffe
+const MAX_NAME_BYTES = 240
 
 /** Raised when the selection cannot be represented even with ZIP64 records. */
 export class ZipTooLargeError extends Error {
@@ -45,6 +46,7 @@ interface EntryRecord {
 export class ZipStreamWriter {
   private readonly central: Buffer[] = []
   private readonly names = new Set<string>()
+  private readonly nameCounts = new Map<string, number>()
   private offset = 0
   private entries = 0
   private closed = false
@@ -227,13 +229,16 @@ export class ZipStreamWriter {
     const dot = cleaned.lastIndexOf('.')
     const stem = dot > 0 ? cleaned.slice(0, dot) : cleaned
     const extension = dot > 0 ? cleaned.slice(dot) : ''
-    let suffix = 1
+    let suffix = this.nameCounts.get(cleaned) ?? 1
     let candidate = cleaned
     while (this.names.has(candidate)) {
-      candidate = stem + '-' + suffix + extension
+      const suffixText = '-' + suffix
+      const stemBudget = Math.max(0, MAX_NAME_BYTES - Buffer.byteLength(suffixText + extension, 'utf8'))
+      candidate = takeUtf8Bytes(takeUtf8Bytes(stem, stemBudget) + suffixText + extension, MAX_NAME_BYTES)
       suffix += 1
     }
     this.names.add(candidate)
+    this.nameCounts.set(cleaned, suffix)
     return candidate
   }
 }
@@ -249,11 +254,54 @@ function zip64Extra(values: number[]): Buffer {
   return extra
 }
 
-/** Keep download names portable: no paths, no control characters, bounded length. */
+const WINDOWS_DEVICE_NAMES = new Set([
+  'CON', 'PRN', 'AUX', 'NUL',
+  'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+  'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+  'COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³',
+])
+
+/** Keep download names portable: no path separators or system-reserved characters, bounded length. */
 export function sanitizeName(raw: string): string {
-  const base = raw.split(/[\\/]/).pop() ?? 'image'
-  const cleaned = base.replace(/[^A-Za-z0-9._@-]+/g, '_').replace(/^[._]+/, '').slice(0, 120)
-  return cleaned.length > 0 ? cleaned : 'image'
+  let cleaned = raw
+    // Lone surrogates all encode to U+FFFD, so distinct strings would collide as entry bytes.
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
+    .replace(/[\\/<>:"|?*\u0000-\u001f\u007f]+/gu, '_')
+    .replace(/^[. ]+/, '')
+    .replace(/[. ]+$/, '')
+  if (cleaned.length === 0) return 'image'
+  // Truncation can expose a device basename, so check the final name and keep the prefix within the cap.
+  const truncated = truncateUtf8Name(cleaned, MAX_NAME_BYTES)
+  return isWindowsDeviceName(truncated) ? '_' + truncateUtf8Name(cleaned, MAX_NAME_BYTES - 1) : truncated
+}
+
+function isWindowsDeviceName(name: string): boolean {
+  const dot = name.indexOf('.')
+  const basename = (dot === -1 ? name : name.slice(0, dot)).replace(/[. ]+$/u, '')
+  return WINDOWS_DEVICE_NAMES.has(basename.toUpperCase())
+}
+
+function truncateUtf8Name(name: string, maxBytes: number): string {
+  if (Buffer.byteLength(name, 'utf8') <= maxBytes) return name
+  const dot = name.lastIndexOf('.')
+  const extension = dot > 0 ? name.slice(dot) : ''
+  const extensionBytes = Buffer.byteLength(extension, 'utf8')
+  if (extension !== '' && extensionBytes <= maxBytes) {
+    return takeUtf8Bytes(name.slice(0, dot), maxBytes - extensionBytes).replace(/[. ]+$/, '') + extension
+  }
+  return takeUtf8Bytes(name, maxBytes).replace(/[. ]+$/, '')
+}
+
+function takeUtf8Bytes(name: string, maxBytes: number): string {
+  let bytes = 0
+  let end = 0
+  for (const char of Array.from(name)) {
+    const charBytes = Buffer.byteLength(char, 'utf8')
+    if (bytes + charBytes > maxBytes) break
+    bytes += charBytes
+    end += char.length
+  }
+  return name.slice(0, end)
 }
 
 function dosDateTime(when = new Date()): { time: number; date: number } {

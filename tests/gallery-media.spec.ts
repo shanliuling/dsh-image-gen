@@ -55,12 +55,13 @@ describe('gallery original reference sync', () => {
     vi.stubGlobal('window', { setTimeout() {} })
     const item: GalleryItem = {
       id: 'import-normal', provider: 'import', prompt: '', model: '', createdAt: 0,
-      attachment: { attachmentId: 'sha256:' + 'a'.repeat(64), mediaType: 'image/jpeg', bytes: 24996, width: 1672, height: 2508, name: 'fixture-portrait.png', originalDimensions: { width: 2400, height: 3600 } },
+      attachment: { attachmentId: 'sha256:' + 'a'.repeat(64), mediaType: 'image/jpeg', bytes: 24996, width: 1672, height: 2508, name: '测试图片.png', originalDimensions: { width: 2400, height: 3600 } },
       original: { key: 'b'.repeat(64), bytes: 121331, mediaType: 'image/png' },
     }
     postZipDownload(Array.from({ length: 2000 }, () => item), 'zip-contract-1234')
-    const payload = JSON.parse(new URLSearchParams(body).get('items')!) as Array<{ attachment: unknown }>
+    const payload = JSON.parse(new URLSearchParams(body).get('items')!) as Array<{ name?: string; attachment: unknown }>
     expect(payload).toHaveLength(2000)
+    expect(payload[0]?.name).toBe('测试图片.png')
     expect(payload.every(entry => parseImageAttachmentRef(entry.attachment) !== undefined)).toBe(true)
     expect(Buffer.byteLength(body)).toBeLessThan(1024 * 1024)
   })
