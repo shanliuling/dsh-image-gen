@@ -811,8 +811,10 @@ export const StudioView: FC<{
         resolution: selectedResolution ?? resolution,
         generationQuality: selectedGenerationQuality,
       },
+      ...(workspace?.workspaceId ? { workspaceId: workspace.workspaceId } : {}),
+      ...(workspace?.path ? { workspacePath: workspace.path } : {}),
     }
-  }, [activeProfile, provider, channel, requestModel, selectedQuality, selectedResolution, resolution, selectedGenerationQuality])
+  }, [activeProfile, provider, channel, requestModel, selectedQuality, selectedResolution, resolution, selectedGenerationQuality, workspace?.workspaceId, workspace?.path])
   const watermarkCapability = studioWatermarkCapability(activeProfile, mode)
   const comparisonWatermarkCapabilities = selectedComparisonProfiles.map(profile => studioWatermarkCapability(profile, mode))
   const comparisonWatermarkCapability = comparisonWatermarkCapabilities.find(capability => capability.status === 'supported')
