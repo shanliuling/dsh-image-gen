@@ -9,10 +9,12 @@ import {
   DefaultColorStyle,
   DefaultDashStyle,
   DefaultFillStyle,
+  createShapeId,
   useEditor,
   useValue,
   type Editor,
   type TLAssetId,
+  type TLCreateShapePartial,
   type TLDrawShape,
   type TLImageAsset,
   type TLImageShape,
@@ -22,7 +24,6 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
   CANVAS_ASSET_ROUTE,
   STUDIO_ROUTE,
-  type StudioGenerateResponse,
   type StudioProvider,
   type StudioProviderProfile,
 } from '../../shared.js'
@@ -54,6 +55,8 @@ export interface CanvasEraseForm {
 export interface CanvasEraseTarget {
   profile: StudioProviderProfile
   form: CanvasEraseForm
+  workspaceId?: string | undefined
+  workspacePath?: string | undefined
 }
 
 export interface CanvasEraseContextValue {
@@ -71,7 +74,8 @@ export const CanvasEraseTargetContext = createContext<CanvasEraseContextValue>({
   setSessionActive: () => {},
 })
 
-type ErasePhase = 'idle' | 'painting' | 'running' | 'error'
+type ErasePhase = 'idle' | 'painting' | 'running' | 'error' | 'save-error'
+type CanvasGallerySave = Parameters<typeof saveGalleryItem>[0]
 
 type StylesForNextShape = ReturnType<Editor['getInstanceState']>['stylesForNextShape']
 type OpacityForNextShape = ReturnType<Editor['getInstanceState']>['opacityForNextShape']
@@ -101,6 +105,84 @@ type MaskEditKind = 'erase' | 'redraw'
 
 const BRUSH_LEVELS = ['s', 'm', 'l', 'xl'] as const
 type BrushLevel = typeof BRUSH_LEVELS[number]
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isImageAttachmentRef(value: unknown): value is ImageAttachmentRef {
+  if (!isObjectRecord(value)) return false
+  return typeof value.attachmentId === 'string'
+    && value.attachmentId.length > 0
+    && typeof value.mediaType === 'string'
+    && typeof value.bytes === 'number'
+    && Number.isFinite(value.bytes)
+    && typeof value.width === 'number'
+    && Number.isFinite(value.width)
+    && typeof value.height === 'number'
+    && Number.isFinite(value.height)
+    && value.width > 0
+    && value.height > 0
+}
+
+export function parseStudioGeneratePayload(value: unknown): { attachment: ImageAttachmentRef } | { error: string } | null {
+  if (!isObjectRecord(value)) return null
+  if (isImageAttachmentRef(value.attachment)) return { attachment: value.attachment }
+  if (typeof value.error === 'string') return { error: value.error }
+  return null
+}
+
+export function parseCanvasUploadPayload(value: unknown): { attachment: ImageAttachmentRef } | null {
+  if (!isObjectRecord(value) || !isImageAttachmentRef(value.attachment)) return null
+  return { attachment: value.attachment }
+}
+
+/** Stop this caller waiting on cancellation while the shared attachment request continues for other consumers. */
+export function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason)
+    const cleanup = (): void => signal.removeEventListener('abort', onAbort)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      value => { cleanup(); resolve(value) },
+      error => { cleanup(); reject(error) },
+    )
+  })
+}
+
+export function canvasCommitBlocker(shape: TLImageShape | undefined, sourceAssetId: TLAssetId): 'changed' | 'locked' | null {
+  if (shape === undefined || shape.props.assetId !== sourceAssetId) return 'changed'
+  if (shape.isLocked) return 'locked'
+  return null
+}
+
+/** Replacement follows gallery landings' deterministic shape id so the old gallery item can land independently. */
+export function canvasEditedImageShape(options: {
+  shape: TLImageShape
+  galleryId: string
+  assetId: TLAssetId
+  attachmentId: string
+  name: string
+}): TLCreateShapePartial<TLImageShape> & { id: TLShapeId } {
+  const { shape } = options
+  return {
+    id: createShapeId(`ig-${options.galleryId}`),
+    type: 'image',
+    x: shape.x,
+    y: shape.y,
+    rotation: shape.rotation,
+    parentId: shape.parentId,
+    index: shape.index,
+    props: { ...shape.props, assetId: options.assetId },
+    meta: {
+      ...shape.meta,
+      galleryId: options.galleryId,
+      attachmentId: options.attachmentId,
+      name: options.name,
+    },
+  }
+}
 const BRUSH_FRACTIONS: Record<BrushLevel, number> = {
   s: 0.015,
   m: 0.03,
@@ -111,13 +193,13 @@ const BRUSH_FRACTIONS: Record<BrushLevel, number> = {
 interface EraseSession {
   imageId: TLShapeId
   kind: MaskEditKind
-  markId: string
   strokeIds: TLShapeId[]
   brushLevel: BrushLevel
   previousTool: string
   previousStyles: StylesForNextShape
   previousOpacity: OpacityForNextShape
   committing: boolean
+  restoreHistory: () => void
   disposeTagger: () => void
 }
 
@@ -154,6 +236,10 @@ interface EraseCopy {
   galleryPrompt: string
   redrawGalleryPrompt: (instruction: string) => string
   originalUnavailable: string
+  imageChanged: string
+  imageLocked: string
+  gallerySaveFailed: string
+  retrySave: string
   exportFailed: string
   seconds: (seconds: number) => string
   aspectMismatch: (width: number, height: number, resultWidth: number, resultHeight: number) => string
@@ -185,6 +271,10 @@ const COPY: Record<'zh' | 'en', EraseCopy> = {
     galleryPrompt: '擦除涂抹区域',
     redrawGalleryPrompt: (instruction: string) => `局部重绘：${instruction}`,
     originalUnavailable: '无法读取原图，请重新加载图片后重试。',
+    imageChanged: '图片已在其他地方修改，请检查后重试。',
+    imageLocked: '图片已锁定，解除锁定后重试。',
+    gallerySaveFailed: '图片已更新，但保存到画廊失败。',
+    retrySave: '重试保存',
     exportFailed: '无法读取涂抹区域，请重试。',
     seconds: (seconds: number) => `${seconds} 秒`,
     aspectMismatch: (width: number, height: number, resultWidth: number, resultHeight: number) => `渠道返回的图片比例与原图不一致（原图 ${width}×${height}，返回 ${resultWidth}×${resultHeight}），原图没有被修改`,
@@ -214,30 +304,62 @@ const COPY: Record<'zh' | 'en', EraseCopy> = {
     galleryPrompt: 'Erased painted area',
     redrawGalleryPrompt: (instruction: string) => `Redraw: ${instruction}`,
     originalUnavailable: 'Could not read the original image. Reload it and try again.',
+    imageChanged: 'The image changed elsewhere. Review it and try again.',
+    imageLocked: 'The image is locked. Unlock it and try again.',
+    gallerySaveFailed: 'The image was updated, but saving it to the gallery failed.',
+    retrySave: 'Retry save',
     exportFailed: 'Could not read the painted area. Try again.',
     seconds: (seconds: number) => `${seconds}s`,
     aspectMismatch: (width: number, height: number, resultWidth: number, resultHeight: number) => `The channel returned a different aspect ratio (original ${width}×${height}, returned ${resultWidth}×${resultHeight}). The original image was not modified.`,
   },
 }
 
-function taggedStrokeIds(editor: Editor, imageId: TLShapeId): TLShapeId[] {
+function existingSessionStrokeIds(editor: Editor, session: EraseSession): TLShapeId[] {
+  return session.strokeIds.filter(id => {
+    const shape = editor.getShape(id)
+    return shape?.type === 'draw' && (shape.meta as { dshEraseFor?: unknown }).dshEraseFor === session.imageId
+  })
+}
+
+function deleteSessionStrokes(editor: Editor, session: EraseSession): void {
+  const strokes = existingSessionStrokeIds(editor, session)
+  if (strokes.length === 0) return
+  try {
+    editor.run(() => editor.deleteShapes(strokes), { history: 'ignore' })
+  } catch (error) {
+    console.warn('[dsh-image-gen] erase stroke cleanup failed:', error)
+  }
+}
+
+/** Reading the page shapes subscribes the panel to newly painted strokes; the owned-id filter keeps cleanup scoped to this session. */
+function visibleSessionStrokeIds(editor: Editor, session: EraseSession): TLShapeId[] {
+  const owned = new Set(session.strokeIds)
   return editor.getCurrentPageShapes()
-    .filter(shape => shape.type === 'draw' && (shape.meta as { dshEraseFor?: unknown }).dshEraseFor === imageId)
+    .filter(shape => owned.has(shape.id) && shape.type === 'draw' && (shape.meta as { dshEraseFor?: unknown }).dshEraseFor === session.imageId)
     .map(shape => shape.id)
 }
 
-function existingSessionStrokeIds(editor: Editor, session: EraseSession): TLShapeId[] {
-  const unordered = new Set(taggedStrokeIds(editor, session.imageId))
-  const ordered: TLShapeId[] = []
-  for (const id of session.strokeIds) {
-    if (unordered.delete(id)) ordered.push(id)
-  }
-  return [...ordered, ...unordered]
+type EraseHistoryState = 'recording' | 'recordingPreserveRedoStack' | 'paused'
+interface EraseHistoryManager {
+  state: EraseHistoryState
+  flushPendingDiff: () => void
 }
 
-function hasHistoryMark(editor: Editor, markId: string): boolean {
-  const candidate = editor as Editor & { getMarkIdMatching?: (idSubstring: string) => string | null }
-  return candidate.getMarkIdMatching?.(markId) != null
+/** Painting strokes are interaction scaffolding, not document edits; pause document history until the session ends. */
+function pauseEditorHistory(editor: Editor): () => void {
+  const value: unknown = Reflect.get(editor, 'history')
+  if (typeof value !== 'object' || value === null) return () => {}
+  const history = value as EraseHistoryManager
+  if (typeof history.flushPendingDiff !== 'function') return () => {}
+  history.flushPendingDiff()
+  const previous = history.state
+  history.state = 'paused'
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    history.state = previous
+  }
 }
 
 function isReplayingHistory(editor: Editor): boolean {
@@ -245,23 +367,12 @@ function isReplayingHistory(editor: Editor): boolean {
   return candidate.isReplayingHistory?.() === true
 }
 
-function bailSessionStrokes(editor: Editor, session: EraseSession): void {
-  let bailed = false
+async function saveCanvasGalleryRecord(record: CanvasGallerySave): Promise<boolean> {
   try {
-    if (hasHistoryMark(editor, session.markId)) {
-      editor.bailToMark(session.markId)
-      bailed = true
-    }
+    return await saveGalleryItem(record)
   } catch (error) {
-    console.warn('[dsh-image-gen] erase history bail failed:', error)
-  }
-  if (bailed) return
-  const strokes = existingSessionStrokeIds(editor, session)
-  if (strokes.length === 0) return
-  try {
-    editor.run(() => editor.deleteShapes(strokes), { history: 'ignore' })
-  } catch (error) {
-    console.warn('[dsh-image-gen] erase stroke cleanup failed:', error)
+    console.warn('[dsh-image-gen] erase gallery save failed:', error)
+    return false
   }
 }
 
@@ -351,27 +462,17 @@ export function CanvasEraseInFront() {
   const abortRef = useRef<AbortController | null>(null)
   const redrawInputRef = useRef<HTMLInputElement | null>(null)
   const brushLevelRef = useRef<BrushLevel>('m')
+  const gallerySaveRetryRef = useRef<CanvasGallerySave | null>(null)
+  const [gallerySaveRetrying, setGallerySaveRetrying] = useState(false)
   const [, setBrushLevelVersion] = useState(0)
 
   const endSession = useCallback((options: { mode: 'cancel' | 'commit'; restore: boolean }): void => {
     const session = sessionRef.current
     if (!session) return
     sessionRef.current = null
-    if (options.mode === 'cancel') {
-      bailSessionStrokes(editor, session)
-      session.disposeTagger()
-    } else {
-      try {
-        if (hasHistoryMark(editor, session.markId)) {
-          // squashToMark only scans flushed undo entries; the squash removes this temporary stop.
-          editor.markHistoryStoppingPoint('dsh-image-gen erase commit')
-          editor.squashToMark(session.markId)
-        }
-      } catch (error) {
-        console.warn('[dsh-image-gen] erase history squash failed:', error)
-      }
-      session.disposeTagger()
-    }
+    if (options.mode === 'cancel') deleteSessionStrokes(editor, session)
+    session.restoreHistory()
+    session.disposeTagger()
     if (options.restore) {
       try {
         editor.updateInstanceState({ stylesForNextShape: session.previousStyles }, { history: 'ignore' })
@@ -416,7 +517,7 @@ export function CanvasEraseInFront() {
       width: bounds.w * zoom,
       height: bounds.h * zoom,
       bottomY: bottomLeft.y,
-      strokes: session ? existingSessionStrokeIds(editor, session) : [],
+      strokes: session ? visibleSessionStrokeIds(editor, session) : [],
       viewportWidth: editor.getViewportScreenBounds().w,
       viewportHeight: editor.getViewportScreenBounds().h,
     }
@@ -443,9 +544,17 @@ export function CanvasEraseInFront() {
     endSession({ mode: 'cancel', restore: true })
   }, [editor, endSession])
 
+  const undoLastStrokeRef = useRef<() => void>(() => {})
+
   useEffect(() => {
     if (phase !== 'painting') return
     const onKeyDown = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        event.stopPropagation()
+        undoLastStrokeRef.current()
+        return
+      }
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
@@ -485,26 +594,27 @@ export function CanvasEraseInFront() {
   const beginPainting = (kind: MaskEditKind): void => {
     if (phase !== 'idle' || !eraseEligible) return
     const imageId = view.shape.id
-    const markId = editor.markHistoryStoppingPoint(`dsh-image-gen ${kind} session`)
+    const restoreHistory = pauseEditorHistory(editor)
     const previousTool = editor.getCurrentToolId()
     const previousStyles = { ...editor.getInstanceState().stylesForNextShape }
     const previousOpacity = editor.getInstanceState().opacityForNextShape
     const session: EraseSession = {
       imageId,
       kind,
-      markId,
       strokeIds: [],
       brushLevel: brushLevelRef.current,
       previousTool,
       previousStyles,
       previousOpacity,
       committing: false,
+      restoreHistory,
       disposeTagger: () => {},
     }
     const disposeCreateTagger = editor.sideEffects.registerAfterCreateHandler('shape', (record, source) => {
       const active = sessionRef.current
-      if (active === null || source !== 'user' || record.type !== 'draw') return
-      if ((record.meta as { dshEraseFor?: unknown }).dshEraseFor !== undefined) return
+      if (active === null || source !== 'user' || record.type !== 'draw' || isReplayingHistory(editor)) return
+      const eraseFor = (record.meta as { dshEraseFor?: unknown }).dshEraseFor
+      if (eraseFor !== undefined && eraseFor !== active.imageId) return
       active.strokeIds.push(record.id)
       const image = editor.getShape(active.imageId)
       const scale = image?.type === 'image'
@@ -518,7 +628,7 @@ export function CanvasEraseInFront() {
       })
     })
     const disposeDeleteGuard = editor.sideEffects.registerBeforeDeleteHandler('shape', (record, source) => {
-      if (source === 'user' && !isReplayingHistory(editor) && record.id === session.imageId) return false
+      if (source === 'user' && !session.committing && !isReplayingHistory(editor) && record.id === session.imageId) return false
     })
     const disposeChangeGuard = editor.sideEffects.registerBeforeChangeHandler('shape', (prev, next, source) => {
       if (next.id !== session.imageId || prev.type !== 'image' || next.type !== 'image') return next
@@ -562,6 +672,18 @@ export function CanvasEraseInFront() {
     setPhase('idle')
   }
 
+  const retryGallerySave = (): void => {
+    const record = gallerySaveRetryRef.current
+    if (record === null || gallerySaveRetrying) return
+    setGallerySaveRetrying(true)
+    void saveCanvasGalleryRecord(record).then(saved => {
+      setGallerySaveRetrying(false)
+      if (!saved) return
+      gallerySaveRetryRef.current = null
+      setPhase('idle')
+    })
+  }
+
   const undoLastStroke = (): void => {
     const session = sessionRef.current
     if (session === null) return
@@ -576,6 +698,7 @@ export function CanvasEraseInFront() {
     const existing = existingSessionStrokeIds(editor, session)
     if (existing.length > 0) editor.deleteShapes([existing[existing.length - 1]!])
   }
+  undoLastStrokeRef.current = undoLastStroke
 
   const executeMaskEdit = (): void => {
     const session = sessionRef.current
@@ -594,7 +717,8 @@ export function CanvasEraseInFront() {
         const signal = controller.signal
         const shape = editor.getShape(session.imageId)
         if (shape?.type !== 'image' || shape.props.assetId === null) throw new Error(copy.originalUnavailable)
-        const asset = editor.getAsset(shape.props.assetId)
+        const sourceAssetId = shape.props.assetId
+        const asset = editor.getAsset(sourceAssetId)
         if (asset?.type !== 'image') throw new Error(copy.originalUnavailable)
         const sourceUrl = await editor.resolveAssetUrl(asset.id, { shouldResolveToOriginal: true })
         signal.throwIfAborted()
@@ -644,17 +768,18 @@ export function CanvasEraseInFront() {
         })
         const raw = await response.text()
         signal.throwIfAborted()
-        let payload: StudioGenerateResponse | { error?: string } | null = null
+        let parsedPayload: unknown = null
         try {
-          payload = JSON.parse(raw.trim()) as StudioGenerateResponse | { error?: string }
+          parsedPayload = JSON.parse(raw.trim())
         } catch {
-          payload = null
+          parsedPayload = null
         }
+        const payload = parseStudioGeneratePayload(parsedPayload)
         if (!response.ok || payload === null || !('attachment' in payload)) {
-          throw new Error(payload !== null && 'error' in payload && typeof payload.error === 'string' ? payload.error : copy.requestFailed)
+          throw new Error(payload !== null && 'error' in payload ? payload.error : copy.requestFailed)
         }
 
-        const resultBlob = await fetchAttachmentBlob(payload.attachment)
+        const resultBlob = await waitWithAbort(fetchAttachmentBlob(payload.attachment), signal)
         signal.throwIfAborted()
         const resultBitmap = await createImageBitmap(resultBlob)
         const resultWidth = resultBitmap.width
@@ -679,9 +804,9 @@ export function CanvasEraseInFront() {
         if (!uploaded.ok) {
           throw new Error(uploaded.status === 413 ? copy.resultTooLarge : `${copy.requestFailed} (${uploaded.status})`)
         }
-        const uploadPayload = await uploaded.json() as { attachment?: ImageAttachmentRef }
+        const uploadPayload = parseCanvasUploadPayload(await uploaded.json())
+        if (uploadPayload === null) throw new Error(copy.requestFailed)
         const attachment = uploadPayload.attachment
-        if (attachment === undefined) throw new Error(copy.requestFailed)
         signal.throwIfAborted()
 
         const galleryId = `${session.kind}-${Date.now()}-${randomSuffix()}`
@@ -693,7 +818,7 @@ export function CanvasEraseInFront() {
             ? copy.redrawGalleryPrompt(trimmedInstruction)
             : copy.galleryPrompt
 
-        const assetId = `asset:${session.kind}-${Date.now()}-${randomSuffix()}` as TLAssetId
+        const assetId = `asset:ig-${galleryId.replace(/[^A-Za-z0-9_-]/g, '_')}` as TLAssetId
         const src = await blobToDataUrl(composited)
         signal.throwIfAborted()
         const newAsset: TLImageAsset = {
@@ -711,33 +836,58 @@ export function CanvasEraseInFront() {
           },
           meta: {},
         }
+        session.restoreHistory()
+        let commitError: string | null = null
+        let replacementId: TLShapeId | undefined
         session.committing = true
         try {
           editor.run(() => {
-            editor.createAssets([newAsset])
-            editor.updateShape({
-              id: shape.id,
-              type: 'image',
-              props: { ...shape.props, assetId },
-              meta: {
-                ...shape.meta,
-                galleryId,
-                attachmentId: String(attachment.attachmentId),
-                name: attachment.name ?? galleryId,
-              },
+            const liveRecord = editor.getShape(session.imageId)
+            const liveShape = liveRecord?.type === 'image' ? liveRecord : undefined
+            const blocker = canvasCommitBlocker(liveShape, sourceAssetId)
+            if (blocker !== null || liveShape === undefined) {
+              commitError = blocker === 'locked' ? copy.imageLocked : copy.imageChanged
+              return
+            }
+            const replacement = canvasEditedImageShape({
+              shape: liveShape,
+              galleryId,
+              assetId,
+              attachmentId: String(attachment.attachmentId),
+              name: attachment.name ?? galleryId,
             })
-            const committedStrokeIds = existingSessionStrokeIds(editor, session)
-            if (committedStrokeIds.length > 0) editor.deleteShapes(committedStrokeIds)
+            replacementId = replacement.id
+            editor.createAssets([newAsset])
+            editor.deleteShape(liveShape.id)
+            editor.createShape(replacement)
+            editor.select(replacement.id)
           })
+        } catch (error) {
+          session.restoreHistory = pauseEditorHistory(editor)
+          throw error
         } finally {
           session.committing = false
+        }
+        if (commitError === null) {
+          const committedShape = replacementId === undefined ? undefined : editor.getShape(replacementId)
+          if (editor.getShape(session.imageId) !== undefined || committedShape?.type !== 'image' || committedShape.props.assetId !== assetId) {
+            commitError = copy.imageChanged
+          }
+        }
+        if (commitError !== null) {
+          session.restoreHistory = pauseEditorHistory(editor)
+          throw new Error(commitError)
+        }
+        const committedStrokeIds = existingSessionStrokeIds(editor, session)
+        if (committedStrokeIds.length > 0) {
+          editor.run(() => editor.deleteShapes(committedStrokeIds), { history: 'ignore' })
         }
         endSession({ mode: 'commit', restore: true })
         setInstruction('')
         setErrorMessage('')
         setErrorTitle('')
         setPhase('idle')
-        await saveGalleryItem({
+        const galleryRecord: CanvasGallerySave = {
           id: galleryId,
           attachment,
           prompt: galleryPrompt,
@@ -746,13 +896,16 @@ export function CanvasEraseInFront() {
           model: built.request.model,
           createdAt: Date.now(),
           ...(typeof sourceAttachmentId === 'string' && sourceAttachmentId.length > 0 ? { sourceAttachmentIds: [sourceAttachmentId] } : {}),
-        }).catch(error => {
-          console.warn('[dsh-image-gen] erase gallery save failed:', error)
-          return false
-        })
+          ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
+          ...(target.workspacePath === undefined ? {} : { workspacePath: target.workspacePath }),
+        }
+        if (!(await saveCanvasGalleryRecord(galleryRecord))) {
+          gallerySaveRetryRef.current = galleryRecord
+          setPhase('save-error')
+        }
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error)) {
-          setPhase('painting')
+          if (sessionRef.current === session && abortRef.current === controller) setPhase('painting')
         } else {
           const message = messageOf(error, copy.requestFailed)
           setErrorTitle(message)
@@ -776,7 +929,7 @@ export function CanvasEraseInFront() {
   const trimmedInstruction = instruction.trim()
   const canRun = view.strokes.length > 0 && (activeKind === 'erase' || trimmedInstruction.length > 0)
   const redrawPainting = activeKind === 'redraw' && phase === 'painting'
-  const panelHeight = phase === 'error' ? 48 : redrawPainting ? 61 : 40
+  const panelHeight = phase === 'error' || phase === 'save-error' ? 48 : redrawPainting ? 61 : 40
   const idleHeight = 28
   const idleHalfWidth = 70
   const rawIdleCenter = view.x + view.width / 2
@@ -873,13 +1026,19 @@ export function CanvasEraseInFront() {
           </button>
         </div>
       )}
-      {(phase === 'painting' || phase === 'error') && (
+      {(phase === 'painting' || phase === 'error' || phase === 'save-error') && (
         <div
-          className={`dsh-ig-canvas-erase-panel${redrawPainting ? ' is-redraw' : ''}${phase === 'error' ? ' is-error' : ''}`}
+          className={`dsh-ig-canvas-erase-panel${redrawPainting ? ' is-redraw' : ''}${phase === 'error' || phase === 'save-error' ? ' is-error' : ''}`}
           style={{ left: dockedPanelLeft, top: dockedPanelTop }}
           onPointerDown={stopPanelPointerDown}
         >
-          {phase === 'error' ? (
+          {phase === 'save-error' ? (
+            <>
+              <span className="dsh-ig-canvas-erase-error" title={copy.gallerySaveFailed}>{copy.gallerySaveFailed}</span>
+              <button type="button" disabled={gallerySaveRetrying} onClick={retryGallerySave}>{copy.retrySave}</button>
+              <button type="button" onClick={() => { gallerySaveRetryRef.current = null; setPhase('idle') }}>{copy.close}</button>
+            </>
+          ) : phase === 'error' ? (
             <>
               <span className="dsh-ig-canvas-erase-error" title={errorTitle}>{errorMessage}</span>
               <button type="button" onClick={() => { setErrorMessage(''); setErrorTitle(''); setPhase('painting') }}>{copy.close}</button>
