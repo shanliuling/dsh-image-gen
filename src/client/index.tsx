@@ -4,7 +4,6 @@ import './tl/css-supports-shim.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
 import { useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
-import { Image as ImageIcon } from 'lucide-react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { fetchSettingsHealth, settingsState, type SettingsScopeSnapshot, type SettingsState } from './settings-state.js'
@@ -208,9 +207,15 @@ interface SidebarPanelIconProps {
   active?: boolean
 }
 
-/** Decorative gallery glyph; the sidebar row owns the accessible label and active styling. */
+/** Decorative gallery glyph in DSH's 16px/1px icon artwork; the sidebar row owns the accessible label and active styling. */
 function ImageGenSidebarIcon({ size }: SidebarPanelIconProps) {
-  return <ImageIcon size={size} aria-hidden />
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1} aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <circle cx="5.1" cy="5.6" r="1.25" />
+      <path d="M3 12.5 6.2 9.3 8.2 11.3 10.5 9 13 11.5" />
+    </svg>
+  )
 }
 
 /**
