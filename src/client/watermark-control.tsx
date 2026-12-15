@@ -32,6 +32,6 @@ export const WatermarkControl: FC<{
         ? (lang === 'en' ? 'Support unconfirmed' : '支持未确认')
         : (lang === 'en' ? 'No confirmed control' : '无已确认开关')}</option>}
     </select>
-    {!supported ? <small id={noteId} className="dsh-ig-inline-note">{reason}</small> : null}
+    {!supported ? <small id={noteId} className="dsh-ig-inline-note is-info">{reason}</small> : null}
   </label>
 }

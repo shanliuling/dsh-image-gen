@@ -2001,6 +2001,7 @@ export const StudioView: FC<{
               </>
             ) : image.url !== null ? (
               <img
+                key={selected.id}
                 src={image.url}
                 alt={selected.prompt}
                 draggable={false}
@@ -2199,8 +2200,8 @@ export const StudioView: FC<{
                   {comparisonGenerationQualityOpts.length > 0 ? <FieldSelect label={lang === 'en' ? 'Generation quality' : '生成质量'} value={comparisonGenerationQuality} onChange={setGenerationQuality} options={comparisonGenerationQualityOpts} /> : null}
                   <WatermarkControl capability={comparisonWatermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
-                {comparisonWatermarkCapability.status === 'supported' ? <div className="dsh-ig-inline-note">{lang === 'en' ? 'Watermark applies only to models with confirmed support for this operation.' : '水印选项仅用于已确认支持当前操作的模型。'}</div> : null}
-                {comparisonTargets.some(target => target.profile.provider === 'chatgpt-sub') && <div className="dsh-ig-inline-note">{t('subscriptionParameterHint')}</div>}
+                {comparisonWatermarkCapability.status === 'supported' ? <div className="dsh-ig-inline-note is-info">{lang === 'en' ? 'Watermark applies only to models with confirmed support for this operation.' : '水印选项仅用于已确认支持当前操作的模型。'}</div> : null}
+                {comparisonTargets.some(target => target.profile.provider === 'chatgpt-sub') && <div className="dsh-ig-inline-note is-info">{t('subscriptionParameterHint')}</div>}
               </> : <>
                 <div className="dsh-ig-field-grid">
                   <div className="dsh-ig-provider-picker">
@@ -2216,7 +2217,7 @@ export const StudioView: FC<{
                   {activeProfile?.generationQualityOptions ? <FieldSelect label={lang === 'en' ? 'Generation quality' : '生成质量'} value={selectedGenerationQuality} onChange={setGenerationQuality} options={localizeQualityOptions(activeProfile.generationQualityOptions, lang)} /> : null}
                   <WatermarkControl capability={watermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
-                {provider === 'chatgpt-sub' && <div className="dsh-ig-inline-note">{t('subscriptionParameterHint')}</div>}
+                {provider === 'chatgpt-sub' && <div className="dsh-ig-inline-note is-info">{t('subscriptionParameterHint')}</div>}
                 {gifAvailable && <div className="dsh-ig-field">
                   <label><input type="checkbox" checked={useGif} onChange={event => setGifTarget(event.target.checked ? target : '')} /> {t('gif')}</label>
                   {useGif && <div className="dsh-ig-field-grid">
