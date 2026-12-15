@@ -424,7 +424,7 @@ Up to 10 per batch call; beyond that, the plugin tells the Agent to split the re
 <details>
 <summary><strong>Where are generated images saved?</strong></summary>
 
-When “Save to workspace” is enabled, chat results are saved to the `dsh-image-gen/` subdirectory of the current workspace by default. You can change this directory in Settings. Studio candidates remain on the temporary canvas until you select which results should enter the gallery and be saved.
+When “Save to workspace” is enabled, chat results are saved to the `dsh-image-gen/` subdirectory of the current workspace by default. You can change this directory in Settings; compatible DSH versions can also list the files in the turn-end deliverables card. Studio candidates remain on the temporary canvas until you select which results should enter the gallery and be saved.
 
 </details>
 

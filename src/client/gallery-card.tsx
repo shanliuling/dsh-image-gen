@@ -284,7 +284,7 @@ export const GalleryCard = memo(function GalleryCard({
         {/* Bottom meta row: dimension/ratio + relative time + heart favorite */}
         <div className="dsh-ig-card-footer-row">
           <span className="dsh-ig-card-meta-text">
-            {formatCardMeta(item)} | {formatRelativeTime(item.createdAt, t)}
+            {formatCardMeta(item)} · {formatRelativeTime(item.createdAt, t)}
           </span>
 
           <button

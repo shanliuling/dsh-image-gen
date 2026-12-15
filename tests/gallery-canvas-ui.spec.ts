@@ -40,6 +40,7 @@ function mountedCanvas() {
     createAssets: (values: any[]) => { for (const asset of values) assets.set(asset.id, asset) },
     createShapes: (values: any[]) => { shapes.push(...values.map(shape => ({ ...shape, typeName: 'shape' }))) },
     getViewportPageBounds: () => ({ minX: 0, minY: 0, maxX: 1200, maxY: 800, w: 1200, h: 800, center: { x: 600, y: 400 } }),
+    getCurrentPageId: () => 'page:main', setCurrentPage: vi.fn(), select: vi.fn(), zoomToSelection: vi.fn(),
     getCurrentPageShapes: () => shapes, getShapePageBounds: () => ({ minX: 0, minY: 0, maxX: 0, maxY: 0 }),
   }
   stops.push(tldrawOf(component).props.onMount(editor))

@@ -79,6 +79,8 @@ import { ImageProviderPill, PROVIDER_PILL_STYLE, type ProviderPillFace } from '.
 import { writeSetting } from './settings-write.js'
 import { parseProxyEndpoint, type ProviderProxyMode, type ProviderProxySettings } from '../proxy-settings.js'
 import { StudioShortcutButton, type SidebarRightFace } from './studio-shortcut.js'
+import { createImageGenerationActivity, registerImageGenerationActivity, type SessionPanelActivities } from './session-activity.js'
+import { Image as ImageIcon } from 'lucide-react'
 
 /** Build timestamp injected by tsdown at bundle time. */
 declare const __CANVAS_BUILD_TS__: string
@@ -207,6 +209,10 @@ interface SidebarPanelIconProps {
   active?: boolean
 }
 
+function SessionPanelActivityIcon() {
+  return <ImageIcon size={16} aria-hidden="true" />
+}
+
 /** Decorative gallery glyph in DSH's 16px/1px icon artwork; the sidebar row owns the accessible label and active styling. */
 function ImageGenSidebarIcon({ size }: SidebarPanelIconProps) {
   return (
@@ -275,6 +281,17 @@ export function apply(ctx: Context): void {
         const current = ui?.adapter?.current
         if (typeof current?.getSnapshot !== 'function' || typeof current.subscribe !== 'function') return
         uiOwner.effect(() => selection.bind(current), 'dsh-image-gen: current canvas session')
+      })
+      ;(owner.inject as unknown as (services: string[], callback: (scope: Context) => void) => void)(['sessionPanelActivities'], scope => {
+        const service = scope.get('sessionPanelActivities') as SessionPanelActivities | undefined
+        if (typeof service?.register !== 'function') return
+        const activity = createImageGenerationActivity({ sessions, locale })
+        scope.effect(() => registerImageGenerationActivity(service, activity), 'dsh-image-gen: session panel activity')
+        const scopeRegister = scope.slots.register.bind(scope.slots) as unknown as (options: object, component: unknown) => () => void
+        ;(scope.slots.inject as SlotInject)('conversation.session.panel.activity.icon', () => scopeRegister({
+          name: 'conversation.session.panel.activity.icon',
+          key: 'dsh-image-gen',
+        }, SessionPanelActivityIcon))
       })
     },
   )
@@ -816,9 +833,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [defaultProvider, setDefaultProvider] = useState<Provider>(() => props.scope.getSnapshot().value?.provider ?? 'google')
   const [providerMessage, setProviderMessage] = useState('')
   const [providerMessageIsError, setProviderMessageIsError] = useState(false)
-  const [proxyExpanded, setProxyExpanded] = useState(false)
+  const [advancedExpanded, setAdvancedExpanded] = useState(false)
   const [proxyFilter, setProxyFilter] = useState<ProviderProxyFilter>('configured')
   const proxyPanelId = useId()
+  const advancedPanelId = useId()
   const [providerProxyDrafts, setProviderProxyDrafts] = useState<ProviderProxySettings>({})
   const [providerProxyBusy, setProviderProxyBusy] = useState<Provider>()
   const pendingProxySave = useRef(false)
@@ -1978,60 +1996,49 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const count = providers.filter(({ readiness }) => readiness === 'configured').length
     const disabled = !settingsWritable || providerProxyBusy !== undefined
     return (
-      <div className="dsh-ig-providers dsh-ig-proxy-panel">
-        <div className="dsh-ig-provider-row">
-          <div className="dsh-ig-provider-head-row">
-            <button type="button" className="dsh-ig-provider-head" data-proxy-disclosure="" aria-expanded={proxyExpanded} aria-controls={proxyPanelId} onClick={() => setProxyExpanded(current => !current)}>
-              <span className="dsh-ig-provider-name">{t('providerProxySection')}</span>
-              <span className="dsh-ig-badge dsh-ig-badge-neutral">{t('proxyConfiguredCount', { count: String(count) })}</span>
-              <span className={`dsh-ig-provider-chevron${proxyExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
-              </span>
-            </button>
-          </div>
-          <div id={proxyPanelId} hidden={!proxyExpanded} className="dsh-ig-provider-body">
-            {proxyExpanded ? <>
-              <div className="dsh-ig-proxy-toolbar">
-                <div className="dsh-ig-radios" role="radiogroup" aria-label={t('proxyFilterLabel')}>
-                  {PROVIDER_PROXY_FILTERS.map(filter => <label key={filter} className={`dsh-ig-radio${proxyFilter === filter ? ' dsh-ig-radio-checked' : ''}`}>
-                    <input type="radio" name={`${proxyPanelId}-filter`} data-proxy-filter={filter} checked={proxyFilter === filter} onChange={() => setProxyFilter(filter)} />
-                    {proxyFilterLabels[filter]}
-                  </label>)}
-                </div>
-                <p className="dsh-ig-hint">{t('proxyFilterHint')}</p>
-              </div>
-              {visible.length === 0 ? <p className="dsh-ig-status" role="status">{t(unknown ? 'proxyFilterUnknown' : proxyFilter === 'configured' ? 'proxyFilterEmptyConfigured' : 'proxyFilterEmptyUnconfigured')}</p> : null}
-              {visible.map(({ provider, readiness }) => {
-                const draft = proxyDraft(provider)
-                const saved = snapshot.value?.providerProxies?.[provider]
-                const dirty = draft.mode !== (saved?.mode ?? 'inherit') || (draft.mode === 'proxy' && draft.url.trim() !== (saved?.url ?? ''))
-                const message = providerProxyMessages[provider]
-                const label = providerLabels[provider]
-                const change = (patch: Partial<typeof draft>) => {
-                  setProviderProxyDrafts(current => ({ ...current, [provider]: { ...draft, ...patch } }))
-                  setProviderProxyMessages(current => ({ ...current, [provider]: { text: '', error: false } }))
-                }
-                return <form className="dsh-ig-proxy-row" key={provider} data-provider-proxy={provider} noValidate onSubmit={event => { event.preventDefault(); if (!disabled && dirty) void saveProviderProxy(provider) }}>
-                  <div className="dsh-ig-proxy-label">
-                    <span className="dsh-ig-label">{label}</span>
-                    {proxyFilter === 'all' ? <span className={`dsh-ig-badge ${readiness === 'configured' ? 'dsh-ig-badge-ok' : 'dsh-ig-badge-neutral'}`}>{readiness === 'unknown' ? t('badgeUnknown') : proxyFilterLabels[readiness]}</span> : null}
-                  </div>
-                  <div className="dsh-ig-proxy-controls">
-                    <select className="dsh-ig-input dsh-ig-proxy-mode" aria-label={`${label} — ${t('providerProxyMode')}`} value={draft.mode} onChange={event => change({ mode: event.target.value as ProviderProxyMode })} disabled={disabled}>
-                      <option value="inherit">{t('proxyInherit')}</option>
-                      <option value="direct">{t('proxyDirect')}</option>
-                      <option value="proxy">{t('proxyMode')}</option>
-                    </select>
-                    {draft.mode === 'proxy' ? <input className="dsh-ig-input dsh-ig-proxy-url" type="url" aria-label={`${label} — ${t('proxyURL')}`} placeholder="http://127.0.0.1:7890" value={draft.url} onChange={event => change({ url: event.target.value })} disabled={disabled} required /> : null}
-                    <button className="dsh-ig-btn-secondary" type="submit" disabled={disabled || !dirty}>{providerProxyBusy === provider ? t('saving') : t('save')}</button>
-                  </div>
-                  {message?.text ? <p className={`dsh-ig-status dsh-ig-proxy-status${message.error ? ' dsh-ig-status-error' : ''}`} role="status">{message.text}</p> : null}
-                </form>
-              })}
-            </> : null}
-          </div>
+      <>
+        <div className="dsh-ig-proxy-panel-head">
+          <span className="dsh-ig-section-title">{t('providerProxySection')}</span>
+          <span className="dsh-ig-badge dsh-ig-badge-neutral">{t('proxyConfiguredCount', { count: String(count) })}</span>
         </div>
-      </div>
+        <div className="dsh-ig-proxy-toolbar">
+          <div className="dsh-ig-radios" role="radiogroup" aria-label={t('proxyFilterLabel')}>
+            {PROVIDER_PROXY_FILTERS.map(filter => <label key={filter} className={`dsh-ig-radio${proxyFilter === filter ? ' dsh-ig-radio-checked' : ''}`}>
+              <input type="radio" name={`${proxyPanelId}-filter`} data-proxy-filter={filter} checked={proxyFilter === filter} onChange={() => setProxyFilter(filter)} />
+              {proxyFilterLabels[filter]}
+            </label>)}
+          </div>
+          <p className="dsh-ig-hint">{t('proxyFilterHint')}</p>
+        </div>
+        {visible.length === 0 ? <p className="dsh-ig-status" role="status">{t(unknown ? 'proxyFilterUnknown' : proxyFilter === 'configured' ? 'proxyFilterEmptyConfigured' : 'proxyFilterEmptyUnconfigured')}</p> : null}
+        {visible.map(({ provider, readiness }) => {
+          const draft = proxyDraft(provider)
+          const saved = snapshot.value?.providerProxies?.[provider]
+          const dirty = draft.mode !== (saved?.mode ?? 'inherit') || (draft.mode === 'proxy' && draft.url.trim() !== (saved?.url ?? ''))
+          const message = providerProxyMessages[provider]
+          const label = providerLabels[provider]
+          const change = (patch: Partial<typeof draft>) => {
+            setProviderProxyDrafts(current => ({ ...current, [provider]: { ...draft, ...patch } }))
+            setProviderProxyMessages(current => ({ ...current, [provider]: { text: '', error: false } }))
+          }
+          return <form className="dsh-ig-proxy-row" key={provider} data-provider-proxy={provider} noValidate onSubmit={event => { event.preventDefault(); if (!disabled && dirty) void saveProviderProxy(provider) }}>
+            <div className="dsh-ig-proxy-label">
+              <span className="dsh-ig-label">{label}</span>
+              {proxyFilter === 'all' ? <span className={`dsh-ig-badge ${readiness === 'configured' ? 'dsh-ig-badge-ok' : 'dsh-ig-badge-neutral'}`}>{readiness === 'unknown' ? t('badgeUnknown') : proxyFilterLabels[readiness]}</span> : null}
+            </div>
+            <div className="dsh-ig-proxy-controls">
+              <select className="dsh-ig-input dsh-ig-proxy-mode" aria-label={`${label} — ${t('providerProxyMode')}`} value={draft.mode} onChange={event => change({ mode: event.target.value as ProviderProxyMode })} disabled={disabled}>
+                <option value="inherit">{t('proxyInherit')}</option>
+                <option value="direct">{t('proxyDirect')}</option>
+                <option value="proxy">{t('proxyMode')}</option>
+              </select>
+              {draft.mode === 'proxy' ? <input className="dsh-ig-input dsh-ig-proxy-url" type="url" aria-label={`${label} — ${t('proxyURL')}`} placeholder="http://127.0.0.1:7890" value={draft.url} onChange={event => change({ url: event.target.value })} disabled={disabled} required /> : null}
+              <button className="dsh-ig-btn-secondary" type="submit" disabled={disabled || !dirty}>{providerProxyBusy === provider ? t('saving') : t('save')}</button>
+            </div>
+            {message?.text ? <p className={`dsh-ig-status dsh-ig-proxy-status${message.error ? ' dsh-ig-status-error' : ''}`} role="status">{message.text}</p> : null}
+          </form>
+        })}
+      </>
     )
   }
 
@@ -2105,7 +2112,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               ...(provider === 'openai-compat' ? compatChannels.map(channel => renderCompatChannelRow(channel)) : []),
             ])}
           </div>
-          {renderProxyPanel()}
           <div className="dsh-ig-section">
             <span className="dsh-ig-section-title">{t('workspaceSection')}</span>
             <div className="dsh-ig-field">
@@ -2148,28 +2154,45 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               {uiMessage.length > 0 ? <p className={`dsh-ig-status${uiMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{uiMessage}</p> : null}
             </div>
           </div>
-          <div className="dsh-ig-section">
-            <span className="dsh-ig-section-title">{t('tldrawSection')}</span>
-            <label className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('tldrawLicenseKey')}</span>
-              <input
-                className="dsh-ig-input"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={tldrawLicenseKey}
-                onChange={event => { setTldrawLicenseKey(event.target.value) }}
-                onBlur={() => { commitTldrawLicenseKey() }}
-                onKeyDown={event => { if (event.key === 'Enter') commitTldrawLicenseKey() }}
-                placeholder="tldraw-..."
-                disabled={!settingsWritable}
-              />
-              <span className="dsh-ig-hint">
-                {t('tldrawLicenseHint')}{' '}
-                <a className="dsh-ig-link" href="https://tldraw.dev/get-a-license/trial" target="_blank" rel="noopener noreferrer">{t('getTldrawLicense')}</a>
-              </span>
-              {tldrawMessage.length > 0 ? <p className={`dsh-ig-status${tldrawMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{tldrawMessage}</p> : null}
-            </label>
+          <div className="dsh-ig-providers">
+            <div className="dsh-ig-provider-row">
+              <div className="dsh-ig-provider-head-row">
+                <button type="button" className="dsh-ig-provider-head" data-advanced-disclosure="" aria-expanded={advancedExpanded} aria-controls={advancedPanelId} onClick={() => setAdvancedExpanded(current => !current)}>
+                  <span className="dsh-ig-provider-name">{t('advancedSection')}</span>
+                  <span className={`dsh-ig-provider-chevron${advancedExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+                  </span>
+                </button>
+              </div>
+              <div id={advancedPanelId} hidden={!advancedExpanded} className="dsh-ig-provider-body">
+                {advancedExpanded ? <>
+                  {renderProxyPanel()}
+                  <div className="dsh-ig-proxy-panel-head">
+                    <span className="dsh-ig-section-title">{t('tldrawSection')}</span>
+                  </div>
+                  <label className="dsh-ig-field">
+                    <span className="dsh-ig-label">{t('tldrawLicenseKey')}</span>
+                    <input
+                      className="dsh-ig-input"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={tldrawLicenseKey}
+                      onChange={event => { setTldrawLicenseKey(event.target.value) }}
+                      onBlur={() => { commitTldrawLicenseKey() }}
+                      onKeyDown={event => { if (event.key === 'Enter') commitTldrawLicenseKey() }}
+                      placeholder="tldraw-..."
+                      disabled={!settingsWritable}
+                    />
+                    <span className="dsh-ig-hint">
+                      {t('tldrawLicenseHint')}{' '}
+                      <a className="dsh-ig-link" href="https://tldraw.dev/get-a-license/trial" target="_blank" rel="noopener noreferrer">{t('getTldrawLicense')}</a>
+                    </span>
+                    {tldrawMessage.length > 0 ? <p className={`dsh-ig-status${tldrawMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{tldrawMessage}</p> : null}
+                  </label>
+                </> : null}
+              </div>
+            </div>
           </div>
         </div>
     </li>

@@ -24,6 +24,7 @@ import {
   Sparkles,
   Upload,
   HardDrive,
+  Frame,
 } from 'lucide-react'
 import {
   getGalleryItems,
@@ -41,6 +42,8 @@ import {
 } from './gallery-store.js'
 import { StudioView } from './studio-view.js'
 import { deselectStudioTlCanvases } from './tl/studio-tl-canvas.js'
+import { galleryLanding } from './tl/gallery-image-transfer.js'
+import { pushTlLandings } from './tl/tl-canvas-bridge.js'
 import { InspirationView } from './inspiration-view.js'
 import { evictAttachmentCache, fetchAttachmentBlob } from './image-cache.js'
 import { shouldShowBatchBar } from './gallery-batch-bar.js'
@@ -98,6 +101,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const [activeTab, setActiveTab] = useState<TabKey>(defaultTab ?? 'gallery')
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
+  const [openInfiniteCanvasRequest, setOpenInfiniteCanvasRequest] = useState<number | undefined>(undefined)
+  const openInfiniteCanvasNonceRef = useRef(0)
   const [items, setItems] = useState<GalleryItem[]>([])
   const [renderLimit, setRenderLimit] = useState(GALLERY_RENDER_BATCH)
   const gallerySentinelRef = useRef<HTMLDivElement | null>(null)
@@ -352,6 +357,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
   const clearStudioDraft = useCallback(() => setStudioDraft(undefined), [])
   const clearStudioReference = useCallback(() => setStudioReference(undefined), [])
+  const clearOpenInfiniteCanvasRequest = useCallback(() => setOpenInfiniteCanvasRequest(undefined), [])
 
   // Hide chat input composer while browsing gallery/studio. Only in the
   // conversation-view variant: the sidebar variant shares the screen with the
@@ -573,6 +579,16 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       const nextItem = filteredItems[currentPreviewIndex + 1]
       if (nextItem) openPreviewItem(nextItem)
     }
+  }
+
+  const handleEditInCanvas = () => {
+    const item = previewItem
+    if (item === null) return
+    handleClosePreview()
+    setActiveTab('studio')
+    openInfiniteCanvasNonceRef.current += 1
+    setOpenInfiniteCanvasRequest(openInfiniteCanvasNonceRef.current)
+    pushTlLandings([{ ...galleryLanding(item), focus: true }])
   }
 
   const handleOpenRegenerate = () => {
@@ -1438,7 +1454,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         ) : activeTab === 'inspiration' ? (
           <InspirationView locale={locale} onUsePrompt={useInspirationPrompt} onUseReference={useInspirationReference} />
         ) : (
-          <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onOpenInspiration={() => setActiveTab('inspiration')} />
+          <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onOpenInspiration={() => setActiveTab('inspiration')} />
         )}
       </div>
 
@@ -1799,17 +1815,21 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             <ChevronRight size={24} />
           </button>
 
-          {/* Centered Image / Loading state */}
-          <div className="dsh-ig-lightbox-img-wrap" onClick={(e) => e.stopPropagation()}>
+          {/* Centered Image / Loading state. Clicks on the empty lane bubble
+              up to the backdrop and close the lightbox; only the image itself
+              swallows them. */}
+          <div className="dsh-ig-lightbox-img-wrap">
             {/* Render the image first: the GET route paints progressively, and
                 gating it on previewLoading left the spinner on screen forever
                 because the <img> never mounted to fire onLoad. */}
             {gifPreview !== undefined ? <GalleryGifStage preview={gifPreview} poster={previewUrl ?? undefined} /> : previewUrl ? (
               <img
+                key={previewItem.id}
                 className="dsh-ig-lightbox-img"
                 src={previewUrl}
                 alt={previewItem.prompt}
                 decoding="async"
+                onClick={(e) => e.stopPropagation()}
                 onLoad={() => setPreviewLoading(false)}
                 onError={() => {
                   const failedUrl = previewUrl
@@ -1912,6 +1932,18 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 <Download size={14} />
                 <span>{t('download')}</span>
               </button>}
+
+              {gifPreview === undefined && (
+                <button
+                  type="button"
+                  className="dsh-ig-lightbox-btn"
+                  title={t('editInCanvas')}
+                  onClick={handleEditInCanvas}
+                >
+                  <Frame size={14} />
+                  <span>{t('editInCanvas')}</span>
+                </button>
+              )}
 
               <button
                 type="button"

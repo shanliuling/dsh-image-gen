@@ -39,9 +39,10 @@ function execWithUserImages(...ids: string[]): never {
   } as never
 }
 
-function harnessContext(options: { webServer?: boolean } = {}): { ctx: Context; tools: ToolDefinition[]; installSection: ReturnType<typeof vi.fn> } {
+function harnessContext(options: { webServer?: boolean; agents?: unknown } = {}): { ctx: Context; tools: ToolDefinition[]; installSection: ReturnType<typeof vi.fn>; toolResultListeners: Array<(exec: never, result: { isError?: boolean }) => void> } {
   const tools: ToolDefinition[] = []
   const installSection = vi.fn()
+  const toolResultListeners: Array<(exec: never, result: { isError?: boolean }) => void> = []
   const hasWebServer = options.webServer ?? true
   const ctx = {
     tools: { register: (tool: ToolDefinition) => { tools.push(tool) } },
@@ -64,8 +65,13 @@ function harnessContext(options: { webServer?: boolean } = {}): { ctx: Context; 
       saveImage: vi.fn(async () => attachment('sha256:saved-image')),
     },
     logger: { warn: vi.fn() },
+    get: (name: string) => name === 'agents' ? options.agents : undefined,
+    on: (name: string, listener: (exec: never, result: { isError?: boolean }) => void) => {
+      if (name === 'tools/result') toolResultListeners.push(listener)
+      return () => {}
+    },
   } as unknown as Context
-  return { ctx, tools, installSection }
+  return { ctx, tools, installSection, toolResultListeners }
 }
 
 function toolByName(tools: ToolDefinition[], name: string): ToolDefinition {
@@ -91,6 +97,32 @@ describe('image tool registration', () => {
     expect(calls.map(([, init]) => JSON.parse(String(init.body)).contents[0].parts.at(-1))).toEqual([{ text: 'one' }, { text: 'two' }, { text: 'three' }, { text: 'edit' }])
     expect(JSON.parse(String(calls[1]![1].body)).generationConfig.imageConfig).toEqual({ aspectRatio: '16:9', imageSize: '2K' })
     expect(JSON.parse(String(calls[3]![1].body)).contents[0].parts[0].inlineData).toBeDefined()
+  })
+
+  it('registers a saved generated image as a turn deliverable through tools/result', async () => {
+    const agents = { turnBoundaryOf: vi.fn(() => ({ openTurnStartSeq: 1, lastTurn: 3 })) }
+    const { ctx, tools, toolResultListeners } = harnessContext({ agents })
+    const fetchMock = vi.fn(async () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { data: 'iVBORw0KGgo=', mimeType: 'image/png' } }] } }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const workspace = await mkdtemp(join(tmpdir(), 'dsh-deliverable-'))
+    try {
+      apply(ctx, { provider: 'google', googleNative: true, saveToWorkspace: true })
+      const append = vi.fn()
+      const session = { header: { cwd: workspace }, append }
+      const exec = { callId: 'call-deliverable', signal: new AbortController().signal, agent: { session } } as never
+      const value = await toolByName(tools, 'generate_image').execute({ prompt: 'deliver this image' }, exec) as { savedTo?: string }
+      expect(typeof value.savedTo).toBe('string')
+      expect(toolResultListeners).toHaveLength(1)
+      toolResultListeners[0]!(exec, {})
+      expect(append).toHaveBeenCalledWith('deliverables/presented', {
+        turn: 3,
+        callId: 'call-deliverable',
+        files: [{ path: value.savedTo, description: 'deliver this image' }],
+      })
+      await stat(String(value.savedTo))
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
   })
 
   it.each([

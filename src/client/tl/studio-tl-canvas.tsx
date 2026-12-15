@@ -10,6 +10,8 @@ import {
   type TLCreateShapePartial,
   type TLImageAsset,
   type TLImageShape,
+  type TLPageId,
+  type TLShapeId,
 } from 'tldraw'
 import { blobToDataUrl } from '../browser-image-utils.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
@@ -99,11 +101,40 @@ function metaPromptOf(prompt: string | undefined): string | undefined {
   return collapsed.length === 0 ? undefined : collapsed.slice(0, CANVAS_MAX_PROMPT_CHARS)
 }
 
+function shapePageId(shape: { parentId?: unknown; page?: unknown }): string | undefined {
+  if (typeof shape.parentId === 'string' && shape.parentId.startsWith('page:')) return shape.parentId
+  return typeof shape.page === 'string' ? shape.page : undefined
+}
+
+function focusLandedItems(editor: Editor, items: readonly TlLandingItem[]): boolean {
+  const wanted = new Set(items.filter(item => item.focus === true).map(item => item.galleryId))
+  if (wanted.size === 0) return false
+  const currentPage = editor.getCurrentPageId()
+  const matches = new Map<string, { id: TLShapeId; page?: string; current: boolean }>()
+  for (const record of editor.store.allRecords()) {
+    if (record.typeName !== 'shape' || record.type !== 'image') continue
+    const galleryId = (record.meta as { galleryId?: unknown } | undefined)?.galleryId
+    if (typeof galleryId !== 'string' || !wanted.has(galleryId) || matches.has(galleryId)) continue
+    const page = shapePageId(record as { parentId?: unknown; page?: unknown })
+    matches.set(galleryId, { id: record.id, ...(page === undefined ? {} : { page }), current: page === undefined || page === currentPage })
+  }
+  if (matches.size === 0) return false
+  const targets = [...matches.values()]
+  const offPage = targets.find(target => !target.current && target.page !== undefined)
+  if (targets.every(target => !target.current) && offPage?.page !== undefined) editor.setCurrentPage(offPage.page as TLPageId)
+  editor.select(...targets.map(target => target.id))
+  editor.zoomToSelection({ animation: { duration: 240 } })
+  return true
+}
+
 export async function landTlItems(editor: Editor, items: readonly TlLandingItem[], isActive: () => boolean, onUnreadable?: () => void): Promise<boolean> {
   // Explicit saves may request an image that is already in the document.
   const landedIds = landedIdsOf(editor)
   const pending = items.filter(item => !landedIds.has(item.galleryId))
-  if (pending.length === 0) return true
+  if (pending.length === 0) {
+    focusLandedItems(editor, items)
+    return true
+  }
 
   const assets: TLImageAsset[] = []
   const landed: Array<{ galleryId: string; assetId: TLAssetId; w: number; h: number; attachmentId: string; name: string; fromConversation: boolean; prompt?: string; provider?: string; model?: string }> = []
@@ -154,7 +185,10 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
   // A second surface/tab may have synchronized this image during the fetch.
   const nowLanded = landedIdsOf(editor)
   const ready = landed.filter(item => !nowLanded.has(item.galleryId))
-  if (ready.length === 0) return true
+  if (ready.length === 0) {
+    focusLandedItems(editor, items)
+    return true
+  }
   if (assets.length > 0) editor.createAssets(assets)
 
   // Layout: rows of up to GRID_COLS images. The block prefers the viewport
@@ -225,12 +259,14 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
   }
   editor.createShapes(shapes)
 
+  const focused = focusLandedItems(editor, items)
   // When the batch landed outside the visible viewport (e.g. below older
   // content), bring it into view: pan if it fits at the current zoom,
-  // otherwise zoom out just enough to frame it.
+  // otherwise zoom out just enough to frame it. A focused batch instead uses
+  // the selection zoom above.
   const visible = originX >= viewport.minX && originY >= viewport.minY
     && originX + blockWidth <= viewport.maxX && originY + blockHeight <= viewport.maxY
-  if (!visible) {
+  if (!focused && !visible) {
     if (blockWidth <= viewport.w && blockHeight <= viewport.h) {
       editor.centerOnPoint({ x: originX + blockWidth / 2, y: originY + blockHeight / 2 }, { animation: { duration: 240 } })
     } else {

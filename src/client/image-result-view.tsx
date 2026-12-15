@@ -525,11 +525,12 @@ function ImageResultCard({
       ? <GifEditLightbox edit={edit} gif={gif} player={gif.player} alt={activeAttachment?.name ?? 'Generated image preview'} poster={url} onClose={() => { setPreviewOpen(false) }} onDragStart={onDragStart} />
       : null}
     {previewOpen && url !== undefined && gif.player === undefined ? <div className="dsh-ig-lightbox-backdrop" onClick={() => { setPreviewOpen(false) }}>
-      <div className="dsh-ig-lightbox-img-wrap" onClick={(e) => { e.stopPropagation() }}>
+      <div className="dsh-ig-lightbox-img-wrap">
         <img
           className="dsh-ig-lightbox-img"
           src={url}
           alt={activeAttachment?.name ?? 'Generated image preview'}
+          onClick={(e) => { e.stopPropagation() }}
         />
       </div>
       <GifEditDoneDock edit={edit} onFinish={() => { setPreviewOpen(false) }} />
@@ -639,8 +640,8 @@ function SvgResultCard({ result, locale, openFile }: {
       </div>
     </div>
     {previewOpen ? <div className="dsh-ig-lightbox-backdrop" onClick={() => { setPreviewOpen(false) }}>
-      <div className="dsh-ig-lightbox-img-wrap" onClick={(event) => { event.stopPropagation() }}>
-        <img className="dsh-ig-lightbox-img" src={url} alt={result.prompt || 'Generated SVG preview'} />
+      <div className="dsh-ig-lightbox-img-wrap">
+        <img className="dsh-ig-lightbox-img" src={url} alt={result.prompt || 'Generated SVG preview'} onClick={(event) => { event.stopPropagation() }} />
       </div>
     </div> : null}
   </section>

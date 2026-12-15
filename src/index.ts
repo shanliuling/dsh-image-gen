@@ -49,6 +49,7 @@ import { gifFrameDurationMs, readGifInfo } from './gif-info.js'
 import { imageToolContext } from './image-tool-context.js'
 import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
+import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
 
 export { Config } from './config.js'
 export { IMAGE_ROUTE, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, imageAttachmentFromMeta } from './image-route.js'
@@ -261,6 +262,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   // rewritten, so both rows coexist after any upgrade.
   let current: () => Config = () => migrateOpenAICompatConfig(plainConfig(config))
   const knownWorkspaceRoots = new Set<string>()
+  const deliverables = registerImageDeliverables(ctx, ctx.logger)
   // Host-side mirror of the workbench infinite canvas: fed by the canvas-state
   // route, read by the canvas tools, the edit_image canvas_selection source,
   // and the system-prompt context. Session-scratch, never persisted.
@@ -561,7 +563,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         signal: exec.signal,
         ...(frame.size === undefined ? {} : { size: frame.size }),
       })
-      const value = await saveGenerated(ctx, generated, active.provider, workflow.name, 'API workflow', current(), exec, knownWorkspaceRoots)
+      const value = await saveGenerated(ctx, generated, active.provider, workflow.name, 'API workflow', current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
       return frame.notice === undefined ? value : { ...value, notice: frame.notice }
     }
     if (active.provider === 'chatgpt-sub' || active.provider === 'grok-sub' || active.provider === 'google-sub') {
@@ -574,7 +576,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         maxBytes: ctx.attachments.imageLimits.maxImageBytes,
         signal: exec.signal,
       })
-      return saveGenerated(ctx, generated, active.provider, active.model, 'subscription', current(), exec, knownWorkspaceRoots)
+      return saveGenerated(ctx, generated, active.provider, active.model, 'subscription', current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
     }
     const runCloud = <T>(operation: (signal: AbortSignal) => Promise<T>, gif = false): Promise<T> =>
       withGenerationTimeout(cloudTimeoutFor(current().cloudTimeoutMs, gif), exec.signal, operation)
@@ -583,17 +585,17 @@ export function apply(ctx: Context, config: Config = {}): void {
       const aspectRatio = (args.aspect_ratio ?? active.aspectRatio) as AspectRatio
       const imageSize = (args.image_size ?? active.imageSize) as ImageSize
       const generated = await runCloud(signal => generateGoogleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: active.endpoint, native: active.native, model: active.model, prompt: args.prompt, aspectRatio, imageSize, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal }))
-      return saveGenerated(ctx, generated, active.provider, active.model, `${aspectRatio}, ${imageSize}`, current(), exec, knownWorkspaceRoots)
+      return saveGenerated(ctx, generated, active.provider, active.model, `${aspectRatio}, ${imageSize}`, current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
     }
     if (active.provider === 'dashscope') {
       const size = dashScopeChatSize(args, active.imageSize)
       const generated = await runCloud(signal => generateDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: active.endpoint, model: active.model, prompt: args.prompt, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal }))
-      return saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots)
+      return saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
     }
     if (active.provider === 'xai') {
       const extraBody = xaiToolParameters({ ...(args.aspect_ratio !== undefined ? { aspectRatio: args.aspect_ratio } : {}), ...(args.image_size !== undefined ? { imageSize: args.image_size } : {}), ...(args.size !== undefined ? { size: args.size } : {}) })
       const generated = await runCloud(signal => generateOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, provider: 'xai', apiKey: credential, baseURL: active.baseURL, model: active.model, prompt: args.prompt, extraBody, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal }))
-      return saveGenerated(ctx, generated, active.provider, active.model, extraBody.aspect_ratio ?? 'auto', current(), exec, knownWorkspaceRoots)
+      return saveGenerated(ctx, generated, active.provider, active.model, extraBody.aspect_ratio ?? 'auto', current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
     }
     // GIF fields ride the same extraBody channel as the relay extras, merged
     // after them so a per-call parameter wins over the channel default. A
@@ -680,7 +682,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // output_format returns a bitmap, and the card must not claim 'svg'.
     const deliveredSvg = generated.mediaType === 'image/svg+xml'
     const output = deliveredSvg ? 'svg' : size ?? 'auto'
-    const value = await saveGenerated(ctx, generated, active.provider, active.model, quality === undefined ? output : `${output}, quality=${quality}`, current(), exec, knownWorkspaceRoots, requestedMediaType)
+    const value = await saveGenerated(ctx, generated, active.provider, active.model, quality === undefined ? output : `${output}, quality=${quality}`, current(), exec, knownWorkspaceRoots, requestedMediaType, args.prompt, deliverables.note)
     if (sizeNotice !== undefined) value.notice = value.notice === undefined ? sizeNotice : `${value.notice} ${sizeNotice}`
     if (frameNotice !== undefined) value.notice = value.notice === undefined ? frameNotice : `${value.notice} ${frameNotice}`
     const svgFallback = svgRequested && !deliveredSvg
@@ -881,7 +883,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           signal: exec.signal,
           ...(frame.size === undefined ? {} : { size: frame.size }),
         })
-        const value = await saveGenerated(ctx, generated, active.provider, workflow.name, 'API workflow', current(), exec, knownWorkspaceRoots)
+        const value = await saveGenerated(ctx, generated, active.provider, workflow.name, 'API workflow', current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
         return frame.notice === undefined ? value : { ...value, notice: frame.notice }
       }
 
@@ -897,7 +899,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           maxBytes: ctx.attachments.imageLimits.maxImageBytes,
           signal: exec.signal,
         })
-        return saveGenerated(ctx, generated, active.provider, active.model, 'subscription edit', current(), exec, knownWorkspaceRoots)
+        return saveGenerated(ctx, generated, active.provider, active.model, 'subscription edit', current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
       }
 
       const credential = await requireApiKey(ctx, active.provider, 'edit_image', active.provider === 'openai-compat' ? resolveOpenAICompatChannel(requestConfig, args.channel).keyRef : undefined)
@@ -905,7 +907,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const aspectRatio = (args.aspect_ratio ?? active.aspectRatio) as AspectRatio
         const imageSize = (args.image_size ?? active.imageSize) as ImageSize
         const generated = await editGoogleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: active.endpoint, native: active.native, model: active.model, prompt: args.prompt, sourceImages, aspectRatio, imageSize, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal: exec.signal })
-        return saveGenerated(ctx, generated, active.provider, active.model, `${aspectRatio}, ${imageSize}`, current(), exec, knownWorkspaceRoots)
+        return saveGenerated(ctx, generated, active.provider, active.model, `${aspectRatio}, ${imageSize}`, current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
       }
 
       const size = active.provider === 'dashscope' ? dashScopeChatSize(args, active.imageSize) : args.size ?? active.imageSize
@@ -935,7 +937,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           ? await withGenerationTimeout(cloudTimeoutFor(current().cloudTimeoutMs, true), exec.signal, signal => editOpenAICompatibleImage({ ...editRequest, signal }))
           : await editOpenAICompatibleImage(editRequest)
         const output = editSize ?? 'auto'
-        const value = await saveGenerated(ctx, generated, active.provider, active.model, active.provider === 'xai' ? (xaiExtraBody?.aspect_ratio ?? 'auto') : quality === undefined ? output : `${output}, quality=${quality}`, current(), exec, knownWorkspaceRoots)
+        const value = await saveGenerated(ctx, generated, active.provider, active.model, active.provider === 'xai' ? (xaiExtraBody?.aspect_ratio ?? 'auto') : quality === undefined ? output : `${output}, quality=${quality}`, current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
         return active.provider === 'openai-compat' ? { ...value, channel: resolveOpenAICompatChannel(requestConfig, args.channel).id } : value
       }
       if (active.provider === 'seedream') {
@@ -950,7 +952,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           },
         })
         const requestedMediaType = active.arkOptions.outputFormat === 'png' ? 'image/png' as const : undefined
-        const value = await saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots, requestedMediaType)
+        const value = await saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots, requestedMediaType, args.prompt, deliverables.note)
         if (transparentBackgroundDropped) {
           const notice = 'Note for the user: Seedream rejected a transparent background for these reference images, so the result has an opaque background.'
           value.notice = value.notice === undefined ? notice : `${value.notice} ${notice}`
@@ -958,7 +960,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         return value
       }
       const generated = await editDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: active.endpoint, model: active.model, prompt: args.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal: exec.signal })
-      return saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots)
+      return saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
     },
     presentResult: (_args, result) => imagePresentation(result),
   }))
@@ -1180,10 +1182,12 @@ async function saveGenerated(
   exec: { agent?: { session: { header: { cwd?: string } } }; signal: AbortSignal },
   knownRoots?: Set<string>,
   requestedMediaType?: ImageMediaType,
+  prompt?: string,
+  deliverableNote?: ImageDeliverableNote,
 ): Promise<GeneratedValue> {
   if (generated.mediaType === 'image/svg+xml') {
     if (generated.data.byteLength > ctx.attachments.imageLimits.maxImageBytes) throw new Error('SVG response exceeds the image byte limit')
-    return saveGeneratedSvg({ ...generated, mediaType: 'image/svg+xml' }, provider, model, output, config, exec)
+    return saveGeneratedSvg({ ...generated, mediaType: 'image/svg+xml' }, provider, model, output, config, exec, prompt, deliverableNote)
   }
   const raster = { ...generated, mediaType: generated.mediaType as ImageAttachmentRef['mediaType'] }
   if (!ctx.attachments.imageLimits.mediaTypes.includes(raster.mediaType)) throw new Error(`This DSH deployment does not accept ${raster.mediaType} generated images`)
@@ -1209,6 +1213,7 @@ async function saveGenerated(
     ctx.logger.warn(`dsh-image-gen: failed to save image to workspace: ${error instanceof Error ? error.message : String(error)}`)
     value.saveError = error instanceof Error ? error.message : String(error)
   }
+  deliverableNote?.(exec, [value], [prompt])
   return value
 }
 
@@ -1224,6 +1229,8 @@ async function saveGeneratedSvg(
   output: string,
   config: Config,
   exec: { agent?: { session: { header: { cwd?: string } } }; signal: AbortSignal },
+  prompt?: string,
+  deliverableNote?: ImageDeliverableNote,
 ): Promise<GeneratedValue> {
   const value: GeneratedValue = {
     provider, model, output,
@@ -1246,6 +1253,7 @@ async function saveGeneratedSvg(
     exec.signal.throwIfAborted()
     value.saveError = error instanceof Error ? error.message : String(error)
   }
+  deliverableNote?.(exec, [value], [prompt])
   return value
 }
 

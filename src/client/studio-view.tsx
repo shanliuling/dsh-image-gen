@@ -18,7 +18,6 @@ import {
   Info,
   LoaderCircle,
   PanelLeft,
-  PanelLeftClose,
   PanelRight,
   PanelRightClose,
   PencilLine,
@@ -113,6 +112,7 @@ const COPY = {
     singleModel: '单模型', compareModels: '多模型对比', compareHint: '相同提示词，同时交给多个模型', compareSelect: '选择模型', compareSelected: '已选 {count} 个模型',
     compareNeedTwo: '请至少选择两个已配置模型', compareParameterHint: '不支持所选参数的模型会自动使用默认值', compareAdjusted: '已适配', comparePartial: '{success} 个模型生成成功，{failed} 个失败',
     comparing: '正在对比（共 {count} 个模型）…', compareStart: '开始对比',
+    generatingElapsed: '已等待 {seconds} 秒', generatingHint: '生成通常需要 10–30 秒，请耐心等待',
     saveToGallery: '保存', saveSelected: '保存({count})', savedToGallery: '已保存到画廊', savedSelected: '已保存 {count} 张图片', inGallery: '已保存', needSelectResult: '请先勾选要保存的图片',
     retry: '重新加载', configLoadFailed: '工作台配置加载失败，请检查服务后重试。',
     noProvider: '请先在设置中配置至少一个云端图像 Provider 的 API Key。', selectConfigured: '该 Provider 尚未配置，请先到设置中配置 API Key。',
@@ -128,7 +128,7 @@ const COPY = {
     newGeneration: '新建生成', new: '新建',
     configuredCount: 'API 已配置 · {count}', unconfiguredStatus: 'API 未配置', providerStatus: '云端提供商与模型状态',
     configuredSplit: 'API {api} · 订阅 {sub}', subSignedIn: '已登录', subSignedOut: '未登录',
-    collapseSidebar: '折叠最近生成', expandSidebar: '展开最近生成',
+    expandSidebar: '展开最近生成', slimRail: '收窄为缩略图条', expandRail: '展开最近生成栏',
     collapseGenerate: '折叠生成面板', expandGenerate: '展开生成面板', generatePanel: '生成面板',
     findInspiration: '找灵感',
     infiniteCanvasHint: '无限画布与侧边栏会话联动，才是完整功能。打开 DSH 右侧边栏的「图像工作台」即可解锁。',
@@ -153,6 +153,7 @@ const COPY = {
     singleModel: 'Single model', compareModels: 'Compare models', compareHint: 'Send the same prompt to multiple models', compareSelect: 'Choose models', compareSelected: '{count} models selected',
     compareNeedTwo: 'Select at least two configured models', compareParameterHint: 'Unsupported settings use each model’s default', compareAdjusted: 'Adjusted', comparePartial: '{success} models succeeded, {failed} failed',
     comparing: 'Comparing {count} models…', compareStart: 'Compare models',
+    generatingElapsed: '{seconds}s elapsed', generatingHint: 'Generation usually takes 10–30 seconds',
     saveToGallery: 'Save to Gallery', saveSelected: 'Save selected ({count})', savedToGallery: 'Saved to Gallery', savedSelected: 'Saved {count} images', inGallery: 'In Gallery', needSelectResult: 'Select images to save first',
     retry: 'Retry', configLoadFailed: 'Failed to load studio configuration.',
     noProvider: 'Configure an API key for at least one cloud image provider in Settings.', selectConfigured: 'This provider is not configured. Add its API key in Settings first.',
@@ -168,7 +169,7 @@ const COPY = {
     newGeneration: 'New generation', new: 'New',
     configuredCount: 'API configured · {count}', unconfiguredStatus: 'Not configured', providerStatus: 'Provider & Model Status',
     configuredSplit: 'API {api} · Sub {sub}', subSignedIn: 'Signed in', subSignedOut: 'Signed out',
-    collapseSidebar: 'Collapse sidebar', expandSidebar: 'Expand recent list',
+    expandSidebar: 'Expand recent list', slimRail: 'Slim thumbnail strip', expandRail: 'Expand recent list',
     collapseGenerate: 'Collapse generate panel', expandGenerate: 'Expand generate panel', generatePanel: 'Generate',
     findInspiration: 'Find inspiration',
     infiniteCanvasHint: 'The infinite canvas is at its best when linked with the sidebar conversation. Open Image Studio from the DSH right sidebar to unlock the full experience.',
@@ -211,8 +212,11 @@ export const StudioView: FC<{
   showInfiniteCanvasHint?: boolean
   onInitialPromptApplied?(): void
   onInitialReferenceApplied?(): void
+  /** Nonce asking the workbench to open the infinite canvas once. */
+  openInfiniteCanvasRequest?: number | undefined
+  onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
-}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
+}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
   const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -233,6 +237,7 @@ export const StudioView: FC<{
   const [editPromptFolder, setEditPromptFolder] = useState('')
   const [movingFav, setMovingFav] = useState<{ kind: 'prompt', id: string, folderId: string | undefined } | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [railSlim, setRailSlim] = useState(true)
   /** Manual-only collapse for the right generate form; the form stays put in
    *  narrow seats because it is the primary generation surface. Starts folded
    *  when the studio opens straight into the infinite canvas. */
@@ -313,6 +318,19 @@ export const StudioView: FC<{
     } catch { /* best effort */ }
   }, [showAllProviders])
   const isGenerating = sessionState.generating
+  const [generateElapsed, setGenerateElapsed] = useState(0)
+  useEffect(() => {
+    if (!isGenerating) {
+      setGenerateElapsed(0)
+      return
+    }
+    const startedAt = Date.now()
+    setGenerateElapsed(0)
+    const timer = window.setInterval(() => {
+      setGenerateElapsed(Math.floor((Date.now() - startedAt) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isGenerating])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -1060,6 +1078,18 @@ export const StudioView: FC<{
     onInitialReferenceApplied?.()
   }, [initialReference, onInitialReferenceApplied])
 
+  const appliedOpenInfiniteRef = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (openInfiniteCanvasRequest === undefined || appliedOpenInfiniteRef.current === openInfiniteCanvasRequest) return
+    appliedOpenInfiniteRef.current = openInfiniteCanvasRequest
+    if (canvasSurface !== 'infinite') {
+      generatePanelBeforeInfiniteRef.current = generateCollapsed
+      setGenerateCollapsed(true)
+      setCanvasSurface('infinite')
+    }
+    onOpenInfiniteCanvasApplied?.()
+  }, [openInfiniteCanvasRequest, canvasSurface, generateCollapsed, onOpenInfiniteCanvasApplied])
+
   const removeReference = (id: string) => {
     const target = referencesRef.current.find(item => item.id === id)
     if (target !== undefined) releasePreviews([target.previewUrl])
@@ -1657,22 +1687,30 @@ export const StudioView: FC<{
 
   return (
     <section ref={workbenchRootRef} className="dsh-ig-workbench" aria-label={t('title')}>
-      <div className={`dsh-ig-workbench-grid ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} ${generateCollapsed ? 'is-generate-collapsed' : ''}`}>
+      <div className={`dsh-ig-workbench-grid ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} ${generateCollapsed ? 'is-generate-collapsed' : ''} ${railSlim && !sidebarCollapsed ? 'is-rail-slim' : ''}`}>
         {!sidebarCollapsed && (
           <aside className="dsh-ig-recent-panel">
             <div className="dsh-ig-panel-title">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span>{railTab === 'recent' ? t('recent') : t('railTabFavorites')}</span>
-                <span className="dsh-ig-count-badge">{railTab === 'recent' ? items.length : (items.filter(item => item.isFavorite).length + favPrompts.length)}</span>
+              {!railSlim && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span>{railTab === 'recent' ? t('recent') : t('railTabFavorites')}</span>
+                  <span className="dsh-ig-count-badge">{railTab === 'recent' ? items.length : (items.filter(item => item.isFavorite).length + favPrompts.length)}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+                <button
+                  type="button"
+                  className="dsh-ig-collapse-btn dsh-ig-slim-toggle"
+                  onClick={() => {
+                    railToggledByUserRef.current = true
+                    if (!railSlim && railTab === 'favorites') setRailTab('recent')
+                    setRailSlim(!railSlim)
+                  }}
+                  title={railSlim ? t('expandRail') : t('slimRail')}
+                >
+                  {railSlim ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+                </button>
               </div>
-              <button
-                type="button"
-                className="dsh-ig-collapse-btn"
-                onClick={() => { railToggledByUserRef.current = true; setSidebarCollapsed(true) }}
-                title={t('collapseSidebar')}
-              >
-                <PanelLeftClose size={15} />
-              </button>
             </div>
             <div className="dsh-ig-rail-tabs" role="tablist">
               <button
@@ -1687,7 +1725,7 @@ export const StudioView: FC<{
                 role="tab"
                 aria-selected={railTab === 'favorites'}
                 className={`dsh-ig-rail-tab ${railTab === 'favorites' ? 'is-active' : ''}`}
-                onClick={() => setRailTab('favorites')}
+                onClick={() => { setRailTab('favorites'); setRailSlim(false) }}
               >{t('railTabFavorites')}</button>
             </div>
             {railTab === 'recent' ? (
@@ -1935,6 +1973,8 @@ export const StudioView: FC<{
                 <div className="dsh-ig-generation-orbit"><Sparkles size={28} /></div>
                 <strong>{comparisonEnabled ? t('comparing', { count: String(comparisonTargets.length) }) : count > 1 ? t('generatingCount', { count: String(count) }) : t('generating')}</strong>
                 <span>{comparisonEnabled ? comparisonTargets.map(target => studioProfileLabel(target.profile, lang)).join(' · ') : `${activeProfile === undefined ? '' : studioProfileLabel(activeProfile, lang)} · ${requestModel}`}</span>
+                <span className="dsh-ig-generating-elapsed">{t('generatingElapsed', { seconds: String(generateElapsed) })}</span>
+                {generateElapsed >= 15 && <span className="dsh-ig-generating-hint">{t('generatingHint')}</span>}
               </div>
             ) : currentBatch && currentBatch.length > 1 ? (
               <div
@@ -1965,7 +2005,25 @@ export const StudioView: FC<{
                 ))}
               </div>
             ) : selected === null ? (
-              <div className="dsh-ig-canvas-empty"><ImagePlus size={36} /><span>{t('selectHistory')}</span></div>
+              <div className="dsh-ig-canvas-empty">
+                <ImagePlus size={36} />
+                <span>{t('selectHistory')}</span>
+                {items.length > 0 && (
+                  <div className="dsh-ig-canvas-quick-row">
+                    {items.slice(0, 4).map(item => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="dsh-ig-canvas-quick"
+                        title={item.prompt}
+                        onClick={() => selectItem(item)}
+                      >
+                        <img src={thumbUrlFor(item.attachment)} alt={item.prompt} draggable={false} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : image.loading ? (
               <>
                 <img
@@ -1986,6 +2044,7 @@ export const StudioView: FC<{
               </>
             ) : image.url !== null ? (
               <img
+                key={selected.id}
                 src={image.url}
                 alt={selected.prompt}
                 draggable={false}
@@ -2184,8 +2243,8 @@ export const StudioView: FC<{
                   {comparisonGenerationQualityOpts.length > 0 ? <FieldSelect label={lang === 'en' ? 'Generation quality' : '生成质量'} value={comparisonGenerationQuality} onChange={setGenerationQuality} options={comparisonGenerationQualityOpts} /> : null}
                   <WatermarkControl capability={comparisonWatermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
-                {comparisonWatermarkCapability.status === 'supported' ? <div className="dsh-ig-inline-note">{lang === 'en' ? 'Watermark applies only to models with confirmed support for this operation.' : '水印选项仅用于已确认支持当前操作的模型。'}</div> : null}
-                {comparisonTargets.some(target => target.profile.provider === 'chatgpt-sub') && <div className="dsh-ig-inline-note">{t('subscriptionParameterHint')}</div>}
+                {comparisonWatermarkCapability.status === 'supported' ? <div className="dsh-ig-inline-note is-info">{lang === 'en' ? 'Watermark applies only to models with confirmed support for this operation.' : '水印选项仅用于已确认支持当前操作的模型。'}</div> : null}
+                {comparisonTargets.some(target => target.profile.provider === 'chatgpt-sub') && <div className="dsh-ig-inline-note is-info">{t('subscriptionParameterHint')}</div>}
               </> : <>
                 <div className="dsh-ig-field-grid">
                   <div className="dsh-ig-provider-picker">
@@ -2201,7 +2260,7 @@ export const StudioView: FC<{
                   {activeProfile?.generationQualityOptions ? <FieldSelect label={lang === 'en' ? 'Generation quality' : '生成质量'} value={selectedGenerationQuality} onChange={setGenerationQuality} options={localizeQualityOptions(activeProfile.generationQualityOptions, lang)} /> : null}
                   <WatermarkControl capability={watermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
-                {provider === 'chatgpt-sub' && <div className="dsh-ig-inline-note">{t('subscriptionParameterHint')}</div>}
+                {provider === 'chatgpt-sub' && <div className="dsh-ig-inline-note is-info">{t('subscriptionParameterHint')}</div>}
                 {gifAvailable && <div className="dsh-ig-field">
                   <label><input type="checkbox" checked={useGif} onChange={event => setGifTarget(event.target.checked ? target : '')} /> {t('gif')}</label>
                   {useGif && <div className="dsh-ig-field-grid">
@@ -2214,6 +2273,8 @@ export const StudioView: FC<{
             </>}
             {configuredCount === 0 && config !== null && <div className="dsh-ig-inline-note">{t('noProvider')}</div>}
             {error !== null && <div className="dsh-ig-form-error">{error}</div>}
+          </div>
+          <div className="dsh-ig-generate-dock">
             {isGenerating ? (
               <button type="button" className="dsh-ig-generate-button is-cancel" onClick={cancelGeneration}>
                 <LoaderCircle className="dsh-ig-spin" size={17} />
@@ -2283,12 +2344,14 @@ export const StudioView: FC<{
             </>
           )}
 
-          <div className="dsh-ig-lightbox-img-wrap" onClick={e => e.stopPropagation()}>
+          <div className="dsh-ig-lightbox-img-wrap">
             {image.url !== null ? (
               <img
+                key={selected.id}
                 className="dsh-ig-lightbox-img"
                 src={image.url}
                 alt={selected.prompt}
+                onClick={e => e.stopPropagation()}
               />
             ) : (
               <div className="dsh-ig-lightbox-loading">

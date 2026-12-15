@@ -145,7 +145,7 @@ async function card(ctx, provider = 'openai-compat') {
   const proxyUrl = provider => proxyRow(provider).findByType('input')
   const changeProxyMode = async (provider, value) => { await act(async () => { proxyMode(provider).props.onChange({ target: { value } }) }) }
   const changeProxyUrl = async (provider, value) => { await act(async () => { proxyUrl(provider).props.onChange({ target: { value } }) }) }
-  const proxyDisclosure = () => renderer.root.findByProps({ 'data-proxy-disclosure': '' })
+  const proxyDisclosure = () => renderer.root.findByProps({ 'data-advanced-disclosure': '' })
   const toggleProxy = async () => { await act(async () => { proxyDisclosure().props.onClick() }) }
   const proxyFilter = filter => renderer.root.findByProps({ 'data-proxy-filter': filter })
   const selectProxyFilter = async filter => { await act(async () => { proxyFilter(filter).props.onChange() }) }

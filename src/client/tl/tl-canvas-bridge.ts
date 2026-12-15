@@ -13,6 +13,8 @@ export interface TlLandingItem {
   fromConversation?: boolean
   /** Explicit history actions must not resume after the last canvas closes. */
   onlyWhileCanvasOpen?: boolean
+  /** Select and zoom to the landed image even when its shape already exists. */
+  focus?: boolean
   /**
    * Generation provenance copied onto the landed shape's meta: the canvas
    * digest then tells the model how each image was made, so "regenerate this"
