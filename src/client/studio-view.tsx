@@ -112,6 +112,7 @@ const COPY = {
     singleModel: '单模型', compareModels: '多模型对比', compareHint: '相同提示词，同时交给多个模型', compareSelect: '选择模型', compareSelected: '已选 {count} 个模型',
     compareNeedTwo: '请至少选择两个已配置模型', compareParameterHint: '不支持所选参数的模型会自动使用默认值', compareAdjusted: '已适配', comparePartial: '{success} 个模型生成成功，{failed} 个失败',
     comparing: '正在对比（共 {count} 个模型）…', compareStart: '开始对比',
+    generatingElapsed: '已等待 {seconds} 秒', generatingHint: '生成通常需要 10–30 秒，请耐心等待',
     saveToGallery: '保存', saveSelected: '保存({count})', savedToGallery: '已保存到画廊', savedSelected: '已保存 {count} 张图片', inGallery: '已保存', needSelectResult: '请先勾选要保存的图片',
     retry: '重新加载', configLoadFailed: '工作台配置加载失败，请检查服务后重试。',
     noProvider: '请先在设置中配置至少一个云端图像 Provider 的 API Key。', selectConfigured: '该 Provider 尚未配置，请先到设置中配置 API Key。',
@@ -152,6 +153,7 @@ const COPY = {
     singleModel: 'Single model', compareModels: 'Compare models', compareHint: 'Send the same prompt to multiple models', compareSelect: 'Choose models', compareSelected: '{count} models selected',
     compareNeedTwo: 'Select at least two configured models', compareParameterHint: 'Unsupported settings use each model’s default', compareAdjusted: 'Adjusted', comparePartial: '{success} models succeeded, {failed} failed',
     comparing: 'Comparing {count} models…', compareStart: 'Compare models',
+    generatingElapsed: '{seconds}s elapsed', generatingHint: 'Generation usually takes 10–30 seconds',
     saveToGallery: 'Save to Gallery', saveSelected: 'Save selected ({count})', savedToGallery: 'Saved to Gallery', savedSelected: 'Saved {count} images', inGallery: 'In Gallery', needSelectResult: 'Select images to save first',
     retry: 'Retry', configLoadFailed: 'Failed to load studio configuration.',
     noProvider: 'Configure an API key for at least one cloud image provider in Settings.', selectConfigured: 'This provider is not configured. Add its API key in Settings first.',
@@ -316,6 +318,19 @@ export const StudioView: FC<{
     } catch { /* best effort */ }
   }, [showAllProviders])
   const isGenerating = sessionState.generating
+  const [generateElapsed, setGenerateElapsed] = useState(0)
+  useEffect(() => {
+    if (!isGenerating) {
+      setGenerateElapsed(0)
+      return
+    }
+    const startedAt = Date.now()
+    setGenerateElapsed(0)
+    const timer = window.setInterval(() => {
+      setGenerateElapsed(Math.floor((Date.now() - startedAt) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isGenerating])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -1958,6 +1973,8 @@ export const StudioView: FC<{
                 <div className="dsh-ig-generation-orbit"><Sparkles size={28} /></div>
                 <strong>{comparisonEnabled ? t('comparing', { count: String(comparisonTargets.length) }) : count > 1 ? t('generatingCount', { count: String(count) }) : t('generating')}</strong>
                 <span>{comparisonEnabled ? comparisonTargets.map(target => studioProfileLabel(target.profile, lang)).join(' · ') : `${activeProfile === undefined ? '' : studioProfileLabel(activeProfile, lang)} · ${requestModel}`}</span>
+                <span className="dsh-ig-generating-elapsed">{t('generatingElapsed', { seconds: String(generateElapsed) })}</span>
+                {generateElapsed >= 15 && <span className="dsh-ig-generating-hint">{t('generatingHint')}</span>}
               </div>
             ) : currentBatch && currentBatch.length > 1 ? (
               <div
