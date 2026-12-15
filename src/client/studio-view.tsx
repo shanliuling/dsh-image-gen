@@ -18,7 +18,6 @@ import {
   Info,
   LoaderCircle,
   PanelLeft,
-  PanelLeftClose,
   PanelRight,
   PanelRightClose,
   PencilLine,
@@ -128,7 +127,7 @@ const COPY = {
     newGeneration: '新建生成', new: '新建',
     configuredCount: 'API 已配置 · {count}', unconfiguredStatus: 'API 未配置', providerStatus: '云端提供商与模型状态',
     configuredSplit: 'API {api} · 订阅 {sub}', subSignedIn: '已登录', subSignedOut: '未登录',
-    collapseSidebar: '折叠最近生成', expandSidebar: '展开最近生成', slimRail: '收窄为缩略图条', expandRail: '展开最近生成栏',
+    expandSidebar: '展开最近生成', slimRail: '收窄为缩略图条', expandRail: '展开最近生成栏',
     collapseGenerate: '折叠生成面板', expandGenerate: '展开生成面板', generatePanel: '生成面板',
     findInspiration: '找灵感',
     infiniteCanvasHint: '无限画布与侧边栏会话联动，才是完整功能。打开 DSH 右侧边栏的「图像工作台」即可解锁。',
@@ -168,7 +167,7 @@ const COPY = {
     newGeneration: 'New generation', new: 'New',
     configuredCount: 'API configured · {count}', unconfiguredStatus: 'Not configured', providerStatus: 'Provider & Model Status',
     configuredSplit: 'API {api} · Sub {sub}', subSignedIn: 'Signed in', subSignedOut: 'Signed out',
-    collapseSidebar: 'Collapse sidebar', expandSidebar: 'Expand recent list', slimRail: 'Slim thumbnail strip', expandRail: 'Expand recent list',
+    expandSidebar: 'Expand recent list', slimRail: 'Slim thumbnail strip', expandRail: 'Expand recent list',
     collapseGenerate: 'Collapse generate panel', expandGenerate: 'Expand generate panel', generatePanel: 'Generate',
     findInspiration: 'Find inspiration',
     infiniteCanvasHint: 'The infinite canvas is at its best when linked with the sidebar conversation. Open Image Studio from the DSH right sidebar to unlock the full experience.',
@@ -1695,14 +1694,6 @@ export const StudioView: FC<{
                   title={railSlim ? t('expandRail') : t('slimRail')}
                 >
                   {railSlim ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
-                </button>
-                <button
-                  type="button"
-                  className="dsh-ig-collapse-btn dsh-ig-rail-close"
-                  onClick={() => { railToggledByUserRef.current = true; setSidebarCollapsed(true) }}
-                  title={t('collapseSidebar')}
-                >
-                  <PanelLeftClose size={15} />
                 </button>
               </div>
             </div>

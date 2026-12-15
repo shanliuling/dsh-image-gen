@@ -14,7 +14,6 @@ body[data-ds-dark-theme] .dsh-ig-workbench{--ig-danger:#f08c8c;--ig-warn:#e5b76a
 .dsh-ig-workbench-grid.is-rail-slim.is-generate-collapsed{grid-template-columns:84px minmax(0,1fr)}
 .dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-panel .dsh-ig-rail-tabs{display:none}
 .dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-panel .dsh-ig-panel-title{padding:0 4px;justify-content:center}
-.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-rail-close{display:none}
 .dsh-ig-workbench-grid.is-rail-slim .dsh-ig-load-more{display:none}
 .dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-scroll{padding:6px}
 .dsh-ig-recent-panel,.dsh-ig-generate-panel{min-width:0;min-height:0;overflow:hidden;background:var(--ig-bg-panel)}.dsh-ig-recent-panel{display:flex;flex-direction:column;border-right:1px solid var(--ig-line)}
