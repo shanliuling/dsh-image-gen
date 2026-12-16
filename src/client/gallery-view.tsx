@@ -234,14 +234,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
   const [lang, setLang] = useState<'zh' | 'en'>(() => {
     const active = locale?.getSnapshot?.()?.active
-    return active?.startsWith('en') ? 'en' : 'zh'
+    return active?.startsWith('zh') ? 'zh' : 'en'
   })
 
   useEffect(() => {
     if (!locale?.subscribe) return
     return locale.subscribe(() => {
       const active = locale.getSnapshot?.()?.active
-      setLang(active?.startsWith('en') ? 'en' : 'zh')
+      setLang(active?.startsWith('zh') ? 'zh' : 'en')
     })
   }, [locale])
 

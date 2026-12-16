@@ -474,7 +474,7 @@ export function apply(ctx: Context): void {
     order: 20,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Gallery' : '画廊'
+      return active?.startsWith('zh') ? '画廊' : 'Gallery'
     },
     inject: () => ({ locale, credentialEvents }),
   }, GalleryViewTab))
@@ -498,7 +498,7 @@ export function apply(ctx: Context): void {
     order: 15,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Images' : '画廊'
+      return active?.startsWith('zh') ? '画廊' : 'Images'
     },
   }, ImageGenSidebarIcon))
 
@@ -516,7 +516,7 @@ export function apply(ctx: Context): void {
       const sidebarTabs = owner.get('sidebarRightTabs') as SidebarRightTabsFace
       const sidebarTitle = (): string => {
         const active = locale?.getSnapshot?.()?.active
-        return active?.startsWith('en') ? 'Image Studio' : '图像工作台'
+        return active?.startsWith('zh') ? '图像工作台' : 'Image Studio'
       }
       // Stage one - the page type. The guide entry is the only one registered
       // (the shipped guide declares none), so `defaultSeed` lands every new
@@ -829,7 +829,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [health, setHealth] = useState<SettingsHealth>()
   const state = settingsState(snapshot, health)
   const settingsWritable = state === 'ready'
-  const [lang, setLang] = useState(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const [lang, setLang] = useState(() => (props.locale?.getSnapshot?.()?.active?.startsWith('zh') ? 'zh' : 'en'))
   const [defaultProvider, setDefaultProvider] = useState<Provider>(() => props.scope.getSnapshot().value?.provider ?? 'google')
   const [providerMessage, setProviderMessage] = useState('')
   const [providerMessageIsError, setProviderMessageIsError] = useState(false)
@@ -899,7 +899,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   }, [open, snapshot.status, snapshot.mode])
   useEffect(() => {
     return props.locale?.subscribe?.(() => {
-      setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+      setLang(props.locale?.getSnapshot?.()?.active?.startsWith('zh') ? 'zh' : 'en')
     })
   }, [props.locale])
   const credentialEvents = props.credentialEvents

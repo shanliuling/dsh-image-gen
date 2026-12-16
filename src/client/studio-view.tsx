@@ -217,7 +217,7 @@ export const StudioView: FC<{
   onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
 }> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
-  const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
+  const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('zh') ? 'zh' : 'en')
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
   const [configError, setConfigError] = useState<string | null>(null)
@@ -508,7 +508,7 @@ export const StudioView: FC<{
     }
   }
 
-  useEffect(() => locale?.subscribe?.(() => setLang(locale.getSnapshot().active?.startsWith('en') ? 'en' : 'zh')), [locale])
+  useEffect(() => locale?.subscribe?.(() => setLang(locale.getSnapshot().active?.startsWith('zh') ? 'zh' : 'en')), [locale])
 
   // Latest form state for the config load, kept in refs so loadConfig's
   // identity stays stable and a refresh never re-runs the initial load.

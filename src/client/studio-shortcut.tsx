@@ -62,7 +62,7 @@ const SHORTCUT_TEXT = {
 export type ShortcutLang = keyof typeof SHORTCUT_TEXT
 
 export function shortcutLang(locale: LocaleService | undefined): ShortcutLang {
-  return locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'
+  return locale?.getSnapshot?.()?.active?.startsWith('zh') ? 'zh' : 'en'
 }
 
 /** Tooltip and accessible name: the action the next click performs. */

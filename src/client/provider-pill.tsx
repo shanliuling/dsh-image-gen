@@ -273,7 +273,7 @@ export function pillButtonLabel(provider: ImageProvider, providerLabel: string, 
 /** One fixed-position provider menu anchored to the pill button. */
 export function ImageProviderPill(props: ProviderPillFace) {
   const [snapshot, setSnapshot] = useState(() => props.scope.getSnapshot())
-  const [lang, setLang] = useState<'zh' | 'en'>(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const [lang, setLang] = useState<'zh' | 'en'>(() => (props.locale?.getSnapshot?.()?.active?.startsWith('zh') ? 'zh' : 'en'))
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<string | undefined>(undefined)
   const [pending, setPending] = useState<ImageProvider | undefined>(undefined)
@@ -309,7 +309,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
 
   useEffect(() => props.scope.subscribe(() => { setSnapshot(props.scope.getSnapshot()) }), [props.scope])
   useEffect(() => props.locale?.subscribe?.(() => {
-    setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+    setLang(props.locale?.getSnapshot?.()?.active?.startsWith('zh') ? 'zh' : 'en')
   }), [props.locale])
   useEffect(() => props.credentialEvents?.listen(() => { setKeyTick(tick => tick + 1) }), [props.credentialEvents])
 

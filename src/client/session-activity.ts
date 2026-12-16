@@ -56,7 +56,7 @@ export function imageActivityText(lang: 'zh' | 'en'): ImageActivityText {
 }
 
 function localeLang(locale: LocaleService | undefined): 'zh' | 'en' {
-  return locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh'
+  return locale?.getSnapshot?.().active?.startsWith('zh') ? 'zh' : 'en'
 }
 
 const IMAGE_TOOLS: ReadonlySet<string> = new Set(['generate_image', 'generate_images', 'edit_image', 'decompose_image_layers'])
