@@ -144,7 +144,7 @@ const COPY = {
 type CopyKey = keyof typeof COPY.zh
 
 export const InspirationView: FC<{ locale?: LocaleService | undefined; onUsePrompt(prompt: string): void; onUseReference?: ((file: File, prompt: string) => void) | undefined }> = ({ locale, onUsePrompt, onUseReference }) => {
-  const [language, setLanguage] = useState<Language>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
+  const [language, setLanguage] = useState<Language>(() => locale?.getSnapshot?.().active?.startsWith('zh') ? 'zh' : 'en')
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
   const [activeSourceId, setActiveSourceId] = useState('')
   const [baoyuSelection, setBaoyuSelection] = useState<BaoyuSelection>(BAOYU_DEFAULT_SELECTION)
@@ -172,7 +172,7 @@ export const InspirationView: FC<{ locale?: LocaleService | undefined; onUseProm
 
   useEffect(() => {
     if (!locale?.subscribe) return
-    return locale.subscribe(() => setLanguage(locale.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh'))
+    return locale.subscribe(() => setLanguage(locale.getSnapshot?.().active?.startsWith('zh') ? 'zh' : 'en'))
   }, [locale])
 
   const t = (key: CopyKey, values?: Record<string, string>) => {

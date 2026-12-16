@@ -424,7 +424,7 @@ describe('DSH client compatibility', () => {
 
     const panel = harness.slotRegistrations.find(({ options }) => options.name === 'sidebar.panellist' && options.id === 'image-gen')
     expect(panel?.options).toMatchObject({ order: 15 })
-    expect((panel?.options.label as () => string)()).toBe('画廊')
+    expect((panel?.options.label as () => string)()).toBe('Images')
 
     await fiber.dispose()
   })

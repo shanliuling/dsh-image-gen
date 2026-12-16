@@ -437,9 +437,9 @@ export const DICT = {
 export type DictKey = keyof typeof DICT.zh
 
 export function usePluginLanguage(locale: LocaleService | undefined): 'en' | 'zh' {
-  const [lang, setLang] = useState<'en' | 'zh'>(() => locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+  const [lang, setLang] = useState<'en' | 'zh'>(() => locale?.getSnapshot?.()?.active?.startsWith('zh') ? 'zh' : 'en')
   useEffect(() => locale?.subscribe?.(() => {
-    setLang(locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+    setLang(locale?.getSnapshot?.()?.active?.startsWith('zh') ? 'zh' : 'en')
   }), [locale])
   return lang
 }

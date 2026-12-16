@@ -59,9 +59,9 @@ describe('composer studio shortcut language', () => {
     expect(locale.listeners.size).toBe(0)
   })
 
-  it('falls back to Chinese without a locale service', () => {
+  it('falls back to English without a locale service', () => {
     const store = shortcutLangStore(undefined)
-    expect(store.getSnapshot()).toBe('zh')
+    expect(store.getSnapshot()).toBe('en')
     expect(() => store.subscribe(() => {})()).not.toThrow()
   })
 })
