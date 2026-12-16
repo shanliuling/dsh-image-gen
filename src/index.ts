@@ -34,7 +34,7 @@ import { type ResolvedReferenceImage, resolveReferenceImages } from './reference
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, registerSubscriptionRoutes, subscriptionToolParameters, SubscriptionManager } from './subscription.js'
-import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
+import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
@@ -50,6 +50,8 @@ import { imageToolContext } from './image-tool-context.js'
 import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
 import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
+import { registerVideoTools } from './video-tools.js'
+import { serveVideo } from './video-store.js'
 
 export { Config } from './config.js'
 export { IMAGE_ROUTE, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, imageAttachmentFromMeta } from './image-route.js'
@@ -346,6 +348,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
     registerSubscriptionRoutes(webCtx, subscriptionManager, getWebAdmission)
     webCtx.effect(() => register({
+      kind: 'exact', path: VIDEO_ROUTE,
+      handler: (req, res) => serveVideo(webCtx, req, res),
+    }), 'dsh-image-gen: video route')
+    webCtx.effect(() => register({
       kind: 'exact', path: SETTINGS_HEALTH_ROUTE,
       handler: (req, res) => serveSettingsHealth(req, res, settingsHealth()),
     }), 'dsh-image-gen: settings health')
@@ -495,6 +501,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       text: () => canvasMirror.digest(),
     }), 'dsh-image-gen: canvas context')
   })
+  ctx.inject(['jobs'], owner => registerVideoTools(owner, current))
   registerCanvasTools(ctx, canvasMirror, {
     // Materialization hook: view_canvas persists a screenshot only when the
     // model actually views it. The content-addressed store dedupes repeat

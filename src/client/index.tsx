@@ -1,6 +1,7 @@
 // Must stay the first import: it makes CSS.supports callable before tldraw's
 // module-scope environment probe runs (#40, #172); see css-supports-shim.ts.
 import './tl/css-supports-shim.js'
+import { videoDefinition, VideoResultNode } from './video-view.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
 import { useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
@@ -112,6 +113,7 @@ interface ImageSettings {
   openaiCompatActiveChannel?: string
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
+  openaiCompatVideoModel?: string
   openaiCompatSizes?: Record<string, Record<string, string>>
   openaiCompatQuality?: string
   openaiCompatQualityOptions?: string[]
@@ -181,7 +183,7 @@ type SettingsCardProps = PropsRuntime<'settings.plugins.tab'> & InjectFace<Setti
 type SlotInject = (key: string, factory: () => () => void) => void
 
 interface ModernUiConversation {
-  events: { register(definition: ReturnType<typeof createImageResultDefinition>): () => void }
+  events: { register(definition: ReturnType<typeof createImageResultDefinition> | typeof videoDefinition): () => void }
 }
 
 /** Right-sidebar tab-type registration id (DSH 0.1.5 `sidebarRightTabs`). */
@@ -335,6 +337,12 @@ export function apply(ctx: Context): void {
         key: IMAGE_RESULT_NODE_KIND,
         inject: () => ({ locale }),
       }, PromotedImageResultNode))
+      owner.effect(() => uiConversation.events.register(videoDefinition), 'dsh-image-gen: video result node')
+      ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
+        name: 'conversation.chat.node',
+        key: videoDefinition.kind,
+        inject: () => ({ locale }),
+      }, VideoResultNode))
     },
   )
 
@@ -604,6 +612,7 @@ interface ProviderRowState {
   models: string[]
   supportsGif: boolean
   editModel: string
+  videoModel: string
   baseURL: string
   googleNative: boolean
   keyInput: string
@@ -644,6 +653,7 @@ function emptyProviderRow(): ProviderRowState {
     models: [],
     supportsGif: false,
     editModel: '',
+    videoModel: '',
     baseURL: '',
     googleNative: false,
     keyInput: '',
@@ -745,6 +755,7 @@ function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState
     models: resolveOpenAICompatModels({ openaiCompatModel: channel.model, openaiCompatModels: channel.models ?? [] }),
     supportsGif: channel.supportsGif === true,
     editModel: channel.editModel ?? '',
+    videoModel: channel.videoModel ?? '',
     baseURL: channel.baseURL,
     editFormat: parseEditFormat(channel.editFormat),
     editExtraText: editExtraTextOf(channel.editExtra),
@@ -1175,6 +1186,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }),
           supportsGif: row.supportsGif,
           editModel: row.editModel.trim(),
+          videoModel: row.videoModel.trim(),
           quality: row.generationQuality.trim(),
           qualityOptions: [...new Set(row.qualityOptionsText.split(',').map(value => value.trim()).filter(Boolean))],
           extraBody: parseExtraFields(row.generateExtraText, t('editExtraInvalid')),
@@ -1224,6 +1236,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('openaiCompatModels', resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }))
           await saveSetting('openaiCompatSupportsGif', row.supportsGif)
           await saveSetting('openaiCompatEditModel', row.editModel.trim())
+          await saveSetting('openaiCompatVideoModel', row.videoModel.trim())
           await saveSetting('openaiCompatEditFormat', row.editFormat)
           await saveSetting('openaiCompatEditExtra', editExtra)
           await saveSetting('openaiCompatSizes', sizeTable)
@@ -1692,6 +1705,13 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           {provider === 'openai-compat' ? (
             <label className="dsh-ig-field">
               <span className="dsh-ig-label"><input type="checkbox" checked={row.supportsGif} disabled={!settingsWritable} onChange={event => update({ supportsGif: event.target.checked })} /> {t('supportsGif')}</span>
+            </label>
+          ) : null}
+          {provider === 'openai-compat' ? (
+            <label className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('videoModel')}</span>
+              <input className="dsh-ig-input" value={row.videoModel} onChange={event => update({ videoModel: event.target.value })} disabled={!settingsWritable} />
+              <span className="dsh-ig-hint">{t('videoModelHint')}</span>
             </label>
           ) : null}
           {provider === 'openai-compat' ? (

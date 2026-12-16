@@ -118,6 +118,7 @@ export interface Config {
   /** Editing model; empty reuses the generation model. */
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
+  openaiCompatVideoModel?: string
   /** Default quality; empty preserves the upstream default by omitting the field. */
   openaiCompatQuality?: string
   /** Quality values accepted by this relay; independent of resolution tiers. */
@@ -257,6 +258,7 @@ export const Config = z.object({
     models: z.array(z.string()).default([]),
     supportsGif: z.boolean().default(false),
     editModel: z.string().default(''),
+    videoModel: z.string().default(''),
     quality: z.string().default(''),
     qualityOptions: z.array(z.string()).default([]),
     extraBody: z.dict(z.any()).default({}),
@@ -268,6 +270,7 @@ export const Config = z.object({
   openaiCompatActiveChannel: volatile(z.string().default('')),
   openaiCompatSupportsGif: volatile(z.boolean().default(false)),
   openaiCompatEditModel: volatile(z.string().default('')),
+  openaiCompatVideoModel: volatile(z.string().default('')),
   openaiCompatQuality: volatile(z.string().default('')),
   openaiCompatQualityOptions: volatile(z.array(z.string()).default(['auto', 'low', 'medium', 'high'])),
   openaiCompatExtraBody: volatile(z.dict(z.any()).default({})),
@@ -381,6 +384,7 @@ export function withOpenAICompatChannel(config: Config, channelId?: string): Con
     openaiCompatModels: channel.models ?? [],
     openaiCompatSupportsGif: channel.supportsGif === true,
     openaiCompatEditModel: channel.editModel ?? '',
+    openaiCompatVideoModel: channel.videoModel ?? '',
     openaiCompatQuality: channel.quality ?? '',
     openaiCompatQualityOptions: channel.qualityOptions ?? [],
     openaiCompatExtraBody: channel.extraBody ?? {},

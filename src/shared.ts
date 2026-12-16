@@ -69,6 +69,24 @@ export const ZIP_ROUTE = pluginRoute('zip')
 export const THUMB_ROUTE = pluginRoute('thumb')
 export const PREVIEW_ROUTE = pluginRoute('preview')
 export const VAULT_ROUTE = pluginRoute('vault')
+export const VIDEO_ROUTE = pluginRoute('video')
+
+export interface VideoAsset {
+  id: string
+  model: string
+  prompt: string
+  createdAt: number
+  width: number
+  height: number
+  seconds: number
+  bytes: number
+  warnings: string[]
+}
+
+export function videoUrl(id: string): string {
+  return VIDEO_ROUTE + '?id=' + encodeURIComponent(id)
+}
+
 export const VAULT_REFS_ROUTE = pluginRoute('vault-refs')
 export const VAULT_DELETE_ROUTE = pluginRoute('vault-delete')
 export const ZIP_PROGRESS_ROUTE = pluginRoute('zip/progress')
@@ -243,6 +261,7 @@ export interface OpenAICompatChannel {
   model: string
   models?: string[]
   editModel?: string
+  videoModel?: string
   supportsGif?: boolean
   quality?: string
   qualityOptions?: string[]
@@ -261,6 +280,7 @@ export interface OpenAICompatChannelSource {
   openaiCompatModels?: readonly string[]
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
+  openaiCompatVideoModel?: string
   openaiCompatQuality?: string
   openaiCompatQualityOptions?: readonly string[]
   openaiCompatExtraBody?: Record<string, unknown>
@@ -289,6 +309,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
     models: [...source.openaiCompatModels ?? []],
     ...(source.openaiCompatSupportsGif ? { supportsGif: true } : {}),
     editModel: source.openaiCompatEditModel ?? '',
+    videoModel: source.openaiCompatVideoModel?.trim() ?? '',
     quality: source.openaiCompatQuality ?? '',
     qualityOptions: [...source.openaiCompatQualityOptions ?? []],
     extraBody: source.openaiCompatExtraBody ?? {},
@@ -313,6 +334,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
       models: Array.isArray(entry.models) ? entry.models.filter((model): model is string => typeof model === 'string') : [],
       ...(entry.supportsGif === true ? { supportsGif: true } : {}),
       editModel: typeof entry.editModel === 'string' ? entry.editModel : '',
+      videoModel: typeof entry.videoModel === 'string' ? entry.videoModel.trim() : '',
       quality: typeof entry.quality === 'string' ? entry.quality : '',
       qualityOptions: Array.isArray(entry.qualityOptions) ? entry.qualityOptions.filter((quality): quality is string => typeof quality === 'string') : [],
       extraBody: entry.extraBody ?? {},

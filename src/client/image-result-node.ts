@@ -59,7 +59,7 @@ interface ContextLike<State> {
   readonly state?: State
 }
 
-interface ConversationNodeDefinitionLike<State> {
+export interface ConversationNodeDefinitionLike<State> {
   readonly kind: string
   readonly target: 'chat'
   match(event: EventLike): { id: string; role: 'start' | 'update' } | null

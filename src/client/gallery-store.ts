@@ -5,7 +5,7 @@
  */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { clearGalleryThumbs, deleteGalleryThumbs } from './gallery-thumbs.js'
-import type { ImageProvider, StudioWatermark } from '../shared.js'
+import type { ImageProvider, StudioWatermark, VideoAsset } from '../shared.js'
 
 export {
   GALLERY_THUMB_MAX_AGE_MS,
@@ -54,7 +54,8 @@ export interface GalleryItem {
 }
 
 const DB_NAME = 'dsh_image_gen_db'
-const DB_VERSION = 4
+const DB_VERSION = 5
+const VIDEO_STORE = 'gallery_videos'
 const STORE_NAME = 'gallery_history'
 const TOMBSTONE_STORE = 'gallery_tombstones'
 const FAV_PROMPT_STORE = 'favorite_prompts'
@@ -95,6 +96,7 @@ function getDB(): Promise<IDBDatabase> {
 
     request.onupgradeneeded = (event) => {
       const db = (event.target as IDBOpenDBRequest).result
+      if (!db.objectStoreNames.contains(VIDEO_STORE)) db.createObjectStore(VIDEO_STORE, { keyPath: 'id' })
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' })
         store.createIndex('createdAt', 'createdAt', { unique: false })
@@ -200,6 +202,35 @@ export async function pruneTombstones(maxAgeMs = TOMBSTONE_TTL_MS): Promise<numb
 
 type GalleryListener = () => void
 const listeners = new Set<GalleryListener>()
+
+/** Video records never enter image-only thumbnail, canvas or ZIP operations. */
+export async function galleryVideos(): Promise<VideoAsset[]> {
+  const db = await getDB()
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(VIDEO_STORE).objectStore(VIDEO_STORE).getAll()
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => resolve((request.result as VideoAsset[]).sort((a, b) => b.createdAt - a.createdAt))
+  })
+}
+
+export async function updateGalleryVideo(asset: VideoAsset, remove = false): Promise<void> {
+  const db = await getDB()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([VIDEO_STORE, TOMBSTONE_STORE], 'readwrite')
+    tx.onabort = () => reject(tx.error)
+    tx.oncomplete = () => resolve()
+    const videos = tx.objectStore(VIDEO_STORE)
+    const deleted = tx.objectStore(TOMBSTONE_STORE)
+    if (remove) {
+      videos.delete(asset.id)
+      deleted.put({ id: asset.id, deletedAt: Date.now() })
+    } else {
+      const check = deleted.get(asset.id)
+      check.onsuccess = () => { if (!check.result) videos.put(asset) }
+    }
+  })
+  notifyListeners()
+}
 
 function notifyListeners(): void {
   for (const listener of listeners) {

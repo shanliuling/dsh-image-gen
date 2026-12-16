@@ -22,6 +22,14 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 
 > Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on `doubao-seedream-5-0-pro-260628`, whose tiers are 1K / 1.5K / 2K.
 
+## Video on OpenAI-compatible channels
+
+On DSH 0.3 with Jobs and file attachments, select an OpenAI-compatible channel in plugin settings. Enter the base URL through `/v1`, its API key and a video model such as `muse/muse-video`. Video uses the existing channel credentials and proxy. Leave the video model blank to disable generation. Separate charges may apply.
+
+Ask for a video in chat. `generate_video` returns a local `task_id` immediately and submits one request in the background. Use `video_result` in the same session for an immediate check or pass `wait_seconds` to wait up to 20 seconds. Generation usually takes a few minutes. Local tracking ends after ten minutes or when DSH stops. The provider may continue processing. Completed results remain available after restart.
+
+Call `video_result` on completion to display the chat player and add the video to Gallery → Videos in this browser. Removing the gallery entry keeps the chat attachment and workspace copy. Pass a relative `path` such as `clips/cat.mp4` to export without overwriting existing files. Omitting it uses the image workspace settings. Check `warnings` for differences in duration or dimensions.
+
 ## Seedream PNG originals and transparent-background edits
 
 When PNG output is selected and the DSH attachment layer re-encodes the stored attachment as JPEG/WebP because the image is large or carries metadata, the plugin keeps the original PNG; gallery, workbench, and chat-card download, copy, and ZIP export use it. This requires the original vault (`vaultEnabled`, on by default); with the vault disabled, download, copy, and ZIP export use DSH's stored, possibly re-encoded attachment. When a Seedream 5.0 edit is rejected for a transparent background, the plugin retries once without it; the result is opaque, and the chat reply says so.

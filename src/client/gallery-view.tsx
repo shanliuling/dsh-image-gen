@@ -4,10 +4,12 @@
  * responsive image grid, and placeholder routes.
  */
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useState, useMemo, useRef, type FC, type MouseEvent } from 'react'
+import { VideoGallery } from './video-view.js'
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { DELETE_ROUTE, IMPORT_ROUTE, STORAGE_STATS_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, imageUrlFor, previewUrlFor, thumbUrlFor, vaultUrlFor, type ImageProvider } from '../shared.js'
 import {
   Image as ImageIcon,
+  Video,
   SlidersHorizontal,
   Heart,
   Search,
@@ -67,7 +69,7 @@ export interface LocaleService {
   subscribe(fn: () => void): () => void
 }
 
-export type TabKey = 'gallery' | 'studio' | 'inspiration' | 'favorites'
+export type TabKey = 'gallery' | 'studio' | 'inspiration' | 'favorites' | 'videos'
 export type SortKey = 'newest' | 'oldest'
 
 export interface GalleryViewTabProps {
@@ -1242,6 +1244,10 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           <ImageIcon size={15} />
           <span>{t('tabGallery')}</span>
         </button>
+        <button type="button" className={`dsh-ig-studio-tab-btn ${activeTab === 'videos' ? 'is-active' : ''}`} onClick={() => setActiveTab('videos')}>
+          <Video size={15} />
+          <span>{lang === 'en' ? 'Videos' : '视频'}</span>
+        </button>
 
         <button
           type="button"
@@ -1451,6 +1457,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               )}
             </div>
           )
+        ) : activeTab === 'videos' ? (
+          <VideoGallery lang={lang} />
         ) : activeTab === 'inspiration' ? (
           <InspirationView locale={locale} onUsePrompt={useInspirationPrompt} onUseReference={useInspirationReference} />
         ) : (
