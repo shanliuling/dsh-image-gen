@@ -1,12 +1,17 @@
-import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import type { Context } from '@deepseek-ai/cordis'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { withOpenAICompatChannel } from '../src/config.js'
 import { openAICompatKeyRef, resolveOpenAICompatChannel } from '../src/shared.js'
 import { parameterWarnings, videoInfo } from '../src/video-mp4.js'
-import { checkVideoPath, exportVideo, readVideo, videoRange, type StoredVideo } from '../src/video-store.js'
+import { videoTarget } from '../src/video-tools.js'
+import { videoInWorkspace } from '../src/client/gallery-store.js'
+import { saveVideoBytes, serveVideo, storeVideo, readVideoForZip, checkVideoPath, exportVideo, readVideo, videoRange, type StoredVideo } from '../src/video-store.js'
 import { videoDefinition } from '../src/client/video-view.js'
 
 describe('OpenAI-compatible video', () => {
@@ -67,18 +72,115 @@ describe('OpenAI-compatible video', () => {
     }
   })
 
+  it('groups an entire turn at its first result and keeps a separate card for the next turn', () => {
+    const result = (seq: number, turn: number, id: number) => {
+      const asset = { id: String(id).padStart(36, '0'), prompt: 'scene', model: 'video', createdAt: seq,
+        width: 1280, height: 720, seconds: 6, bytes: 1234, warnings: [] }
+      return { type: 'tool/result', seq, data: { turn, meta: { kind: 'dsh-video', asset } } }
+    }
+    const event = result(190, 2, 1)
+    const match = videoDefinition.match(event)!
+    expect(match).toEqual({ id: 'turn:2', role: 'start' })
+    expect(videoDefinition.match({ type: 'assistant/text', seq: 191, data: { turn: 2 } })).toBeNull()
+    expect(videoDefinition.match(result(540, 3, 1))?.id).not.toBe(match.id)
+    const context = { id: match.id, key: 'videos', matches: [] }
+    const first = videoDefinition.start(context, { event, location: {} }, undefined)
+    let state = first
+    for (let i = 2; i <= 11; i++) {
+      const next = result(190 + i * 10, 2, i)
+      expect(videoDefinition.match(next)).toEqual(match)
+      state = videoDefinition.update({ ...context, state }, { event: next, location: {} })
+    }
+    expect(first.assets).toHaveLength(1)
+    expect(state.assets.map(asset => Number(asset.id))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    expect(videoDefinition.update({ ...context, state }, { event: result(499, 2, 5), location: {} })).toBe(state)
+    expect(videoDefinition.buildViewNode({ ...context, state })).toMatchObject({ anchorSeq: 190, data: state })
+  })
+
   // Opt in with the manifest of a real job that exported to the workspace.
+  it('keeps workspace attribution independent from storage, including old unassigned videos', () => {
+    const ws = { workspaceId: 'a', sessionIds: ['chat'] }
+    expect(videoInWorkspace({}, ws)).toBe(false)
+    expect(videoInWorkspace({ workspaceId: 'a' }, undefined)).toBe(false)
+    expect(videoInWorkspace({ workspaceId: 'a' }, ws)).toBe(true)
+    expect(videoInWorkspace({ workspaceId: 'b', sessionId: 'chat' }, ws)).toBe(false)
+    expect(videoInWorkspace({ sessionId: 'chat' }, ws)).toBe(true)
+    expect(videoInWorkspace({ sessionId: 'other' }, ws)).toBe(false)
+  })
+
+  it('defaults video saving on independently of the image toggle and respects explicit paths', () => {
+    expect(videoTarget({ saveToWorkspace: false }, 'id', 'root')?.path).toBe('dsh-image-gen/videos/video-id.mp4')
+    expect(videoTarget({ workspaceFolder: '' }, 'id', 'root')?.path).toBe('videos/video-id.mp4')
+    expect(videoTarget({ workspaceFolder: 'media/' }, 'id', 'root')?.path).toBe('media/videos/video-id.mp4')
+    expect(videoTarget({ saveVideoToWorkspace: false }, 'id', 'root')).toBeUndefined()
+    expect(videoTarget({ saveVideoToWorkspace: false }, 'id', 'root', 'a.mp4')?.path).toBe('a.mp4')
+    expect(videoTarget({}, 'id')).toBeUndefined()
+  })
+
   const manifest = process.env.DSH_VIDEO_TEST_RECORD
+  it.runIf(manifest)('serves a workspace-only video, refuses replacements and falls back without overwriting', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-video-test-'))
+    const original = JSON.parse(await readFile(manifest!, 'utf8')) as StoredVideo
+    const bytes = await readFile(original.savedTo!)
+    const id = randomUUID()
+    async function* parts() { yield bytes.subarray(0, 512); yield bytes.subarray(512) }
+    const saveFileStream = vi.fn(async ({ data }: { data: AsyncIterable<Buffer> }) => {
+      const saved: Buffer[] = []
+      for await (const chunk of data) saved.push(chunk)
+      expect(Buffer.concat(saved).equals(bytes)).toBe(true)
+      return original.ref
+    })
+    const ctx = { attachments: { saveFileStream, fileHostPath: () => original.savedTo } } as unknown as Context
+    const server = createServer((req, res) => void serveVideo(ctx, req, res))
+    vi.stubEnv('DSH_HOME', home)
+    try {
+      const signal = new AbortController().signal
+      const target = { root: home, path: 'videos/test.mp4' }
+      const { info, source } = await saveVideoBytes(ctx, parts(), signal, target)
+      expect(source.savedTo).toBeTruthy()
+      expect(saveFileStream).not.toHaveBeenCalled()
+      const asset = { ...original.asset, ...info, id }
+      await storeVideo({ asset, elapsed: 0, owner: 'test', ...source })
+      expect((await readVideoForZip(ctx, id)).equals(bytes)).toBe(true)
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing test port')
+      const url = 'http://127.0.0.1:' + address.port + '/?id=' + id
+      const partial = await fetch(url, { headers: { range: 'bytes=55-199' } })
+      expect(partial.status).toBe(206)
+      expect(Buffer.from(await partial.arrayBuffer())).toEqual(bytes.subarray(55, 200))
+      const download = await fetch(url + '&download=1')
+      expect(Buffer.from(await download.arrayBuffer()).equals(bytes)).toBe(true)
+      await writeFile(source.savedTo!, Buffer.alloc(bytes.length))
+      expect((await fetch(url)).status).toBe(404)
+      await expect(readVideoForZip(ctx, id)).rejects.toThrow()
+      const fallback = await saveVideoBytes(ctx, parts(), signal, target)
+      expect(fallback.warning).toContain('DSH')
+      expect(fallback.source.ref).toEqual(original.ref)
+      expect(saveFileStream).toHaveBeenCalledOnce()
+      expect((await readFile(source.savedTo!))[0]).toBe(0)
+      expect(await readdir(join(home, 'image-gen', 'videos'))).toEqual([id + '.json'])
+    } finally {
+      server.close()
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it.runIf(manifest)('verifies a delivered DSH attachment against its export and chat identity', async () => {
     const { ref, asset, savedTo } = JSON.parse(await readFile(manifest!, 'utf8')) as StoredVideo
     const bytes = await readFile(savedTo!)
-    expect('sha256:' + createHash('sha256').update(bytes).digest('hex')).toBe(ref.attachmentId)
+    expect('sha256:' + createHash('sha256').update(bytes).digest('hex')).toBe(ref?.attachmentId)
     expect(asset.bytes).toBe(bytes.length)
     expect(asset).toMatchObject(await videoInfo(savedTo!))
     const meta = { kind: 'dsh-video', asset }
     const match = videoDefinition.match({ type: 'tool/result', seq: 1, data: { meta } })
     expect(match).toEqual({ id: asset.id, role: 'start' })
     const content = [{ type: 'text', text: JSON.stringify({ asset }) }]
-    expect(videoDefinition.match({ type: 'tool/ptc-dispatch', seq: 2, data: { name: 'video_result', content } })).toEqual(match)
+    const dispatch = { type: 'tool/ptc-dispatch', seq: 2, data: { name: 'video_result', content } }
+    expect(videoDefinition.match(dispatch)).toEqual(match)
+    expect(videoDefinition.match({ ...dispatch, data: { ...dispatch.data, rootCallId: 'r1' } })?.id).toBe('ptc:r1')
+    expect(videoDefinition.match({ ...dispatch, data: { ...dispatch.data, isError: true } })).toBeNull()
   })
 })

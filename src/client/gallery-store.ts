@@ -55,6 +55,30 @@ export interface GalleryItem {
 
 const DB_NAME = 'dsh_image_gen_db'
 const DB_VERSION = 5
+export interface GalleryVideo extends VideoAsset {
+  clipGroup?: string
+  clipIndex?: number
+  isFavorite?: boolean
+  sessionId?: string
+  workspaceId?: string
+}
+
+export type GalleryMedia = GalleryItem | GalleryVideo
+/** Workbench videos without an owner predate workspace tracking. Never infer one from the viewing tab. */
+export function videoInWorkspace(
+  item: Pick<GalleryVideo, 'sessionId' | 'workspaceId'>,
+  workspace?: { workspaceId?: string | undefined; sessionIds?: readonly string[] | undefined } | null,
+): boolean {
+  if (item.workspaceId) return item.workspaceId === workspace?.workspaceId
+  return Boolean(item.sessionId && workspace?.sessionIds?.includes(item.sessionId))
+}
+
+export type MediaFilter = 'all' | 'images' | 'videos'
+
+export function isVideo(item: GalleryMedia): item is GalleryVideo {
+  return !('attachment' in item)
+}
+
 const VIDEO_STORE = 'gallery_videos'
 const STORE_NAME = 'gallery_history'
 const TOMBSTONE_STORE = 'gallery_tombstones'
@@ -204,16 +228,21 @@ type GalleryListener = () => void
 const listeners = new Set<GalleryListener>()
 
 /** Video records never enter image-only thumbnail, canvas or ZIP operations. */
-export async function galleryVideos(): Promise<VideoAsset[]> {
+export async function galleryVideos(): Promise<GalleryVideo[]> {
   const db = await getDB()
   return new Promise((resolve, reject) => {
     const request = db.transaction(VIDEO_STORE).objectStore(VIDEO_STORE).getAll()
     request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve((request.result as VideoAsset[]).sort((a, b) => b.createdAt - a.createdAt))
+    request.onsuccess = () => resolve((request.result as GalleryVideo[]).sort((a, b) => b.createdAt - a.createdAt))
   })
 }
 
 export async function updateGalleryVideo(asset: VideoAsset, remove = false): Promise<void> {
+  return syncGalleryVideos([asset], remove)
+}
+
+export async function syncGalleryVideos(assets: readonly GalleryVideo[], remove = false): Promise<void> {
+  if (!assets.length) return
   const db = await getDB()
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([VIDEO_STORE, TOMBSTONE_STORE], 'readwrite')
@@ -221,12 +250,22 @@ export async function updateGalleryVideo(asset: VideoAsset, remove = false): Pro
     tx.oncomplete = () => resolve()
     const videos = tx.objectStore(VIDEO_STORE)
     const deleted = tx.objectStore(TOMBSTONE_STORE)
-    if (remove) {
-      videos.delete(asset.id)
-      deleted.put({ id: asset.id, deletedAt: Date.now() })
-    } else {
-      const check = deleted.get(asset.id)
-      check.onsuccess = () => { if (!check.result) videos.put(asset) }
+    for (const asset of assets) {
+      if (remove) {
+        videos.delete(asset.id)
+        deleted.put({ id: asset.id, deletedAt: Date.now() })
+      } else {
+        const check = deleted.get(asset.id)
+        check.onsuccess = () => {
+          if (check.result) return
+          // Replaying a conversation or syncing workbench history must not reset a local favorite.
+          const existing = videos.get(asset.id)
+          existing.onsuccess = () => {
+            const previous = existing.result as GalleryVideo | undefined
+            videos.put({ ...previous, ...asset, isFavorite: previous?.isFavorite ?? false })
+          }
+        }
+      }
     }
   })
   notifyListeners()
@@ -290,8 +329,10 @@ export async function saveGalleryItem(
           const record: GalleryItem = {
             ...existing,
             ...item,
-            // Preserve original generation timestamp if already recorded
-            createdAt: existing?.createdAt ?? item.createdAt ?? Date.now(),
+            // An older client used the first viewing time for replayed conversations.
+            createdAt: existing && item.createdAt
+              ? Math.min(existing.createdAt, item.createdAt)
+              : existing?.createdAt ?? item.createdAt ?? Date.now(),
             ...(fav !== undefined ? { isFavorite: fav } : {}),
             ...(userTags !== undefined ? { tags: userTags } : {}),
             ...(savedPath !== undefined ? { savedTo: savedPath } : {}),
@@ -366,12 +407,13 @@ export async function getGalleryItemsStrict(): Promise<GalleryItem[]> {
  * Toggle favorite status of a gallery item.
  * Returns the new favorite status (true if favorited, false if unfavorited).
  */
-export async function toggleFavoriteGalleryItem(id: string): Promise<boolean> {
+export async function toggleFavoriteGalleryItem(id: string, video = false): Promise<boolean> {
   try {
     const db = await getDB()
     const newStatus = await new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite')
-      const store = tx.objectStore(STORE_NAME)
+      const name = video ? VIDEO_STORE : STORE_NAME
+      const tx = db.transaction(name, 'readwrite')
+      const store = tx.objectStore(name)
       const getReq = store.get(id)
 
       getReq.onsuccess = () => {
@@ -450,16 +492,20 @@ export async function deleteGalleryItem(id: string): Promise<void> {
 /**
  * Bulk delete multiple gallery records by IDs and record tombstones in a single transaction.
  */
-export async function bulkDeleteGalleryItems(ids: string[]): Promise<void> {
-  if (ids.length === 0) return
+export async function bulkDeleteGalleryItems(ids: string[], videoIds: readonly string[] = []): Promise<void> {
+  if (!ids.length && !videoIds.length) return
   const db = await getDB()
   const tombstones = await loadTombstones(db)
   const attachmentIds = await attachmentIdsFor(db, ids)
   const now = Date.now()
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_NAME, TOMBSTONE_STORE], 'readwrite')
+    const tx = db.transaction([STORE_NAME, VIDEO_STORE, TOMBSTONE_STORE], 'readwrite')
     const store = tx.objectStore(STORE_NAME)
     const tombstoneStore = tx.objectStore(TOMBSTONE_STORE)
+    for (const id of videoIds) {
+      tx.objectStore(VIDEO_STORE).delete(id)
+      tombstoneStore.put({ id, deletedAt: now })
+    }
     for (const id of ids) {
       store.delete(id)
       tombstoneStore.put({ id, deletedAt: now })
@@ -480,13 +526,12 @@ export async function bulkDeleteGalleryItems(ids: string[]): Promise<void> {
 /**
  * Bulk update favorite status for multiple gallery records in a single transaction.
  */
-export async function bulkSetFavoriteGalleryItems(ids: string[], isFavorite: boolean): Promise<void> {
-  if (ids.length === 0) return
+export async function bulkSetFavoriteGalleryItems(ids: string[], isFavorite: boolean, videoIds: readonly string[] = []): Promise<void> {
+  if (!ids.length && !videoIds.length) return
   const db = await getDB()
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite')
-    const store = tx.objectStore(STORE_NAME)
-    for (const id of ids) {
+    const tx = db.transaction([STORE_NAME, VIDEO_STORE], 'readwrite')
+    const update = (store: IDBObjectStore, id: string) => {
       const getReq = store.get(id)
       getReq.onsuccess = () => {
         const item = getReq.result as GalleryItem | undefined
@@ -496,6 +541,8 @@ export async function bulkSetFavoriteGalleryItems(ids: string[], isFavorite: boo
         }
       }
     }
+    for (const id of ids) update(tx.objectStore(STORE_NAME), id)
+    for (const id of videoIds) update(tx.objectStore(VIDEO_STORE), id)
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
@@ -538,7 +585,7 @@ export function normalizeWorkspacePath(rawPath: string): string {
  * Compares workspaceId, sessionId membership, workspacePath, and savedTo file path prefix.
  */
 export function isItemInWorkspace(
-  item: GalleryItem,
+  item: Pick<GalleryItem, 'sessionId' | 'workspacePath' | 'workspaceId' | 'savedTo'>,
   workspace?: {
     workspaceId?: string | undefined
     path?: string | undefined

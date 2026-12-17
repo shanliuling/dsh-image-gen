@@ -145,6 +145,7 @@ interface ImageSettings {
   comfyuiWorkflowName?: string
   comfyuiTimeoutMs?: number
   saveToWorkspace?: boolean
+  saveVideoToWorkspace?: boolean
   workspaceFolder?: string
   showProviderPill?: boolean
   tldrawLicenseKey?: string
@@ -267,6 +268,7 @@ export function apply(ctx: Context): void {
     ?? degradedScope<ImageSettings>()
   const locale = ctx.get('locale') as LocaleService | undefined
   const promotion = { enabled: false }
+  const selection = createCanvasSessionSelection()
   ctx.effect(() => installDatalistScrollFix() || (() => {}), 'dsh-image-gen: datalist scroll handling')
 
   ;(ctx.inject as unknown as (services: string[], callback: (owner: Context) => void) => void)(
@@ -274,7 +276,6 @@ export function apply(ctx: Context): void {
     owner => {
       const sessions = owner.get('sessions') as CanvasSessions | undefined
       if (typeof sessions?.binding !== 'function' || typeof sessions.list?.subscribe !== 'function') return
-      const selection = createCanvasSessionSelection()
       owner.effect(() => startConversationLandings(sessions, selection), 'dsh-image-gen: live canvas images')
       // Optional injection keeps old hosts working and also handles uiSession
       // becoming available after the session controller has already started.
@@ -482,9 +483,9 @@ export function apply(ctx: Context): void {
     order: 20,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Gallery' : '画廊'
+      return active?.startsWith('en') ? 'Visual Studio' : '视觉创作'
     },
-    inject: () => ({ locale, credentialEvents }),
+    inject: () => ({ locale, credentialEvents, selection }),
   }, GalleryViewTab))
 
   // 4. Global left-sidebar panel (DSH `main` + `sidebar.panellist`). Both
@@ -495,7 +496,7 @@ export function apply(ctx: Context): void {
     key: 'image-gen',
     inject: (): GalleryViewTabProps => ({
       locale,
-      credentialEvents,
+      selection, credentialEvents,
       inSidebar: false,
       defaultTab: 'gallery',
     }),
@@ -506,7 +507,7 @@ export function apply(ctx: Context): void {
     order: 15,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Images' : '画廊'
+      return active?.startsWith('en') ? 'Visual Studio' : '视觉创作'
     },
   }, ImageGenSidebarIcon))
 
@@ -543,7 +544,7 @@ export function apply(ctx: Context): void {
         key: SIDEBAR_STUDIO_TAB_ID,
         inject: (): GalleryViewTabProps => ({
           locale,
-          credentialEvents,
+          selection, credentialEvents,
           inSidebar: true,
           defaultTab: 'studio',
           initialCanvasSurface: 'infinite',
@@ -859,6 +860,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [cloudTimeoutSeconds, setCloudTimeoutSeconds] = useState(() => (props.scope.getSnapshot().value?.cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS) / 1000)
   const [cloudTimeoutMessage, setCloudTimeoutMessage] = useState('')
   const [saveToWorkspace, setSaveToWorkspace] = useState(() => props.scope.getSnapshot().value?.saveToWorkspace ?? true)
+  const [saveVideoToWorkspace, setSaveVideoToWorkspace] = useState(() => props.scope.getSnapshot().value?.saveVideoToWorkspace ?? true)
   const [workspaceFolder, setWorkspaceFolder] = useState(() => props.scope.getSnapshot().value?.workspaceFolder ?? 'dsh-image-gen')
   const [showPill, setShowPill] = useState(() => props.scope.getSnapshot().value?.showProviderPill === true)
   const initialTldrawLicenseKey = props.scope.getSnapshot().value?.tldrawLicenseKey ?? ''
@@ -1090,6 +1092,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     setDefaultProvider(value?.provider ?? 'google')
     setCloudTimeoutSeconds((value?.cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS) / 1000)
     setSaveToWorkspace(value?.saveToWorkspace ?? true)
+    setSaveVideoToWorkspace(value?.saveVideoToWorkspace ?? true)
     setWorkspaceFolder(value?.workspaceFolder ?? 'dsh-image-gen')
     setShowPill(value?.showProviderPill === true)
     const hostTldrawLicenseKey = value?.tldrawLicenseKey ?? ''
@@ -1507,11 +1510,12 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   }
 
   /** Workspace checkbox persists immediately, like every other toggle on this card. */
-  const toggleSaveToWorkspace = (next: boolean): void => {
-    setSaveToWorkspace(next)
+  const toggleSaveToWorkspace = (field: 'saveToWorkspace' | 'saveVideoToWorkspace', next: boolean): void => {
+    const setEnabled = field === 'saveToWorkspace' ? setSaveToWorkspace : setSaveVideoToWorkspace
+    setEnabled(next)
     setWorkspaceMessage(''); setWorkspaceMessageIsError(false)
-    void saveSetting('saveToWorkspace', next).catch((cause: unknown) => {
-      setSaveToWorkspace(snapshot.value?.saveToWorkspace ?? true)
+    void saveSetting(field, next).catch((cause: unknown) => {
+      setEnabled(snapshot.value?.[field] ?? true)
       setWorkspaceMessage(cause instanceof Error ? cause.message : String(cause))
       setWorkspaceMessageIsError(true)
     })
@@ -2136,12 +2140,19 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             <span className="dsh-ig-section-title">{t('workspaceSection')}</span>
             <div className="dsh-ig-field">
               <label className="dsh-ig-check-row">
-                <input type="checkbox" checked={saveToWorkspace} onChange={event => { toggleSaveToWorkspace(event.target.checked) }} disabled={!settingsWritable} />
+                <input type="checkbox" checked={saveToWorkspace} onChange={event => { toggleSaveToWorkspace('saveToWorkspace', event.target.checked) }} disabled={!settingsWritable} />
                 <span className="dsh-ig-label">{t('saveToWorkspace')}</span>
               </label>
               <span className="dsh-ig-hint">{t('saveToWorkspaceHint')}</span>
             </div>
-            {saveToWorkspace ? (
+            <div className="dsh-ig-field">
+              <label className="dsh-ig-check-row">
+                <input type="checkbox" checked={saveVideoToWorkspace} onChange={event => { toggleSaveToWorkspace('saveVideoToWorkspace', event.target.checked) }} disabled={!settingsWritable} />
+                <span className="dsh-ig-label">{t('saveVideoToWorkspace')}</span>
+              </label>
+              <span className="dsh-ig-hint">{t('saveVideoToWorkspaceHint')}</span>
+            </div>
+            {saveToWorkspace || saveVideoToWorkspace ? (
               <label className="dsh-ig-field">
                 <span className="dsh-ig-label">{t('folder')}</span>
                 <input

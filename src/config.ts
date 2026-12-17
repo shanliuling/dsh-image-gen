@@ -83,6 +83,12 @@ export {
 /** Default workspace subfolder that receives generated image files. */
 export const DEFAULT_WORKSPACE_FOLDER = 'dsh-image-gen'
 
+export function mediaFolder(folder: string | undefined, kind: 'images' | 'videos'): string {
+  const parent = (folder ?? DEFAULT_WORKSPACE_FOLDER).trim()
+  if (!parent) return kind
+  return parent.replace(/[\\/]+$/, '') + '/' + kind
+}
+
 /** Google tool-level controls. Aligned with gemini-3.1-flash-image's common set. */
 export const ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'] as const
 export const IMAGE_SIZES = ['1K', '2K', '4K'] as const
@@ -192,7 +198,9 @@ export interface Config {
   comfyuiTimeoutMs?: number
   /** Also write every generated image as a file under the session workspace. */
   saveToWorkspace?: boolean
-  /** Workspace subfolder for generated images; empty means the workspace root. */
+  /** Prefer one workspace MP4 over an internal attachment. */
+  saveVideoToWorkspace?: boolean
+  /** Workspace subfolder for generated media; empty means the workspace root. */
   workspaceFolder?: string
   /** Show the provider switcher beside the chat input. */
   showProviderPill?: boolean
@@ -296,6 +304,7 @@ export const Config = z.object({
   comfyuiWorkflowName: volatile(z.string().default('')),
   comfyuiTimeoutMs: volatile(z.number().min(1_000).max(3_600_000).default(DEFAULT_COMFYUI_TIMEOUT_MS)),
   saveToWorkspace: volatile(z.boolean().default(true)),
+  saveVideoToWorkspace: volatile(z.boolean().default(true)),
   workspaceFolder: volatile(z.string().default(DEFAULT_WORKSPACE_FOLDER)),
   showProviderPill: volatile(z.boolean().default(false)),
   tldrawLicenseKey: volatile(z.string().default('')),

@@ -8,6 +8,7 @@ import { isValidVaultKey } from './vault-store.js'
 
 /** Dependencies required by the gallery export route. */
 export interface ZipRouteDeps {
+  readVideo?(id: string): Promise<Buffer>
   readImage(ref: ImageAttachmentRef): Promise<StoredImageAttachment>
   /** Optional raw-vault reader: archives prefer original bytes when present. */
   readVault?(key: string, mediaType?: string): Promise<{ data: Uint8Array; mediaType: ImageMediaType } | undefined>
@@ -79,11 +80,15 @@ export async function serveZip(req: IncomingMessage, res: ServerResponse, deps: 
   }
   if (!Array.isArray(parsed)) return fail(400, 'invalid-request')
 
-  const items: ZipExportItem[] = []
+  const items: (ZipExportItem | { videoId: string })[] = []
   for (const entry of parsed) {
     const record = typeof entry === 'object' && entry !== null && !Array.isArray(entry)
       ? entry as Record<string, unknown>
       : undefined
+    if (deps.readVideo && typeof record?.videoId === 'string' && /^[a-f0-9-]{36}$/.test(record.videoId)) {
+      items.push({ videoId: record.videoId })
+      continue
+    }
     const attachment = parseImageAttachmentRef(record?.attachment)
     if (attachment === undefined) continue
     items.push({
@@ -99,7 +104,7 @@ export async function serveZip(req: IncomingMessage, res: ServerResponse, deps: 
   if (items.length > maxEntries) return fail(413, 'too-many-attachments')
 
   let declaredBytes = 0
-  for (const item of items) declaredBytes += item.attachment.bytes
+  for (const item of items) if ('attachment' in item) declaredBytes += item.attachment.bytes
   const maxArchiveBytes = deps.maxArchiveBytes ?? MAX_ARCHIVE_BYTES
   if (declaredBytes > maxArchiveBytes) return fail(413, 'archive-too-large')
 
@@ -138,6 +143,19 @@ export async function serveZip(req: IncomingMessage, res: ServerResponse, deps: 
     for (let index = 0; index < items.length; index += 1) {
       if (stopped()) return
       const item = items[index]!
+      if ('videoId' in item) {
+        try {
+          const data = await deps.readVideo!(item.videoId)
+          if (stopped()) return
+          await zip.add('video-' + item.videoId + '.mp4', data)
+        } catch (err) {
+          if (isClosed(zip, err)) return
+          if (err instanceof ZipTooLargeError) throw err
+          skipped.push(item.videoId + '\tvideo unavailable')
+        }
+        if (jobToken !== '') updateZipJob(jobToken, index + 1)
+        continue
+      }
       let original: { data: Uint8Array; mediaType: ImageMediaType } | undefined
       if (item.originalKey !== undefined && deps.readVault !== undefined) {
         try { original = await deps.readVault(item.originalKey, item.originalMediaType) } catch { original = undefined }

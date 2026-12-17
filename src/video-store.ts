@@ -1,26 +1,35 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, link, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { videoInfo } from './video-mp4.js'
+import { MAX_VIDEO_BYTES } from './video-api.js'
 import { prepareWorkspaceImageDir } from './workspace-save.js'
 import { resolveDshHome } from './vault-store.js'
 import type { VideoAsset } from './shared.js'
 
-export interface StoredVideo {
+type VideoSource =
+  | { ref: FileAttachmentRef; savedTo?: string; sha256?: never }
+  | { ref?: never; savedTo: string; sha256: string }
+
+export type StoredVideo = VideoSource & {
+  clipIds?: string[]
   owner: string
   asset: VideoAsset
-  ref: FileAttachmentRef
   elapsed: number
-  savedTo?: string
+}
+
+function videoDir() {
+  return join(resolveDshHome(), 'image-gen', 'videos')
 }
 
 function recordPath(id: string): string {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid video id')
-  return join(resolveDshHome(), 'image-gen', 'videos', id + '.json')
+  return join(videoDir(), id + '.json')
 }
 
 export async function storeVideo(record: StoredVideo): Promise<void> {
@@ -45,6 +54,105 @@ export async function readVideo(id: string): Promise<StoredVideo | undefined> {
   }
 }
 
+/** Only surface workbench outputs here. Chat results are scoped to their session. */
+export async function videoHistory(owner: string): Promise<VideoAsset[]> {
+  const dir = videoDir()
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  const assets: VideoAsset[] = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    const record = await readVideo(name.slice(0, -5)).catch(() => undefined)
+    if (record?.owner === owner && record.asset?.id + '.json' === name) assets.push(record.asset)
+  }
+  return assets.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/** Spool once so an unwritable workspace never requires a second upstream download. */
+export async function saveVideoBytes(
+  ctx: Context, data: AsyncIterable<Uint8Array>, signal: AbortSignal,
+  target?: { root: string; path: string },
+) {
+  const dir = videoDir()
+  await mkdir(dir, { recursive: true })
+  const staging = join(dir, randomUUID() + '.part')
+  const digest = createHash('sha256')
+  let bytes = 0
+  async function* chunks() {
+    for await (const chunk of data) {
+      bytes += chunk.byteLength
+      if (bytes > MAX_VIDEO_BYTES) throw new Error('Video exceeds size limit')
+      digest.update(chunk)
+      yield chunk
+    }
+  }
+  try {
+    await writeFile(staging, chunks(), { flag: 'wx', mode: 0o600, signal })
+    const info = { ...await videoInfo(staging), bytes }
+    let warning: string | undefined
+    if (target) {
+      try {
+        const savedTo = await exportVideo(target.root, target.path, staging, signal)
+        return { info, source: { savedTo, sha256: digest.digest('hex') } satisfies VideoSource }
+      } catch {
+        signal.throwIfAborted()
+        warning = 'Could not save to the workspace. The video was saved in DSH attachments instead.'
+      }
+    }
+    const ref = await ctx.attachments.saveFileStream({
+      name: 'generated-video.mp4', data: createReadStream(staging, { signal }), signal,
+    })
+    return { info, source: { ref } satisfies VideoSource, warning }
+  } finally {
+    await unlink(staging).catch(() => {})
+  }
+}
+
+// An editable workspace path can be replaced after generation. Verify the opened
+// file and stream from that handle. Reuse verification across range requests.
+const verified = new Map<string, string>()
+
+async function openVideo(ctx: Context, record: StoredVideo): Promise<FileHandle> {
+  const path = record.ref ? ctx.attachments.fileHostPath(record.ref) : record.savedTo
+  const size = record.asset.bytes
+  if (!path || !Number.isSafeInteger(size) || size <= 0 || size > MAX_VIDEO_BYTES) throw new Error('Video unavailable')
+  if (!record.ref && (!record.sha256 || await realpath(path) !== path)) throw new Error('Video path changed')
+  const file = await open(path, 'r')
+  try {
+    const stat = await file.stat({ bigint: true })
+    if (!stat.isFile() || Number(stat.size) !== size) throw new Error('Video size changed')
+    if (!record.ref) {
+      const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+      if (verified.get(record.sha256) !== stamp) {
+        const digest = createHash('sha256')
+        const buffer = Buffer.allocUnsafe(Math.min(size, 256 * 1024))
+        for (let pos = 0; pos < size;) {
+          const { bytesRead } = await file.read(buffer, 0, Math.min(size - pos, buffer.length), pos)
+          if (!bytesRead) throw new Error('Video truncated')
+          digest.update(buffer.subarray(0, bytesRead))
+          pos += bytesRead
+        }
+        if (digest.digest('hex') !== record.sha256) throw new Error('Video content changed')
+        if (verified.size >= 256) verified.clear()
+        verified.set(record.sha256, stamp)
+      }
+    }
+    return file
+  } catch (error) {
+    await file.close()
+    throw error
+  }
+}
+
+export async function readVideoForZip(ctx: Context, id: string): Promise<Buffer> {
+  const record = await readVideo(id)
+  if (!record) throw new Error('Video unavailable')
+  const file = await openVideo(ctx, record)
+  try { return await file.readFile() } finally { await file.close() }
+}
+
 export function checkVideoPath(path: string): void {
   if (!path || /^(?:[\\/]|[a-z]:)/i.test(path) || path.split(/[\\/]/).some(part => !part || part === '.' || part === '..' || /[:\0]/.test(part)) || !/\.mp4$/i.test(path)) {
     throw new Error('path must be a relative .mp4 file inside the session workspace')
@@ -60,8 +168,7 @@ export async function exportVideo(root: string, path: string, source: string, si
   try {
     await copyFile(source, staging)
     signal.throwIfAborted()
-    // Link the staged copy, never the immutable attachment. A user-supplied
-    // destination must not overwrite an existing file or follow a symlink.
+    // Publish without overwriting an existing file or following a symlink.
     await link(staging, target)
     return target
   } finally {
@@ -82,13 +189,13 @@ export async function serveVideo(ctx: Context, req: IncomingMessage, res: Server
   const fail = (status: number) => { res.writeHead(status); res.end() }
   if (req.method !== 'GET' && req.method !== 'HEAD') return fail(405)
   if (req.headers['sec-fetch-site'] === 'cross-site') return fail(403)
+  let file: FileHandle | undefined
   try {
     const params = new URL(req.url ?? '/', 'http://localhost').searchParams
     const record = await readVideo(params.get('id') ?? '')
-    const path = record && ctx.attachments.fileHostPath(record.ref)
-    if (!path || !record) return fail(404)
-    const size = (await stat(path)).size
-    if (size !== record.ref.bytes) return fail(404)
+    if (!record) return fail(404)
+    file = await openVideo(ctx, record)
+    const size = record.asset.bytes
     const range = req.headers.range ? videoRange(req.headers.range, size) : undefined
     if (req.headers.range && !range) {
       res.setHeader('content-range', 'bytes */' + size)
@@ -103,9 +210,11 @@ export async function serveVideo(ctx: Context, req: IncomingMessage, res: Server
       ...(params.has('download') ? { 'content-disposition': 'attachment; filename="video-' + record.asset.id + '.mp4"' } : {}),
     })
     if (req.method === 'HEAD') { res.end(); return }
-    await pipeline(createReadStream(path, { start, end }), res)
+    await pipeline(file.createReadStream({ start, end }), res)
   } catch {
     if (res.headersSent) res.destroy()
     else fail(404)
+  } finally {
+    await file?.close()
   }
 }

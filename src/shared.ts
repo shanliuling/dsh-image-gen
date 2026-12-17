@@ -70,8 +70,42 @@ export const THUMB_ROUTE = pluginRoute('thumb')
 export const PREVIEW_ROUTE = pluginRoute('preview')
 export const VAULT_ROUTE = pluginRoute('vault')
 export const VIDEO_ROUTE = pluginRoute('video')
+export const VIDEO_STUDIO_ROUTE = pluginRoute('video-studio')
+
+export const VIDEO_RATIOS = ['16:9', '9:16', '1:1'] as const
+
+export interface VideoStudioInput {
+  workspaceId?: string
+  channel: string
+  prompt: string
+  size: string
+  seconds: string
+}
+
+export interface VideoStudioTask extends VideoStudioInput {
+  task_id: string
+  createdAt: number
+  model: string
+  elapsed_seconds: number
+  status: 'submitting' | 'processing' | 'downloading' | 'completed' | 'failed' | 'timeout'
+  progress?: number
+  downloadedBytes?: number
+  asset?: VideoAsset
+  error?: string
+  warnings: string[]
+}
+
+export interface VideoStudioState {
+  channels: { id: string; label: string; model: string; configured: boolean }[]
+  tasks: VideoStudioTask[]
+  history: VideoAsset[]
+}
 
 export interface VideoAsset {
+  filmId?: string
+  shotIndex?: number
+  shotCount?: number
+  workspaceId?: string
   id: string
   model: string
   prompt: string

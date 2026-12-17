@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
-import { Check, Copy, Download, FileText, Heart, Trash2 } from 'lucide-react'
-import type { GalleryItem } from './gallery-store.js'
+import { Check, ChevronRight, Film, Copy, Download, FileText, Heart, Play, Trash2 } from 'lucide-react'
+import { VideoThumbnail } from './video-view.js'
+import { isVideo, type GalleryItem, type GalleryVideo, type GalleryMedia } from './gallery-store.js'
 import {
   galleryThumbKey,
   getGalleryThumb,
@@ -9,7 +10,7 @@ import {
   GALLERY_THUMB_WIDTH,
 } from './gallery-store.js'
 import { useInView } from './studio-helpers.js'
-import { thumbUrlFor } from '../shared.js'
+import { thumbUrlFor, videoUrl } from '../shared.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { copyImageBlob, createImageThumbnail, downloadBlobUrl } from './browser-image-utils.js'
 import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
@@ -21,16 +22,16 @@ import { GalleryGifTile } from './gif-gallery.js'
 
 /** Stable dispatchers shared by every card, so memoized cards never re-render for selection changes. */
 export interface GalleryCardActions {
-  click: (item: GalleryItem, index: number, event: MouseEvent) => void
-  toggleSelect: (item: GalleryItem, index: number, event: MouseEvent) => void
-  requestDelete: (item: GalleryItem) => void
+  click: (item: GalleryMedia, index: number, event: MouseEvent) => void
+  toggleSelect: (item: GalleryMedia, index: number, event: MouseEvent) => void
+  requestDelete: (item: GalleryMedia) => void
   preview: (item: GalleryItem, blob?: Blob) => void
   toast: (message: string) => void
 }
 
-export interface GalleryCardProps {
+export interface GalleryCardProps<T = GalleryItem> {
   lang: 'zh' | 'en'
-  item: GalleryItem
+  item: T
   index: number
   isManageMode: boolean
   isSelected: boolean
@@ -267,41 +268,143 @@ export const GalleryCard = memo(function GalleryCard({
         </div>
       </div>
 
-      {/* Lower metadata container aligned with mockup */}
-      <div className="dsh-ig-gallery-card-meta">
-        {/* Top badge */}
-        <div className="dsh-ig-card-badge-row">
-          <span className="dsh-ig-card-badge" title={badgeLabel}>
-            {badgeLabel}
+      <CardMeta {...{ item, actions, t }} />
+    </div>
+  )
+})
+
+function CardMeta({ item, actions, t }: Pick<GalleryCardProps<GalleryMedia>, 'item' | 'actions' | 't'>) {
+  const toggleFavorite = async (e: MouseEvent) => {
+    e.stopPropagation()
+    const nextStatus = await toggleFavoriteGalleryItem(item.id, isVideo(item))
+    actions.toast(nextStatus ? t('favoriteAdded') : t('favoriteRemoved'))
+  }
+
+  // Label for top badge: show model or fallback to provider
+  const badgeLabel = item.model || (isVideo(item) ? 'MP4' : item.provider)
+
+  return (
+    <div className="dsh-ig-gallery-card-meta">
+      {/* Top badge */}
+      <div className="dsh-ig-card-badge-row">
+        <span className="dsh-ig-card-badge" title={badgeLabel}>
+          {badgeLabel}
+        </span>
+      </div>
+
+      {/* Prompt single-line title */}
+      <div className="dsh-ig-gallery-card-prompt-line" title={item.prompt}>
+        {item.prompt}
+      </div>
+
+      {/* Bottom meta row: dimension/ratio + relative time + heart favorite */}
+      <div className="dsh-ig-card-footer-row">
+        <span className="dsh-ig-card-meta-text">
+          {isVideo(item) ? item.width + ' × ' + item.height : formatCardMeta(item)} · {formatRelativeTime(item.createdAt, t)}
+        </span>
+
+        <button
+          type="button"
+          className={`dsh-ig-card-fav-btn ${item.isFavorite ? 'is-favorited' : ''}`}
+          title={item.isFavorite ? t('favoriteRemoved') : t('favoriteAdded')}
+          onClick={(e) => {
+            void toggleFavorite(e)
+          }}
+        >
+          <Heart
+            size={15}
+            fill={item.isFavorite ? 'currentColor' : 'none'}
+          />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function GalleryClipGroup({ clips, t, onOpen, isManageMode, isSelected, onSelect, onDelete }: {
+  clips: GalleryVideo[]
+  t: GalleryCardProps['t']
+  onOpen: () => void
+  isManageMode: boolean
+  isSelected: boolean
+  onSelect: (event: MouseEvent) => void
+  onDelete: () => void
+}) {
+  const first = clips[0]!
+  const seconds = Math.round(clips.reduce((sum, item) => sum + item.seconds, 0))
+  return (
+    <div className={`dsh-ig-gallery-card dsh-ig-clip-group ${isSelected ? 'is-selected' : ''} ${isManageMode ? 'is-manage-mode' : ''}`}>
+      <button type="button" className="dsh-ig-clip-body" aria-pressed={isManageMode ? isSelected : undefined}
+        onClick={event => isManageMode || event.shiftKey ? onSelect(event) : onOpen()}>
+        <span className="dsh-ig-gallery-card-media">
+          {clips.slice(0, 3).map(clip => <VideoThumbnail key={clip.id} asset={clip} pixels={360} />)}
+          <span className="dsh-ig-video-open"><Film size={14} />{t('clipCount', { n: String(clips.length) })}</span>
+        </span>
+        <span className="dsh-ig-gallery-card-meta">
+          <span className="dsh-ig-card-badge">{t('clipGroup')} · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
+          <span className="dsh-ig-gallery-card-prompt-line" title={first.prompt}>{first.prompt}</span>
+          <span className="dsh-ig-card-footer-row">
+            <span className="dsh-ig-card-meta-text">{formatRelativeTime(first.createdAt, t)}</span>
+            <span className="dsh-ig-open-clips">{isManageMode
+              ? t(isSelected ? 'clearGroup' : 'selectGroup')
+              : <>{t('openClips')}<ChevronRight size={14} /></>}</span>
           </span>
-        </div>
+        </span>
+      </button>
+      <button type="button" className={`dsh-ig-card-checkbox ${isSelected ? 'is-checked' : ''}`}
+        aria-pressed={isSelected} title={t(isSelected ? 'clearGroup' : 'selectGroup')} onClick={onSelect}>
+        {isSelected && <Check size={11} strokeWidth={3} />}
+      </button>
+      {!isManageMode && <div className="dsh-ig-card-toolbar">
+        <button type="button" className="dsh-ig-tool-btn dsh-ig-tool-btn-danger"
+          title={t('removeGroup', { n: String(clips.length) })} onClick={onDelete}>
+          <Trash2 size={13} />
+        </button>
+      </div>}
+    </div>
+  )
+}
 
-        {/* Prompt single-line title */}
-        <div className="dsh-ig-gallery-card-prompt-line" title={item.prompt}>
-          {item.prompt}
-        </div>
-
-        {/* Bottom meta row: dimension/ratio + relative time + heart favorite */}
-        <div className="dsh-ig-card-footer-row">
-          <span className="dsh-ig-card-meta-text">
-            {formatCardMeta(item)} · {formatRelativeTime(item.createdAt, t)}
-          </span>
-
-          <button
-            type="button"
-            className={`dsh-ig-card-fav-btn ${item.isFavorite ? 'is-favorited' : ''}`}
-            title={item.isFavorite ? t('favoriteRemoved') : t('favoriteAdded')}
-            onClick={(e) => {
-              void toggleFavorite(e)
-            }}
-          >
-            <Heart
-              size={15}
-              fill={item.isFavorite ? 'currentColor' : 'none'}
-            />
-          </button>
+export const GalleryVideoCard = memo(function GalleryVideoCard({
+  item, index, isManageMode, isSelected, t, actions,
+}: GalleryCardProps<GalleryVideo>) {
+  const [hovered, setHovered] = useState(false)
+  const duration = Math.round(item.seconds)
+  const src = videoUrl(item.id)
+  return (
+    <div className={`dsh-ig-gallery-card dsh-ig-video-tile ${isSelected ? 'is-selected' : ''} ${isManageMode ? 'is-manage-mode' : ''}`}
+      onClick={event => actions.click(item, index, event)}
+      onPointerEnter={event => {
+        if (event.pointerType === 'mouse' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) setHovered(true)
+      }}
+      onPointerLeave={() => setHovered(false)}>
+      <div className="dsh-ig-gallery-card-media">
+        <button type="button" className={`dsh-ig-card-checkbox ${isSelected ? 'is-checked' : ''}`}
+          title={isSelected ? t('clearSelect') : t('manage')} onClick={e => actions.toggleSelect(item, index, e)}>
+          {isSelected && <Check size={11} strokeWidth={3} />}
+        </button>
+        <VideoThumbnail asset={item} pixels={480} />
+        {hovered && !isManageMode && <video src={src} muted playsInline autoPlay loop />}
+        <button type="button" className="dsh-ig-video-open" aria-label={t('playVideo') + ' ' + item.prompt}>
+          <Play size={12} fill="currentColor" />
+          {Math.floor(duration / 60)}:{String(duration % 60).padStart(2, '0')}
+        </button>
+        <div className="dsh-ig-card-toolbar">
+          <a className="dsh-ig-tool-btn" title={t('downloadVideo')} href={src + '&download=1'} download onClick={e => e.stopPropagation()}>
+            <Download size={13} />
+          </a>
+          <button type="button" className="dsh-ig-tool-btn" title={t('copyPpt')} onClick={async e => {
+            e.stopPropagation()
+            try {
+              await navigator.clipboard.writeText(item.prompt)
+              actions.toast(t('copiedPrompt'))
+            } catch { actions.toast(t('copyFailed')) }
+          }}><FileText size={13} /></button>
+          <button type="button" className="dsh-ig-tool-btn dsh-ig-tool-btn-danger" title={t('delete')}
+            onClick={e => { e.stopPropagation(); actions.requestDelete(item) }}><Trash2 size={13} /></button>
         </div>
       </div>
+      <CardMeta {...{ item, actions, t }} />
     </div>
   )
 })

@@ -424,7 +424,9 @@ Up to 10 per batch call; beyond that, the plugin tells the Agent to split the re
 <details>
 <summary><strong>Where are generated images saved?</strong></summary>
 
-When “Save to workspace” is enabled, chat results are saved to the `dsh-image-gen/` subdirectory of the current workspace by default. You can change this directory in Settings; compatible DSH versions can also list the files in the turn-end deliverables card. Studio candidates remain on the temporary canvas until you select which results should enter the gallery and be saved.
+In File storage, choose independently whether to save images and videos in the workspace. New files go to `dsh-image-gen/images/` and `dsh-image-gen/videos/` by default. Changing the parent folder leaves existing files in place. Compatible DSH versions can include images in the turn-end deliverables card. Image Studio candidates stay on the temporary canvas until you select which results to keep.
+
+Saving videos to the workspace is recommended. Each new video has one stored copy. An explicit relative path takes precedence. With workspace saving off or the workspace unavailable, DSH stores the video internally. Moving, renaming or deleting a workspace video may break playback. Turn off the current workspace filter to see older videos without workspace or session information.
 
 </details>
 

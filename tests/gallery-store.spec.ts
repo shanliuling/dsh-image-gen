@@ -83,6 +83,16 @@ beforeEach(() => { vi.resetModules() })
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('saveGalleryItem failure signalling', () => {
+  it('corrects a first-view timestamp on replay without moving it forward or losing favorites', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const { saveGalleryItem } = await loadStore()
+    await saveGalleryItem({ ...item('old'), isFavorite: true, createdAt: 500 })
+    await saveGalleryItem(item('old'))
+    await saveGalleryItem({ ...item('old'), createdAt: 600 })
+    expect(fake.records.get('old')).toMatchObject({ createdAt: 123, isFavorite: true })
+  })
+
   it('honors a deletion written by another tab after this tab cached the tombstones', async () => {
     const fake = createFakeIndexedDB()
     vi.stubGlobal('indexedDB', fake.indexedDB)

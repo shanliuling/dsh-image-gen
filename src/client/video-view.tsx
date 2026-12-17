@@ -1,88 +1,204 @@
-import { useEffect, useState } from 'react'
-import { Download, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Download, Film } from 'lucide-react'
 import { videoUrl, type VideoAsset } from '../shared.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
-import { galleryVideos, subscribeGallery, updateGalleryVideo } from './gallery-store.js'
+import { syncGalleryVideos } from './gallery-store.js'
 
 type Language = 'zh' | 'en'
-interface VideoState { asset: VideoAsset; seq: number }
+interface VideoState { film?: VideoAsset; assets: readonly VideoAsset[]; seq: number }
 
-function videoFrom(event: { type: string; data: Record<string, unknown> }): VideoAsset | undefined {
-  const data = event.data
-  let meta = data.meta as { kind?: string; asset?: VideoAsset } | undefined
-  if (event.type === 'tool/ptc-dispatch' && data.name === 'video_result' && !data.isError && Array.isArray(data.content)) {
-    const text = data.content.find(block => block?.type === 'text')?.text
-    try { meta = { kind: 'dsh-video', asset: JSON.parse(text).asset } } catch { return undefined }
-  } else if (event.type !== 'tool/result') return undefined
-  const asset = meta?.asset
-  if (meta?.kind !== 'dsh-video' || !asset || typeof asset.id !== 'string' || !/^[a-f0-9-]{36}$/.test(asset.id)
-    || typeof asset.model !== 'string' || typeof asset.prompt !== 'string' || !Array.isArray(asset.warnings)
-    || !asset.warnings.every(w => typeof w === 'string') || ![asset.createdAt, asset.width, asset.height, asset.seconds, asset.bytes].every(Number.isFinite)) return undefined
-  return asset
+function validAsset(asset?: VideoAsset): asset is VideoAsset {
+  return !!asset && typeof asset.id === 'string' && /^[a-f0-9-]{36}$/.test(asset.id)
+    && typeof asset.model === 'string' && typeof asset.prompt === 'string' && Array.isArray(asset.warnings)
+    && asset.warnings.every(w => typeof w === 'string') && [asset.createdAt, asset.width, asset.height, asset.seconds, asset.bytes].every(Number.isFinite)
+    && (asset.filmId === undefined || (/^[a-f0-9-]{36}$/.test(asset.filmId) && Number.isInteger(asset.shotIndex)))
 }
 
-// A repeated video_result refers to the same asset and keeps its first chat position.
+function videoFrom(event: { type: string; data: Record<string, unknown> }) {
+  const data = event.data
+  let meta = data.meta as { kind?: string; asset?: VideoAsset; film?: VideoAsset; clips?: VideoAsset[] } | undefined
+  if (event.type === 'tool/ptc-dispatch' && data.name === 'video_result' && !data.isError && Array.isArray(data.content)) {
+    const text = data.content.find(block => block?.type === 'text')?.text
+    try { meta = { ...JSON.parse(text), kind: 'dsh-video' } } catch { return undefined }
+  } else if (event.type !== 'tool/result') return undefined
+  const asset = meta?.asset
+  if (meta?.kind !== 'dsh-video' || !validAsset(asset)) return
+  if (validAsset(meta.film) && meta.film.id === asset.filmId && Array.isArray(meta.clips) && meta.clips.length
+    && meta.clips.every(item => validAsset(item) && item.filmId === asset.filmId)) {
+    return { assets: meta.clips, film: meta.film }
+  }
+  return { assets: [asset] }
+}
+
+// DSH replays later starts with the same identity through update, even when
+// assistant text or other tools appear between results. Keep the first anchor.
 export const videoDefinition: ConversationNodeDefinitionLike<VideoState> = {
   kind: 'dsh-video-result',
   target: 'chat',
   match(event) {
-    const asset = videoFrom(event)
-    return asset ? { id: asset.id, role: 'start' } : null
+    const asset = videoFrom(event)?.assets[0]
+    if (!asset) return null
+    if (asset.filmId) return { id: 'film:' + asset.filmId, role: 'start' }
+    const { turn, rootCallId } = event.data
+    if (typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 0) return { id: 'turn:' + turn, role: 'start' }
+    // PTC sub-calls can lack turn metadata. Only group proven siblings.
+    if (event.type === 'tool/ptc-dispatch' && typeof rootCallId === 'string' && rootCallId) {
+      return { id: 'ptc:' + rootCallId, role: 'start' }
+    }
+    return { id: asset.id, role: 'start' }
   },
-  start(_context, match) { return { asset: videoFrom(match.event)!, seq: match.event.seq } },
-  update(context) { return context.state },
+  start(_context, match) { return { ...videoFrom(match.event)!, seq: match.event.seq } },
+  update({ state }, match) {
+    const next = videoFrom(match.event)
+    if (!next || state.film) return state
+    if (next.film) return { ...state, ...next }
+    const asset = next.assets[0]!
+    if (state.assets.some(item => item.id === asset.id)) return state
+    const assets = [...state.assets, asset]
+    if (asset.filmId) assets.sort((a, b) => a.shotIndex! - b.shotIndex!)
+    return { ...state, assets }
+  },
   buildViewNode({ key, id, state }) {
     return state ? { key, id, kind: 'dsh-video-result', target: 'chat', location: { kind: 'session' },
       anchorSeq: state.seq, visibility: 'visible', data: state } : null
   },
 }
 
-function VideoCard({ asset, lang, gallery = false }: { asset: VideoAsset; lang: Language; gallery?: boolean }) {
+function VideoCard({ asset, lang, children }: {
+  asset: VideoAsset; lang: Language; children?: ReactNode
+}) {
   const zh = lang === 'zh'
   const [error, setError] = useState('')
   const url = videoUrl(asset.id)
-  useEffect(() => {
-    if (!gallery) void updateGalleryVideo(asset).catch(() => setError(zh ? '未能写入画廊' : 'Could not save to Gallery'))
-  }, [asset.id, gallery, zh])
-  const remove = async () => {
-    if (!window.confirm(zh ? '从画廊移除视频？对话附件和工作区文件会保留。' : 'Remove from Gallery? Chat attachments and workspace files will be kept.')) return
-    try { await updateGalleryVideo(asset, true) } catch { setError(zh ? '未能移除视频' : 'Could not remove video') }
-  }
-  return <article className="dsh-ig-video" style={{ minWidth: 0, maxWidth: 640, display: 'grid', gap: 8, paddingBlock: 8, fontSize: 13 }}>
-    <video controls playsInline preload={gallery ? 'none' : 'metadata'} src={url} aria-label={asset.prompt}
-      onError={() => setError(zh ? '无法播放此视频，请检查附件或下载查看。' : 'Cannot play this video. Check the attachment or try downloading.')}
-      style={{ width: '100%', aspectRatio: asset.width + '/' + asset.height, maxHeight: gallery ? 320 : '55vh', background: '#101114', borderRadius: 10 }} />
+  useEffect(() => { setError('') }, [asset.id])
+  return <article className="dsh-ig-video" style={{ minWidth: 0, maxWidth: 640, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, paddingBlock: 8, fontSize: 13 }}>
+    <video key={asset.id} controls playsInline preload="metadata" src={url} aria-label={asset.prompt}
+      onError={() => setError(zh ? '视频无法播放，请检查源文件是否已移动、删除或修改。' : 'Cannot play video. Check whether the source file was moved, deleted or changed.')}
+      style={{ width: '100%', aspectRatio: asset.width + '/' + asset.height, maxHeight: '55vh', background: '#101114', borderRadius: 10 }} />
+    {children}
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
       <span style={{ opacity: 0.8, marginRight: 'auto', overflowWrap: 'anywhere' }}>{asset.model} · {asset.width}×{asset.height} · {asset.seconds || '—'}s</span>
       <a href={url + '&download=1'} download={'video-' + asset.id + '.mp4'} style={{ display: 'inline-flex', gap: 4, alignItems: 'center', color: 'inherit' }}>
         <Download size={14} />{zh ? '下载' : 'Download'}
       </a>
-      {gallery && <button type="button" onClick={() => void remove()} aria-label={zh ? '从画廊移除' : 'Remove from Gallery'}><Trash2 size={15} /></button>}
     </div>
-    {gallery && <div style={{ overflowWrap: 'anywhere' }}>{asset.prompt}</div>}
     {asset.warnings.map((warning, i) => <div key={i} role="note">{warning}</div>)}
     {error && <div role="alert">{error}</div>}
   </article>
 }
 
-export function VideoResultNode({ node, locale }: { node: { data: VideoState }; locale?: LocaleService }) {
-  return <VideoCard asset={node.data.asset} lang={locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh'} />
+/** Decode a single frame only for visible thumbnails, then release the decoder. */
+export function VideoThumbnail({ asset, pixels = 180 }: { asset: VideoAsset; pixels?: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const target = canvas.current
+    if (!target) return
+    const source = document.createElement('video')
+    function release() {
+      source.onloadeddata = source.onerror = null
+      source.removeAttribute('src')
+      source.load()
+    }
+    const load = () => {
+      source.muted = true
+      source.playsInline = true
+      source.onloadeddata = () => {
+        target.getContext('2d')?.drawImage(source, 0, 0, target.width, target.height)
+        release()
+      }
+      source.onerror = release
+      source.src = videoUrl(asset.id) + '#t=0.1'
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      load()
+      return release
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect()
+        load()
+      }
+    })
+    observer.observe(target)
+    return () => { observer.disconnect(); release() }
+  }, [asset.id, pixels])
+  const scale = pixels / Math.max(asset.width, asset.height, 1)
+  return <canvas ref={canvas} width={Math.max(1, Math.round(asset.width * scale))} height={Math.max(1, Math.round(asset.height * scale))} />
 }
 
-export function VideoGallery({ lang }: { lang: Language }) {
-  const [items, setItems] = useState<VideoAsset[]>([])
+export function VideoResultNode({ node, locale, sessionId }: { node: { data: VideoState }; locale?: LocaleService; sessionId?: string }) {
+  const { assets, film } = node.data
+  const [showClips, setShowClips] = useState(false)
+  const zh = !locale?.getSnapshot?.().active?.startsWith('en')
+  const [selected, select] = useState(assets[0]?.id)
   const [failed, setFailed] = useState(false)
+  const strip = useRef<HTMLDivElement>(null)
+  const index = Math.max(0, assets.findIndex(item => item.id === selected))
+  const asset = assets[index]!
+  const multiple = assets.length > 1
+
+  // Save every result, including clips the user never selects.
   useEffect(() => {
-    let active = true
-    const load = () => void galleryVideos().then(list => { if (active) setItems(list) }, () => { if (active) setFailed(true) })
-    load()
-    const stop = subscribeGallery(load)
-    return () => { active = false; stop() }
-  }, [])
-  if (failed) return <div role="alert">{lang === 'zh' ? '无法读取视频列表' : 'Could not load videos'}</div>
-  if (!items.length) return <div className="dsh-ig-gallery-empty">{lang === 'zh' ? '对话中生成的视频会保存在这里。' : 'Videos delivered in chat appear here.'}</div>
-  return <div style={{ display: 'grid', gap: 18, alignItems: 'start', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', padding: 16 }}>
-    {items.map(asset => <VideoCard key={asset.id} asset={asset} lang={lang} gallery />)}
-  </div>
+    // The chat node already resolved the turn or PTC root. Its first asset
+    // is globally unique even on hosts that omit the session prop.
+    const clipGroup = assets[0]?.filmId ?? (assets.length > 1 ? assets[0]!.id : undefined)
+    const originals = assets.map((asset, clipIndex) => ({
+      ...asset,
+      ...(sessionId ? { sessionId } : {}),
+      ...(clipGroup ? { clipGroup, clipIndex: asset.shotIndex ? asset.shotIndex - 1 : clipIndex } : {}),
+    }))
+    void syncGalleryVideos(film ? [...originals, { ...film, ...(sessionId ? { sessionId } : {}) }] : originals)
+      .catch(() => setFailed(true))
+  }, [assets, film, sessionId])
+  useEffect(() => {
+    const list = strip.current
+    const button = list?.children[index]
+    if (!list || !button) return
+    const outer = list.getBoundingClientRect()
+    const inner = button.getBoundingClientRect()
+    if (inner.left < outer.left) list.scrollLeft += inner.left - outer.left
+    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right
+  }, [index, showClips])
+
+  function move(delta: number) {
+    const next = assets[index + delta]
+    if (next) select(next.id)
+  }
+
+  return <>
+    <VideoCard asset={film && !showClips ? film : asset} lang={zh ? 'zh' : 'en'}>
+      {film && <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <strong style={{ marginRight: 'auto', overflowWrap: 'anywhere' }}>{film.prompt}</strong>
+        <button type="button" aria-expanded={showClips} onClick={() => setShowClips(!showClips)}>
+          {showClips ? (zh ? '返回成片' : 'Back to film') : (zh ? '查看原片 · ' + assets.length + ' 段' : 'View ' + assets.length + ' original clips')}
+        </button>
+      </div>}
+      {multiple && (!film || showClips) && <div className="dsh-ig-clips" role="group" aria-label={zh ? '本轮视频' : 'Videos in this turn'}>
+        <div className="dsh-ig-clip-nav">
+          <Film size={15} />
+          <span>{zh ? '视频片段' : 'Clips'}</span>
+          <button type="button" disabled={index === 0} onClick={() => move(-1)} aria-label={zh ? '上一段' : 'Previous clip'}><ChevronLeft size={16} /></button>
+          <span aria-live="polite">{index + 1} / {assets.length}</span>
+          <button type="button" disabled={index === assets.length - 1} onClick={() => move(1)} aria-label={zh ? '下一段' : 'Next clip'}><ChevronRight size={16} /></button>
+        </div>
+        <div ref={strip} className="dsh-ig-clip-strip" onKeyDown={event => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          event.preventDefault()
+          event.stopPropagation()
+          const delta = event.key === 'ArrowLeft' ? -1 : 1
+          move(delta)
+          strip.current?.querySelectorAll('button')[index + delta]?.focus({ preventScroll: true })
+        }}>
+          {assets.map((item, i) => <button type="button" key={item.id} aria-pressed={i === index}
+            aria-label={zh ? '第 ' + (i + 1) + ' 段，' + item.seconds + ' 秒' : 'Clip ' + (i + 1) + ', ' + item.seconds + 's'}
+            title={item.prompt} tabIndex={i === index ? 0 : -1} onClick={() => select(item.id)}>
+            <VideoThumbnail asset={item} />
+            <span>{String(i + 1).padStart(2, '0')}</span><span>{item.seconds}s</span>
+          </button>)}
+        </div>
+      </div>}
+    </VideoCard>
+    {failed && <div role="alert">{zh ? '未能写入素材库' : 'Could not save to Gallery'}</div>}
+  </>
 }

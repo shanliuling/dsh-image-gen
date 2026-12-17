@@ -1,4 +1,4 @@
-import { isGalleryItemTombstoned, saveGalleryItem, type GalleryItem } from './gallery-store.js'
+import { isGalleryItemTombstoned, saveGalleryItem, isVideo, type GalleryMedia, type GalleryItem } from './gallery-store.js'
 import { VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, ZIP_ROUTE, vaultUrlFor } from '../shared.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 
@@ -178,8 +178,8 @@ function zipEntryName(item: GalleryItem): string {
  * A real form navigation would replace the SPA, so the response lands in an
  * off-screen iframe and the browser download manager owns the transfer.
  */
-export function postZipDownload(items: GalleryItem[], token: string): void {
-  const payload = items.map(item => ({
+export function postZipDownload(items: GalleryMedia[], token: string): void {
+  const payload = items.map(item => isVideo(item) ? { videoId: item.id } : ({
     name: zipEntryName(item),
     attachment: {
       attachmentId: item.attachment.attachmentId,

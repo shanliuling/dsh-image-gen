@@ -5,6 +5,8 @@ import { VAULT_KEY_PATTERN } from '../shared.js'
 export const IMAGE_RESULT_NODE_KIND = 'dsh-image-result'
 
 export interface ImageResultPresentation {
+  /** Time of the original tool result, even when an old chat is replayed. */
+  readonly createdAt?: number
   /**
    * The stored raster attachment. Absent for an SVG result, which the
    * attachment layer cannot store and which travels as `svg` markup instead.
@@ -41,6 +43,7 @@ interface ImageResultState {
 }
 
 interface EventLike {
+  readonly time?: number
   readonly type: string
   readonly seq: number
   readonly data: Record<string, unknown>
@@ -66,6 +69,10 @@ export interface ConversationNodeDefinitionLike<State> {
   start(context: ContextLike<State>, match: MatchLike, reader: unknown): State
   update(context: ContextLike<State> & { readonly state: State }, match: MatchLike): State
   buildViewNode(context: ContextLike<State>): Record<string, unknown> | null
+}
+
+function timedResult(result: ImageResultPresentation, { time, seq }: EventLike) {
+  return { ...result, seq, ...(time && time > 0 && Number.isFinite(time) ? { createdAt: time } : {}) }
 }
 
 /** Default definition for the successful images from each Tool invocation. */
@@ -102,7 +109,7 @@ export function createImageResultDefinition(): ConversationNodeDefinitionLike<Im
       if (match.event.type === 'tool/ptc-dispatch') {
         const results = imageResultsFromPtcDispatch(match.event)
         if (results.length === 0) throw new Error('dsh-image-result start requires a plugin image dispatch')
-        return { results: results.map(result => ({ ...result, seq: match.event.seq })) }
+        return { results: results.map(result => timedResult(result, match.event)) }
       }
       const turn = eventTurn(match.event)
       const results = match.event.type === 'tool/result'
@@ -111,13 +118,13 @@ export function createImageResultDefinition(): ConversationNodeDefinitionLike<Im
       if (turn === undefined || results.length === 0) {
         throw new Error('dsh-image-result start requires an image Tool result')
       }
-      return { turn, results: results.map(result => ({ ...result, seq: match.event.seq })) }
+      return { turn, results: results.map(result => timedResult(result, match.event)) }
     },
     update: (context, match) => {
       if (match.event.type !== 'tool/ptc-dispatch') return context.state
       // Defensive merge: a re-dispatch of the same sub-call must not duplicate.
       return imageResultsFromPtcDispatch(match.event).reduce(
-        (state, result) => appendResult(state, result, match.event.seq), context.state,
+        (state, result) => appendResult(state, result, match.event), context.state,
       )
     },
     buildViewNode: (context) => {
@@ -159,13 +166,13 @@ export function resultIdentity(result: ImageResultPresentation): string {
 function appendResult(
   state: ImageResultState,
   result: ImageResultPresentation,
-  seq: number,
+  event: EventLike,
 ): ImageResultState {
   const identity = resultIdentity(result)
   if (state.results.some(candidate => resultIdentity(candidate) === identity)) {
     return state
   }
-  return { ...state, results: [...state.results, { ...result, seq }] }
+  return { ...state, results: [...state.results, timedResult(result, event)] }
 }
 
 /** Parse the plugin-owned durable presentation metadata from a Tool result event. */

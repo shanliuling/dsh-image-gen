@@ -75,7 +75,7 @@ describe('promoted image result conversation node', () => {
       kind: 'dsh-image-result',
       anchorSeq: 4,
       location: { kind: 'session' },
-      data: { results: [{ attachment, prompt: 'a promoted image' }] },
+      data: { results: [{ attachment, prompt: 'a promoted image', createdAt: 4000 }] },
     })
   })
 
@@ -206,6 +206,7 @@ describe('ptc dispatch image results (#38)', () => {
       location: { kind: 'session' },
       data: {
         results: [{
+          createdAt: 19000,
           attachment: { attachmentId: 'sha256:ptc-image', mediaType: 'image/png' },
           prompt: 'a q-version comic',
           provider: 'openai-compat',

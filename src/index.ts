@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import { defineTool, type ToolResult } from '@deepseek-ai/dsh-tools'
-import { Config, migrateOpenAICompatConfig, resolveProvider, selectComfyUIWorkflow, withOpenAICompatChannel, withProviderOverrides, type AspectRatio, type ImageSize } from './config.js'
+import { Config, mediaFolder, migrateOpenAICompatConfig, resolveProvider, selectComfyUIWorkflow, withOpenAICompatChannel, withProviderOverrides, type AspectRatio, type ImageSize } from './config.js'
 import { providerTransport } from './provider-transport.js'
 import { withGenerationTimeout } from './generation-timeout.js'
 import { requireApiKey, resolveApiKey } from './credentials.js'
@@ -34,7 +34,7 @@ import { type ResolvedReferenceImage, resolveReferenceImages } from './reference
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, registerSubscriptionRoutes, subscriptionToolParameters, SubscriptionManager } from './subscription.js'
-import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
+import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
@@ -51,7 +51,8 @@ import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
 import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
 import { registerVideoTools } from './video-tools.js'
-import { serveVideo } from './video-store.js'
+import { videoStudioHandler } from './video-studio-route.js'
+import { readVideoForZip, serveVideo } from './video-store.js'
 
 export { Config } from './config.js'
 export { IMAGE_ROUTE, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, imageAttachmentFromMeta } from './image-route.js'
@@ -347,6 +348,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
     registerSubscriptionRoutes(webCtx, subscriptionManager, getWebAdmission)
+    const videoStudio = videoStudioHandler(webCtx, current)
+    webCtx.effect(() => register({
+      kind: 'exact', path: VIDEO_STUDIO_ROUTE, handler: videoStudio,
+    }), 'dsh-image-gen: video studio route')
     webCtx.effect(() => register({
       kind: 'exact', path: VIDEO_ROUTE,
       handler: (req, res) => serveVideo(webCtx, req, res),
@@ -388,6 +393,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     webCtx.effect(() => register({
       kind: 'exact', path: ZIP_ROUTE,
       handler: (req, res) => serveZip(req, res, {
+        readVideo: id => readVideoForZip(webCtx, id),
         readImage: ref => ctx.attachments.readImage(ref),
         readVault: (key, mediaType) => readOriginal(vaultConfig(), key, mediaType),
         maxEntries: 2000,
@@ -439,7 +445,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           }
           return saveImageToWorkspace({
             workspaceRoot: options.workspaceRoot,
-            folder: current().workspaceFolder,
+            folder: mediaFolder(current().workspaceFolder, 'images'),
             attachmentId: options.attachmentId,
             mediaType: options.mediaType,
             data: options.data,
@@ -1015,7 +1021,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         source: references[0], model: active.model, baseURL: active.baseURL, apiKey, transport: providerTransport(config.providerProxies, 'seedream'),
         prompt: args.prompt, size: args.size, maxImages: args.max_images, watermark: active.arkOptions.watermark ?? true,
         requestTimeoutMs: cloudTimeoutFor(config.cloudTimeoutMs, true),
-        workspaceRoot, folder: config.workspaceFolder, maxBytes, signal: exec.signal,
+        workspaceRoot, folder: mediaFolder(config.workspaceFolder, 'images'), maxBytes, signal: exec.signal,
         strictImageDownloads: config.strictImageDownloads === true,
       })
     },
@@ -1214,7 +1220,7 @@ async function saveGenerated(
   if (workspaceRoot === undefined) return value
   knownRoots?.add(workspaceRoot)
   try {
-    value.savedTo = await saveImageToWorkspace({ workspaceRoot, folder: config.workspaceFolder, attachmentId: attachment.attachmentId, mediaType: raster.mediaType, data: raster.data, signal: exec.signal })
+    value.savedTo = await saveImageToWorkspace({ workspaceRoot, folder: mediaFolder(config.workspaceFolder, 'images'), attachmentId: attachment.attachmentId, mediaType: raster.mediaType, data: raster.data, signal: exec.signal })
   } catch (error) {
     exec.signal.throwIfAborted()
     ctx.logger.warn(`dsh-image-gen: failed to save image to workspace: ${error instanceof Error ? error.message : String(error)}`)
@@ -1252,7 +1258,7 @@ async function saveGeneratedSvg(
     // The file name is content-addressed exactly like a raster attachment, so
     // the same drawing always lands on the same .svg path.
     value.savedTo = await saveImageToWorkspace({
-      workspaceRoot, folder: config.workspaceFolder,
+      workspaceRoot, folder: mediaFolder(config.workspaceFolder, 'images'),
       attachmentId: `sha256:${createHash('sha256').update(generated.data).digest('hex')}`,
       mediaType: 'image/svg+xml', data: generated.data, signal: exec.signal,
     })

@@ -157,6 +157,7 @@ function ImageResultCard({
   const baseGalleryRecord = (presentation: RasterImageResult): GalleryRecord => ({
     id: imageVersionKey(String(presentation.attachment.attachmentId), presentation.original),
     attachment: presentation.attachment,
+    ...(presentation.createdAt ? { createdAt: presentation.createdAt } : {}),
     prompt: presentation.prompt,
     provider: presentation.provider as ImageProvider,
     ...(presentation.channel === undefined ? {} : { channel: presentation.channel }),
@@ -240,7 +241,7 @@ function ImageResultCard({
   useEffect(() => {
     if (result === undefined) return
     void persistGalleryRecord(baseGalleryRecord(result))
-  }, [result?.attachment.attachmentId])
+  }, [result?.attachment.attachmentId, result?.createdAt, sessionId])
 
   useEffect(() => {
     if (!originId) return

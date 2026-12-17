@@ -1,5 +1,50 @@
-import type { GalleryItem } from './gallery-store.js'
+import { isVideo, type GalleryMedia, type GalleryVideo, type GalleryItem } from './gallery-store.js'
 import type { DictKey } from './gallery-i18n.js'
+
+interface GalleryRow {
+  item: GalleryMedia
+  clips?: GalleryVideo[]
+}
+
+/** Shift selection follows visible cards, including every matching clip in each group. */
+export function toggleGalleryRow(
+  selected: ReadonlySet<string>, rows: GalleryRow[], index: number, anchor: number | null,
+) {
+  const next = new Set(selected)
+  const range = anchor === null ? [rows[index]!] : rows.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)
+  for (const row of range) {
+    const members = row.clips ?? [row.item]
+    const clear = anchor === null && members.every(item => selected.has(item.id))
+    for (const item of members) {
+      if (clear) next.delete(item.id)
+      else next.add(item.id)
+    }
+  }
+  return next
+}
+
+/** Group only the clips surviving the current filters, at the first matching position. */
+export function galleryRows(items: GalleryMedia[], expanded: boolean) {
+  const groups = new Map<string, GalleryVideo[]>()
+  if (!expanded) {
+    for (const item of items) {
+      if (!isVideo(item) || !item.clipGroup) continue
+      const clips = groups.get(item.clipGroup)
+      if (clips) clips.push(item)
+      else groups.set(item.clipGroup, [item])
+    }
+  }
+  const rows: GalleryRow[] = []
+  items.forEach(item => {
+    const clips = isVideo(item) && item.clipGroup ? groups.get(item.clipGroup) : undefined
+    if (!clips || clips.length < 2) rows.push({ item })
+    else if (clips[0] === item) rows.push({ item, clips })
+  })
+  for (const clips of groups.values()) {
+    clips.sort((a, b) => (a.clipIndex ?? 0) - (b.clipIndex ?? 0))
+  }
+  return { rows, groups }
+}
 
 export function formatRelativeTime(
   timestamp: number,
@@ -30,19 +75,23 @@ function hasImageDimensions(item: GalleryItem): boolean {
   return Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0
 }
 
+function pixelRatio(width: number, height: number): string {
+  for (const [label, value] of [
+    ['1:1', 1], ['16:9', 16 / 9], ['9:16', 9 / 16],
+    ['4:3', 4 / 3], ['3:4', 3 / 4], ['3:2', 3 / 2], ['2:3', 2 / 3],
+  ] as const) {
+    if (Math.abs(width / height / value - 1) < 0.08) return label
+  }
+  return 'custom'
+}
+
 /** Extract standard aspect ratio for precise filtering */
-export function getItemRatio(item: GalleryItem): string {
+export function getItemRatio(item: GalleryMedia): string {
+  if (isVideo(item)) return pixelRatio(item.width, item.height)
   // Imports have no requested ratio; subscription output can ignore one.
   // Filter these cards by saved pixels, including records imported earlier.
   if ((item.provider === 'import' || item.provider === 'chatgpt-sub') && hasImageDimensions(item)) {
-    const actual = item.attachment.width / item.attachment.height
-    for (const [label, value] of [
-      ['1:1', 1], ['16:9', 16 / 9], ['9:16', 9 / 16],
-      ['4:3', 4 / 3], ['3:4', 3 / 4], ['3:2', 3 / 2], ['2:3', 2 / 3],
-    ] as const) {
-      if (Math.abs(actual / value - 1) < 0.08) return label
-    }
-    return 'custom'
+    return pixelRatio(item.attachment.width, item.attachment.height)
   }
   if (item.aspectRatio && item.aspectRatio !== 'custom') {
     return item.aspectRatio
