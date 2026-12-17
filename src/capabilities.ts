@@ -21,6 +21,8 @@
  *   values incl. auto) + resolution 1k/2k.
  * - zhipu (glm-image): 7 recommended sizes (32-divisible, ≤2^22 px); quality
  *   hd only (standard exists on cogview-4, hd works on both).
+ * - imagineart (imagineart-2.0): aspect_ratio only (10 values incl. auto on
+ *   the edit twin); no size or quality parameter.
  * - chatgpt-sub (gpt-image-2.6-flare): the private Codex route accepts the
  *   same size/quality request fields as the public Image API, but may return
  *   different effective dimensions/quality. Treat these options as requests.
@@ -175,6 +177,12 @@ export const CLOUD_CAPABILITIES: Record<Exclude<CloudImageProvider, 'openai-comp
     '1:1',
     'hd',
     ratio => ZHIPU_SIZE_TABLE[ratio] ?? '1280x1280',
+  ),
+  imagineart: capability(
+    ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'],
+    [STANDARD],
+    'auto',
+    'standard',
   ),
 }
 
