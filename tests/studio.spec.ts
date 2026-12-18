@@ -121,7 +121,7 @@ describe('image workbench provider capabilities', () => {
 
     const dashscope = studioProfile({}, 'dashscope', true)
     expect(dashscope).toMatchObject({ model: DEFAULT_DASHSCOPE_MODEL, defaultRatio: '1:1', defaultQuality: '1K', configured: true })
-    expect(dashscope.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'])
+    expect(dashscope.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'])
     expect(dashscope.qualityOptions.map(o => o.value)).toEqual(['512', '1K', '2K'])
 
     // xAI takes aspect_ratio+resolution, not size — the profile must not offer

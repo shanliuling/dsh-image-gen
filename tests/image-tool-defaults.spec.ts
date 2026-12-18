@@ -73,6 +73,36 @@ describe('image tool defaults and placeholders', () => {
     const legacyActive = imageToolContext({ provider: 'openai-compat', openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'relay-generate', openaiCompatChannels: [relay2] } as never)
     expect(legacyActive).toContain('generation model: "relay-generate"')
   })
+
+  it('explains how to request an exact DashScope size', () => {
+    const text = imageToolContext({ provider: 'dashscope', dashscopeModel: 'qwen-image-3.0' } as never)
+    expect(text).toContain('DashScope requires pixel dimensions in size')
+    expect(text).toContain('aspect_ratio is mapped to a supported pixel size')
+    expect(text).toContain('1024x1536')
+  })
+
+  it('maps DashScope chat aspect ratios for generation and editing', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/services/aigc/multimodal-generation/generation')) {
+        return Response.json({ output: { choices: [{ message: { content: [{ image: 'https://dashscope-result.example/image.png' }] } }] } })
+      }
+      return new Response(new Uint8Array(Buffer.from('png')), { headers: { 'content-type': 'image/png' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const h = harness()
+    h.config.provider = 'dashscope'
+    h.config.dashscopeModel = 'qwen-image-3.0'
+
+    await h.tool('generate_image').execute({ prompt: 'a portrait', aspect_ratio: '3:4' }, h.exec)
+    await h.tool('edit_image').execute({ prompt: 'keep the portrait', aspect_ratio: '3:4' }, h.exec)
+
+    const generation = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))
+    const edit = JSON.parse(String(fetchMock.mock.calls[2]![1]!.body))
+    expect(generation.parameters.size).toBe('864*1152')
+    expect(edit.parameters.size).toBe('864*1152')
+  })
+
   it('lists the ComfyUI workflow names the workflow argument accepts', () => {
     expect(imageToolContext({ provider: 'openai' } as never)).not.toContain('ComfyUI workflows')
     const workflows = [{ name: '人像 "8步"', json: '{}' }, { name: 'landscape', json: '{}' }]

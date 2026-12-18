@@ -109,7 +109,8 @@ function comfyUIFrame(workflowName: string, slots: { size: boolean }, args: { si
   return { size: comfyUIRequestedSize(args.size, args.aspect_ratio) ?? { ...COMFYUI_DEFAULT_SIZE } }
 }
 
-const dashScopeRatios = CLOUD_CAPABILITIES.dashscope.ratioOptions.map(option => option.value)
+// Studio can send custom pixel presets. Keep the narrower chat aspect_ratio contract.
+const dashScopeRatios = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16']
 const aspectRatioDescription = `Optional output aspect ratio for Google Gemini, xAI Grok, subscription channels, and ComfyUI workflows with {{width}}/{{height}} placeholders (about one megapixel). For DashScope, ratios (${dashScopeRatios.join(', ')}) map to 1K-tier pixel dimensions; use size instead for explicit dimensions.`
 
 function dashScopeChatSize(args: { size?: string; aspect_ratio?: string }, fallbackSize: string): string {
