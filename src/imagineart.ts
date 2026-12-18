@@ -5,6 +5,7 @@ import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
+import { IMAGINEART_ASPECT_RATIOS, imagineArtRatiosForModel } from './shared.js'
 
 export interface ImagineArtImageOptions extends WithProviderTransport {
   apiKey: string
@@ -23,8 +24,7 @@ export interface ImagineArtEditOptions extends ImagineArtImageOptions {
   sourceImages: Array<{ data: Uint8Array; mediaType: ImageMediaType }>
 }
 
-/** Aspect ratios imagineart-2.0 (and its edit twin) declare in GET /models. */
-export const IMAGINEART_ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'] as const
+export { IMAGINEART_ASPECT_RATIOS }
 
 const MAX_PROMPT_CHARS = 2000
 const DEFAULT_POLL_INTERVAL_MS = 3_000
@@ -50,18 +50,29 @@ interface ImagineArtEnvelope {
  * `size` maps to the nearest declared ratio, and `auto`/absent omits the
  * field so the model picks the framing from the prompt.
  */
-export function imagineArtAspectRatio(aspectRatio?: string, size?: string): string | undefined {
+export function imagineArtAspectRatio(aspectRatio?: string, size?: string, model?: string): string | undefined {
+  const declared = model === undefined ? IMAGINEART_ASPECT_RATIOS : imagineArtRatiosForModel(model)
   const ratio = aspectRatio?.trim()
-  if (ratio !== undefined && ratio.length > 0 && ratio !== 'auto') return ratio
+  if (ratio !== undefined && ratio.length > 0 && ratio !== 'auto') {
+    if (!declared.includes(ratio)) {
+      throw new Error(`ImagineArt model ${model ?? 'imagineart-2.0'} does not declare aspect ratio ${ratio}; it accepts ${declared.join(', ')}.`)
+    }
+    return ratio
+  }
   const raw = size?.trim()
   if (raw === undefined || raw.length === 0 || raw === 'auto') return undefined
-  if (/^\d+:\d+$/.test(raw)) return raw
+  if (/^\d+:\d+$/.test(raw)) {
+    if (!declared.includes(raw)) {
+      throw new Error(`ImagineArt model ${model ?? 'imagineart-2.0'} does not declare aspect ratio ${raw}; it accepts ${declared.join(', ')}.`)
+    }
+    return raw
+  }
   const match = /^(\d+)x(\d+)$/.exec(raw)
   if (match === null) return undefined
   const target = Number(match[1]) / Number(match[2])
   let nearest: string | undefined
   let nearestDistance = Number.POSITIVE_INFINITY
-  for (const candidate of IMAGINEART_ASPECT_RATIOS) {
+  for (const candidate of declared) {
     const [width, height] = candidate.split(':').map(Number)
     const distance = Math.abs(Math.log(target / (width! / height!)))
     if (distance < nearestDistance) {
@@ -77,6 +88,7 @@ export async function generateImagineArtImage(options: ImagineArtImageOptions): 
   mediaType: ImageAttachmentRef['mediaType']
 }> {
   assertImagineArtModel(options.model, 'generation')
+  imagineArtAspectRatio(options.aspectRatio, undefined, options.model)
   return runImagineArtTask(options, options.model, {})
 }
 
@@ -84,6 +96,12 @@ export async function editImagineArtImage(options: ImagineArtEditOptions): Promi
   data: Uint8Array
   mediaType: ImageAttachmentRef['mediaType']
 }> {
+  // Validate everything that can fail locally before any reference bytes
+  // leave the machine: prompt, strict transport, ratio, and the edit twin.
+  assertPrompt(options.prompt)
+  if (options.strictImageDownloads === true) assertStrictDownloadTransport(options.transport)
+  imagineArtAspectRatio(options.aspectRatio, undefined, options.model)
+  const model = resolveImagineArtEditModel(options.model)
   if (options.sourceImages.length === 0) throw new Error('ImagineArt image editing requires a reference image')
   if (options.sourceImages.length > 3) throw new Error(`ImagineArt image editing supports at most 3 reference images; this selection resolved ${options.sourceImages.length}. Select fewer images or choose a provider that supports more references. No images were omitted.`)
   for (const source of options.sourceImages) {
@@ -91,9 +109,6 @@ export async function editImagineArtImage(options: ImagineArtEditOptions): Promi
       throw new Error(`ImagineArt reference upload accepts PNG, JPEG, or WebP images; got ${source.mediaType}. Convert the reference first.`)
     }
   }
-  // The catalog pairs every generation model with an `-edit` twin that takes
-  // image_urls; a configured edit model is used as-is.
-  const model = options.model.endsWith('-edit') ? options.model : `${options.model}-edit`
   const imageUrls: string[] = []
   for (const source of options.sourceImages) imageUrls.push(await uploadReferenceImage(options, source))
   return runImagineArtTask(options, model, { image_urls: imageUrls })
@@ -104,6 +119,22 @@ function assertImagineArtModel(model: string, operation: 'generation' | 'editing
   if (operation === 'generation' && model.endsWith('-edit')) {
     throw new Error(`ImagineArt model ${model} is an editing model and needs reference images; configure its generation twin (without -edit) or use edit_image.`)
   }
+}
+
+/** Generation models the public catalog pairs with an `-edit` twin. */
+const IMAGINEART_EDIT_TWINS: ReadonlySet<string> = new Set(['imagineart-2.0'])
+
+/**
+ * The model an edit submits. A configured edit model is used as-is; a
+ * generation model only resolves when the catalog actually lists its twin
+ * (z-image-turbo and the 1.5 models have none), so an invented `-edit` id
+ * never reaches submit.
+ */
+function resolveImagineArtEditModel(model: string): string {
+  assertImagineArtModel(model, 'editing')
+  if (model.endsWith('-edit')) return model
+  if (IMAGINEART_EDIT_TWINS.has(model)) return `${model}-edit`
+  throw new Error(`ImagineArt model ${model} has no edit twin in the catalog, so it cannot edit images; configure an editing model (for example imagineart-2.0-edit) or choose another provider.`)
 }
 
 function assertPrompt(prompt: string): void {
@@ -145,6 +176,7 @@ async function runImagineArtTask(
 /** Poll the generation status until it completes, fails, or the caller aborts. */
 async function pollGeneration(options: ImagineArtImageOptions, base: string, generationId: string): Promise<ImagineArtEnvelope> {
   const interval = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
+  let serverErrors = 0
   for (;;) {
     options.signal?.throwIfAborted()
     const response = await guardedFetch('ImagineArt generation status', options.signal, () => (options.transport?.fetch ?? fetch)(`${base}/generations/${encodeURIComponent(generationId)}/status`, {
@@ -153,9 +185,18 @@ async function pollGeneration(options: ImagineArtImageOptions, base: string, gen
     }), options.apiKey)
     if (response.status === 429) {
       const retryAfter = Number(response.headers.get('retry-after'))
+      await response.body?.cancel().catch(() => undefined)
       await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60_000) : interval, options.signal)
       continue
     }
+    // A transient 5xx must not fail a generation the server already
+    // accepted (and may still charge for); ride out a few, then surface it.
+    if (response.status >= 500 && ++serverErrors <= 3) {
+      await response.body?.cancel().catch(() => undefined)
+      await sleep(interval, options.signal)
+      continue
+    }
+    serverErrors = 0
     const payload = await parseEnvelope(response, options, 'generation status')
     const status = payload.data?.status?.toLowerCase()
     if (status === 'completed') return payload

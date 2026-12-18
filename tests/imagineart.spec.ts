@@ -93,6 +93,39 @@ describe('generateImagineArtImage', () => {
     })).rejects.toThrow('at most 2000')
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('rides out a transient 5xx while polling an accepted generation', async () => {
+    let polls = 0
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url)
+      if (urlStr.endsWith('/image/generate')) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-5', status: 'pending' } }, { status: 202 })
+      }
+      if (urlStr.endsWith('/generations/gen-5/status')) {
+        polls += 1
+        if (polls === 1) return new Response('upstream hiccup', { status: 502 })
+        return jsonResponse({ status: 'success', data: { id: 'gen-5', status: 'completed', images: [{ url: 'https://cdn.example/ok.png' }] } })
+      }
+      return new Response(pngBytes, { headers: { 'content-type': 'image/png' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await generateImagineArtImage({
+      apiKey: 'test-key', baseURL, model: 'imagineart-2.0', prompt: 'x',
+      maxBytes: 1024, signal, pollIntervalMs: 0,
+    })
+    expect(result.mediaType).toBe('image/png')
+    expect(polls).toBe(2)
+  })
+
+  it('rejects a ratio the selected model does not declare', async () => {
+    const fetchMock = vi.fn(async () => { throw new Error('must not be called') })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateImagineArtImage({
+      apiKey: 'test-key', baseURL, model: 'z-image-turbo', prompt: 'x', aspectRatio: '4:5',
+      maxBytes: 1024, signal, pollIntervalMs: 0,
+    })).rejects.toThrow('does not declare aspect ratio 4:5')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('editImagineArtImage', () => {
@@ -150,6 +183,21 @@ describe('editImagineArtImage', () => {
     })).rejects.toThrow('PNG, JPEG, or WebP')
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('rejects a model with no edit twin and an over-long prompt before uploading', async () => {
+    const fetchMock = vi.fn(async () => { throw new Error('must not be called') })
+    vi.stubGlobal('fetch', fetchMock)
+    const source = { data: new Uint8Array(pngBytes), mediaType: 'image/png' as const }
+    await expect(editImagineArtImage({
+      apiKey: 'test-key', baseURL, model: 'z-image-turbo', prompt: 'x',
+      sourceImages: [source], maxBytes: 1024, signal, pollIntervalMs: 0,
+    })).rejects.toThrow('has no edit twin')
+    await expect(editImagineArtImage({
+      apiKey: 'test-key', baseURL, model: 'imagineart-2.0', prompt: 'x'.repeat(2001),
+      sourceImages: [source], maxBytes: 1024, signal, pollIntervalMs: 0,
+    })).rejects.toThrow('at most 2000')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('imagineArtAspectRatio', () => {
@@ -159,6 +207,12 @@ describe('imagineArtAspectRatio', () => {
     expect(imagineArtAspectRatio(undefined, '864x1536')).toBe('9:16')
     expect(imagineArtAspectRatio('auto', undefined)).toBeUndefined()
     expect(imagineArtAspectRatio(undefined, 'auto')).toBeUndefined()
+  })
+
+  it('maps pixel sizes within the ratios the model declares', () => {
+    // 4:5-ish pixels on z-image-turbo (no 4:5) land on the nearest declared ratio.
+    expect(imagineArtAspectRatio(undefined, '800x1000', 'z-image-turbo')).toBe('3:4')
+    expect(() => imagineArtAspectRatio('21:9', undefined, 'imagineart-1.5')).toThrow('does not declare')
   })
 })
 

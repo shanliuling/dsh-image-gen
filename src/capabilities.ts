@@ -30,7 +30,7 @@
  * - google-sub (gemini-3.1-flash-image): 10 ratios + imageSize 1K/2K/4K (we expose
  *   standard/HD → default/4K).
  */
-import { isDashScopeWan27ImageModel, type CloudImageProvider, type StudioOption, type SubscriptionProvider } from './shared.js'
+import { imagineArtRatiosForModel, isDashScopeWan27ImageModel, type CloudImageProvider, type StudioOption, type SubscriptionProvider } from './shared.js'
 import { ratioLabel } from './ratio-labels.js'
 
 function ratioOption(value: string): StudioOption {
@@ -208,6 +208,9 @@ const DASHSCOPE_WAN27_CAPABILITY = capability(
 export function cloudCapability(provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): ProviderCapability {
   if (provider === 'seedream' && /seedream-5-(?:0-(?:pro|flash)(?:$|-)|5(?:-\d+)?$)/.test(model)) return SEEDREAM_PRO_CAPABILITY
   if (provider === 'dashscope' && isDashScopeWan27ImageModel(model)) return DASHSCOPE_WAN27_CAPABILITY
+  if (provider === 'imagineart') {
+    return capability(['auto', ...imagineArtRatiosForModel(model)], [STANDARD], 'auto', 'standard')
+  }
   return CLOUD_CAPABILITIES[provider]
 }
 
