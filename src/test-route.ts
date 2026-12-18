@@ -12,6 +12,7 @@ import {
   DEFAULT_SEEDREAM_BASE_URL,
   DEFAULT_XAI_BASE_URL,
   DEFAULT_ZHIPU_BASE_URL,
+  DEFAULT_IMAGINEART_BASE_URL,
   IMAGE_PROVIDERS,
   isSubscriptionProvider,
   TEST_CONNECTION_ROUTE,
@@ -70,6 +71,9 @@ export function probeTarget(
   }
   if (provider === 'zhipu') {
     return { url: joinUrl(config.zhipuBaseURL ?? DEFAULT_ZHIPU_BASE_URL, 'models'), headers }
+  }
+  if (provider === 'imagineart') {
+    return { url: joinUrl(config.imagineartBaseURL ?? DEFAULT_IMAGINEART_BASE_URL, 'models'), headers }
   }
   return { url: joinUrl(config.openaiBaseURL ?? DEFAULT_OPENAI_BASE_URL, 'models'), headers }
 }
@@ -134,6 +138,30 @@ export function filterSeedreamImageModelIds(ids: readonly string[]): string[] {
 /** Zhipu catalog filter: GLM-Image and CogView families. */
 export function filterZhipuImageModelIds(ids: readonly string[]): string[] {
   return ids.filter(id => /glm-image|cogview/i.test(id))
+}
+
+/**
+ * Extract generation model ids from an ImagineArt `{data:[{id,type,inputs}]}`
+ * catalog: image models that take a prompt and need no reference image, so
+ * the picker never offers an `-edit` twin or the enhance utility as a
+ * generation model.
+ */
+export function parseImagineArtImageModelIds(payload: unknown): string[] {
+  if (typeof payload !== 'object' || payload === null) return []
+  const data = (payload as { data?: unknown }).data
+  if (!Array.isArray(data)) return []
+  const ids: string[] = []
+  for (const entry of data) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const record = entry as { id?: unknown; type?: unknown; inputs?: unknown }
+    if (typeof record.id !== 'string' || record.id.length === 0 || record.type !== 'image') continue
+    const inputs = Array.isArray(record.inputs) ? record.inputs : []
+    const takesPrompt = inputs.some(input => typeof input === 'object' && input !== null && (input as { name?: unknown }).name === 'prompt')
+    const needsReference = inputs.some(input => typeof input === 'object' && input !== null
+      && (input as { name?: unknown }).name === 'image_urls' && (input as { required?: unknown }).required === true)
+    if (takesPrompt && !needsReference) ids.push(record.id)
+  }
+  return ids
 }
 
 /** Extract model ids from an OpenAI-style `{data:[{id}]}` or xAI-style `{models:[{id}]}` payload. */
@@ -285,6 +313,23 @@ export async function fetchDashScopeImageModels(
   return { ok: true, models: parseDashScopeImageModelIds(result.payload) }
 }
 
+/** Pull the image generation models from the ImagineArt catalog. */
+export async function fetchImagineArtImageModels(
+  config: Config,
+  apiKey: string | undefined,
+  signal?: AbortSignal | undefined,
+): Promise<ModelsResult> {
+  if (apiKey === undefined) return { ok: false, reason: 'missing-key' }
+  const configured = config.imagineartBaseURL?.trim() ?? ''
+  const base = configured.length > 0 ? configured : DEFAULT_IMAGINEART_BASE_URL
+  const url = new URL(joinUrl(base, 'models'))
+  url.searchParams.set('limit', '100')
+  const result = await fetchClassifiedJson(providerTransport(config.providerProxies, 'imagineart')?.fetch ?? fetch, url, { authorization: `Bearer ${apiKey}` }, apiKey, signal)
+  if (!result.ok) return result
+  if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
+  return { ok: true, models: parseImagineArtImageModelIds(result.payload) }
+}
+
 /** Run one provider probe and classify the outcome; secrets never leave redacted. */
 export async function probeProviderConnection(
   provider: CloudImageProvider,
@@ -390,6 +435,8 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
         ? await fetchGoogleImageModels(requestConfig(), apiKey)
         : active === 'dashscope'
           ? await fetchDashScopeImageModels(requestConfig(), apiKey)
+          : active === 'imagineart'
+            ? await fetchImagineArtImageModels(requestConfig(), apiKey)
           : await fetchOpenAIImageModels(active as 'openai' | 'openai-compat' | 'seedream' | 'xai' | 'zhipu', requestConfig(), apiKey)
     } catch (error) {
       result = { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) }

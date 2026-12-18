@@ -370,6 +370,7 @@ Bring private image generation on your local GPU directly into Agent conversatio
 | **Aliyun DashScope / Qwen Image** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
 | **xAI Grok Imagine** | ✅ | ✅ | ⚠️ Limited | ✅ | ✅ | — |
 | **Zhipu GLM-Image** | ✅ | ✅ | — | ✅ | ✅ | — |
+| **ImagineArt** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
 | **Local ComfyUI** | ✅ | ✅ | ✅ Multiple | — | — | — |
 | **ChatGPT subscription (key-free)** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
 | **Grok subscription (key-free)** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |

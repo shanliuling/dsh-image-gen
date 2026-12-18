@@ -67,6 +67,11 @@ function outputSettings(provider: CloudImageProvider, output?: string | undefine
       ...(resolution === undefined ? {} : { resolution }),
       ...(provider === 'openai-compat' && requestedQuality ? { generationQuality: requestedQuality } : {}) }
   }
+  if (provider === 'imagineart') {
+    // The card records the aspect ratio itself ('auto' when the model picked).
+    const ratios = CLOUD_CAPABILITIES.imagineart.ratioOptions.map(option => option.value)
+    return { ratio: ratios.includes(normalized) ? normalized : 'auto', quality: 'standard' }
+  }
   if (provider === 'dashscope') {
     const pixels = normalized.replace('*', 'x')
     // 1664x928 is the historical 16:9 size and sits just outside the geometric
