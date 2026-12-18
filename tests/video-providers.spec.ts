@@ -286,6 +286,21 @@ describe('video source selection', () => {
     expect(sources[1]!.prompt('a cat', 'm')).toBe('a cat')
   })
 
+  it('keeps the selected video source independent of the image provider and relay', () => {
+    const config = {
+      provider: 'google' as const, googleVideoModel: 'gemini-omni-1.2-flash', videoSource: 'google',
+      openaiCompatChannels: [relay], openaiCompatActiveChannel: 'muse',
+    }
+    expect(selectVideoSource(config).model).toBe('gemini-omni-1.2-flash')
+    expect(selectVideoSource({ ...config, provider: 'openai' }).id).toBe('google')
+    expect(selectVideoSource(config, undefined, 'muse').id).toBe('openai-compat:muse')
+    const pinned = { ...config, videoSource: 'openai-compat:muse', openaiCompatActiveChannel: 'default', openaiCompatVideoModel: 'other' }
+    expect(selectVideoSource(pinned).id).toBe('openai-compat:muse')
+    expect(selectVideoSource(pinned, 'google').id).toBe('google')
+    expect(selectVideoSource(pinned, 'openai-compat').id).toBe('openai-compat:muse')
+    expect(() => selectVideoSource({ ...config, googleVideoModel: '' })).toThrow(/selected video source/i)
+  })
+
   it('prefers an explicit choice, then the active relay, then the only source', () => {
     const one = { seedreamVideoModel: 'seedance' }
     expect(selectVideoSource(one).id).toBe('seedream')

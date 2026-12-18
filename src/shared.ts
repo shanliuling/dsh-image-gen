@@ -104,9 +104,15 @@ export interface VideoStudioTask extends VideoStudioInput {
 }
 
 export interface VideoStudioState {
+  defaultSource?: string
   channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean }[]
   tasks: VideoStudioTask[]
   history: VideoAsset[]
+}
+
+/** Provider-specific errors can arrive as text even on a successful HTTP response. */
+export function videoQuotaExhausted(message: string): boolean {
+  return /(?:额度|配额|余额|积分)(?:已|已经)?(?:不足|用完|耗尽|用尽|超限)|(?:quota|balance|credits?)[_ -]*(?:has been |is )?(?:exceeded|exhausted|depleted|insufficient)|insufficient[_ -](?:quota|funds|balance|credits?)|exceeded (?:your |the )?(?:current )?quota|out of credits/i.test(message)
 }
 
 export interface VideoAsset {

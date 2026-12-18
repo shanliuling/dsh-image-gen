@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { mediaFolder, type Config } from './config.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 import { redactSecrets } from './redact.js'
-import { VIDEO_PROVIDERS, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
+import { VIDEO_PROVIDERS, videoQuotaExhausted, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
 import { connectFailure, transientFailure, type VideoApi, type VideoRequest } from './video-api.js'
 import { mergeVideos } from './video-film.js'
 import { parameterWarnings } from './video-mp4.js'
@@ -37,6 +37,10 @@ interface Jobs {
 
 export interface VideoTask {
   jobId?: string
+  quotaFailure?: PromiseWithResolvers<void>
+  clips?: VideoAsset[]
+  shotCount?: number
+  shot?: { filmId: string; shotIndex: number; shotCount: number }
   workspaceId?: string
   id: string
   owner: string
@@ -63,6 +67,8 @@ export function snapshot(task: VideoTask) {
     ...(task.status === 'downloading' && task.downloadedBytes ? { downloaded_bytes: task.downloadedBytes } : {}),
     ...(task.error ? { error: task.error } : {}),
     ...(task.savedTo ? { saved_to: task.savedTo } : {}),
+    ...(task.shotCount ? { shot_count: task.shotCount, finished_shots: task.clips?.length ?? 0 } : {}),
+    ...((completed || task.finishedAt || task.error) && task.clips?.length ? { clips: task.clips } : {}),
     ...(completed && task.asset ? { asset: task.asset } : {}),
   }
 }
@@ -83,17 +89,18 @@ const statusSchema = { type: 'object', additionalProperties: false, properties: 
   elapsed_seconds: { type: 'integer', required: true }, model: { type: 'string', required: true },
   progress: { type: 'number' }, downloaded_bytes: { type: 'integer' }, error: { type: 'string' }, saved_to: { type: 'string' },
   warnings: warningsSchema, asset: videoSchema,
+  shot_count: { type: 'integer' }, finished_shots: { type: 'integer' }, clips: { type: 'array', items: videoSchema },
 } } as const
 
 const NO_EDITING = 'Do not edit, add music, narration or subtitles yourself unless the user asks.'
 
 function submittedOutput() {
   return {
-    schema: statusSchema,
-    render: (_args: unknown, value: Result) => [{ type: 'text' as const, text: JSON.stringify({
-      ...value, ...(value.error ? {} : { message: 'Submitted. Do not regenerate. Submit any other clips now, then call video_result once with every task_id and wait_seconds=600. Do not poll with job_output or sleep.' }),
+    schema: { ...statusSchema, properties: { ...statusSchema.properties, job_id: { type: 'string', required: true } } },
+    render: (_args: unknown, { job_id: _id, ...value }: Result & { job_id: string }) => [{ type: 'text' as const, text: JSON.stringify({
+      ...value, ...(value.error ? {} : { message: 'Submitted. Now call video_result once with every task_id in task_ids. It waits for completion. Do not regenerate, poll, inspect files or run shell commands.' }),
     }) }],
-    presentationMeta: () => ({ kind: 'dsh-video-status' }),
+    presentationMeta: (_args: unknown, value: Result & { job_id: string }) => ({ kind: 'dsh-video-status', jobId: value.job_id }),
   } as const
 }
 
@@ -104,9 +111,19 @@ function deliveryOutput() {
     schema: { type: 'object', additionalProperties: false, properties: {
       videos: { type: 'array', items: statusSchema, required: true }, message: { type: 'string', required: true },
     } },
-    render: (_args: unknown, value: Delivery) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+    // Keep shot prompts in the presentation payload, out of the next model turn.
+    render: (_args: unknown, value: Delivery) => [{ type: 'text' as const, text: JSON.stringify({
+      message: value.message,
+      videos: value.videos.map(({ clips, ...video }) => clips && !video.asset
+        ? { ...video, originals: clips.map(clip => ({ id: clip.id, shot: clip.shotIndex })) }
+        : video),
+    }) }],
     presentationMeta: (_args: unknown, value: Delivery) => {
-      const assets = value.videos.flatMap(video => video.asset ? [{ ...video.asset }] : [])
+      const [only] = value.videos
+      if (value.videos.length === 1 && only?.asset && only.clips?.length) {
+        return { kind: 'dsh-video-film', film: { ...only.asset }, clips: only.clips.map(clip => ({ ...clip })) }
+      }
+      const assets = value.videos.flatMap(video => video.asset ? [{ ...video.asset }] : (video.clips ?? []).map(clip => ({ ...clip })))
       return assets.length ? { kind: 'dsh-video', assets } : { kind: 'dsh-video-status' }
     },
   } as const
@@ -118,10 +135,13 @@ function deliveryMessage(videos: Result[]): string {
   const failed = count(['failed', 'timeout'])
   const done = count(['completed'])
   const parts: string[] = []
+  if (videos.length === 1 && videos[0]?.asset && videos[0].clips?.length) {
+    return 'Finished film and original clips delivered in one player and Gallery. Report warnings and finish. Do not merge, inspect or present again. ' + NO_EDITING
+  }
   if (done) parts.push(done === 1 ? 'One video delivered in the chat player and Gallery.' : `${done} videos delivered together in one chat card and Gallery.`)
   if (running) parts.push(`${running} still generating. Call video_result again with only those task_ids and wait_seconds=600. Do not resubmit them.`)
-  if (failed) parts.push(`${failed} failed. If the error looks temporary (network, busy server or timeout), resubmit only those clips with generate_video, then call video_result with their new task_ids. If the provider reports a quota, billing or content-policy limit, stop and tell the user; do not look for other tools, settings or source code to work around it.`)
-  if (done > 1 && !running && !failed) parts.push('If these clips tell one story, call merge_videos once with every clip task_id in story order.')
+  if (failed) parts.push(`${failed} failed. Report the error and stop. Finished clips are preserved. Do not resubmit a paid task without the user asking, or try shell commands or other tools.`)
+  if (done > 1 && !running && !failed && !videos.some(video => video.clips)) parts.push('If these clips tell one story, call merge_videos once with every clip task_id in story order.')
   parts.push('Report warnings. ' + NO_EDITING)
   return parts.join(' ')
 }
@@ -217,7 +237,7 @@ async function generate(ctx: Context, config: Config, api: VideoApi, task: Video
       state = await api.poll(submitted.id, AbortSignal.any([signal, AbortSignal.timeout(30_000)]))
       retries = 0
     } catch (cause) {
-      if (++retries > 3 || !transientFailure(cause)) throw cause
+      if (++retries > 3 || !transientFailure(cause) || videoQuotaExhausted((cause as Error).message)) throw cause
     }
   }
   task.status = 'downloading'
@@ -228,16 +248,22 @@ async function generate(ctx: Context, config: Config, api: VideoApi, task: Video
   if (!root && config.saveVideoToWorkspace !== false) task.warnings.push('No active workspace. The video was saved in DSH attachments.')
   if (source.savedTo) task.savedTo = source.savedTo
   task.warnings.push(...parameterWarnings(info, request.size, request.seconds))
-  const asset = { ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}), id: task.id, model: task.model, prompt: request.prompt, createdAt: task.createdAt, ...info, warnings: task.warnings }
+  const asset = { ...task.shot, ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}), id: task.id, model: task.model, prompt: request.prompt, createdAt: task.createdAt, ...info, warnings: task.warnings }
   await storeVideo({ owner: task.owner, asset, ...source, elapsed: snapshot(task).elapsed_seconds })
   task.asset = asset
   task.status = 'completed'
   task.progress = 100
 }
 
-function restored(record: StoredVideo): Result {
+async function restored(record: StoredVideo): Promise<Result> {
   const { asset, savedTo } = record
-  return { task_id: asset.id, model: asset.model, status: 'completed', asset, progress: 100,
+  const clips: VideoAsset[] = []
+  for (const id of record.clipIds ?? []) {
+    const clip = await readVideo(id)
+    if (clip?.owner === record.owner) clips.push(clip.asset)
+  }
+  return { ...(clips.length ? { clips, shot_count: record.clipIds!.length, finished_shots: clips.length } : {}),
+    task_id: asset.id, model: asset.model, status: 'completed', asset, progress: 100,
     warnings: asset.warnings, elapsed_seconds: record.elapsed, ...(savedTo ? { saved_to: savedTo } : {}) }
 }
 
@@ -259,6 +285,7 @@ export function videoTasks<T extends VideoTask = VideoTask>(ctx: Context) {
 interface VideoInput {
   workspaceId?: string
   prompt: string
+  shots?: string[]
   provider?: VideoProvider
   channel?: string
   model?: string
@@ -270,6 +297,10 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   if (!args.prompt.trim()) throw new Error('Video prompt cannot be blank')
   if (args.seconds !== undefined && !/^[1-9]\d*$/.test(args.seconds)) throw new Error('seconds must be a positive integer string')
   if (args.size !== undefined && !args.size.trim()) throw new Error('size cannot be blank')
+  const shots = args.shots
+  if (shots && (shots.length < 2 || shots.length > 32 || shots.some(shot => !shot.trim()))) {
+    throw new Error('shots must contain 2 to 32 non-empty scene descriptions in playback order')
+  }
   const source = selectVideoSource(config, args.provider, args.channel)
   const model = (args.model ?? source.model).trim()
   if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in Settings > Plugins > Image generation first.`)
@@ -277,20 +308,93 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   const stored = await videoKey(ctx, source)
   if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Image generation.`)
   const key: string = stored
-  const createdAt = Date.now()
-  const task: VideoTask = { ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), id: randomUUID(), owner, model, createdAt, status: 'submitting', controller: new AbortController(), warnings: [] }
+  const makeTask = (): VideoTask => ({
+    ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), id: randomUUID(), owner, model,
+    createdAt: Date.now(), status: 'submitting', controller: new AbortController(), warnings: [],
+  })
+  const task = makeTask()
+  if (shots) {
+    task.shotCount = shots.length
+    task.quotaFailure = Promise.withResolvers<void>()
+  }
   const request = { prompt: source.prompt(args.prompt, model), model, extra: source.extra, ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}) }
   return { task, run }
+
+  // One DSH job owns the whole story. Only the provider sees a request per shot.
+  async function story(plan: string[], progress: (line: string) => void, root?: string, path?: string) {
+    const cancel = task.controller.signal
+    task.status = 'processing'
+    const completed: VideoAsset[] = []
+    let next = 0
+    let failure: Error | undefined
+    let timeoutFailure = false
+    let quotaTimer: ReturnType<typeof setTimeout> | undefined
+    const report = () => progress((task.error ? 'Quota exhausted · ' : '') + `Video clips: ${task.clips?.length ?? 0}/${plan.length}`)
+    async function worker() {
+      while (!failure && next < plan.length && !cancel.aborted) {
+        const index = next++
+        const clip = makeTask()
+        clip.shot = { filmId: task.id, shotIndex: index + 1, shotCount: plan.length }
+        const timeout = AbortSignal.timeout(source.timeoutMs)
+        const signal = AbortSignal.any([timeout, cancel])
+        try {
+          const prompt = source.prompt(args.prompt.trim() + '\n' + plan[index]!.trim(), model)
+          await generate(ctx, config, source.api(key, model, signal), clip, { ...request, prompt }, signal, cancel,
+            () => {}, root)
+          completed[index] = clip.asset!
+          task.clips = completed.filter(Boolean)
+          task.progress = Math.floor(99 * task.clips.length / plan.length)
+          report()
+        } catch (cause) {
+          if (!failure) {
+            const timedOut = timeout.aborted && clip.status !== 'downloading'
+            timeoutFailure = timedOut
+            const reason = timedOut ? 'timed out' : (cause as Error).message ?? String(cause)
+            failure = new Error(`Shot ${index + 1} of ${plan.length}: ${reason}`)
+            if (videoQuotaExhausted(reason)) {
+              task.status = 'failed'
+              task.error = redactSecrets(failure.message, key).slice(0, 800)
+              report()
+              // Give simultaneous completions a moment to join the reply. Already billed
+              // shots keep saving under the original job, even after video_result returns.
+              quotaTimer = setTimeout(() => task.quotaFailure?.resolve(), 1200)
+            }
+          }
+        }
+      }
+    }
+    report()
+    try {
+      await Promise.all(Array.from({ length: Math.min(3, plan.length) }, worker))
+    } finally { clearTimeout(quotaTimer) }
+    cancel.throwIfAborted()
+    for (const [index, clip] of completed.entries()) {
+      for (const warning of clip?.warnings ?? []) task.warnings.push(`Shot ${index + 1}: ${warning}`)
+    }
+    if (failure) {
+      if (timeoutFailure) task.status = 'timeout'
+      throw failure
+    }
+    progress('Joining video clips')
+    const title = args.prompt.trim().split('\n')[0]!.slice(0, 150)
+    const film = await mergeVideos(ctx, { id: task.id, title }, owner, completed, cancel, videoTarget(config, task.id, root, path))
+    task.asset = film.asset
+    if (film.savedTo) task.savedTo = film.savedTo
+    task.warnings.push(...film.asset.warnings)
+    task.status = 'completed'
+    task.progress = 100
+  }
 
   function run(progress: (line: string) => void, root?: string, path?: string) {
     const timeout = AbortSignal.timeout(source.timeoutMs)
     const signal = AbortSignal.any([timeout, task.controller.signal])
-    const done = Promise.resolve().then(() => generate(ctx, config, source.api(key, model, signal), task, request, signal, task.controller.signal, progress, root, path))
-      .then(() => ({ status: 'completed' as const, result: `Call video_result with task_ids ["${task.id}"] to deliver the video.` }))
+    const done = Promise.resolve().then(() => shots ? story(shots, progress, root, path)
+      : generate(ctx, config, source.api(key, model, signal), task, request, signal, task.controller.signal, progress, root, path))
+      .then(() => ({ status: 'completed' as const, result: `If not yet delivered, call video_result once with task_ids ["${task.id}"].` }))
       .catch((cause: unknown) => {
-        const timedOut = timeout.aborted && task.status !== 'downloading'
+        const timedOut = !shots && timeout.aborted && task.status !== 'downloading'
         delete task.progress
-        task.status = timedOut ? 'timeout' : 'failed'
+        task.status = timedOut || task.status === 'timeout' ? 'timeout' : 'failed'
         task.error = timedOut ? `Video task timed out after ${Math.round(source.timeoutMs / 60_000)} minutes` : task.controller.signal.aborted
           ? 'Local tracking stopped. The upstream task may still run.' : redactSecrets((cause as Error).message ?? String(cause), key).slice(0, 800)
         if ((request.seconds && /\bseconds\b/i.test(task.error)) || (request.size && /\bsize\b/i.test(task.error))) {
@@ -309,18 +413,19 @@ export function registerVideoTools(ctx: Context, current: () => Config): void {
 
   ctx.tools.register(defineTool({
     name: 'generate_video',
-    description: 'Generate one MP4 clip only on an explicit video request. This may incur charges and takes several minutes. Generate directly from the user request; do not inspect the workspace or earlier projects first. Returns a task_id immediately. For a story, submit every clip first, then call video_result once with all task_ids and wait_seconds=600; the clips appear together in one chat card. Then call merge_videos once to join them. Never submit again to check progress.',
+    description: 'Generate a video on explicit request. For a multi-shot story or a video longer than one clip, plan the scenes yourself and make ONE generate_video call with shots, even when the user only describes the idea. Each shot is a separate paid generation. The plugin joins them in order with original sound. For a single clip omit shots. Returns one task_id immediately. Call video_result once to wait and deliver. Do not inspect files, run shell commands, poll or perform extra editing.',
     parameters: {
-      prompt: { type: 'string', required: true, description: 'Describe the video and motion.' },
-      provider: { type: 'string', enum: [...VIDEO_PROVIDERS], description: 'OMIT unless the user names a video provider. Omission uses the active relay channel or the only configured video source.' },
+      prompt: { type: 'string', required: true, description: 'Single video prompt, or a short film title followed by shared characters and style for all shots.' },
+      shots: { type: 'array', items: { type: 'string' }, description: 'For ONE story only, 2–32 ordered scene prompts. Use the fewest shots needed. Do not combine independent alternatives.' },
+      provider: { type: 'string', enum: [...VIDEO_PROVIDERS], description: 'OMIT unless the user names a video provider. Omission uses the saved video selection, independent of the image provider.' },
       channel: { type: 'string', description: 'Configured OpenAI-compatible channel ID. Only meaningful with provider=openai-compat. Omit to choose the active or only video channel.' },
       model: { type: 'string', description: 'Optional video model override. With provider=comfyui, the name of an imported workflow.' },
       size: { type: 'string', description: 'Aspect ratio or dimensions, e.g. 9:16. Use the same value for clips that will be joined.' },
-      seconds: { type: 'string', description: 'Requested duration in seconds, e.g. 8.' },
+      seconds: { type: 'string', description: 'Duration per clip in seconds, e.g. 8. For shots this applies to EACH clip, not the total.' },
       path: { type: 'string', description: 'Optional relative .mp4 export path inside the workspace.' },
     },
     output: submittedOutput(),
-    async execute(args, exec): Promise<Result> {
+    async execute(args, exec): Promise<Result & { job_id: string }> {
       const owner = ownerOf(exec)
       if (args.path !== undefined) {
         checkVideoPath(args.path)
@@ -335,30 +440,30 @@ export function registerVideoTools(ctx: Context, current: () => Config): void {
       for (const [id, item] of tasks) if (item.finishedAt && task.createdAt - item.finishedAt > VIDEO_TIMEOUT_MS) tasks.delete(id)
       const root = session?.cwd
       task.jobId = jobs.start({
-        owner, kind: 'video', label: 'Video ' + task.id, toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
+        owner, kind: 'video', label: args.shots ? `Video · ${args.shots.length} shots` : 'Video ' + task.id, toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
         run(job) {
           // A tool signal ends with its call. Only the job owns the long-running HTTP requests.
           return run(line => job.updateProgress(line), root, args.path)
         },
       })
       tasks.set(task.id, task)
-      return snapshot(task)
+      return { ...snapshot(task), job_id: task.jobId }
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'video_result',
-    description: 'Wait for video tasks in this session and deliver every finished clip together in one chat card and Gallery. Pass all pending task_ids in one call with wait_seconds=600 instead of polling. Never resubmits a generation request.',
+    description: 'Wait for completion and deliver the film or clips in one player and Gallery. Call once with task_ids from generate_video. No polling, merging or shell commands needed for a story.',
     parameters: {
       task_ids: { type: 'array', items: { type: 'string' }, required: true, description: 'task_ids returned by generate_video (1-32).' },
-      wait_seconds: { type: 'integer', description: `Wait up to ${MAX_WAIT_SECONDS} seconds for all listed tasks to finish. Omit for an immediate status check.` },
+      wait_seconds: { type: 'integer', description: `Wait up to ${MAX_WAIT_SECONDS} seconds for all listed tasks to finish. Defaults to 600. Set 0 only when the user asks for current progress.` },
     },
     output: deliveryOutput(),
     async execute(args, exec): Promise<Delivery> {
       const owner = ownerOf(exec)
       const ids = [...new Set(args.task_ids.map(id => id.trim()))]
       if (ids.length < 1 || ids.length > 32) throw new Error('task_ids must list 1 to 32 tasks')
-      const wait = args.wait_seconds ?? 0
+      const wait = args.wait_seconds ?? MAX_WAIT_SECONDS
       if (!Number.isInteger(wait) || wait < 0 || wait > MAX_WAIT_SECONDS) throw new Error(`wait_seconds must be between 0 and ${MAX_WAIT_SECONDS}`)
       const live: VideoTask[] = []
       const stored = new Map<string, StoredVideo>()
@@ -373,21 +478,25 @@ export function registerVideoTools(ctx: Context, current: () => Config): void {
       if (wait && pending.length) {
         const stop = new AbortController()
         const signal = AbortSignal.any([exec.signal, stop.signal])
-        const settled = (task: VideoTask) => task.jobId && jobs.wait
-          ? jobs.wait(task.jobId, wait * 1000, owner, signal).catch(() => task.done)
-          : task.done
+        const settled = (task: VideoTask) => {
+          const done = task.jobId && jobs.wait
+            ? jobs.wait(task.jobId, wait * 1000, owner, signal).catch(() => task.done)
+            : task.done
+          return task.quotaFailure ? Promise.race([done, task.quotaFailure.promise]) : done
+        }
         try {
           await Promise.race([Promise.all(pending.map(settled)), delay(wait * 1000, undefined, { signal })])
         } finally { stop.abort() }
       }
-      const videos = ids.map(id => stored.has(id) ? restored(stored.get(id)!) : snapshot(tasks.get(id)!))
+      const results = new Map(live.map(task => [task.id, snapshot(task)]))
+      const videos = await Promise.all(ids.map(id => results.get(id) ?? restored(stored.get(id)!)))
       return { videos, message: deliveryMessage(videos) }
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'merge_videos',
-    description: 'Join finished clips from this session into one MP4 film with their original audio, shown as a separate film card at the end of the chat. Call once after video_result has delivered every clip.',
+    description: 'Join finished clips from this session into one MP4 film with their original audio, shown as a separate film card at the end of the chat. Use for existing independent clips on request. Stories submitted with shots are already merged.',
     parameters: {
       task_ids: { type: 'array', items: { type: 'string' }, required: true, description: 'Finished clip task_ids in story order (2-32). Use the replacement task_id for any regenerated clip.' },
       title: { type: 'string', required: true, description: 'Short film title.' },

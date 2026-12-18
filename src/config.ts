@@ -126,6 +126,8 @@ export interface Config {
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
   openaiCompatVideoModel?: string
+  /** Pinned video source id. Empty keeps the legacy relay selection. */
+  videoSource?: string
   /** Video request fields merged last, e.g. metadata for a relay dialect. */
   openaiCompatVideoExtraBody?: Record<string, unknown>
   /** Native video models share their image row's key, endpoint and proxy. Empty disables video. */
@@ -294,6 +296,7 @@ export const Config = z.object({
   openaiCompatVideoModel: volatile(z.string().default('')),
   openaiCompatVideoExtraBody: volatile(z.dict(z.any()).default({})),
   googleVideoModel: volatile(z.string().default('')),
+  videoSource: volatile(z.string().default('')),
   seedreamVideoModel: volatile(z.string().default('')),
   dashscopeVideoModel: volatile(z.string().default('')),
   klingBaseURL: volatile(z.string().default(DEFAULT_KLING_BASE_URL)),

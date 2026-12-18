@@ -51,6 +51,7 @@ import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
 import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
 import { registerVideoTools } from './video-tools.js'
+import { videoSources } from './video-sources.js'
 import { videoStudioHandler } from './video-studio-route.js'
 import { readVideoForZip, serveVideo } from './video-store.js'
 
@@ -507,7 +508,17 @@ export function apply(ctx: Context, config: Config = {}): void {
       text: () => canvasMirror.digest(),
     }), 'dsh-image-gen: canvas context')
   })
-  ctx.inject(['jobs'], owner => registerVideoTools(owner, current))
+  ctx.inject(['jobs'], owner => {
+    registerVideoTools(owner, current)
+    owner.inject(['systemPrompt'], scope => {
+      scope.effect(() => scope.systemPrompt.context({
+        name: 'dsh-image-gen:video', order: 61,
+        text: () => videoSources(current()).some(source => source.ready)
+          ? 'For a fresh video request, start directly with generate_video. Omit provider, channel and model unless the user explicitly names one. The saved video choice is independent of the image model and previous videos. For one film use a single call with ordered shots and per-shot seconds, then video_result({task_ids:[id]}) once. It waits and delivers the finished MP4 with original audio. Skip workspace inspection, shell tools, progress polling and extra editing unless requested. Report failures without repeating paid generation.'
+          : '',
+      }), 'dsh-image-gen: video tool context')
+    })
+  })
   registerCanvasTools(ctx, canvasMirror, {
     // Materialization hook: view_canvas persists a screenshot only when the
     // model actually views it. The content-addressed store dedupes repeat

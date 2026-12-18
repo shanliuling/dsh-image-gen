@@ -5,7 +5,7 @@ import { redactSecrets } from './redact.js'
 import { VIDEO_PROVIDERS, VIDEO_RATIOS, type VideoProvider, type VideoStudioInput, type VideoStudioTask } from './shared.js'
 import { json, jsonError, readBody, sameOrigin } from './studio-route.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
-import { videoSources, videoKey } from './video-sources.js'
+import { selectVideoSource, videoSources, videoKey } from './video-sources.js'
 import { videoHistory } from './video-store.js'
 import { prepareVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
 
@@ -49,14 +49,19 @@ export function videoStudioHandler(ctx: Context, current: () => Config) {
     }
     if (req.method === 'GET') {
       try {
-        const poll = new URL(req.url ?? '/', 'http://localhost').searchParams.has('poll')
-        const tasks = [...jobs.values()].map(describe)
-        if (poll) return json(res, 200, { tasks })
-        const channels = await Promise.all(videoSources(current()).map(async source => ({
+        const query = new URL(req.url ?? '/', 'http://localhost').searchParams
+        if (query.has('poll')) return json(res, 200, { tasks: [...jobs.values()].map(describe) })
+        const config = current()
+        const channels = await Promise.all(videoSources(config).map(async source => ({
           id: source.id, provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), label: source.label, model: source.model,
           configured: source.ready && await videoKey(ctx, source) !== undefined,
         })))
-        return json(res, 200, { channels, tasks, history: await videoHistory(OWNER) })
+        let defaultSource = config.videoSource?.trim()
+        if (!defaultSource) {
+          try { defaultSource = selectVideoSource(config).id } catch { /* No unambiguous default. */ }
+        }
+        if (query.has('channels')) return json(res, 200, { channels, defaultSource })
+        return json(res, 200, { channels, defaultSource, tasks: [...jobs.values()].map(describe), history: await videoHistory(OWNER) })
       } catch {
         return jsonError(res, 500, 'Video studio unavailable')
       }

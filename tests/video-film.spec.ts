@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { videoDefinition, VideoResultNode } from '../src/client/video-view.js'
+import { videoDefinition, videoProgressText, VideoResultNode, VideoToolRow, watchVideoJob } from '../src/client/video-view.js'
 import { mergeVideos } from '../src/video-film.js'
 import { readVideo, saveVideoBytes, storeVideo } from '../src/video-store.js'
 import type { VideoAsset } from '../src/shared.js'
@@ -18,6 +18,52 @@ function clip(extra: Partial<VideoAsset> = {}): VideoAsset {
 const result = (seq: number, turn: number, meta: object) => ({ type: 'tool/result', seq, data: { turn, meta } })
 
 describe('chat video cards', () => {
+  it('follows only the submitted job in the current session and releases it on unmount', () => {
+    let progress = 'Video clips: 1/6'
+    const update = vi.fn()
+    const stop = vi.fn()
+    const off = vi.fn()
+    let refresh!: () => void
+    const jobs = {
+      watchRows: vi.fn(() => stop),
+      state: {
+        getSnapshot: () => ({ rows: { chat: [
+          { id: 'another', kind: 'video', status: 'running', progress: 'Video clips: 4/6' },
+          { id: 'mine', kind: 'video', status: 'running', progress },
+        ] } }),
+        subscribe: (listener: () => void) => { refresh = listener; return off },
+      },
+    }
+    const release = watchVideoJob(jobs, 'chat')!('mine', update)
+    expect(jobs.watchRows).toHaveBeenCalledWith('chat')
+    expect(update).toHaveBeenCalledWith('Video clips: 1/6')
+    progress = 'Quota exhausted · Video clips: 2/6'
+    refresh()
+    expect(update).toHaveBeenLastCalledWith(progress)
+    expect(videoProgressText(progress, true)).toBe('额度不足，已停止提交 · 已完成 2/6')
+    expect(videoProgressText('Joining video clips', true)).toBe('正在合并成片')
+    release()
+    expect(off).toHaveBeenCalledOnce()
+    expect(stop).toHaveBeenCalledOnce()
+  })
+
+  it('summarizes submissions, waiting and failures without an expanded tool dump', () => {
+    const row = (name: string, data: object) => renderToStaticMarkup(createElement(VideoToolRow, {
+      phase: 'result', toolName: name, block: { call: { argsRaw: 'details' }, content: [{ type: 'text', text: JSON.stringify(data) }] },
+    } as never))
+    const start = row('generate_video', { shot_count: 11, model: 'gemini-omni-1.2-flash' })
+    expect(start).toContain('gemini-omni-1.2-flash')
+    expect(row('video_result', { videos: [{ model: 'muse/muse-video', status: 'failed', error: '近 7 天的视频额度已用完', finished_shots: 1, shot_count: 6 }] }))
+      .toContain('额度不足')
+    expect(row('video_result', { videos: [{ status: 'processing', finished_shots: 2, shot_count: 6 }] })).toContain('2/6')
+    expect(start).toContain('<summary')
+    expect(start).toContain('已提交短片 · 11 个分镜')
+    expect(start).not.toContain(' open=""')
+    expect(row('video_result', { videos: [{ status: 'processing' }] })).toContain('视频生成中')
+    expect(row('video_result', { videos: [{ status: 'failed', error: 'oops' }] })).toContain('视频任务失败')
+    expect(row('video_result', { videos: [{ status: 'completed', shot_count: 11, asset: {} }] })).toContain('成片已交付')
+  })
+
   it('keeps every clip delivered in a turn in one card, including later replacements', () => {
     const [a, b, c] = [clip(), clip(), clip()]
     const first = result(10, 2, { kind: 'dsh-video', assets: [a, b] })

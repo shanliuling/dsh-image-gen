@@ -1,7 +1,7 @@
 // Must stay the first import: it makes CSS.supports callable before tldraw's
 // module-scope environment probe runs (#40, #172); see css-supports-shim.ts.
 import './tl/css-supports-shim.js'
-import { videoDefinition, VideoResultNode } from './video-view.js'
+import { videoDefinition, VideoResultNode, VideoToolRow, watchVideoJob } from './video-view.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
 import { useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
@@ -118,6 +118,7 @@ interface ImageSettings {
   openaiCompatVideoModel?: string
   openaiCompatVideoExtraBody?: Record<string, unknown>
   googleVideoModel?: string
+  videoSource?: string
   seedreamVideoModel?: string
   dashscopeVideoModel?: string
   klingBaseURL?: string
@@ -417,9 +418,7 @@ export function apply(ctx: Context): void {
   }
   ctx.inject(['sidebarRight'], injectStudioShortcut)
 
-  // Composer tool-row pill (DSH official slot: 'conversation.input.right', the
-  // seat right beside the model select): switch the default image provider
-  // without leaving the chat. Writes the same 'provider' field as the card.
+  // Independent image and video defaults share one composer shortcut.
   const injectComposerPill = (owner: Context): void => {
     const ownerRegister = owner.slots.register.bind(owner.slots) as unknown as (options: object, component: unknown) => () => void
     ;(owner.slots.inject as (key: string, factory: () => () => void) => void)('conversation.input.right', () => ownerRegister({
@@ -485,6 +484,16 @@ export function apply(ctx: Context): void {
     key: 'edit_image',
     inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
   }, GeneratedImageCard))
+
+  for (const key of ['generate_video', 'video_result', 'merge_videos']) {
+    ctx.slots.inject('tool.call.toolview', () => register({
+      name: 'tool.call.toolview', key,
+      inject: (sessionId: string) => ({
+        locale, promoted: promotion.enabled,
+        watch: watchVideoJob(ctx.get('jobs'), sessionId),
+      }),
+    }, VideoToolRow))
+  }
 
   // 3. Native conversation view tab (DSH official slot: 'conversation.view')
   ;(ctx.slots.inject as SlotInject)('conversation.view', () => register({

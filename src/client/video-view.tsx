@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ChevronLeft, ChevronRight, Download, Film } from 'lucide-react'
-import { videoUrl, type VideoAsset } from '../shared.js'
+import { videoQuotaExhausted, videoUrl, type VideoAsset } from '../shared.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
 import { syncGalleryVideos } from './gallery-store.js'
@@ -24,7 +25,12 @@ function validClips(clips: unknown): clips is VideoAsset[] {
 function videoFrom(event: { type: string; data: Record<string, unknown> }): { assets: readonly VideoAsset[]; film?: VideoAsset } | undefined {
   const data = event.data
   let meta = data.meta as VideoMeta | undefined
-  if (event.type === 'tool/ptc-dispatch' && (data.name === 'video_result' || data.name === 'merge_videos') && !data.isError && Array.isArray(data.content)) {
+  if (event.type === 'tool/ptc-dispatch') {
+    if (data.isError || (data.name !== 'video_result' && data.name !== 'merge_videos')) return
+    if (meta?.kind === 'dsh-video' || meta?.kind === 'dsh-video-film') {
+      return videoFrom({ type: 'tool/result', data })
+    }
+    if (!Array.isArray(data.content)) return
     const text = data.content.find(block => block?.type === 'text')?.text
     try {
       const value = JSON.parse(text) as VideoMeta
@@ -54,7 +60,7 @@ export const videoDefinition: ConversationNodeDefinitionLike<VideoState> = {
     const video = videoFrom(event)
     const asset = video?.assets[0]
     if (!asset) return null
-    if (video.film && !asset.filmId) return { id: 'film:' + video.film.id, role: 'start' }
+    if (video.film) return { id: 'film:' + video.film.id, role: 'start' }
     if (asset.filmId) return { id: 'film:' + asset.filmId, role: 'start' }
     const { turn, rootCallId } = event.data
     if (typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 0) return { id: 'turn:' + turn, role: 'start' }
@@ -79,6 +85,87 @@ export const videoDefinition: ConversationNodeDefinitionLike<VideoState> = {
     return state ? { key, id, kind: 'dsh-video-result', target: 'chat', location: { kind: 'session' },
       anchorSeq: state.seq, visibility: 'visible', data: state } : null
   },
+}
+
+interface JobRow { id: string; kind: string; progress?: string; status: string }
+interface ClientJobs {
+  watchRows(sessionId: string): () => void
+  state: {
+    subscribe(listener: () => void): () => void
+    getSnapshot(): { rows: Record<string, readonly JobRow[]> }
+  }
+}
+
+// Share DSH's session roster with its activity panel. No extra model turns or provider polls.
+export function watchVideoJob(service: unknown, sessionId: string) {
+  const jobs = service as ClientJobs | undefined
+  if (!sessionId || typeof jobs?.watchRows !== 'function' || !jobs.state) return
+  return (id: string, update: (line: string) => void) => {
+    const stop = jobs.watchRows(sessionId)
+    const refresh = () => {
+      const job = jobs.state.getSnapshot().rows[sessionId]?.find(row => row.id === id && row.kind === 'video')
+      update(job?.status === 'running' ? job.progress ?? '' : '')
+    }
+    const unsubscribe = jobs.state.subscribe(refresh)
+    refresh()
+    return () => { unsubscribe(); stop() }
+  }
+}
+
+export function videoProgressText(line: string, zh: boolean) {
+  const clips = /Video clips: (\d+\/\d+)/.exec(line)?.[1]
+  if (clips) {
+    const count = zh ? `已完成 ${clips}` : `${clips} completed`
+    return videoQuotaExhausted(line) ? (zh ? '额度不足，已停止提交' : 'Quota exhausted, submissions stopped') + ' · ' + count : count
+  }
+  if (line === 'Joining video clips') return zh ? '正在合并成片' : line
+  if (line.startsWith('Downloading MP4')) return zh ? line.replace('Downloading MP4', '正在保存') : line
+  return zh ? line.replace(/^processing/, '生成中').replace(/^queued/, '排队中') : line
+}
+
+type VideoWatch = ReturnType<typeof watchVideoJob>
+function LiveVideoProgress({ watch, id, zh }: { watch: NonNullable<VideoWatch>; id: string; zh: boolean }) {
+  const [line, setLine] = useState('')
+  useEffect(() => watch(id, setLine), [watch, id])
+  return line ? <span role="status"> · {videoProgressText(line, zh)}</span> : null
+}
+
+/** Tool rows stay compact. Full prompts and diagnostic output remain inspectable. */
+export function VideoToolRow(props: PropsRuntime<'tool.call.toolview'> & { locale?: LocaleService; watch?: VideoWatch }) {
+  const zh = !props.locale?.getSnapshot?.().active?.startsWith('en')
+  const submit = props.toolName === 'generate_video'
+  const merge = props.toolName === 'merge_videos'
+  const action = submit ? (zh ? '提交视频' : 'Submit video') : merge ? (zh ? '合并视频' : 'Join clips') : (zh ? '等待视频' : 'Wait for video')
+  if (props.phase !== 'result') return <span role="status">{action}…</span>
+  const { block } = props
+  const jobId = (block.meta as { jobId?: string } | undefined)?.jobId
+  const content: readonly { type: string; text?: string }[] = block.content ?? []
+  const text = content.filter(item => item.type === 'text').map(item => item.text).join('\n')
+  let label = submit ? (zh ? '视频已提交' : 'Video submitted') : merge ? (zh ? '成片已合并' : 'Film assembled') : (zh ? '视频已交付' : 'Video delivered')
+  let error = block.isError
+  let detail = ''
+  let quota = false
+  try {
+    const data = JSON.parse(text)
+    const videos: { status?: string; error?: string; shot_count?: number; finished_shots?: number; model?: string; asset?: unknown }[] = Array.isArray(data.videos) ? data.videos : [data]
+    quota = videos.some(item => typeof item.error === 'string' && videoQuotaExhausted(item.error))
+    const only = videos.length === 1 ? videos[0] : undefined
+    if (typeof only?.model === 'string') detail = ' · ' + only.model
+    if (!submit && only?.shot_count && typeof only.finished_shots === 'number') detail += ` · ${only.finished_shots}/${only.shot_count}`
+    if (videos.some(item => item.error || item.status === 'failed' || item.status === 'timeout')) error = true
+    else if (submit && data.shot_count) label = zh ? `已提交短片 · ${data.shot_count} 个分镜` : `Film submitted · ${data.shot_count} shots`
+    else if (!submit && videos.some(item => ['processing', 'downloading', 'submitting'].includes(item.status ?? ''))) label = zh ? '视频生成中' : 'Video in progress'
+    else if (videos[0]?.shot_count && videos[0].asset) label = zh ? '成片已交付' : 'Film delivered'
+  } catch { label = action }
+  if (error) label = quota ? (zh ? '视频额度不足，已停止提交' : 'Video quota exhausted') : (zh ? '视频任务失败，查看详情' : 'Video task failed · Details')
+  return <details style={{ fontSize: 13, minWidth: 0 }}>
+    <summary style={{ cursor: 'pointer', opacity: 0.85, overflowWrap: 'anywhere' }}>
+      {label}{detail}
+      {submit && props.watch && typeof jobId === 'string' && <LiveVideoProgress watch={props.watch} id={jobId} zh={zh} />}
+    </summary>
+    <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 240, overflow: 'auto' }}>{block.call?.argsRaw}{'\n'}{text}</pre>
+    {props.inspect && <button type="button" onClick={props.inspect}>{zh ? '查看轨迹' : 'Inspect'}</button>}
+  </details>
 }
 
 function VideoCard({ asset, lang, children }: {
@@ -156,8 +243,8 @@ export function VideoResultNode({ node, locale, sessionId }: { node: { data: Vid
 
   // Save every result, including clips the user never selects.
   useEffect(() => {
-    // The clip card already filed the clips of a merged film under its own group.
-    if (film && !assets[0]?.filmId) {
+    // A separate manual merge reuses originals already filed by the clip card.
+    if (film && assets[0]?.filmId !== film.id) {
       void syncGalleryVideos([{ ...film, ...(sessionId ? { sessionId } : {}) }]).catch(() => setFailed(true))
       return
     }

@@ -18,6 +18,7 @@ export function useStudioVideos(zh: boolean, enabled = true) {
   const [items, setItems] = useState<GalleryVideo[]>([])
   const [tasks, setTasks] = useState<VideoStudioTask[]>([])
   const [channels, setChannels] = useState<VideoStudioState['channels']>()
+  const [defaultSource, setDefaultSource] = useState<string>()
   const [error, setError] = useState('')
   const [revision, refresh] = useState(0)
 
@@ -35,7 +36,10 @@ export function useStudioVideos(zh: boolean, enabled = true) {
       try {
         const state = await videoRequest<Pick<VideoStudioState, 'tasks'> & Partial<VideoStudioState>>(poll ? '?poll' : '')
         if (!active) return
-        if (!poll) setChannels(state.channels)
+        if (!poll) {
+          setChannels(state.channels)
+          setDefaultSource(state.defaultSource)
+        }
         const assets = new Map<string, VideoAsset>()
         for (const asset of state.history ?? []) assets.set(asset.id, asset)
         for (const { asset } of state.tasks) if (asset && !synced.has(asset.id)) assets.set(asset.id, asset)
@@ -55,5 +59,5 @@ export function useStudioVideos(zh: boolean, enabled = true) {
     return () => { active = false; stop(); clearTimeout(timer) }
   }, [zh, revision, enabled])
 
-  return { items, tasks, channels, error, reload: () => refresh(n => n + 1) }
+  return { items, tasks, channels, defaultSource, error, reload: () => refresh(n => n + 1) }
 }

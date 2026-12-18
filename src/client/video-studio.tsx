@@ -27,7 +27,7 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
   lang: 'zh' | 'en'; initialPrompt?: string; workspaceId?: string | undefined
 }) {
   const zh = lang === 'zh'
-  const { items, tasks, channels, error, reload } = useStudioVideos(zh)
+  const { items, tasks, channels, defaultSource, error, reload } = useStudioVideos(zh)
   const [selected, select] = useState('')
   const [channel, setChannel] = useState('')
   const [prompt, setPrompt] = useState(initialPrompt)
@@ -38,7 +38,8 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
   const [broken, setBroken] = useState('')
   const lock = useRef(false)
   const editor = useRef<HTMLTextAreaElement>(null)
-  const current = channels?.find(c => c.id === channel) ?? channels?.find(c => c.configured) ?? channels?.[0]
+  const preferred = channel || defaultSource
+  const current = preferred ? channels?.find(c => c.id === preferred) : channels?.find(c => c.configured) ?? channels?.[0]
   const duplicate = tasks.some(t => running(t) && t.prompt === prompt.trim() && (t.provider ?? 'openai-compat') === current?.provider
     && t.channel === current.channel && t.size === size && (t.seconds ?? '') === seconds)
   const ready = current?.configured && prompt.trim() && /^([1-9]\d?)?$/.test(seconds) && !submitting && !duplicate && !error
@@ -134,7 +135,7 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
         <div className="ig-vs-settings">
           <label>{zh ? '生成渠道' : 'Channel'}
             <select disabled={!channels?.length} value={current?.id ?? ''} onChange={event => setChannel(event.target.value)}>
-              {!current && <option>{channels ? (zh ? '未配置渠道' : 'No channels') : (zh ? '加载中…' : 'Loading…')}</option>}
+              {!current && <option value="">{channels?.length ? (zh ? '请选择生成渠道' : 'Choose a channel') : channels ? (zh ? '未配置渠道' : 'No channels') : (zh ? '加载中…' : 'Loading…')}</option>}
               {channels?.map(c => <option value={c.id} key={c.id}>{c.label} · {c.model}</option>)}
             </select>
           </label>

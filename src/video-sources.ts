@@ -80,9 +80,15 @@ function describe(source: VideoSource): string {
   return source.channel ? `provider=${source.provider} channel=${source.channel}` : `provider=${source.provider}`
 }
 
-/** An explicit choice wins. Otherwise the active relay channel, then the only configured source. */
+/** Explicit tool arguments win. A removed pinned source must never charge another provider. */
 export function selectVideoSource(config: Config, provider?: VideoProvider, channel?: string): VideoSource {
   const sources = videoSources(config)
+  const pinned = config.videoSource?.trim()
+  if (pinned && !channel && (!provider || (provider === 'openai-compat' && pinned.startsWith('openai-compat:')))) {
+    const source = sources.find(entry => entry.id === pinned)
+    if (!source) throw new Error('The selected video source is no longer configured. Choose another in the chat video menu.')
+    return source
+  }
   const missing = 'Set a video model in Settings > Plugins > Image generation first.'
   if (provider && provider !== 'openai-compat') {
     if (channel) throw new Error('channel is only valid with provider=openai-compat')
