@@ -213,6 +213,13 @@ describe('imagineArtAspectRatio', () => {
     // 4:5-ish pixels on z-image-turbo (no 4:5) land on the nearest declared ratio.
     expect(imagineArtAspectRatio(undefined, '800x1000', 'z-image-turbo')).toBe('3:4')
     expect(() => imagineArtAspectRatio('21:9', undefined, 'imagineart-1.5')).toThrow('does not declare')
+    // The 1.5 models and z-image-turbo declare the 1:3 / 3:1 strips that
+    // imagineart-2.0 does not, so they must be offered and accepted there.
+    expect(imagineArtAspectRatio('1:3', undefined, 'imagineart-1.5')).toBe('1:3')
+    expect(imagineArtAspectRatio('3:1', undefined, 'imagineart-1.5-pro')).toBe('3:1')
+    expect(imagineArtAspectRatio('1:3', undefined, 'z-image-turbo')).toBe('1:3')
+    expect(imagineArtAspectRatio('3:1', undefined, 'z-image-turbo')).toBe('3:1')
+    expect(() => imagineArtAspectRatio('1:3', undefined, 'imagineart-2.0')).toThrow('does not declare')
   })
 })
 
