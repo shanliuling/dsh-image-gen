@@ -39,8 +39,9 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
   const lock = useRef(false)
   const editor = useRef<HTMLTextAreaElement>(null)
   const current = channels?.find(c => c.id === channel) ?? channels?.find(c => c.configured) ?? channels?.[0]
-  const duplicate = tasks.some(t => running(t) && t.prompt === prompt.trim() && t.channel === current?.id && t.size === size && t.seconds === seconds)
-  const ready = current?.configured && prompt.trim() && /^[1-9]\d?$/.test(seconds) && !submitting && !duplicate && !error
+  const duplicate = tasks.some(t => running(t) && t.prompt === prompt.trim() && (t.provider ?? 'openai-compat') === current?.provider
+    && t.channel === current.channel && t.size === size && (t.seconds ?? '') === seconds)
+  const ready = current?.configured && prompt.trim() && /^([1-9]\d?)?$/.test(seconds) && !submitting && !duplicate && !error
   const clips: Clip[] = items.map(asset => ({ ...asset, asset }))
   for (const task of tasks) {
     if (!task.asset) clips.push({ ...task, task, id: task.task_id })
@@ -68,7 +69,7 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
     try {
       const created = await videoRequest<VideoStudioTask>('', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel: current.id, requestId: crypto.randomUUID(), prompt, seconds, size, workspaceId }),
+        body: JSON.stringify({ provider: current.provider, channel: current.channel, requestId: crypto.randomUUID(), prompt, size, workspaceId, ...(seconds ? { seconds } : {}) }),
       })
       select(created.task_id)
     } catch (cause) {
@@ -113,7 +114,7 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
               <span>{task.error ?? (task.status === 'downloading'
                 ? (zh ? '正在保存到素材库' : 'Saving to your library') + (task.downloadedBytes ? ' · ' + (task.downloadedBytes / 1048576).toFixed(2) + ' MB' : '')
                 : (zh ? '可以离开此页面，DSH 会继续生成。' : 'DSH will keep working if you leave this page.'))}</span>
-              <small>{task.model} · {task.size} · {task.seconds}s</small>
+              <small>{task.model} · {task.size}{task.seconds ? ' · ' + task.seconds + 's' : ''}</small>
             </div> : <div className="ig-vs-message">
               <div className="ig-vs-frame"><Play fill="currentColor" size={26} /></div>
               <strong>{zh ? '从一段描述开始' : 'Start with a scene'}</strong>
@@ -137,7 +138,7 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
               {channels?.map(c => <option value={c.id} key={c.id}>{c.label} · {c.model}</option>)}
             </select>
           </label>
-          {channels && !current?.configured && <div role="note">{zh ? '请在插件设置的 OpenAI 兼容渠道中配置视频模型、地址和 API Key。' : 'Set the video model, URL and API key in an OpenAI-compatible channel.'}</div>}
+          {channels && !current?.configured && <div role="note">{zh ? '请在插件设置中为一个渠道或厂商填写视频模型、地址和 API Key。' : 'Set a video model, address and API key for a channel or provider in the plugin settings.'}</div>}
           <label>{zh ? '提示词' : 'Prompt'}
             <textarea ref={editor} rows={6} maxLength={8000} value={prompt} onChange={e => setPrompt(e.target.value)}
               placeholder={zh ? '描述主体、动作、环境和镜头运动…' : 'Subject, action, setting and camera movement…'}
@@ -156,7 +157,7 @@ export function VideoStudio({ lang, initialPrompt = '', workspaceId }: {
             </button>)}</div>
           </fieldset>
           <label>{zh ? '期望时长（秒）' : 'Requested duration (s)'}
-            <input type="number" required min={1} max={99} value={seconds} onChange={e => setSeconds(e.target.value)} />
+            <input type="number" min={1} max={99} value={seconds} placeholder={zh ? '跟随模型' : 'Model default'} onChange={e => setSeconds(e.target.value)} />
           </label>
           <small>{zh ? '实际时长和比例由模型决定，如有差异会在视频下方提示。' : 'Actual duration and ratio depend on the model. Differences appear under the video.'}</small>
           {(error || failure) && <div role="alert">{error || failure}</div>}

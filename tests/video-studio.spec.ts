@@ -25,6 +25,16 @@ describe('video studio', () => {
     }
   })
 
+  it('names a native provider instead of a channel and lets the duration follow the model', () => {
+    const base = { requestId, prompt: 'cat', size: '16:9' }
+    expect(parseVideoStudioRequest({ ...base, provider: 'seedream' }).input).toEqual({ prompt: 'cat', size: '16:9', provider: 'seedream' })
+    expect(parseVideoStudioRequest({ ...base, provider: 'openai-compat', channel: 'muse', seconds: '5' }).input)
+      .toEqual({ prompt: 'cat', size: '16:9', provider: 'openai-compat', channel: 'muse', seconds: '5' })
+    for (const invalid of [{ provider: 'seedream', channel: 'muse' }, { provider: 'openai-compat' }, { provider: 'sora' }, {}]) {
+      expect(() => parseVideoStudioRequest({ ...base, ...invalid })).toThrow()
+    }
+  })
+
   it('stops refreshing every terminal state', () => {
     const statuses = ['submitting', 'processing', 'downloading', 'completed', 'timeout', 'failed'] as const
     expect(statuses.map(status => running({ status } as VideoStudioTask))).toEqual([true, true, true, false, false, false])

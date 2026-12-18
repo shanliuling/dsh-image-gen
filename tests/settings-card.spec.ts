@@ -620,3 +620,69 @@ describe('settings card endpoint actions', () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
   })
 })
+
+describe('settings card video sources', () => {
+  it('saves a native video model on its image row without dropping other providers extras', async () => {
+    const form = formHarness('zh', { videoExtraBody: { kling: { settings: { resolution: '720p' } } } }, 'seedream')
+    expect(form.rowText()).toContain('视频模型（可选）')
+    expect(form.rowText()).not.toContain('视频附加字段')
+    form.field('视频模型', ' doubao-seedance-2-0-260128 ')
+    form.field('视频附加字段', '{"resolution":"1080p"}')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoExtraBody', {
+      kling: { settings: { resolution: '720p' } }, seedream: { resolution: '1080p' },
+    }))
+    expect(form.setSetting).toHaveBeenCalledWith('seedreamVideoModel', 'doubao-seedance-2-0-260128')
+    expect(form.setKey).not.toHaveBeenCalled()
+  })
+
+  it('offers video only on rows that have a video adapter', () => {
+    expect(formHarness('zh', {}, 'xai').rowText()).not.toContain('视频模型')
+    hooks.values = []
+    expect(formHarness('en', {}, 'google').rowText()).toContain('gemini-omni-1.2-flash')
+  })
+
+  it('rejects invalid video JSON before any settings write', async () => {
+    const form = formHarness('zh', { dashscopeVideoModel: 'wan3.0-video' }, 'dashscope')
+    form.field('视频附加字段', '[1]')
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('合法的 JSON 对象'))
+    expect(form.setSetting).not.toHaveBeenCalled()
+  })
+
+  it('keeps relay video fields on the relay row', async () => {
+    const form = formHarness()
+    form.field('视频模型', 'muse/muse-video')
+    form.field('视频附加字段', '{"metadata":{"resolution":"720p"}}')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatVideoExtraBody', { metadata: { resolution: '720p' } }))
+    expect(form.setSetting).toHaveBeenCalledWith('openaiCompatVideoModel', 'muse/muse-video')
+    expect(form.setSetting).not.toHaveBeenCalledWith('videoExtraBody', expect.anything())
+  })
+
+  it('saves the video-only Kling row with its own key, endpoint and model', async () => {
+    const form = formHarness('zh', {}, 'kling')
+    expect(form.urlValue()).toBe('https://api-beijing.klingai.com')
+    form.typeKey(' kling-key ')
+    form.typeURL('https://api-singapore.klingai.com')
+    form.field('视频模型', 'kling-4.0')
+    form.field('视频附加字段', '{"settings":{"resolution":"1080p"}}')
+    form.save()
+    await vi.waitFor(() => expect(form.setKey).toHaveBeenCalledWith('KLING_API_KEY', 'kling-key'))
+    expect(form.setSetting).toHaveBeenCalledWith('klingBaseURL', 'https://api-singapore.klingai.com')
+    expect(form.setSetting).toHaveBeenCalledWith('klingVideoModel', 'kling-4.0')
+    expect(form.setSetting).toHaveBeenCalledWith('videoExtraBody', { kling: { settings: { resolution: '1080p' } } })
+    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
+    expect(form.keyValue()).toBe('')
+  })
+
+  it('stores the chosen ComfyUI video workflow and clears a stale one', async () => {
+    const workflows = [{ name: 'flux', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }, { name: 'wan-t2v', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }]
+    const form = formHarness('zh', { comfyuiWorkflows: workflows, comfyuiVideoWorkflow: 'deleted' }, 'comfyui')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('comfyuiVideoWorkflow', ''))
+    form.field('视频工作流', 'wan-t2v')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('comfyuiVideoWorkflow', 'wan-t2v'))
+  })
+})

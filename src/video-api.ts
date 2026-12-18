@@ -1,24 +1,90 @@
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
+import { downloadPublicImage } from './public-image-download.js'
+import { assertStrictDownloadTransport, type ProviderTransport } from './provider-transport.js'
 import { redactSecrets } from './redact.js'
-import type { ProviderTransport } from './provider-transport.js'
 
 export interface VideoRequest {
   prompt: string
   model: string
   size?: string
   seconds?: string
+  extra?: Record<string, unknown>
 }
 
-interface VideoStatus {
-  id?: string
-  status?: string
+export interface VideoState {
+  status: 'queued' | 'processing' | 'completed'
   progress?: number
-  error?: string | { message?: string }
-  message?: string
-  warnings?: string[]
+  warnings: string[]
+  url?: string
 }
+
+export interface VideoApi {
+  submit(input: VideoRequest, signal: AbortSignal): Promise<VideoState & { id: string }>
+  poll(id: string, signal: AbortSignal): Promise<VideoState>
+  download(id: string, signal: AbortSignal, url?: string): Promise<AsyncIterable<Uint8Array>>
+}
+
+export interface VideoApiOptions {
+  base: string
+  key: string
+  transport?: ProviderTransport | undefined
+  strictDownloads?: boolean | undefined
+}
+
+export type Json = Record<string, unknown>
 
 export const MAX_VIDEO_BYTES = 256 * 1024 * 1024
+
+const STATUSES: Record<string, VideoState['status'] | 'failed'> = {
+  queued: 'queued', pending: 'queued', submitted: 'queued',
+  in_progress: 'processing', processing: 'processing', running: 'processing',
+  completed: 'completed', succeeded: 'completed',
+  failed: 'failed', cancelled: 'failed', canceled: 'failed', expired: 'failed',
+}
+
+export function videoStatus(value: unknown): VideoState['status'] | 'failed' | undefined {
+  return typeof value === 'string' ? STATUSES[value.toLowerCase()] : undefined
+}
+
+export function record(value: unknown): Json | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Json : undefined
+}
+
+// Providers take a ratio. Reduce exact pixels so one tool argument fits every provider.
+export function videoRatio(size?: string): string | undefined {
+  const text = size?.trim()
+  const parts = /^(\d+)\s*([:xX*\u00d7])\s*(\d+)$/.exec(text ?? '')
+  if (!parts) return text || undefined
+  let a = Number(parts[1]), b = Number(parts[3])
+  if (parts[2] !== ':' && a && b) for (let x = a, y = b; ;) {
+    if (!y) { a /= x; b /= x; break }
+    [x, y] = [y, x % y]
+  }
+  return a + ':' + b
+}
+
+const CONNECT_CODES = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
+
+/** True only when no connection was made, so sending the request again cannot create a second paid task. */
+export function connectFailure(error: unknown): boolean {
+  for (let value = error, depth = 0; value && typeof value === 'object' && depth < 5; depth++) {
+    const { code, cause } = value as { code?: unknown; cause?: unknown }
+    if (typeof code === 'string' && CONNECT_CODES.has(code)) return true
+    value = cause
+  }
+  return false
+}
+
+/** A transport failure, rate limit or server error that a read-only request may retry. */
+export function transientFailure(error: unknown): boolean {
+  const { status, cause } = error as { status?: number; cause?: unknown }
+  return Boolean(cause) || status === 429 || (status !== undefined && status >= 500)
+}
+
+export function videoId(value: unknown): string {
+  if (!value || typeof value !== 'string' || ['.', '..'].includes(value)) throw new Error('Video API did not return a usable id')
+  return value
+}
 
 async function* chunks(response: Response, limit: number) {
   if (!response.body || Number(response.headers.get('content-length')) > limit) {
@@ -40,62 +106,114 @@ async function* chunks(response: Response, limit: number) {
   }
 }
 
-function message(value: VideoStatus): string {
-  return (typeof value.error === 'string' ? value.error : value.error?.message) || value.message || 'No error details'
+function detail(value: Json): string {
+  const error = value.error
+  const text = typeof error === 'string' ? error : record(error)?.message
+  return (typeof text === 'string' && text) || (typeof value.message === 'string' && value.message) || 'No error details'
 }
 
-export function videoApi(base: string, key: string, transport?: ProviderTransport) {
-  const url = new URL(base.trim())
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Invalid video endpoint')
-  url.pathname = url.pathname.replace(/\/+$/, '') + '/videos'
-  const clean = (text: string) => redactSecrets(String(text), key).slice(0, 600)
-  const request = async (suffix: string, signal: AbortSignal, input?: VideoRequest) => {
-    const label = input ? 'Submit video' : suffix.endsWith('/content') ? 'Download video' : 'Poll video'
-    const response = await guardedFetch(label, signal, () => (transport?.fetch ?? fetch)(url.href + suffix, {
-      method: input ? 'POST' : 'GET',
-      headers: { authorization: 'Bearer ' + key, ...(input ? { 'content-type': 'application/json' } : {}) },
-      ...(input ? { body: JSON.stringify(input) } : {}),
-      redirect: 'error', signal,
-    }), key)
-    if (!response.ok) {
-      const detail = await json(response).then(message, () => response.statusText)
-      throw Object.assign(new Error(`${label} HTTP ${response.status}: ${clean(detail)}`), { status: response.status })
-    }
-    return response
-  }
-  async function json(response: Response): Promise<VideoStatus> {
+export function videoHttp({ base, key, transport, strictDownloads }: VideoApiOptions) {
+  const root = new URL(base.trim())
+  if (!['http:', 'https:'].includes(root.protocol) || root.username || root.password || root.search || root.hash) throw new Error('Invalid video endpoint')
+  root.pathname = root.pathname.replace(/\/+$/, '')
+  const clean = (text: unknown) => redactSecrets(String(text), key).slice(0, 600)
+
+  async function read(response: Response, limit = 1024 * 1024): Promise<Json> {
     const parts = []
-    for await (const chunk of chunks(response, 1024 * 1024)) parts.push(chunk)
+    for await (const chunk of chunks(response, limit)) parts.push(chunk)
     const text = Buffer.concat(parts).toString()
     try {
-      const data = JSON.parse(text) as VideoStatus
-      if (data && typeof data === 'object') return data
+      const data = record(JSON.parse(text))
+      if (data) return data
     } catch { /* A relay can return a plain-text HTTP error. */ }
     if (!response.ok) return { error: clean(text) }
     throw new Error('Video API returned invalid JSON')
   }
-  async function check(response: Response) {
-    const data = await json(response)
-    const status = data.status
-    if (status === 'failed' || status === 'cancelled' || status === 'canceled' || data.error) throw new Error('Video generation failed: ' + clean(message(data)))
-    if (!status || !['queued', 'pending', 'in_progress', 'processing', 'completed'].includes(status)) throw new Error('Unexpected video status: ' + clean(String(status)))
-    const warnings = Array.isArray(data.warnings) ? data.warnings.slice(0, 10).map(clean) : []
-    return { status, id: data.id, progress: data.progress, warnings }
+
+  async function send(label: string, url: string, signal: AbortSignal, init: { headers?: Record<string, string> | undefined; body?: unknown; redirect?: RequestRedirect } = {}) {
+    const post = init.body !== undefined
+    const response = await guardedFetch(label, signal, () => (transport?.fetch ?? fetch)(url, {
+      method: post ? 'POST' : 'GET',
+      headers: { ...init.headers, ...(post ? { 'content-type': 'application/json' } : {}) },
+      ...(post ? { body: JSON.stringify(init.body) } : {}),
+      redirect: init.redirect ?? 'error', signal,
+    }), key)
+    if (!response.ok) {
+      const text = await read(response).then(detail, () => response.statusText)
+      throw Object.assign(new Error(`${label} HTTP ${response.status}: ${clean(text)}`), { status: response.status })
+    }
+    return response
+  }
+
+  return {
+    base: root.href.replace(/\/+$/, ''), clean, read, send, detail,
+    stream: (response: Response) => chunks(response, MAX_VIDEO_BYTES),
+    async json(label: string, url: string, signal: AbortSignal, init?: Parameters<typeof send>[3], limit?: number) {
+      return read(await send(label, url, signal, init), limit)
+    },
+    state(raw: unknown, error: unknown, url: unknown): VideoState {
+      const status = videoStatus(raw)
+      if (status === 'failed') throw new Error('Video generation failed: ' + clean(typeof error === 'string' ? error : detail({ error })))
+      if (!status) throw new Error('Unexpected video status: ' + clean(String(raw)))
+      if (status !== 'completed') return { status, warnings: [] }
+      if (typeof url !== 'string' || !url) throw new Error('Video API reported completion without a video URL')
+      return { status, warnings: [], url }
+    },
+    // The key only travels to the API origin. Result links on a CDN are fetched without it.
+    async fetchUrl(value: string | undefined, signal: AbortSignal, headers?: Record<string, string>) {
+      let url: URL | undefined
+      try { url = new URL(value ?? '', root.href + '/') } catch { /* Reported below. */ }
+      if (!value || !url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Video API returned an invalid video URL')
+      const own = url.origin === root.origin
+      if (strictDownloads && !own) {
+        assertStrictDownloadTransport(transport)
+        const { data } = await downloadPublicImage(url.href, { maxBytes: MAX_VIDEO_BYTES, signal, headers: { accept: 'video/mp4,*/*' } })
+        return (async function* () { yield data })()
+      }
+      return chunks(await send('Download video', url.href, signal, own ? { headers } : { redirect: 'follow' }), MAX_VIDEO_BYTES)
+    },
+  }
+}
+
+export type VideoHttp = ReturnType<typeof videoHttp>
+
+function links(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+export function openaiVideoApi(options: VideoApiOptions): VideoApi {
+  const http = videoHttp(options)
+  const videos = http.base + '/videos'
+  const headers = { authorization: 'Bearer ' + options.key }
+  const check = (data: Json) => {
+    const status = videoStatus(data.status)
+    if (status === 'failed' || data.error) throw new Error('Video generation failed: ' + http.clean(http.detail(data)))
+    if (!status) throw new Error('Unexpected video status: ' + http.clean(String(data.status)))
+    const warnings = Array.isArray(data.warnings) ? data.warnings.slice(0, 10).map(http.clean) : []
+    // Relays report the finished file under different names. /content stays the first choice.
+    const url = status === 'completed' ? [data.url, data.video_url, record(data.content)?.video_url, record(data.metadata)?.url,
+      ...links(data.unsigned_urls), ...links(data.urls)].find((link): link is string => typeof link === 'string' && link.length > 0) : undefined
+    return { status, id: data.id, warnings, ...(typeof data.progress === 'number' ? { progress: data.progress } : {}), ...(url ? { url } : {}) }
   }
   return {
-    async submit(input: VideoRequest, signal: AbortSignal) {
-      const task = await check(await request('', signal, input))
+    async submit({ extra, ...input }, signal) {
+      const task = check(await http.json('Submit video', videos, signal, { headers, body: { ...input, ...extra } }))
       // Relay IDs may wrap an internal task_id. Only the public id is valid for /videos.
-      if (!task.id || typeof task.id !== 'string' || ['.', '..'].includes(task.id)) throw new Error('Video API did not return a usable id')
-      return { ...task, id: task.id }
+      return { ...task, id: videoId(task.id) }
     },
-    async poll(id: string, signal: AbortSignal) {
-      return check(await request('/' + encodeURIComponent(id), signal))
+    async poll(id, signal) {
+      const { id: _, ...state } = check(await http.json('Poll video', videos + '/' + encodeURIComponent(id), signal, { headers }))
+      return state
     },
-    async download(id: string, signal: AbortSignal) {
-      const response = await request('/' + encodeURIComponent(id) + '/content', signal)
-      if (response.headers.get('content-type')?.includes('json')) throw new Error('Download video: ' + clean(message(await json(response))))
-      return chunks(response, MAX_VIDEO_BYTES)
+    async download(id, signal, url) {
+      try {
+        const response = await http.send('Download video', videos + '/' + encodeURIComponent(id) + '/content', signal, { headers })
+        if (response.headers.get('content-type')?.includes('json')) throw new Error('Download video: ' + http.clean(http.detail(await http.read(response))))
+        return http.stream(response)
+      } catch (cause) {
+        if (!url || signal.aborted) throw cause
+        return http.fetchUrl(url, signal, headers)
+      }
     },
   }
 }

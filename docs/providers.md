@@ -22,13 +22,34 @@
 
 > 火山方舟于 2026-11-24 下线 `doubao-seedream-5-0-260128`（插件原默认）、`doubao-seedream-5-0-lite-260128` 与 `doubao-seedream-4-5-251128`；设置里保存的这些型号会自动改用 `doubao-seedream-5-0-pro-260628`，清晰度相应变为 1K / 1.5K / 2K。
 
-## OpenAI 兼容渠道生成视频
+## 生成视频
 
-在支持 Jobs 和文件附件的 DSH 0.3 中，打开插件设置，选择 OpenAI 兼容渠道，填写该渠道的 Base URL、API Key 和「视频模型」（例如 `muse/muse-video`）。Base URL 填到 `/v1` 即可。视频沿用该渠道的凭据和代理，留空视频模型即可关闭。视频生成可能单独计费。
+需要支持 Jobs 和文件附件的 DSH 0.3。视频模型填在各自的设置行里，与该行的图片模型共用 API Key、接口地址和代理，留空即关闭。视频生成可能单独计费。
 
-在对话中发送「生成一个小猫跳舞的视频，竖屏 9:16，8 秒」。`generate_video` 立即返回本地 `task_id`，后台只提交一次。用同一会话的 `video_result` 查询，默认立即返回，也可设置 `wait_seconds` 等待最多 20 秒。任务通常耗时数分钟，10 分钟后停止跟踪。请保持 DSH 运行，重启后仅可查询已交付的结果。上游可能继续执行已停止跟踪的任务。
+| 来源 | 在哪里填 | 视频模型示例 | 接口 |
+| --- | --- | --- | --- |
+| OpenAI 兼容渠道 | OpenAI 兼容行或新增渠道 | `muse/muse-video`、`sora-2` | `POST {Base URL}/videos`，Base URL 填到 `/v1` |
+| 火山方舟 Seedance | 字节 Seedream 行 | `doubao-seedance-2-0-260128` | `/contents/generations/tasks` |
+| 阿里万相 | 阿里 DashScope 行 | `wan3.0-video` | `/services/aigc/video-generation/video-synthesis`，wan2.7 及以后的新版协议 |
+| 可灵 Kling | 可灵 Kling（视频）行 | `kling-4.0` | `/text-to-video/{模型}`，使用开放平台 API Key |
+| Google Gemini Omni | Google Gemini 行 | `gemini-omni-1.2-flash` | Interactions 接口，同步返回内联 MP4 |
+| 本地 ComfyUI | 本地 ComfyUI 行的「视频工作流」 | 工作流名称 | 工作流需保存 H.264 MP4 |
 
-完成后调用 `video_result` 显示播放器。首次显示会将视频加入当前浏览器的「画廊 → 视频」。移除画廊条目会保留对话附件和工作区副本。可用 `path` 指定工作区内的相对文件名（如 `clips/cat.mp4`），已有文件不会被覆盖。省略时沿用图片的工作区保存设置。若时长或画幅与请求不符，结果的 `warnings` 会说明差异。
+**验证状态（2026-12-17）。** 以 `/content` 交付成片的 OpenAI 兼容中转此前用真实服务跑通过。其余来源和下述兼容方言按各家公开文档实现，只经过本地模拟服务的测试，尚未用真实账号验证。遇到问题请在 Issue 中附上脱敏后的完整报错。
+
+**OpenAI 兼容方言。** 完成状态接受 `completed` 和 `succeeded`。成片优先从 `/videos/{id}/content` 下载，该地址不可用时改用查询结果里的 `url`、`video_url`、`content.video_url`、`metadata.url` 或 `unsigned_urls`。API Key 只发往中转站自身的域名，其他域名的链接不带 Key 下载。请求以 JSON 发送 `prompt`、`model`、`size` 和 `seconds`。中转站需要其他字段时，在该渠道的「视频附加字段（JSON）」中填写，会合并到请求体末尾。
+
+**原生接口的参数。** `size` 传比例（如 `9:16`）或像素（如 `1280x720`，会约分成比例）。`seconds` 为整数秒，省略时使用厂商默认值。分辨率、水印、声音等在该行的「视频附加字段（JSON）」中填写：Seedance 合并到请求体，万相合并到 `parameters`，可灵的 `settings` 与比例、时长合并，Gemini Omni 合并到 `response_format`。可灵暂不支持单独配置代理。
+
+**ComfyUI。** 在 ComfyUI 行导入视频工作流并选为「视频工作流」。可用占位符 `{{prompt}}`、`{{seed}}`、`{{width}}`、`{{height}}` 和 `{{seconds}}`（默认 5）。比例映射到 1280×720、720×1280、960×960、1088×832 和 832×1088，也可传精确像素。输出须为 MP4（SaveVideo 或 Video Combine 节点）。跟踪时长取 10 分钟与 ComfyUI 超时设置中的较大值。
+
+**选择来源。** 对话里未指定时，使用当前启用且填了视频模型的 OpenAI 兼容渠道，否则使用唯一配置了视频模型的来源。有多个来源时 `generate_video` 会要求用 `provider`（及 `channel`）指定。视频工作台在下拉框中列出全部来源。
+
+在对话中发送「生成一个小猫跳舞的视频，竖屏 9:16，8 秒」。`generate_video` 立即返回本地 `task_id`，后台只提交一次；只有连接都没建立（连接超时、拒绝连接、域名解析失败）时才会自动重提，最多 3 次，不会产生重复任务。AI 提交完所有片段后调用一次 `video_result`，传入全部 `task_id` 并设置 `wait_seconds`（最多 600 秒），由插件等待，无需轮询。生成通常耗时数分钟，10 分钟内未生成完会停止跟踪。生成完成后的下载单独计时：连续 60 秒收不到数据就重新下载，最多 3 次，总计 10 分钟，不会重新生成。请保持 DSH 运行，重启后仅可查询已交付的结果。上游可能继续执行已停止跟踪的任务。
+
+`video_result` 交付的片段在对话中合并为一张卡片，可左右切换；失败或超时的片段会单独说明，重新生成后用新的 `task_id` 再交付，同样并入这张卡片。故事类视频交付完所有片段后，AI 调用一次 `merge_videos`，按故事顺序传入各片段的 `task_id`（替换片段用新编号），插件在本地拼成一条保留原声的成片，作为单独一张卡片显示在对话末尾，卡片上可「查看原片」。拼接要求各片段为画面规格一致的 H.264 MP4，原声均为相同配置的 AAC 或全部无声。
+
+首次显示会将视频加入当前浏览器的「画廊 → 视频」。移除画廊条目会保留对话附件和工作区副本。可用 `path` 指定工作区内的相对文件名（如 `clips/cat.mp4`），已有文件不会被覆盖。省略时沿用图片的工作区保存设置。若时长或画幅与请求不符，结果的 `warnings` 会说明差异。
 
 ## Seedream PNG 原图与透明背景编辑
 

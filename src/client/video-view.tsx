@@ -15,17 +15,31 @@ function validAsset(asset?: VideoAsset): asset is VideoAsset {
     && (asset.filmId === undefined || (/^[a-f0-9-]{36}$/.test(asset.filmId) && Number.isInteger(asset.shotIndex)))
 }
 
-function videoFrom(event: { type: string; data: Record<string, unknown> }) {
+interface VideoMeta { kind?: string; asset?: VideoAsset; assets?: VideoAsset[]; film?: VideoAsset; clips?: VideoAsset[]; videos?: Array<{ asset?: VideoAsset }> }
+
+function validClips(clips: unknown): clips is VideoAsset[] {
+  return Array.isArray(clips) && clips.length > 0 && clips.every(validAsset)
+}
+
+function videoFrom(event: { type: string; data: Record<string, unknown> }): { assets: readonly VideoAsset[]; film?: VideoAsset } | undefined {
   const data = event.data
-  let meta = data.meta as { kind?: string; asset?: VideoAsset; film?: VideoAsset; clips?: VideoAsset[] } | undefined
-  if (event.type === 'tool/ptc-dispatch' && data.name === 'video_result' && !data.isError && Array.isArray(data.content)) {
+  let meta = data.meta as VideoMeta | undefined
+  if (event.type === 'tool/ptc-dispatch' && (data.name === 'video_result' || data.name === 'merge_videos') && !data.isError && Array.isArray(data.content)) {
     const text = data.content.find(block => block?.type === 'text')?.text
-    try { meta = { ...JSON.parse(text), kind: 'dsh-video' } } catch { return undefined }
+    try {
+      const value = JSON.parse(text) as VideoMeta
+      if (data.name === 'merge_videos') meta = { ...value, kind: 'dsh-video-film' }
+      else if (value.videos) meta = { kind: 'dsh-video', assets: value.videos.flatMap(video => video.asset ? [video.asset] : []) }
+      else meta = { ...value, kind: 'dsh-video' }
+    } catch { return undefined }
   } else if (event.type !== 'tool/result') return undefined
-  const asset = meta?.asset
-  if (meta?.kind !== 'dsh-video' || !validAsset(asset)) return
-  if (validAsset(meta.film) && meta.film.id === asset.filmId && Array.isArray(meta.clips) && meta.clips.length
-    && meta.clips.every(item => validAsset(item) && item.filmId === asset.filmId)) {
+  if (meta?.kind === 'dsh-video-film') return validAsset(meta.film) && validClips(meta.clips) ? { assets: meta.clips, film: meta.film } : undefined
+  if (meta?.kind !== 'dsh-video') return
+  if (meta.assets !== undefined) return validClips(meta.assets) ? { assets: meta.assets } : undefined
+  const asset = meta.asset
+  if (!validAsset(asset)) return
+  // Sessions recorded before merge_videos carry the film on its last shot.
+  if (validAsset(meta.film) && meta.film.id === asset.filmId && validClips(meta.clips) && meta.clips.every(item => item.filmId === asset.filmId)) {
     return { assets: meta.clips, film: meta.film }
   }
   return { assets: [asset] }
@@ -37,8 +51,10 @@ export const videoDefinition: ConversationNodeDefinitionLike<VideoState> = {
   kind: 'dsh-video-result',
   target: 'chat',
   match(event) {
-    const asset = videoFrom(event)?.assets[0]
+    const video = videoFrom(event)
+    const asset = video?.assets[0]
     if (!asset) return null
+    if (video.film && !asset.filmId) return { id: 'film:' + video.film.id, role: 'start' }
     if (asset.filmId) return { id: 'film:' + asset.filmId, role: 'start' }
     const { turn, rootCallId } = event.data
     if (typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 0) return { id: 'turn:' + turn, role: 'start' }
@@ -53,10 +69,10 @@ export const videoDefinition: ConversationNodeDefinitionLike<VideoState> = {
     const next = videoFrom(match.event)
     if (!next || state.film) return state
     if (next.film) return { ...state, ...next }
-    const asset = next.assets[0]!
-    if (state.assets.some(item => item.id === asset.id)) return state
-    const assets = [...state.assets, asset]
-    if (asset.filmId) assets.sort((a, b) => a.shotIndex! - b.shotIndex!)
+    const added = next.assets.filter(asset => !state.assets.some(item => item.id === asset.id))
+    if (!added.length) return state
+    const assets = [...state.assets, ...added]
+    if (assets[0]!.filmId) assets.sort((a, b) => a.shotIndex! - b.shotIndex!)
     return { ...state, assets }
   },
   buildViewNode({ key, id, state }) {
@@ -140,6 +156,11 @@ export function VideoResultNode({ node, locale, sessionId }: { node: { data: Vid
 
   // Save every result, including clips the user never selects.
   useEffect(() => {
+    // The clip card already filed the clips of a merged film under its own group.
+    if (film && !assets[0]?.filmId) {
+      void syncGalleryVideos([{ ...film, ...(sessionId ? { sessionId } : {}) }]).catch(() => setFailed(true))
+      return
+    }
     // The chat node already resolved the turn or PTC root. Its first asset
     // is globally unique even on hosts that omit the session prop.
     const clipGroup = assets[0]?.filmId ?? (assets.length > 1 ? assets[0]!.id : undefined)

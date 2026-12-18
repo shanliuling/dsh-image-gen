@@ -74,12 +74,20 @@ export const VIDEO_STUDIO_ROUTE = pluginRoute('video-studio')
 
 export const VIDEO_RATIOS = ['16:9', '9:16', '1:1'] as const
 
+export const VIDEO_PROVIDERS = ['openai-compat', 'seedream', 'dashscope', 'kling', 'google', 'comfyui'] as const
+export type VideoProvider = typeof VIDEO_PROVIDERS[number]
+
+export const VIDEO_PROVIDER_NAMES: Record<Exclude<VideoProvider, 'openai-compat'>, string> = {
+  seedream: 'Seedance', dashscope: 'Wan', kling: 'Kling', google: 'Gemini Omni', comfyui: 'ComfyUI',
+}
+
 export interface VideoStudioInput {
   workspaceId?: string
-  channel: string
+  provider?: VideoProvider
+  channel?: string
   prompt: string
   size: string
-  seconds: string
+  seconds?: string
 }
 
 export interface VideoStudioTask extends VideoStudioInput {
@@ -96,7 +104,7 @@ export interface VideoStudioTask extends VideoStudioInput {
 }
 
 export interface VideoStudioState {
-  channels: { id: string; label: string; model: string; configured: boolean }[]
+  channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean }[]
   tasks: VideoStudioTask[]
   history: VideoAsset[]
 }
@@ -296,6 +304,7 @@ export interface OpenAICompatChannel {
   models?: string[]
   editModel?: string
   videoModel?: string
+  videoExtraBody?: Record<string, unknown>
   supportsGif?: boolean
   quality?: string
   qualityOptions?: string[]
@@ -315,6 +324,7 @@ export interface OpenAICompatChannelSource {
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
   openaiCompatVideoModel?: string
+  openaiCompatVideoExtraBody?: Record<string, unknown>
   openaiCompatQuality?: string
   openaiCompatQualityOptions?: readonly string[]
   openaiCompatExtraBody?: Record<string, unknown>
@@ -344,6 +354,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
     ...(source.openaiCompatSupportsGif ? { supportsGif: true } : {}),
     editModel: source.openaiCompatEditModel ?? '',
     videoModel: source.openaiCompatVideoModel?.trim() ?? '',
+    videoExtraBody: source.openaiCompatVideoExtraBody ?? {},
     quality: source.openaiCompatQuality ?? '',
     qualityOptions: [...source.openaiCompatQualityOptions ?? []],
     extraBody: source.openaiCompatExtraBody ?? {},
@@ -369,6 +380,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
       ...(entry.supportsGif === true ? { supportsGif: true } : {}),
       editModel: typeof entry.editModel === 'string' ? entry.editModel : '',
       videoModel: typeof entry.videoModel === 'string' ? entry.videoModel.trim() : '',
+      videoExtraBody: entry.videoExtraBody ?? {},
       quality: typeof entry.quality === 'string' ? entry.quality : '',
       qualityOptions: Array.isArray(entry.qualityOptions) ? entry.qualityOptions.filter((quality): quality is string => typeof quality === 'string') : [],
       extraBody: entry.extraBody ?? {},
@@ -457,6 +469,7 @@ export const DASHSCOPE_API_KEY_ENV = 'DASHSCOPE_API_KEY'
 export const XAI_API_KEY_ENV = 'XAI_API_KEY'
 /** Zhipu credential reference; matches the official Zhipu SDK environment name. */
 export const ZHIPU_API_KEY_ENV = 'ZHIPUAI_API_KEY'
+export const KLING_API_KEY_ENV = 'KLING_API_KEY'
 
 /** The credential reference each cloud provider's API key is stored under. */
 export const CLOUD_CREDENTIAL_REFS: Record<CloudImageProvider, string> = {
@@ -677,6 +690,7 @@ export const DEFAULT_DASHSCOPE_ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1
 export const DEFAULT_XAI_BASE_URL = 'https://api.x.ai/v1'
 export const DEFAULT_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4'
 export const DEFAULT_COMFYUI_BASE_URL = 'http://127.0.0.1:8188'
+export const DEFAULT_KLING_BASE_URL = 'https://api-beijing.klingai.com'
 export const DEFAULT_COMFYUI_TIMEOUT_MS = 300_000
 export const DEFAULT_COMFYUI_WORKFLOW_LABEL = 'API workflow'
 export const MAX_COMFYUI_WORKFLOW_BYTES = 5 * 1024 * 1024

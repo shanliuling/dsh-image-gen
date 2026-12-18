@@ -22,13 +22,34 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 
 > Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on `doubao-seedream-5-0-pro-260628`, whose tiers are 1K / 1.5K / 2K.
 
-## Video on OpenAI-compatible channels
+## Video generation
 
-On DSH 0.3 with Jobs and file attachments, select an OpenAI-compatible channel in plugin settings. Enter the base URL through `/v1`, its API key and a video model such as `muse/muse-video`. Video uses the existing channel credentials and proxy. Leave the video model blank to disable generation. Separate charges may apply.
+Requires DSH 0.3 with Jobs and file attachments. Each video model lives on its own settings row and shares that row's API key, endpoint and proxy with the image model. Leave it blank to disable video. Separate charges may apply.
 
-Ask for a video in chat. `generate_video` returns a local `task_id` immediately and submits one request in the background. Use `video_result` in the same session for an immediate check or pass `wait_seconds` to wait up to 20 seconds. Generation usually takes a few minutes. Local tracking ends after ten minutes or when DSH stops. The provider may continue processing. Completed results remain available after restart.
+| Source | Where to set it | Example video model | API |
+| --- | --- | --- | --- |
+| OpenAI-compatible channel | The OpenAI-compatible row or an added channel | `muse/muse-video`, `sora-2` | `POST {base URL}/videos`, base URL through `/v1` |
+| Volcengine Seedance | Seedream row | `doubao-seedance-2-0-260128` | `/contents/generations/tasks` |
+| Alibaba Wan | DashScope row | `wan3.0-video` | `/services/aigc/video-generation/video-synthesis`, the wan2.7 and later protocol |
+| Kling | Kling (video) row | `kling-4.0` | `/text-to-video/{model}` with a developer platform API key |
+| Google Gemini Omni | Google Gemini row | `gemini-omni-1.2-flash` | Interactions API, synchronous with an inline MP4 |
+| Local ComfyUI | "Video workflow" on the ComfyUI row | Workflow name | The workflow must save an H.264 MP4 |
 
-Call `video_result` on completion to display the chat player and add the video to Gallery → Videos in this browser. Removing the gallery entry keeps the chat attachment and workspace copy. Pass a relative `path` such as `clips/cat.mp4` to export without overwriting existing files. Omitting it uses the image workspace settings. Check `warnings` for differences in duration or dimensions.
+**Verification status (2026-12-17).** OpenAI-compatible relays that deliver through `/content` have run against a real service. Every other source, and the relay dialects below, follow each vendor's public documentation and are covered only by tests against local mock servers. They have not run with real accounts. When something fails, attach the complete redacted error to an issue.
+
+**OpenAI-compatible dialects.** Both `completed` and `succeeded` count as done. The file comes from `/videos/{id}/content` first. When that is unavailable the plugin uses `url`, `video_url`, `content.video_url`, `metadata.url` or `unsigned_urls` from the status response. The API key only goes to the relay's own origin; links on other hosts are fetched without it. The request is JSON with `prompt`, `model`, `size` and `seconds`. Put any other field a relay needs in that channel's "Video extra fields (JSON)", which is merged last.
+
+**Native parameters.** `size` takes a ratio such as `9:16` or pixels such as `1280x720`, which are reduced to a ratio. `seconds` is a whole number; omitting it keeps the vendor default. Set resolution, watermark, audio and similar options in the row's "Video extra fields (JSON)": Seedance merges them into the request, Wan into `parameters`, Kling merges `settings` with the ratio and duration, and Gemini Omni merges them into `response_format`. Kling has no separate proxy setting yet.
+
+**ComfyUI.** Import a video workflow on the ComfyUI row and select it as the video workflow. Placeholders are `{{prompt}}`, `{{seed}}`, `{{width}}`, `{{height}}` and `{{seconds}}` (default 5). Ratios map to 1280×720, 720×1280, 960×960, 1088×832 and 832×1088; exact pixels also work. The output must be an MP4 from SaveVideo or Video Combine. Tracking lasts for the longer of ten minutes and the ComfyUI timeout setting.
+
+**Choosing a source.** Without an explicit choice in chat, the active OpenAI-compatible channel is used when it has a video model, otherwise the only source with one. With several sources `generate_video` asks for `provider` (and `channel`). The video workbench lists every source in its selector.
+
+Ask for a video in chat. `generate_video` returns a local `task_id` immediately and submits one request in the background. It resubmits automatically, up to three attempts, only when no connection was made (connect timeout, refused connection or DNS failure), so no duplicate task is created. After submitting every clip, the AI calls `video_result` once with all `task_id`s and `wait_seconds` (up to 600), and the plugin does the waiting; no polling is needed. Generation usually takes a few minutes, and tracking stops if it is not done within ten minutes or when DSH stops. The download after generation has its own limits: it starts again after 60 seconds without data, up to three attempts and ten minutes in total, and never generates the video again. The provider may continue processing. Completed results remain available after restart.
+
+Clips delivered by `video_result` share one chat card with previous and next controls. Failed or timed-out clips are reported individually; a regenerated clip delivered with its new `task_id` joins the same card. For a story, the AI then calls `merge_videos` once with the clip `task_id`s in story order, using the new id of any replaced clip. The plugin joins them locally into one film that keeps the original audio and shows it as a separate card at the end of the chat, with a button to view the original clips. Joining requires H.264 MP4 clips with matching video settings and matching AAC audio, or all silent.
+
+The first display adds each video to Gallery → Videos in this browser. Removing the gallery entry keeps the chat attachment and workspace copy. Pass a relative `path` such as `clips/cat.mp4` to export without overwriting existing files. Omitting it uses the image workspace settings. Check `warnings` for differences in duration or dimensions.
 
 ## Seedream PNG originals and transparent-background edits
 

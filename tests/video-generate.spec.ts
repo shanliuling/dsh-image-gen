@@ -1,0 +1,290 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { createServer, type ServerResponse } from 'node:http'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { prepareVideo, registerVideoTools, snapshot, VIDEO_DOWNLOAD, type VideoTask } from '../src/video-tools.js'
+import { readVideo } from '../src/video-store.js'
+import { listen } from './fixtures/listen.js'
+
+// The poll loop waits five seconds or more between requests.
+const hooks = vi.hoisted(() => ({ delay: async (_ms: number) => {} }))
+vi.mock('node:timers/promises', () => ({ setTimeout: (ms: number) => hooks.delay(ms) }))
+
+function box(type: string, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts)
+  const head = Buffer.alloc(8)
+  head.writeUInt32BE(body.length + 8)
+  head.write(type, 4, 'ascii')
+  return Buffer.concat([head, body])
+}
+
+/** The smallest file the plugin's MP4 reader accepts: one video track with a size and a duration. */
+function mp4(width: number, height: number, seconds: number): Buffer {
+  const mvhd = Buffer.alloc(32)
+  mvhd.writeUInt32BE(1000, 12)
+  mvhd.writeUInt32BE(seconds * 1000, 16)
+  const tkhd = Buffer.alloc(84)
+  tkhd.writeUInt32BE(0x10000, 40)
+  tkhd.writeUInt16BE(width, 76)
+  tkhd.writeUInt16BE(height, 80)
+  const hdlr = Buffer.alloc(12)
+  hdlr.write('vide', 8, 'ascii')
+  return Buffer.concat([
+    box('ftyp', Buffer.from('isom\0\0\0\0')),
+    box('moov', box('mvhd', mvhd), box('trak', box('tkhd', tkhd), box('mdia', box('hdlr', hdlr)))),
+    box('mdat', Buffer.from('frames')),
+  ])
+}
+
+const servers: Array<{ close(): void }> = []
+async function serve(reply: (method: string, path: string, headers: Record<string, unknown>, res: ServerResponse) => unknown) {
+  const server = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      const value = reply(req.method!, req.url!, req.headers, res)
+      if (res.writableEnded || res.headersSent) return
+      res.writeHead(value === undefined ? 404 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(value ?? { error: { message: 'not found' } }))
+    })
+  })
+  servers.push(server)
+  return listen(server)
+}
+
+describe('video generation from a configured source', () => {
+  let home: string
+  const file = mp4(1280, 720, 5)
+  const sendFile = (res: ServerResponse) => { res.writeHead(200, { 'content-type': 'video/mp4' }); res.end(file) }
+  const saved: Buffer[] = []
+  const keys: Record<string, string> = {}
+  const ctx = {
+    credentials: { resolve: async (ref: unknown) => { const value = keys[JSON.stringify(ref)]; return value ? { value } : undefined } },
+    attachments: {
+      fileHostPath: () => undefined,
+      saveFileStream: async ({ data }: { data: AsyncIterable<Buffer> }) => {
+        const parts: Buffer[] = []
+        for await (const part of data) parts.push(part)
+        saved.push(Buffer.concat(parts))
+        return { kind: 'file', attachmentId: 'sha256:test' }
+      },
+    },
+  } as unknown as Context
+
+  beforeEach(async () => {
+    hooks.delay = async () => {}
+    home = await mkdtemp(join(tmpdir(), 'dsh-video-generate-'))
+    vi.stubEnv('DSH_HOME', home)
+    saved.length = 0
+    for (const name of Object.keys(keys)) delete keys[name]
+  })
+  afterEach(async () => {
+    Object.assign(VIDEO_DOWNLOAD, { idleMs: 60_000, timeoutMs: 600_000, attempts: 3 })
+    for (const server of servers.splice(0)) { server.close(); (server as { closeAllConnections?: () => void }).closeAllConnections?.() }
+    vi.unstubAllEnvs()
+    await rm(home, { recursive: true, force: true })
+  })
+
+  async function credential(name: string, value: string) {
+    const { credentialRef } = await import('@deepseek-ai/dsh-credentials')
+    keys[JSON.stringify(credentialRef(name))] = value
+  }
+
+  it('delivers a Seedance video with the image row credentials and reports parameter differences', async () => {
+    await credential('ARK_API_KEY', 'ark-key-0123456789')
+    const cdn = await serve((_method, _path, headers, res) => { expect(headers.authorization).toBeUndefined(); sendFile(res) })
+    let polls = 0
+    const ark = await serve((method, _path, headers) => {
+      expect(headers.authorization).toBe('Bearer ark-key-0123456789')
+      if (method === 'POST') return { id: 'cgt-1' }
+      return ++polls < 3 ? { status: polls === 1 ? 'queued' : 'running' } : { status: 'succeeded', content: { video_url: cdn + '/v.mp4' } }
+    })
+    const config = { seedreamBaseURL: ark + '/api/v3', seedreamVideoModel: 'doubao-seedance-2-0-260128', saveVideoToWorkspace: false }
+    const { task, run } = await prepareVideo(ctx, config, 'session', { prompt: 'a cat', size: '9:16', seconds: '8' })
+    const progress: string[] = []
+    expect(await run(line => progress.push(line)).done).toMatchObject({ status: 'completed' })
+    expect(polls).toBe(3)
+    expect(progress).toEqual(['queued', 'queued', 'processing', 'Downloading MP4'])
+    expect(task).toMatchObject({ status: 'completed', model: 'doubao-seedance-2-0-260128', progress: 100 })
+    expect(task.asset).toMatchObject({ width: 1280, height: 720, seconds: 5, bytes: file.length, prompt: 'a cat' })
+    expect(task.warnings).toEqual(['Requested 8s, received 5s.', 'Requested 9:16, received 1280x720.'])
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.equals(file)).toBe(true)
+    expect((await readVideo(task.id))?.owner).toBe('session')
+  })
+
+  it('delivers from a relay that answers succeeded with a link instead of /content', async () => {
+    const cdn = await serve((_method, _path, _headers, res) => sendFile(res))
+    const relay = await serve((method, path) => path.endsWith('/content') ? undefined
+      : { id: 'task_1', status: method === 'POST' ? 'processing' : 'succeeded', progress: method === 'POST' ? 0 : 100, url: cdn + '/v.mp4' })
+    await credential('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'relay-key-0123456789')
+    const config = { openaiCompatBaseURL: relay + '/v1', openaiCompatVideoModel: 'sora-2', saveVideoToWorkspace: false }
+    const { task, run } = await prepareVideo(ctx, config, 'session', { prompt: 'a cat' })
+    expect(await run(() => {}).done).toMatchObject({ status: 'completed' })
+    expect(task.asset).toMatchObject({ width: 1280, height: 720, model: 'sora-2' })
+    expect(task.warnings).toEqual([])
+  })
+
+  it('resubmits only when the relay could not be reached', async () => {
+    await credential('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'relay-key-0123456789')
+    let posts = 0
+    const handler = (method: string, path: string, _headers: unknown, res: ServerResponse) => {
+      if (method === 'POST') { posts++; return { id: 'task_1', status: 'queued' } }
+      if (path.endsWith('/content')) return sendFile(res)
+      return { id: 'task_1', status: 'completed' }
+    }
+    // Reserve a port, release it so the first attempt is refused, then serve on it before the retry.
+    const base = await serve(() => undefined)
+    servers.pop()!.close()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const port = Number(new URL(base).port)
+    hooks.delay = async () => {
+      if (servers.length) return
+      const server = createServer((req, res) => {
+        req.resume()
+        req.on('end', () => {
+          const value = handler(req.method!, req.url!, req.headers, res)
+          if (!res.writableEnded) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
+        })
+      })
+      servers.push(server)
+      await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve))
+    }
+    const config = { openaiCompatBaseURL: base + '/v1', openaiCompatVideoModel: 'sora-2', saveVideoToWorkspace: false }
+    const { task, run } = await prepareVideo(ctx, config, 'session', { prompt: 'a cat' })
+    const progress: string[] = []
+    expect(await run(line => progress.push(line)).done).toMatchObject({ status: 'completed' })
+    expect(progress[0]).toBe('Connection failed, retrying (2/3)')
+    expect(posts).toBe(1)
+    expect(task.status).toBe('completed')
+  })
+
+  it('does not resubmit after the relay answered', async () => {
+    await credential('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'relay-key-0123456789')
+    let posts = 0
+    const relay = await serve((method, _path, _headers, res) => {
+      posts++
+      res.writeHead(502, { 'content-type': 'application/json' })
+      res.end('{"error":{"message":"bad gateway"}}')
+      return method
+    })
+    const config = { openaiCompatBaseURL: relay + '/v1', openaiCompatVideoModel: 'sora-2', saveVideoToWorkspace: false }
+    const { task, run } = await prepareVideo(ctx, config, 'session', { prompt: 'a cat' })
+    expect(await run(() => {}).done).toMatchObject({ status: 'failed' })
+    expect(posts).toBe(1)
+    expect(task.error).toBe('Submit video HTTP 502: bad gateway')
+  })
+
+  it('downloads a finished video again after a stall instead of generating it again', async () => {
+    await credential('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'relay-key-0123456789')
+    VIDEO_DOWNLOAD.idleMs = 300
+    let posts = 0, downloads = 0
+    const relay = await serve((method, path, _headers, res) => {
+      if (method === 'POST') { posts++; return { id: 'task_1', status: 'queued' } }
+      if (!path.endsWith('/content')) return { id: 'task_1', status: 'completed' }
+      if (++downloads > 1) return sendFile(res)
+      res.writeHead(200, { 'content-type': 'video/mp4' })
+      res.write(file.subarray(0, 20))
+      return 'stalled'
+    })
+    const config = { openaiCompatBaseURL: relay + '/v1', openaiCompatVideoModel: 'sora-2', saveVideoToWorkspace: false }
+    const { task, run } = await prepareVideo(ctx, config, 'session', { prompt: 'a cat' })
+    const progress: string[] = []
+    expect(await run(line => progress.push(line)).done).toMatchObject({ status: 'completed' })
+    expect([posts, downloads]).toEqual([1, 2])
+    expect(progress).toContain('Download stalled, retrying (2/3)')
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.equals(file)).toBe(true)
+    expect(task.asset).toMatchObject({ bytes: file.length })
+  })
+
+  it('reports a download that keeps stalling as a failure, not a generation timeout', async () => {
+    await credential('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'relay-key-0123456789')
+    Object.assign(VIDEO_DOWNLOAD, { idleMs: 200, attempts: 2 })
+    let downloads = 0
+    const relay = await serve((method, path, _headers, res) => {
+      if (method === 'POST') return { id: 'task_1', status: 'queued' }
+      if (!path.endsWith('/content')) return { id: 'task_1', status: 'completed' }
+      downloads++
+      res.writeHead(200, { 'content-type': 'video/mp4' })
+      res.write(file.subarray(0, 20))
+      return 'stalled'
+    })
+    const config = { openaiCompatBaseURL: relay + '/v1', openaiCompatVideoModel: 'sora-2', saveVideoToWorkspace: false }
+    const { task, run } = await prepareVideo(ctx, config, 'session', { prompt: 'a cat' })
+    expect(await run(() => {}).done).toMatchObject({ status: 'failed' })
+    expect(downloads).toBe(2)
+    expect(task).toMatchObject({ status: 'failed', error: 'Video download stalled with no data for 0.2s in 2 attempts. The video was generated upstream.' })
+    expect(saved).toHaveLength(0)
+  })
+
+  it('reports downloaded bytes only while downloading', () => {
+    const task = { id: 't', model: 'm', createdAt: Date.now(), status: 'downloading', downloadedBytes: 5_000_000, warnings: [] } as unknown as VideoTask
+    expect(snapshot(task).downloaded_bytes).toBe(5_000_000)
+    expect('downloaded_bytes' in snapshot({ ...task, status: 'completed' })).toBe(false)
+  })
+
+  it('waits for every clip in one call, delivers them together and leaves joining to merge_videos', async () => {
+    await credential('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'relay-key-0123456789')
+    let next = 0
+    const failing = new Set<string>()
+    const relay = await serve((method, path, _headers, res) => {
+      if (method === 'POST') return { id: 'task_' + ++next, status: 'queued' }
+      const id = /videos\/([^/]+)/.exec(path)?.[1] ?? ''
+      if (path.endsWith('/content')) return sendFile(res)
+      return failing.has(id) ? { id, status: 'failed', error: { message: 'content policy' } } : { id, status: 'completed' }
+    })
+    // Only the video_result wait bound stays pending, so the clips must settle it.
+    hooks.delay = ms => ms >= 600_000 ? new Promise(() => {}) : Promise.resolve()
+    const tools: ToolDefinition[] = []
+    const waits: string[] = []
+    const done = new Map<string, Promise<unknown>>()
+    const jobs = {
+      start(spec: { run(job: { updateProgress(): void }): { done: Promise<unknown> } }) {
+        const id = 'job-' + done.size
+        done.set(id, spec.run({ updateProgress() {} }).done)
+        return id
+      },
+      async wait(id: string, _ms: number, caller: string) { waits.push(id + ':' + caller); return done.get(id) },
+    }
+    const toolCtx = { ...ctx, effect() {}, get: (name: string) => name === 'jobs' ? jobs : undefined, tools: { register: (tool: ToolDefinition) => { tools.push(tool) } } } as unknown as Context
+    registerVideoTools(toolCtx, () => ({ openaiCompatBaseURL: relay + '/v1', openaiCompatVideoModel: 'sora-2', saveVideoToWorkspace: false }))
+    expect(tools.map(tool => tool.name)).toEqual(['generate_video', 'video_result', 'merge_videos'])
+    const tool = (name: string) => tools.find(item => item.name === name)!
+    const exec = { agent: { id: 'session', session: { header: { id: 's-test' } } }, callId: 'c', rootCallId: 'c', signal: new AbortController().signal } as never
+    const submitted = [] as Array<{ task_id: string }>
+    for (const prompt of ['shot one', 'shot two']) submitted.push(await tool('generate_video').execute({ prompt, size: '9:16' }, exec) as { task_id: string })
+    expect(JSON.parse((tool('generate_video').output.render({}, submitted[0] as never)[0] as { text: string }).text).message).toContain('call video_result once with every task_id')
+    const ids = submitted.map(item => item.task_id)
+    const delivery = await tool('video_result').execute({ task_ids: ids, wait_seconds: 600 }, exec) as { videos: Array<{ status: string; asset?: { id: string } }>; message: string }
+    expect(waits).toEqual(['job-0:session', 'job-1:session'])
+    expect(delivery.videos.map(video => [video.status, video.asset?.id])).toEqual([['completed', ids[0]], ['completed', ids[1]]])
+    expect(delivery.message).toContain('2 videos delivered together in one chat card')
+    expect(delivery.message).toContain('call merge_videos once')
+    expect(tool('video_result').output.presentationMeta!({}, delivery as never)).toMatchObject({ kind: 'dsh-video', assets: [{ id: ids[0] }, { id: ids[1] }] })
+    failing.add('task_3')
+    const retry = await tool('generate_video').execute({ prompt: 'shot two again' }, exec) as { task_id: string }
+    const failed = await tool('video_result').execute({ task_ids: [retry.task_id], wait_seconds: 600 }, exec) as { message: string; videos: Array<{ error?: string }> }
+    expect(failed.videos[0]!.error).toBe('Video generation failed: content policy')
+    expect(failed.message).toContain('resubmit only those clips')
+    expect(failed.message).toContain('quota, billing or content-policy limit, stop and tell the user')
+    expect(failed.message).not.toContain('merge_videos')
+    await expect(tool('video_result').execute({ task_ids: ['nope'] }, exec)).rejects.toThrow('Unknown video task in this session: nope')
+    await expect(tool('merge_videos').execute({ task_ids: [ids[0], retry.task_id], title: 'Story' }, exec)).rejects.toThrow(`no finished video in this session: ${retry.task_id}`)
+    await expect(tool('merge_videos').execute({ task_ids: [ids[0], ids[0]], title: 'Story' }, exec)).rejects.toThrow(/2 to 32 different clips/)
+    await expect(tool('merge_videos').execute({ task_ids: ids, title: 'Story' }, exec)).rejects.toThrow(/Could not join the clips/)
+  })
+
+  it('names the missing credential and keeps a provider failure on the task', async () => {
+    const config = { klingVideoModel: 'kling-4.0', klingBaseURL: await serve(() => ({ code: 1102, message: 'Account balance not enough' })) }
+    await expect(prepareVideo(ctx, config, 'session', { prompt: 'a cat' })).rejects.toThrow('generate_video requires the Kling API key')
+    await credential('KLING_API_KEY', 'kling-key-0123456789')
+    await expect(prepareVideo(ctx, config, 'session', { prompt: 'a cat', provider: 'seedream' })).rejects.toThrow(/Seedance video is not configured/)
+    const { task, run } = await prepareVideo(ctx, config, 'session', { prompt: 'a cat', provider: 'kling' })
+    expect(await run(() => {}).done).toMatchObject({ status: 'failed' })
+    expect(task).toMatchObject({ status: 'failed', error: 'Kling API error 1102: Account balance not enough' })
+    expect(saved).toHaveLength(0)
+  })
+})

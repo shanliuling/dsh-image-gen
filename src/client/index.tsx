@@ -29,7 +29,9 @@ import {
   DEFAULT_BASE_URLS,
   DEFAULT_CLOUD_TIMEOUT_MS,
   DEFAULT_COMFYUI_TIMEOUT_MS,
+  DEFAULT_KLING_BASE_URL,
   DEFAULT_MODELS,
+  KLING_API_KEY_ENV,
   IMAGE_GENERATION_ENTRY_ID,
   IMAGE_GENERATION_NAMESPACE,
   IMAGE_PROVIDERS,
@@ -94,7 +96,7 @@ if (typeof __CANVAS_BUILD_TS__ !== 'undefined') {
 }
 
 type Provider = ImageProvider
-type ProviderRowTarget = Provider | `openai-compat:${string}`
+type ProviderRowTarget = Provider | `openai-compat:${string}` | 'kling'
 type ProviderRows = Record<ProviderRowTarget, ProviderRowState>
 interface ImageSettings {
   provider?: Provider
@@ -114,6 +116,14 @@ interface ImageSettings {
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
   openaiCompatVideoModel?: string
+  openaiCompatVideoExtraBody?: Record<string, unknown>
+  googleVideoModel?: string
+  seedreamVideoModel?: string
+  dashscopeVideoModel?: string
+  klingBaseURL?: string
+  klingVideoModel?: string
+  comfyuiVideoWorkflow?: string
+  videoExtraBody?: Record<string, Record<string, unknown>>
   openaiCompatSizes?: Record<string, Record<string, string>>
   openaiCompatQuality?: string
   openaiCompatQualityOptions?: string[]
@@ -614,6 +624,9 @@ interface ProviderRowState {
   supportsGif: boolean
   editModel: string
   videoModel: string
+  videoExtraText: string
+  /** comfyui only: name of the workflow that renders video. */
+  videoWorkflow: string
   baseURL: string
   googleNative: boolean
   keyInput: string
@@ -655,6 +668,8 @@ function emptyProviderRow(): ProviderRowState {
     supportsGif: false,
     editModel: '',
     videoModel: '',
+    videoExtraText: '',
+    videoWorkflow: '',
     baseURL: '',
     googleNative: false,
     keyInput: '',
@@ -718,6 +733,27 @@ const CLOUD_HINT_KEYS = {
   zhipu: 'endpointHintZhipu',
 } as const satisfies Record<CloudImageProvider, DictKey>
 
+/** Image rows that also generate video with the same key and endpoint. */
+const VIDEO_ROWS = {
+  google: { field: 'googleVideoModel', hint: 'videoModelHintOmni', extraHint: 'videoExtraHintOmni', placeholder: 'gemini-omni-1.2-flash' },
+  seedream: { field: 'seedreamVideoModel', hint: 'videoModelHintSeedance', extraHint: 'videoExtraHintSeedance', placeholder: 'doubao-seedance-2-0-260128' },
+  dashscope: { field: 'dashscopeVideoModel', hint: 'videoModelHintWan', extraHint: 'videoExtraHintWan', placeholder: 'wan3.0-video' },
+} as const satisfies Partial<Record<CloudImageProvider, { field: keyof ImageSettings; hint: DictKey; extraHint: DictKey; placeholder: string }>>
+
+function isVideoRow(provider: Provider): provider is keyof typeof VIDEO_ROWS {
+  return provider in VIDEO_ROWS
+}
+
+/** Persisted video fields of one row; empty for rows without video. */
+function videoRowFields(value: ImageSettings | undefined, provider: Provider | 'kling'): Partial<ProviderRowState> {
+  if (provider === 'comfyui') return { videoWorkflow: value?.comfyuiVideoWorkflow ?? '' }
+  if (provider === 'kling') {
+    return { baseURL: value?.klingBaseURL ?? DEFAULT_KLING_BASE_URL, videoModel: value?.klingVideoModel ?? '', videoExtraText: editExtraTextOf(value?.videoExtraBody?.kling) }
+  }
+  if (!isVideoRow(provider)) return {}
+  return { videoModel: value?.[VIDEO_ROWS[provider].field] ?? '', videoExtraText: editExtraTextOf(value?.videoExtraBody?.[provider]) }
+}
+
 /** Config field a cloud provider persists its model under. */
 function modelFieldOf(provider: CloudImageProvider): string {
   return CLOUD_MODEL_FIELDS[provider]
@@ -757,6 +793,7 @@ function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState
     supportsGif: channel.supportsGif === true,
     editModel: channel.editModel ?? '',
     videoModel: channel.videoModel ?? '',
+    videoExtraText: editExtraTextOf(channel.videoExtraBody),
     baseURL: channel.baseURL,
     editFormat: parseEditFormat(channel.editFormat),
     editExtraText: editExtraTextOf(channel.editExtra),
@@ -773,6 +810,7 @@ function persistedRowFields(value: ImageSettings | undefined, provider: Provider
   return {
     model: modelOf(provider, value),
     baseURL: baseURLOf(provider, value),
+    ...videoRowFields(value, provider),
     ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
     ...(provider === 'comfyui' ? {
       workflows: resolveComfyUIWorkflows(value ?? {}),
@@ -791,6 +829,7 @@ function persistedRowFields(value: ImageSettings | undefined, provider: Provider
 function derivePersistedRows(value: ImageSettings | undefined): Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> {
   const derived: Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> = {}
   for (const provider of IMAGE_PROVIDERS) derived[provider] = persistedRowFields(value, provider)
+  derived.kling = videoRowFields(value, 'kling')
   for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) derived[compatChannelRowKey(channel.id)] = compatRowFields(channel)
   return derived
 }
@@ -809,6 +848,7 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
       ...emptyProviderRow(),
       model: modelOf(provider, value),
       baseURL: baseURLOf(provider, value),
+      ...videoRowFields(value, provider),
       ...(provider === 'google' ? { googleNative: value?.googleNative === true } : {}),
       ...(provider === 'openai' ? { sizeTableText: editExtraTextOf(value?.openaiSizes) } : {}),
       ...(provider === 'comfyui' ? {
@@ -827,6 +867,7 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
   for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) {
     rows[compatChannelRowKey(channel.id)] = { ...emptyProviderRow(), ...compatRowFields(channel) }
   }
+  rows.kling = { ...emptyProviderRow(), ...videoRowFields(value, 'kling') }
   return rows
 }
 
@@ -1119,6 +1160,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         next[target] = merged
       }
       for (const provider of IMAGE_PROVIDERS) adopt(provider, persisted[provider]!)
+      adopt('kling', persisted.kling!)
       for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) adopt(compatChannelRowKey(channel.id), persisted[compatChannelRowKey(channel.id)]!)
       return next
     })
@@ -1135,6 +1177,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         return keyRef === undefined ? [] : [{ key: provider as ProviderRowTarget, keyRef }]
       }),
       ...compatChannels.map(channel => ({ key: compatChannelRowKey(channel.id), keyRef: channel.keyRef })),
+      { key: 'kling', keyRef: KLING_API_KEY_ENV },
     ]
     if (!credentialsAvailable()) {
       setRows(current => {
@@ -1173,7 +1216,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
-  const saveProviderRow = async (provider: Provider, channel?: OpenAICompatChannel): Promise<void> => {
+  const saveProviderRow = async (provider: Provider | 'kling', channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const row = rows[target]!
     updateRow(target, { saving: true, message: '', messageIsError: false })
@@ -1190,6 +1233,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           supportsGif: row.supportsGif,
           editModel: row.editModel.trim(),
           videoModel: row.videoModel.trim(),
+          videoExtraBody: parseExtraFields(row.videoExtraText, t('editExtraInvalid')),
           quality: row.generationQuality.trim(),
           qualityOptions: [...new Set(row.qualityOptionsText.split(',').map(value => value.trim()).filter(Boolean))],
           extraBody: parseExtraFields(row.generateExtraText, t('editExtraInvalid')),
@@ -1209,6 +1253,17 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
           updateRow(target, { keyInput: '', keyStatus: 'configured' })
         }
+      } else if (provider === 'kling') {
+        const videoExtra = parseExtraFields(row.videoExtraText, t('editExtraInvalid'))
+        await saveSetting('klingBaseURL', row.baseURL.trim())
+        await saveSetting('klingVideoModel', row.videoModel.trim())
+        await saveSetting('videoExtraBody', { ...snapshot.value?.videoExtraBody, kling: videoExtra })
+        if (row.keyInput.trim().length > 0) {
+          if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
+          const response = await props.credentials.set(KLING_API_KEY_ENV, row.keyInput.trim())
+          if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
+          updateRow(target, { keyInput: '', keyStatus: 'configured' })
+        }
       } else if (provider === 'comfyui') {
         const entries = row.workflows.map(entry => ({ name: entry.name.trim(), json: entry.json, presetPrompt: (entry.presetPrompt ?? '').trim() }))
         for (const entry of entries) {
@@ -1223,12 +1278,14 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         await saveSetting('comfyuiWorkflowJson', activeEntry === undefined ? '' : activeEntry.json)
         await saveSetting('comfyuiWorkflowName', activeEntry === undefined ? '' : activeEntry.name)
         await saveSetting('comfyuiTimeoutMs', Math.max(1, Math.round(row.timeoutSeconds)) * 1000)
+        await saveSetting('comfyuiVideoWorkflow', entries.some(entry => entry.name === row.videoWorkflow) ? row.videoWorkflow : '')
       } else if (isSubscriptionProvider(provider)) {
         await Promise.resolve()
       } else {
         const editExtra = provider === 'openai-compat' ? parseExtraFields(row.editExtraText, t('editExtraInvalid')) : {}
         const sizeTable = provider === 'openai' || provider === 'openai-compat' ? parseSizeTable(row.sizeTableText, t('sizeTableInvalid')) : {}
         const generateExtra = provider === 'openai-compat' ? parseExtraFields(row.generateExtraText, t('editExtraInvalid')) : {}
+        const videoExtra = provider === 'openai-compat' || isVideoRow(provider) ? parseExtraFields(row.videoExtraText, t('editExtraInvalid')) : {}
         if (provider === 'openai') for (const tiers of Object.values(sizeTable)) for (const size of Object.values(tiers)) validateOfficialSize(row.model, size)
         await saveSetting(modelFieldOf(provider), row.model)
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
@@ -1240,6 +1297,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('openaiCompatSupportsGif', row.supportsGif)
           await saveSetting('openaiCompatEditModel', row.editModel.trim())
           await saveSetting('openaiCompatVideoModel', row.videoModel.trim())
+          await saveSetting('openaiCompatVideoExtraBody', videoExtra)
           await saveSetting('openaiCompatEditFormat', row.editFormat)
           await saveSetting('openaiCompatEditExtra', editExtra)
           await saveSetting('openaiCompatSizes', sizeTable)
@@ -1252,6 +1310,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('seedreamOutputFormat', row.outputFormat)
           await saveSetting('seedreamWatermark', row.watermark)
           await saveSetting('seedreamBackground', row.background)
+        }
+        if (isVideoRow(provider)) {
+          await saveSetting(VIDEO_ROWS[provider].field, row.videoModel.trim())
+          await saveSetting('videoExtraBody', { ...snapshot.value?.videoExtraBody, [provider]: videoExtra })
         }
         if (row.keyInput.trim().length > 0) {
           const keyRef = cloudCredentialRef(provider)
@@ -1405,9 +1467,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
   }
 
-  const clearProviderKey = async (provider: CloudImageProvider, channel?: OpenAICompatChannel): Promise<void> => {
+  const clearProviderKey = async (provider: CloudImageProvider | 'kling', channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
-    const keyRef = channel === undefined ? cloudCredentialRef(provider) : channel.keyRef
+    const keyRef = channel !== undefined ? channel.keyRef : provider === 'kling' ? KLING_API_KEY_ENV : cloudCredentialRef(provider)
     if (keyRef === undefined) return
     if (typeof props.credentials.unset !== 'function') {
       updateRow(target, { message: t('clearKeyUnsupported'), messageIsError: true })
@@ -1433,9 +1495,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return `${t('testFailed')}${result.message !== undefined && result.message.length > 0 ? `: ${providerErrorMessage(result.message)}` : ''}`
   }
 
-  const badgeOf = (provider: Provider, channel?: OpenAICompatChannel): { text: string; className: string } => {
+  const badgeOf = (provider: Provider | 'kling', channel?: OpenAICompatChannel): { text: string; className: string } => {
     if (provider === 'comfyui') return { text: t('comfyuiNoKey'), className: 'dsh-ig-badge dsh-ig-badge-neutral' }
-    if (isSubscriptionProvider(provider)) {
+    if (provider !== 'kling' && isSubscriptionProvider(provider)) {
       const status = subStatus[provider].state
       if (status === 'logged-in') return { text: t('subBadgeLoggedIn'), className: 'dsh-ig-badge dsh-ig-badge-ok' }
       if (status === 'logged-out') return { text: t('subBadgeLoggedOut'), className: 'dsh-ig-badge dsh-ig-badge-missing' }
@@ -1711,11 +1773,18 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               <span className="dsh-ig-label"><input type="checkbox" checked={row.supportsGif} disabled={!settingsWritable} onChange={event => update({ supportsGif: event.target.checked })} /> {t('supportsGif')}</span>
             </label>
           ) : null}
-          {provider === 'openai-compat' ? (
+          {provider === 'openai-compat' || isVideoRow(provider) ? (
             <label className="dsh-ig-field">
               <span className="dsh-ig-label">{t('videoModel')}</span>
-              <input className="dsh-ig-input" value={row.videoModel} onChange={event => update({ videoModel: event.target.value })} disabled={!settingsWritable} />
-              <span className="dsh-ig-hint">{t('videoModelHint')}</span>
+              <input className="dsh-ig-input" value={row.videoModel} onChange={event => update({ videoModel: event.target.value })} placeholder={isVideoRow(provider) ? VIDEO_ROWS[provider].placeholder : ''} disabled={!settingsWritable} />
+              <span className="dsh-ig-hint">{t(isVideoRow(provider) ? VIDEO_ROWS[provider].hint : 'videoModelHint')}</span>
+            </label>
+          ) : null}
+          {(provider === 'openai-compat' || isVideoRow(provider)) && row.videoModel.trim().length > 0 ? (
+            <label className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('videoExtra')}</span>
+              <textarea className="dsh-ig-input dsh-ig-textarea" value={row.videoExtraText} onChange={event => update({ videoExtraText: event.target.value })} rows={2} disabled={!settingsWritable} />
+              <span className="dsh-ig-hint">{t(isVideoRow(provider) ? VIDEO_ROWS[provider].extraHint : 'videoExtraHintCompat')}</span>
             </label>
           ) : null}
           {provider === 'openai-compat' ? (
@@ -1907,6 +1976,16 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             ) : null}
             <span className="dsh-ig-hint">{t('workflowHint')}</span>
           </div>
+          {row.workflows.length > 0 ? (
+            <label className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('comfyuiVideoWorkflow')}</span>
+              <select className="dsh-ig-input" value={row.workflows.some(entry => entry.name === row.videoWorkflow) ? row.videoWorkflow : ''} onChange={event => { updateRow('comfyui', { videoWorkflow: event.target.value }) }} disabled={!settingsWritable}>
+                <option value="">{t('comfyuiVideoWorkflowNone')}</option>
+                {row.workflows.map((entry, index) => <option key={String(index)} value={entry.name}>{entry.name}</option>)}
+              </select>
+              <span className="dsh-ig-hint">{t('comfyuiVideoWorkflowHint')}</span>
+            </label>
+          ) : null}
           <label className="dsh-ig-field">
             <span className="dsh-ig-label">{t('timeout')}</span>
             <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => { updateRow('comfyui', { timeoutSeconds: Number(event.target.value) }) }} required disabled={!settingsWritable} />
@@ -1991,6 +2070,71 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           </button> : null}
         </div>
         {row.expanded ? (provider === 'comfyui' ? renderComfyUIBody() : isSubscriptionProvider(provider) ? renderSubscriptionBody(provider) : renderCloudBody(provider)) : null}
+      </div>
+    )
+  }
+
+  /** Kling has no image row; it only carries a key, an endpoint and a video model. */
+  const renderKlingRow = () => {
+    const row = rows.kling
+    const badge = badgeOf('kling')
+    const keyReadOnly = row.keyInfo?.writable === false
+    const keyUnavailable = !credentialsAvailable()
+    const update = (patch: Partial<ProviderRowState>): void => { updateRow('kling', patch) }
+    return (
+      <div key="kling" className="dsh-ig-provider-row">
+        <div className="dsh-ig-provider-head-row">
+          <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { update({ expanded: !row.expanded }) }}>
+            <span className="dsh-ig-provider-name">{t('providerKling')}</span>
+            <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
+            <span className={`dsh-ig-provider-chevron ${row.expanded ? 'dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+        </div>
+        {row.expanded ? (
+          <div className="dsh-ig-provider-body">
+            <form onSubmit={(event) => { event.preventDefault(); void saveProviderRow('kling') }}>
+              <label className="dsh-ig-field">
+                <span className="dsh-ig-label">{t('apiKeyLabel', { provider: t('providerKling') })}</span>
+                <input className="dsh-ig-input" type="password" autoComplete="off" value={row.keyInput} onChange={event => { update({ keyInput: event.target.value }) }}
+                  placeholder={row.keyStatus === 'configured' ? t('apiKeyPlaceholder') : ''} disabled={!settingsWritable || keyReadOnly || keyUnavailable} />
+                <span className="dsh-ig-hint">
+                  {keyUnavailable ? t('credentialsUnavailable') : keyReadOnly ? t('keyReadOnly', { source: row.keyInfo?.source ?? '' }) : t('apiKeyHint', { key: KLING_API_KEY_ENV })}
+                </span>
+              </label>
+              <label className="dsh-ig-field">
+                <span className="dsh-ig-label">{t('endpoint')}</span>
+                <div className="dsh-ig-input-group">
+                  <input className="dsh-ig-input" type="url" value={row.baseURL} onChange={event => { update({ baseURL: event.target.value }) }} required disabled={!settingsWritable} />
+                  <button type="button" className="dsh-ig-btn-reset" title={t('resetTitle')} onClick={() => { update({ baseURL: DEFAULT_KLING_BASE_URL }) }} disabled={!settingsWritable}>{t('reset')}</button>
+                </div>
+                <span className="dsh-ig-hint">{t('endpointHintKling')}</span>
+              </label>
+              <label className="dsh-ig-field">
+                <span className="dsh-ig-label">{t('videoModel')}</span>
+                <input className="dsh-ig-input" value={row.videoModel} onChange={event => update({ videoModel: event.target.value })} placeholder="kling-4.0" disabled={!settingsWritable} />
+                <span className="dsh-ig-hint">{t('videoModelHintKling')}</span>
+              </label>
+              {row.videoModel.trim().length > 0 ? (
+                <label className="dsh-ig-field">
+                  <span className="dsh-ig-label">{t('videoExtra')}</span>
+                  <textarea className="dsh-ig-input dsh-ig-textarea" value={row.videoExtraText} onChange={event => update({ videoExtraText: event.target.value })} rows={2} disabled={!settingsWritable} />
+                  <span className="dsh-ig-hint">{t('videoExtraHintKling')}</span>
+                </label>
+              ) : null}
+              <div className="dsh-ig-row-actions">
+                <p className={`dsh-ig-status${row.messageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{row.message}</p>
+                <span className="dsh-ig-row-buttons">
+                  {row.keyStatus === 'configured' && !keyReadOnly ? (
+                    <button type="button" className="dsh-ig-btn-secondary dsh-ig-btn-danger" disabled={row.saving} onClick={() => { void clearProviderKey('kling') }}>{t('clearKey')}</button>
+                  ) : null}
+                  <button className="dsh-ig-save" type="submit" disabled={row.saving || !settingsWritable}>{row.saving ? t('saving') : t('save')}</button>
+                </span>
+              </div>
+            </form>
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -2132,6 +2276,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           </label>
           <div className="dsh-ig-providers">
             {IMAGE_PROVIDERS.flatMap(provider => [
+              ...(provider === 'comfyui' ? [renderKlingRow()] : []),
               renderProviderRow(provider),
               ...(provider === 'openai-compat' ? compatChannels.map(channel => renderCompatChannelRow(channel)) : []),
             ])}

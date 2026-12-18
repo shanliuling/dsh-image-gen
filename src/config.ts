@@ -15,6 +15,7 @@ import {
   DEFAULT_COMFYUI_WORKFLOW_LABEL,
   DEFAULT_GOOGLE_ENDPOINT,
   DEFAULT_GOOGLE_MODEL,
+  DEFAULT_KLING_BASE_URL,
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_SEEDREAM_BASE_URL,
@@ -125,7 +126,18 @@ export interface Config {
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
   openaiCompatVideoModel?: string
-  /** Default quality; empty preserves the upstream default by omitting the field. */
+  /** Video request fields merged last, e.g. metadata for a relay dialect. */
+  openaiCompatVideoExtraBody?: Record<string, unknown>
+  /** Native video models share their image row's key, endpoint and proxy. Empty disables video. */
+  googleVideoModel?: string
+  seedreamVideoModel?: string
+  dashscopeVideoModel?: string
+  klingBaseURL?: string
+  klingVideoModel?: string
+  /** Name of the imported ComfyUI workflow that renders MP4 video. */
+  comfyuiVideoWorkflow?: string
+  /** Native video request fields per provider, merged last. */
+  videoExtraBody?: Record<string, Record<string, unknown>>
   openaiCompatQuality?: string
   /** Quality values accepted by this relay; independent of resolution tiers. */
   openaiCompatQualityOptions?: string[]
@@ -267,6 +279,7 @@ export const Config = z.object({
     supportsGif: z.boolean().default(false),
     editModel: z.string().default(''),
     videoModel: z.string().default(''),
+    videoExtraBody: z.dict(z.any()).default({}),
     quality: z.string().default(''),
     qualityOptions: z.array(z.string()).default([]),
     extraBody: z.dict(z.any()).default({}),
@@ -279,6 +292,14 @@ export const Config = z.object({
   openaiCompatSupportsGif: volatile(z.boolean().default(false)),
   openaiCompatEditModel: volatile(z.string().default('')),
   openaiCompatVideoModel: volatile(z.string().default('')),
+  openaiCompatVideoExtraBody: volatile(z.dict(z.any()).default({})),
+  googleVideoModel: volatile(z.string().default('')),
+  seedreamVideoModel: volatile(z.string().default('')),
+  dashscopeVideoModel: volatile(z.string().default('')),
+  klingBaseURL: volatile(z.string().default(DEFAULT_KLING_BASE_URL)),
+  klingVideoModel: volatile(z.string().default('')),
+  comfyuiVideoWorkflow: volatile(z.string().default('')),
+  videoExtraBody: volatile(z.dict(z.dict(z.any())).default({})),
   openaiCompatQuality: volatile(z.string().default('')),
   openaiCompatQualityOptions: volatile(z.array(z.string()).default(['auto', 'low', 'medium', 'high'])),
   openaiCompatExtraBody: volatile(z.dict(z.any()).default({})),
@@ -394,6 +415,7 @@ export function withOpenAICompatChannel(config: Config, channelId?: string): Con
     openaiCompatSupportsGif: channel.supportsGif === true,
     openaiCompatEditModel: channel.editModel ?? '',
     openaiCompatVideoModel: channel.videoModel ?? '',
+    openaiCompatVideoExtraBody: channel.videoExtraBody ?? {},
     openaiCompatQuality: channel.quality ?? '',
     openaiCompatQualityOptions: channel.qualityOptions ?? [],
     openaiCompatExtraBody: channel.extraBody ?? {},

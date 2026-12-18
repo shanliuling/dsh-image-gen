@@ -1,11 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Config } from './config.js'
-import { resolveApiKey } from './credentials.js'
 import { redactSecrets } from './redact.js'
-import { resolveOpenAICompatChannels, VIDEO_RATIOS, type VideoStudioInput, type VideoStudioTask } from './shared.js'
+import { VIDEO_PROVIDERS, VIDEO_RATIOS, type VideoProvider, type VideoStudioInput, type VideoStudioTask } from './shared.js'
 import { json, jsonError, readBody, sameOrigin } from './studio-route.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
+import { videoSources, videoKey } from './video-sources.js'
 import { videoHistory } from './video-store.js'
 import { prepareVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
 
@@ -13,15 +13,22 @@ const OWNER = 'video-studio'
 
 export function parseVideoStudioRequest(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid video request')
-  const { requestId, prompt, channel, size, seconds, workspaceId } = value as Record<string, unknown>
-  if (Object.keys(value).some(key => !['requestId', 'prompt', 'channel', 'size', 'seconds', 'workspaceId'].includes(key))) throw new Error('Unsupported video parameter')
+  const { requestId, prompt, provider, channel, size, seconds, workspaceId } = value as Record<string, unknown>
+  if (Object.keys(value).some(key => !['requestId', 'prompt', 'provider', 'channel', 'size', 'seconds', 'workspaceId'].includes(key))) throw new Error('Unsupported video parameter')
   if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(requestId)) throw new Error('Invalid request ID')
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) throw new Error('Invalid video prompt')
-  if (typeof channel !== 'string' || !channel.trim() || channel.length > 100) throw new Error('Invalid video channel')
-  if (typeof seconds !== 'string' || !/^[1-9]\d?$/.test(seconds)) throw new Error('Invalid video duration')
+  const source = VIDEO_PROVIDERS.find(name => name === provider)
+  if (provider !== undefined && !source) throw new Error('Invalid video provider')
+  const relay = !source || source === 'openai-compat'
+  if (relay ? typeof channel !== 'string' || !channel.trim() || channel.length > 100 : channel !== undefined) throw new Error('Invalid video channel')
+  if (seconds !== undefined && (typeof seconds !== 'string' || !/^[1-9]\d?$/.test(seconds))) throw new Error('Invalid video duration')
   if (typeof size !== 'string' || !VIDEO_RATIOS.some(ratio => ratio === size)) throw new Error('Invalid video ratio')
   if (workspaceId !== undefined && (typeof workspaceId !== 'string' || workspaceId.length > 512)) throw new Error('Invalid workspace')
-  return { requestId, input: { prompt: prompt.trim(), channel, size, seconds, ...(workspaceId ? { workspaceId } : {}) } }
+  const input: VideoStudioInput & { provider?: VideoProvider } = {
+    prompt: prompt.trim(), size, ...(source ? { provider: source } : {}), ...(relay ? { channel: channel as string } : {}),
+    ...(seconds ? { seconds } : {}), ...(workspaceId ? { workspaceId } : {}),
+  }
+  return { requestId, input }
 }
 
 interface StudioJob extends VideoTask { input: VideoStudioInput }
@@ -45,10 +52,9 @@ export function videoStudioHandler(ctx: Context, current: () => Config) {
         const poll = new URL(req.url ?? '/', 'http://localhost').searchParams.has('poll')
         const tasks = [...jobs.values()].map(describe)
         if (poll) return json(res, 200, { tasks })
-        const enabled = resolveOpenAICompatChannels(current()).filter(channel => channel.videoModel)
-        const channels = await Promise.all(enabled.map(async channel => ({
-          id: channel.id, label: channel.label, model: channel.videoModel!,
-          configured: Boolean(channel.baseURL && await resolveApiKey(ctx, 'openai-compat', channel.keyRef)),
+        const channels = await Promise.all(videoSources(current()).map(async source => ({
+          id: source.id, provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), label: source.label, model: source.model,
+          configured: source.ready && await videoKey(ctx, source) !== undefined,
         })))
         return json(res, 200, { channels, tasks, history: await videoHistory(OWNER) })
       } catch {
