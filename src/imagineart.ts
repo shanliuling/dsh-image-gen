@@ -345,6 +345,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 async function readCappedBody(response: Response, maxBytes: number): Promise<ArrayBuffer> {
   const declared = Number(response.headers.get('content-length'))
   if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined)
     throw new Error(`ImagineArt generated image (${String(declared)} bytes) exceeds the ${String(maxBytes)} byte limit`)
   }
   if (!response.body) {
@@ -358,7 +359,7 @@ async function readCappedBody(response: Response, maxBytes: number): Promise<Arr
   const chunks: Uint8Array[] = []
   let total = 0
   for (;;) {
-    const { done, value } = await reader.read()
+    const { done, value } = await readResponseBody(response, () => reader.read())
     if (done) break
     total += value.byteLength
     if (total > maxBytes) {
@@ -390,6 +391,7 @@ async function downloadImageBlob(
     ...(options.signal ? { signal: options.signal } : {}),
   }), options.apiKey)
   if (!imageResponse.ok) {
+    await imageResponse.body?.cancel().catch(() => undefined)
     throw new Error(`Failed to fetch ImagineArt image from URL (${String(imageResponse.status)})`)
   }
   const buffer = await readCappedBody(imageResponse, options.maxBytes)

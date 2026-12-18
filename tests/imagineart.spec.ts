@@ -135,6 +135,52 @@ describe('generateImagineArtImage', () => {
     })).rejects.toThrow('exceeds the 1024 byte limit')
   })
 
+  it('cancels the download body when the declared length exceeds maxBytes', async () => {
+    let cancelled = false
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url)
+      if (urlStr.endsWith('/image/generate')) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-7', status: 'pending' } }, { status: 202 })
+      }
+      if (urlStr.endsWith('/generations/gen-7/status')) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-7', status: 'completed', images: [{ url: 'https://cdn.example/big.png' }] } })
+      }
+      const body = new ReadableStream<Uint8Array>({
+        cancel() { cancelled = true },
+      })
+      return new Response(body, { headers: { 'content-type': 'image/png', 'content-length': '4096' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateImagineArtImage({
+      apiKey: 'test-key',
+      baseURL, model: 'imagineart-2.0', prompt: 'x',
+      maxBytes: 1024, signal, pollIntervalMs: 0,
+    })).rejects.toThrow('exceeds the 1024 byte limit')
+    expect(cancelled).toBe(true)
+  })
+
+  it('names the download phase when the body stream drops mid-read', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url)
+      if (urlStr.endsWith('/image/generate')) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-8', status: 'pending' } }, { status: 202 })
+      }
+      if (urlStr.endsWith('/generations/gen-8/status')) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-8', status: 'completed', images: [{ url: 'https://cdn.example/drop.png' }] } })
+      }
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) { controller.error(new TypeError('terminated')) },
+      })
+      return new Response(body, { headers: { 'content-type': 'image/png' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateImagineArtImage({
+      apiKey: 'test-key',
+      baseURL, model: 'imagineart-2.0', prompt: 'x',
+      maxBytes: 1024, signal, pollIntervalMs: 0,
+    })).rejects.toThrow(/ImagineArt image download failed after .*terminated/)
+  })
+
   it('rejects a ratio the selected model does not declare', async () => {
     const fetchMock = vi.fn(async () => { throw new Error('must not be called') })
     vi.stubGlobal('fetch', fetchMock)
