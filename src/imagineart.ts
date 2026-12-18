@@ -337,6 +337,45 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+/**
+ * Read a download body without buffering past the cap first: a response
+ * with no Content-Length and a body far above maxBytes must not be fully
+ * allocated before the limit is checked.
+ */
+async function readCappedBody(response: Response, maxBytes: number): Promise<ArrayBuffer> {
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`ImagineArt generated image (${String(declared)} bytes) exceeds the ${String(maxBytes)} byte limit`)
+  }
+  if (!response.body) {
+    const buffer = await readResponseBody(response, () => response.arrayBuffer())
+    if (buffer.byteLength > maxBytes) {
+      throw new Error(`ImagineArt generated image (${String(buffer.byteLength)} bytes) exceeds the ${String(maxBytes)} byte limit`)
+    }
+    return buffer
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      throw new Error(`ImagineArt generated image exceeds the ${String(maxBytes)} byte limit`)
+    }
+    chunks.push(value)
+  }
+  const data = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    data.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return data.buffer
+}
+
 async function downloadImageBlob(
   imageUrl: string,
   options: ImagineArtImageOptions,
@@ -353,10 +392,7 @@ async function downloadImageBlob(
   if (!imageResponse.ok) {
     throw new Error(`Failed to fetch ImagineArt image from URL (${String(imageResponse.status)})`)
   }
-  const buffer = await readResponseBody(imageResponse, () => imageResponse.arrayBuffer())
-  if (buffer.byteLength > options.maxBytes) {
-    throw new Error(`ImagineArt generated image (${String(buffer.byteLength)} bytes) exceeds the ${String(options.maxBytes)} byte limit`)
-  }
+  const buffer = await readCappedBody(imageResponse, options.maxBytes)
   // Sniff first: the CDN can answer a generic content-type while the bytes
   // stay PNG/WebP, and a mis-declared type fails the host attachment service.
   const data = new Uint8Array(buffer)

@@ -117,6 +117,24 @@ describe('generateImagineArtImage', () => {
     expect(polls).toBe(2)
   })
 
+  it('rejects a download larger than maxBytes without buffering it whole', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url)
+      if (urlStr.endsWith('/image/generate')) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-6', status: 'pending' } }, { status: 202 })
+      }
+      if (urlStr.endsWith('/generations/gen-6/status')) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-6', status: 'completed', images: [{ url: 'https://cdn.example/big.png' }] } })
+      }
+      return new Response(new Uint8Array(4096), { headers: { 'content-type': 'image/png' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateImagineArtImage({
+      apiKey: 'test-key', baseURL, model: 'imagineart-2.0', prompt: 'x',
+      maxBytes: 1024, signal, pollIntervalMs: 0,
+    })).rejects.toThrow('exceeds the 1024 byte limit')
+  })
+
   it('rejects a ratio the selected model does not declare', async () => {
     const fetchMock = vi.fn(async () => { throw new Error('must not be called') })
     vi.stubGlobal('fetch', fetchMock)
