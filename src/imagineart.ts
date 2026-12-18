@@ -122,12 +122,20 @@ function assertImagineArtModel(model: string, operation: 'generation' | 'editing
 }
 
 /** Generation models the public catalog pairs with an `-edit` twin. */
-const IMAGINEART_EDIT_TWINS: ReadonlySet<string> = new Set(['imagineart-2.0'])
+const IMAGINEART_EDIT_TWINS: ReadonlySet<string> = new Set([
+  'imagineart-2.0',
+  'gpt-image-2.0', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst',
+  'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst',
+  'grok-imagine-2.0',
+  'nano-banana-2.0', 'nano-banana-2.1', 'nano-banana-3', 'nano-banana-pro',
+  'seedream-5.5',
+])
 
 /**
  * The model an edit submits. A configured edit model is used as-is; a
  * generation model only resolves when the catalog actually lists its twin
- * (z-image-turbo and the 1.5 models have none), so an invented `-edit` id
+ * (z-image-turbo and the 1.5 models have none; the partner families
+ * above do), so an invented `-edit` id
  * never reaches submit.
  */
 function resolveImagineArtEditModel(model: string): string {

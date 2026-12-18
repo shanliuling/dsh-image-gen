@@ -594,7 +594,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       return saveGenerated(ctx, generated, active.provider, active.model, size, current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
     }
     if (active.provider === 'imagineart') {
-      const aspectRatio = imagineArtAspectRatio(args.aspect_ratio, args.size)
+      const aspectRatio = imagineArtAspectRatio(args.aspect_ratio, args.size, active.model)
       // A polled task can run for minutes, so it gets the long default timeout like a GIF.
       const generated = await runCloud(signal => generateImagineArtImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: active.baseURL, model: active.model, prompt: args.prompt, ...(aspectRatio === undefined ? {} : { aspectRatio }), maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal }), true)
       return saveGenerated(ctx, generated, active.provider, active.model, aspectRatio ?? 'auto', current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
@@ -967,7 +967,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         return value
       }
       if (active.provider === 'imagineart') {
-        const aspectRatio = imagineArtAspectRatio(args.aspect_ratio, args.size)
+        const aspectRatio = imagineArtAspectRatio(args.aspect_ratio, args.size, active.model)
         // ImagineArt edits poll like generations, so the long cloud timeout bounds them.
         const generated = await withGenerationTimeout(cloudTimeoutFor(current().cloudTimeoutMs, true), exec.signal, signal => editImagineArtImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: active.baseURL, model: active.model, prompt: args.prompt, sourceImages, ...(aspectRatio === undefined ? {} : { aspectRatio }), maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal }))
         return saveGenerated(ctx, generated, active.provider, active.model, aspectRatio ?? 'auto', current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)

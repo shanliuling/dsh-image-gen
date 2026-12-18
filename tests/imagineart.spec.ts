@@ -169,6 +169,37 @@ describe('editImagineArtImage', () => {
     })
   })
 
+  it('runs a partner model edit twin the catalog lists', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url)
+      if (urlStr === `${baseURL}/assets/files/uploads`) {
+        return jsonResponse({ status: 'success', data: { id: 'asset-2', upload_url: 'https://storage.example/upload-2' } })
+      }
+      if (urlStr === 'https://storage.example/upload-2') return new Response(null, { status: 200 })
+      if (urlStr === `${baseURL}/assets/files/asset-2/status`) {
+        return jsonResponse({ status: 'success', data: { id: 'asset-2', status: 'finished' } })
+      }
+      if (urlStr === `${baseURL}/image/generate`) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-4', status: 'pending' } }, { status: 202 })
+      }
+      if (urlStr === `${baseURL}/generations/gen-4/status`) {
+        return jsonResponse({ status: 'success', data: { id: 'gen-4', status: 'completed', images: [{ url: 'https://cdn.example/edited.png' }] } })
+      }
+      if (urlStr === 'https://cdn.example/edited.png') {
+        return new Response(pngBytes, { headers: { 'content-type': 'image/png' } })
+      }
+      throw new Error(`Unexpected URL: ${urlStr}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await editImagineArtImage({
+      apiKey: 'test-key', baseURL, model: 'nano-banana-2.0', prompt: 'make it night',
+      sourceImages: [{ data: new Uint8Array(pngBytes), mediaType: 'image/png' }],
+      maxBytes: 1024 * 1024, signal, pollIntervalMs: 0,
+    })
+    const submit = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/image/generate')) as unknown as [string, RequestInit]
+    expect(JSON.parse(submit[1].body as string).model).toBe('nano-banana-2.0-edit')
+  })
+
   it('rejects more than 3 references and GIF references before uploading', async () => {
     const fetchMock = vi.fn(async () => { throw new Error('must not be called') })
     vi.stubGlobal('fetch', fetchMock)
@@ -220,6 +251,11 @@ describe('imagineArtAspectRatio', () => {
     expect(imagineArtAspectRatio('1:3', undefined, 'z-image-turbo')).toBe('1:3')
     expect(imagineArtAspectRatio('3:1', undefined, 'z-image-turbo')).toBe('3:1')
     expect(() => imagineArtAspectRatio('1:3', undefined, 'imagineart-2.0')).toThrow('does not declare')
+    // Partner models declare narrower lists than imagineart-2.0.
+    expect(() => imagineArtAspectRatio('5:4', undefined, 'gpt-image-2.0')).toThrow('does not declare')
+    expect(() => imagineArtAspectRatio('4:5', undefined, 'seedream-5.5')).toThrow('does not declare')
+    expect(() => imagineArtAspectRatio('21:9', undefined, 'grok-imagine-2.0')).toThrow('does not declare')
+    expect(imagineArtAspectRatio('4:5', undefined, 'nano-banana-2.0')).toBe('4:5')
   })
 })
 

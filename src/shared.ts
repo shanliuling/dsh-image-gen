@@ -736,6 +736,12 @@ export function imagineArtRatiosForModel(model: string): readonly string[] {
   const base = model.trim().replace(/-edit$/, '')
   if (base === 'imagineart-1.5' || base === 'imagineart-1.5-pro') return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '1:3', '3:1']
   if (base === 'z-image-turbo') return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9', '1:3', '3:1']
+  // Partner models on the same key declare narrower lists than 2.0 in the
+  // catalog: GPT Image has no 5:4, Seedream no 4:5/5:4, Grok neither those
+  // nor 21:9. Offering them the 2.0 list would send ratios they reject.
+  if (base.startsWith('gpt-image-')) return ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '16:9', '9:16', '21:9']
+  if (base.startsWith('seedream-')) return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9']
+  if (base.startsWith('grok-imagine-')) return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16']
   return IMAGINEART_ASPECT_RATIOS
 }
 
