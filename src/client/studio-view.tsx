@@ -32,6 +32,7 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark } from '../shared.js'
+import { CanvasRecentFilms } from './tl/canvas-recent-films.js'
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
@@ -132,7 +133,7 @@ const COPY = {
     expandSidebar: '展开最近生成', slimRail: '收窄为缩略图条', expandRail: '展开最近生成栏',
     collapseGenerate: '折叠生成面板', expandGenerate: '展开生成面板', generatePanel: '生成面板',
     findInspiration: '找灵感',
-    infiniteCanvasHint: '无限画布与侧边栏会话联动，才是完整功能。打开 DSH 右侧边栏的「图像工作台」即可解锁。',
+    infiniteCanvasHint: '把左侧素材拖到画布。选中视频后，从图片圆点拖到分镜就能连接参考图。',
     clearCanvas: '清空画布', clearCanvasDescription: '将永久清空所有画布页面的内容、图片资产和撤销历史。画廊已保存的卡片及原图不受影响，此操作无法撤销。', canvasCleared: '画布已清空，画廊不受影响',
   },
   en: {
@@ -173,7 +174,7 @@ const COPY = {
     expandSidebar: 'Expand recent list', slimRail: 'Slim thumbnail strip', expandRail: 'Expand recent list',
     collapseGenerate: 'Collapse generate panel', expandGenerate: 'Expand generate panel', generatePanel: 'Generate',
     findInspiration: 'Find inspiration',
-    infiniteCanvasHint: 'The infinite canvas is at its best when linked with the sidebar conversation. Open Image Studio from the DSH right sidebar to unlock the full experience.',
+    infiniteCanvasHint: 'Drag media onto the canvas. Select a video, then drag an image connector to a shot to set its reference.',
     clearCanvas: 'Clear canvas', clearCanvasDescription: 'Permanently clear all canvas pages, image assets, and undo history. Saved gallery cards and original images are unaffected. This cannot be undone.', canvasCleared: 'Canvas cleared. Gallery unchanged.',
   },
 } as const
@@ -1732,6 +1733,7 @@ export const StudioView: FC<CanvasMediaHandlers & {
             </div>
             {railTab === 'recent' ? (
               <div className="dsh-ig-recent-scroll">
+                {canvasSurface === 'infinite' && <CanvasRecentFilms zh={lang === 'zh'} />}
                 {items.length === 0 ? <div className="dsh-ig-recent-empty"><ImagePlus size={22} /><span>{t('empty')}</span></div> : displayItems.map(item => <RecentItem key={item.id} item={item} active={selected?.id === item.id} mode="select" lang={lang} actions={railActions} />)}
                 {items.length > visibleLimit && (
                   <button type="button" className="dsh-ig-load-more" onClick={() => setVisibleLimit(l => l + 30)}>

@@ -20,8 +20,9 @@ import { CANVAS_MAX_PROMPT_CHARS, videoUrl } from '../../shared.js'
 import { applyBrandTheme, syncTldrawThemeWithHost } from './tl-brand-theme.js'
 import { startCanvasSync, type CanvasSyncHandle, type CanvasSyncStatus } from './canvas-sync.js'
 import { clearTlLandings, getTlLandingGeneration, landingKey, registerTlLandingConsumer, type TlLandingItem } from './tl-canvas-bridge.js'
-import { GALLERY_IMAGE_MIME, readGalleryImageDrop } from './gallery-image-transfer.js'
-import { CanvasMediaActions, type CanvasMediaHandlers } from './canvas-media-actions.js'
+import { galleryVideos } from '../gallery-store.js'
+import { GALLERY_IMAGE_MIME, GALLERY_VIDEO_MIME, readGalleryVideoId, galleryVideoLanding, readGalleryImageDrop } from './gallery-image-transfer.js'
+import { CanvasMediaActions, type CanvasMediaHandlers, type ShotDropHandler } from './canvas-media-actions.js'
 import { CanvasEraseInFront, CanvasEraseTargetContext, notifyCanvasEraseClear, type CanvasEraseTarget } from './canvas-erase.js'
 
 /**
@@ -143,7 +144,7 @@ function focusLandedItems(editor: Editor, items: readonly TlLandingItem[]): bool
   return true
 }
 
-export async function landTlItems(editor: Editor, items: readonly TlLandingItem[], isActive: () => boolean, onUnreadable?: () => void): Promise<boolean> {
+export async function landTlItems(editor: Editor, items: readonly TlLandingItem[], isActive: () => boolean, onUnreadable?: () => void, dropAt?: { x: number; y: number }): Promise<boolean> {
   // Explicit saves may request media that is already in the document.
   const landedIds = landedIdsOf(editor)
   const pending = items.filter(item => {
@@ -258,11 +259,12 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
   const blockWidth = Math.max(...rowSizes.map(size => size.width))
   const blockHeight = rowSizes.reduce((sum, size) => sum + size.height, 0) + GRID_GAP * (rows.length - 1)
   const viewport = editor.getViewportPageBounds()
-  const originX = viewport.center.x - blockWidth / 2
-  let originY = viewport.center.y - blockHeight / 2
+  const center = dropAt ?? viewport.center
+  const originX = center.x - blockWidth / 2
+  let originY = center.y - blockHeight / 2
 
   const existing = editor.getCurrentPageShapes()
-  if (existing.length > 0) {
+  if (!dropAt && existing.length > 0) {
     // Cushion the candidate by half a gap so landed batches keep breathing room.
     const cushion = GRID_GAP / 2
     const candidateX = originX - cushion
@@ -304,7 +306,7 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
   // the selection zoom above.
   const visible = originX >= viewport.minX && originY >= viewport.minY
     && originX + blockWidth <= viewport.maxX && originY + blockHeight <= viewport.maxY
-  if (!focused && !visible) {
+  if (!dropAt && !focused && !visible) {
     if (blockWidth <= viewport.w && blockHeight <= viewport.h) {
       editor.centerOnPoint({ x: originX + blockWidth / 2, y: originY + blockHeight / 2 }, { animation: { duration: 240 } })
     } else {
@@ -328,6 +330,7 @@ export const StudioTlCanvas: FC<CanvasMediaHandlers & { lang?: 'zh' | 'en'; lice
   const [landingError, setLandingError] = useState(false)
   const [eraseSessionActive, setEraseSessionActive] = useState(false)
   const [mounted, setMounted] = useState<{ editor: Editor; sync: CanvasSyncHandle }>()
+  const shotDrop = useRef<ShotDropHandler | null>(null)
   const editorRef = useRef<Editor | null>(null)
   const editTargetRef = useRef<CanvasEraseTarget | undefined>(editTarget)
   useEffect(() => {
@@ -402,31 +405,59 @@ export const StudioTlCanvas: FC<CanvasMediaHandlers & { lang?: 'zh' | 'en'; lice
       : syncStatus.phase === 'preparing' ? `正在准备选区 · ${syncStatus.count} 个元素…`
         : '选区同步失败'
 
+  function referenceTarget(event: React.DragEvent, editor: Editor) {
+    const handler = shotDrop.current
+    if (!handler || !event.dataTransfer.types.includes(GALLERY_IMAGE_MIME)
+      || editor.getOnlySelectedShape()?.id !== handler.id) return
+    if ((event.target as Element).closest('[data-ig-shot-drop]')) return handler
+    const point = editor.screenToPage({ x: event.clientX, y: event.clientY })
+    if (editor.getShapeAtPoint(point, { hitInside: true, filter: shape => shape.type !== 'arrow' })?.id === handler.id) return handler
+  }
   return (
     <div className="dsh-ig-tl-canvas" onDragOverCapture={event => {
       // Drag-over runs in protected mode: inspect types, not getData().
       // A cold internal drag has no Files payload for tldraw's handler.
-      if (!editorRef.current || !event.dataTransfer.types.includes(GALLERY_IMAGE_MIME)) return
+      const editor = editorRef.current
+      if (!editor || !event.dataTransfer.types.some(type => type === GALLERY_IMAGE_MIME || type === GALLERY_VIDEO_MIME)) return
+      event.currentTarget?.toggleAttribute?.('data-ig-over-film', !!referenceTarget(event, editor))
       event.preventDefault()
       event.stopPropagation()
       event.dataTransfer.dropEffect = 'copy'
-    }} onDropCapture={event => {
+    }} onDragLeaveCapture={event => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.removeAttribute('data-ig-over-film')
+    }} onDragEndCapture={event => event.currentTarget.removeAttribute('data-ig-over-film')} onDropCapture={event => {
+      event.currentTarget?.removeAttribute('data-ig-over-film')
       // tldraw and the gallery drop below stop propagation, so the host's
       // document-level drop listener never sees the drag end and keeps its
       // full-page drop overlay (#202). The host also resets on window dragend.
       if (event.dataTransfer.types.includes('Files')) window.dispatchEvent(new DragEvent('dragend'))
-      const item = readGalleryImageDrop(event.dataTransfer)
+      const image = readGalleryImageDrop(event.dataTransfer)
+      const videoId = readGalleryVideoId(event.dataTransfer)
       const editor = editorRef.current
-      if (!item || !editor) return
+      if ((!image && !videoId) || !editor) return
       event.preventDefault()
       event.stopPropagation()
       setLandingError(false)
-      const generation = getTlLandingGeneration()
-      void landTlItems(editor, [item], () => editorRef.current === editor && generation === getTlLandingGeneration(), () => setLandingError(true))
-        .catch(error => {
-          if (editorRef.current === editor) setLandingError(true)
-          console.warn('[dsh-image-gen] history image drop failed:', error)
-        })
+      const target = referenceTarget(event, editor)
+      if (target && image) {
+        const index = (event.target as Element).closest<HTMLElement>('[data-ig-shot-index]')?.dataset.igShotIndex
+        return void target.link(image, index === undefined ? undefined : Number(index))
+      }
+      const generation = getTlLandingGeneration(), page = editor.getCurrentPageId()
+      const active = () => editorRef.current === editor && generation === getTlLandingGeneration() && page === editor.getCurrentPageId()
+      const point = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
+        ? editor.screenToPage({ x: event.clientX, y: event.clientY }) : undefined
+      const place = async () => {
+        const video = videoId ? (await galleryVideos()).find(asset => asset.id === videoId) : undefined
+        if (!active()) return
+        if (!video && !image) throw new Error('Missing gallery video')
+        const item = video ? { ...galleryVideoLanding(video), focus: true } : image!
+        await landTlItems(editor, [item], active, () => setLandingError(true), point)
+      }
+      void place().catch(error => {
+        if (active()) setLandingError(true)
+        console.warn('[dsh-image-gen] gallery media drop failed:', error)
+      })
     }}>
       <CanvasEraseTargetContext.Provider value={eraseContextValue}>
         <Tldraw
@@ -438,11 +469,11 @@ export const StudioTlCanvas: FC<CanvasMediaHandlers & { lang?: 'zh' | 'en'; lice
           {...(initialLicenseKey === undefined || initialLicenseKey.length === 0 ? {} : { licenseKey: initialLicenseKey })}
         />
       </CanvasEraseTargetContext.Provider>
-      {mounted && !eraseSessionActive && <CanvasMediaActions resolveImage={mounted.sync.resolveImage} editor={mounted.editor} zh={lang === 'zh'} onOpenVideo={onOpenVideo} onAnimate={onAnimate} conversationSessionId={conversationSessionId} />}
+      {mounted && !eraseSessionActive && <CanvasMediaActions shotDrop={shotDrop} resolveImage={mounted.sync.resolveImage} editor={mounted.editor} zh={lang === 'zh'} onOpenVideo={onOpenVideo} onAnimate={onAnimate} conversationSessionId={conversationSessionId} />}
       {(landingError || syncStatus.phase !== 'idle') && (
         <div className="dsh-ig-canvas-sync-status" data-phase={landingError ? 'error' : syncStatus.phase} role="status" aria-live="polite">
           <span>{landingError
-            ? lang === 'en' ? 'Could not read the original image. Reload it and try again.' : '无法读取原图，请重新加载图片后重试。'
+            ? lang === 'en' ? 'Could not read this asset. Reload and try again.' : '无法读取素材，请重新加载后重试。'
             : <>{statusText}{syncStatus.phase === 'error' ? `：${canvasSyncError(syncStatus.error, lang)}` : ''}</>}</span>
           {!landingError && syncStatus.phase === 'error' && <button type="button" onClick={() => mounted?.sync.retry()}>{lang === 'en' ? 'Retry' : '重试'}</button>}
         </div>

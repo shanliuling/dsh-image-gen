@@ -3,6 +3,7 @@ import type { TlImageLandingItem, TlVideoLandingItem } from './tl-canvas-bridge.
 import { CANVAS_MAX_PROMPT_CHARS } from '../../shared.js'
 
 export const GALLERY_IMAGE_MIME = 'application/x-dsh-image-gen-gallery-image'
+export const GALLERY_VIDEO_MIME = 'application/x-dsh-image-gen-gallery-video'
 const EXTENSIONS = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif']])
 type DragStart = { dataTransfer: DataTransfer | null; preventDefault(): void }
 
@@ -13,6 +14,21 @@ export function galleryLanding(item: GalleryItem): TlImageLandingItem {
 /** Place a finished video or film card on the existing tldraw canvas. */
 export function galleryVideoLanding(item: GalleryVideo): TlVideoLandingItem {
   return { galleryId: item.id, video: item }
+}
+
+/** Keep video cards draggable without exposing a browser URL as the payload. */
+export function startGalleryVideoDrag(event: DragStart, item: GalleryVideo): boolean {
+  const transfer = event.dataTransfer
+  if (!transfer) { event.preventDefault(); return false }
+  try {
+    transfer.items.clear()
+    transfer.effectAllowed = 'copy'
+    transfer.setData(GALLERY_VIDEO_MIME, item.id)
+    return true
+  } catch {
+    event.preventDefault()
+    return false
+  }
 }
 
 /** Internal drops resolve the attachment after landing; loaded blobs also support file drag-out. */
@@ -67,6 +83,14 @@ export function readGalleryImageDrop(transfer: Pick<DataTransfer, 'getData'>): T
       },
       prompt: value.prompt, provider: value.provider, model: value.model,
     }
+  } catch { return undefined }
+}
+
+/** Resolve from the local gallery on drop. The drag payload never carries paths, prompts or credentials. */
+export function readGalleryVideoId(transfer: Pick<DataTransfer, 'getData'>): string | undefined {
+  try {
+    const id = transfer.getData(GALLERY_VIDEO_MIME)
+    return text(id) ? id : undefined
   } catch { return undefined }
 }
 

@@ -3,10 +3,11 @@ import { StudioTlCanvas } from '../src/client/tl/studio-tl-canvas.js'
 import { GalleryCanvasButton } from '../src/client/tl/gallery-canvas-button.js'
 import { GALLERY_IMAGE_MIME, startGalleryImageDrag } from '../src/client/tl/gallery-image-transfer.js'
 import { RecentItem } from '../src/client/studio-helpers.js'
-import { GalleryCard } from '../src/client/gallery-card.js'
+import { GalleryCard, GalleryVideoCard } from '../src/client/gallery-card.js'
 import { fetchAttachmentBlob } from '../src/client/image-cache.js'
 import { clearTlLandings, registerTlLandingConsumer } from '../src/client/tl/tl-canvas-bridge.js'
 import { shotRows } from '../src/client/tl/canvas-media-actions.js'
+import { linkGalleryImageToVideo, shotReferences } from '../src/client/tl/video-reference-drop.js'
 
 // Execute the actual component event callbacks without a browser or a DSH host.
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
@@ -15,7 +16,7 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
   useEffect: vi.fn(),
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
 }))
-vi.mock('tldraw', () => ({ Tldraw: () => null, DefaultToolbar: () => null, DefaultStylePanel: () => null, createShapeId: (id: string) => `shape:${id}` }))
+vi.mock('tldraw', () => ({ Tldraw: () => null, DefaultToolbar: () => null, DefaultStylePanel: () => null, createShapeId: (id?: string) => `shape:${id ?? crypto.randomUUID()}`, AssetRecordType: { createId: () => 'asset:ref' } }))
 vi.mock('../src/client/tl/tl-brand-theme.js', () => ({ applyBrandTheme: vi.fn(), syncTldrawThemeWithHost: () => vi.fn() }))
 vi.mock('../src/client/tl/canvas-sync.js', () => ({ startCanvasSync: () => Object.assign(vi.fn(), { retry: vi.fn() }) }))
 vi.mock('../src/client/image-cache.js', () => ({ fetchAttachmentBlob: vi.fn(), clearAttachmentCache: vi.fn() }))
@@ -85,6 +86,60 @@ describe('history canvas action wiring', () => {
       { index: 1, start: 7, end: 12, seconds: 5, prompt: 'finish', asset: second },
     ])
     expect(shotRows(film, [{ asset: second, n: 2 }])[0]).not.toHaveProperty('asset')
+  })
+
+  it('enables shot references on standalone videos and preserves missing clip slots', () => {
+    const single = { id: 'clip', seconds: 5, prompt: 'walk' } as any
+    expect(shotRows(single, [])).toEqual([{ start: 0, end: 5, seconds: 5, prompt: 'walk', index: 0, asset: single }])
+    const rows = shotRows({ ...single, clipIds: ['first', 'second'] }, [{ asset: single, n: 1 }])
+    expect(rows).toHaveLength(2)
+    expect(rows[1]?.asset).toBeUndefined()
+  })
+
+  it.each([true, false])('keeps gallery video drag out of batch management (%s)', isManageMode => {
+    const card: any = (GalleryVideoCard as any)({ item: { id: 'film', prompt: 'dance', seconds: 12 }, index: 0,
+      lang: 'zh', isManageMode, isSelected: false, t: (key: string) => key, actions: {} })
+    expect(card.props.children[0].props.draggable).toBe(!isManageMode)
+  })
+
+  it('reuses a source across shots and replaces only the intended reference', async () => {
+    const video: any = { id: 'shape:film', type: 'video', meta: { videoId: 'film' }, x: 500, y: 100, props: { w: 300, h: 400 } }
+    const shapes: any[] = [video]
+    const bindings: any[] = []
+    const editor: any = {
+      getCurrentPageShapes: () => shapes,
+      getShape: (id: string) => shapes.find(shape => shape.id === id),
+      getShapePageBounds: (id: string) => {
+        const s = editor.getShape(id)
+        return s && { x: s.x, y: s.y, w: s.props.w, h: s.props.h, maxX: s.x + s.props.w, maxY: s.y + s.props.h }
+      },
+      getBindingsToShape: (id: string) => bindings.filter(b => b.toId === id),
+      getBindingsFromShape: (id: string) => bindings.filter(b => b.fromId === id),
+      createAssets: vi.fn(), markHistoryStoppingPoint: vi.fn(), zoomToBounds: vi.fn(),
+      run: (fn: () => void) => fn(),
+      createShapes: (created: any[]) => { shapes.push(...created) },
+      createBindings: (items: any[]) => bindings.push(...items),
+      deleteShapes: (ids: string[]) => ids.forEach(id => shapes.splice(shapes.findIndex(s => s.id === id), 1)),
+    }
+    const first = { ...item, galleryId: item.id }
+    expect(await linkGalleryImageToVideo(editor, video, first, 1)).toBe(true)
+    await linkGalleryImageToVideo(editor, video, first, 1)
+    expect(shapes.map(s => s.type)).toEqual(['video', 'image', 'arrow'])
+    expect(bindings).toHaveLength(2)
+    expect(shotReferences(editor, video)[0]?.arrow.meta).toMatchObject({ role: 'video-reference', targetVideoId: 'film', targetShotIndex: 2 })
+    await linkGalleryImageToVideo(editor, video, first, 0)
+    expect(shotReferences(editor, video)).toHaveLength(2)
+    expect(fetchAttachmentBlob).toHaveBeenCalledOnce()
+    const other = { ...first, galleryId: 'second' }
+    await linkGalleryImageToVideo(editor, video, other, 1)
+    expect(shotReferences(editor, video).map(link => [link.index, link.image.meta.galleryId])).toEqual([[0, item.id], [1, 'second']])
+    expect(shapes.filter(s => s.type === 'image')).toHaveLength(2)
+    expect(shapes.filter(s => s.type === 'arrow')).toHaveLength(2)
+    const valid = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
+    expect(await linkGalleryImageToVideo(editor, video, { ...first, galleryId: 'late' }, 1, valid)).toBe(false)
+    expect(editor.createAssets).toHaveBeenCalledTimes(2)
+    editor.deleteShapes([shotReferences(editor, video)[0]?.image.id])
+    expect(shotReferences(editor, video).map(link => link.index)).toEqual([1])
   })
 
   it('accepts a cold reference drag and reads the original only after the drop', async () => {
