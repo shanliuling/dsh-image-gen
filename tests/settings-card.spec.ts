@@ -97,12 +97,12 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       return elements(field).find(element => element.type === 'input')!
     },
     fetchedModelOptions: () => {
-      const field = elements(render()).find(element => element.type === 'label' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
-      return elements(field).filter(element => element.type === 'option').map(element => ({ value: element.props.value, label: text(element) }))
+      const field = elements(render()).find(element => element.type === 'div' && element.props.className === 'dsh-ig-field' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
+      return elements(field).filter(element => element.type === 'button' && element.props.className?.includes('dsh-ig-fetched-model-option')).map(element => ({ value: element.props.title, label: text(element) }))
     },
     chooseFetchedModel: (value: string) => {
-      const field = elements(render()).find(element => element.type === 'label' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
-      elements(field).find(element => element.type === 'select')!.props.onChange({ target: { value } })
+      const field = elements(render()).find(element => element.type === 'div' && element.props.className === 'dsh-ig-field' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
+      elements(field).find(element => element.type === 'button' && element.props.title === value)!.props.onClick()
     },
     syncScope: () => {
       for (const setup of hooks.scopeEffects.splice(0)) setup()
@@ -498,7 +498,7 @@ describe('settings card credential actions', () => {
     expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
     form.click('拉取模型')
     await vi.waitFor(() => expect(form.fetchedModelOptions().map(option => option.value)).toEqual([
-      '', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare',
+      'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare',
     ]))
     expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
 

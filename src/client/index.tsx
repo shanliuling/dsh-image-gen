@@ -1780,7 +1780,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const row = rows[target]!
     const update = (patch: Partial<ProviderRowState>): void => { updateRow(target, patch) }
-    const modelListId = `dsh-ig-${target.replace(/[^A-Za-z0-9_-]/g, '-')}-model-options`
     const officialEditFormat = provider === 'openai-compat'
       ? compatEditFormat({ openaiCompatBaseURL: row.baseURL, openaiCompatModel: row.editModel.trim() || row.model }) : 'multipart'
     const automaticEditFormat = officialEditFormat !== 'multipart'
@@ -1857,13 +1856,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   onBlur={() => {
                     if (provider === 'openai-compat') update({ models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }) })
                   }}
-                  list={modelListId}
                   required={provider !== 'openai-compat'}
                   disabled={!settingsWritable}
                 />
-                <datalist id={modelListId}>
-                  {row.modelOptions.map(id => <option key={id} value={id} />)}
-                </datalist>
                 <button
                   type="button"
                   className="dsh-ig-btn-secondary"
@@ -1883,22 +1878,29 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             ) : null}
           </label>
           {fetchedModelChoices.length > 0 ? (
-            <label className="dsh-ig-field">
+            <div className="dsh-ig-field">
               <span className="dsh-ig-label">{t('fetchedModels')}</span>
-              <select
-                className="dsh-ig-input"
-                value=""
-                onChange={event => {
-                  const selected = event.target.value.trim()
-                  if (selected.length > 0) update({ model: selected })
-                }}
-                disabled={!settingsWritable}
-              >
-                <option value="">{t('fetchedModelsSelectPlaceholder')}</option>
-                {fetchedModelChoices.map(id => <option key={id} value={id}>{id}{row.model.trim() === id ? ' · ' + t('defaultModelTag') : ''}</option>)}
-              </select>
+              <div className="dsh-ig-fetched-model-list" role="list">
+                {fetchedModelChoices.map(id => {
+                  const isDefault = row.model.trim() === id
+                  return (
+                    <button
+                      type="button"
+                      key={id}
+                      className={`dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`}
+                      aria-pressed={isDefault}
+                      title={id}
+                      disabled={!settingsWritable}
+                      onClick={() => { update({ model: id }) }}
+                    >
+                      <span>{id}</span>
+                      {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
+                    </button>
+                  )
+                })}
+              </div>
               <span className="dsh-ig-hint">{t('fetchedModelsHint')}</span>
-            </label>
+            </div>
           ) : null}
           {provider === 'openai-compat' && compatModelChoices.length > 0 ? (
             <div className="dsh-ig-field">
@@ -1936,7 +1938,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           {provider === 'openai-compat' ? (
             <label className="dsh-ig-field">
               <span className="dsh-ig-label">{t('editModel')}</span>
-              <input className="dsh-ig-input" value={row.editModel} onChange={event => { update({ editModel: event.target.value }) }} list={modelListId} disabled={!settingsWritable} />
+              <input className="dsh-ig-input" value={row.editModel} onChange={event => { update({ editModel: event.target.value }) }} disabled={!settingsWritable} />
               <span className="dsh-ig-hint">{t('editModelHint')}</span>
             </label>
           ) : null}
