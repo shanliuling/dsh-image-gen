@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { GALLERY_VIDEO_MIME, startGalleryVideoDrag, readGalleryVideoId, GALLERY_IMAGE_MIME, startGalleryImageDrag, readGalleryImageDrop } from '../src/client/tl/gallery-image-transfer.js'
+import { GALLERY_IMAGE_MIME, startGalleryImageDrag, readGalleryImageDrop } from '../src/client/tl/gallery-image-transfer.js'
 import type { GalleryItem } from '../src/client/gallery-store.js'
 import { CANVAS_MAX_PROMPT_CHARS } from '../src/shared.js'
 import { clearTlLandings, hasTlLandingConsumer, registerTlLandingConsumer, sendTlLandingToOpenCanvas, subscribeTlLandingAvailability } from '../src/client/tl/tl-canvas-bridge.js'
@@ -24,17 +24,6 @@ function dragStore() {
 }
 
 describe('gallery image transfer into the canvas', () => {
-  it('only transfers the local video id, even with a long storyboard', () => {
-    const event = dragStore()
-    event.dataTransfer.setData('text/uri-list', 'external')
-    const video = { id: 'video-1', prompt: 'long'.repeat(4000), model: 'gemini', bytes: 1, createdAt: 1,
-      width: 720, height: 1280, seconds: 12, warnings: [] }
-    expect(startGalleryVideoDrag(event, video)).toBe(true)
-    expect(event.dataTransfer.types).toEqual([GALLERY_VIDEO_MIME])
-    expect(readGalleryVideoId(event.dataTransfer)).toBe(video.id)
-    expect(readGalleryImageDrop(event.dataTransfer)).toBeUndefined()
-    expect(readGalleryVideoId({ getData: () => 'x'.repeat(1025) })).toBeUndefined()
-  })
   it('replaces native URL dragging with one real image file and its generation provenance', async () => {
     const event = dragStore()
     event.dataTransfer.setData('text/uri-list', 'blob:old-url')

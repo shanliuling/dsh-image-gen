@@ -64,17 +64,6 @@ describe('films on the shared canvas', () => {
     expect(c.editor.select).toHaveBeenCalledWith(film.id)
     expect(fetchAttachmentBlob).toHaveBeenCalledTimes(1)
   })
-  it('uses the drop point in page coordinates and deduplicates repeated drops', async () => {
-    const c = canvas()
-    await landTlItems(c.editor, [video], () => true, undefined, { x: 340, y: 580 })
-    await landTlItems(c.editor, [image], () => true, undefined, { x: -15, y: 205 })
-    await landTlItems(c.editor, [image], () => true, undefined, { x: 205, y: 305 })
-    expect(c.shapes).toHaveLength(2)
-    expect(c.shapes[0].x + c.shapes[0].props.w / 2).toBe(340)
-    expect(c.shapes[0].y + c.shapes[0].props.h / 2).toBe(580)
-    expect(c.shapes[1].x + c.shapes[1].props.w / 2).toBe(-15)
-    expect(c.editor.centerOnPoint).not.toHaveBeenCalled()
-  })
   it('does not resurrect a video when the canvas was cleared', async () => {
     const c = canvas()
     expect(await landTlItems(c.editor, [video], () => false)).toBe(false)

@@ -13,7 +13,7 @@ import { useInView } from './studio-helpers.js'
 import { thumbUrlFor, videoUrl } from '../shared.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { copyImageBlob, createImageThumbnail, downloadBlobUrl } from './browser-image-utils.js'
-import { startGalleryImageDrag, startGalleryVideoDrag } from './tl/gallery-image-transfer.js'
+import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
 import type { DictKey } from './gallery-i18n.js'
 import { fetchGalleryItemBlob, galleryDownloadName, shouldPrefetchOriginal } from './gallery-media.js'
@@ -379,11 +379,7 @@ export const GalleryVideoCard = memo(function GalleryVideoCard({
         if (event.pointerType === 'mouse' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) setHovered(true)
       }}
       onPointerLeave={() => setHovered(false)}>
-      <div className="dsh-ig-gallery-card-media" draggable={!isManageMode}
-        onDragStart={event => {
-          if (isManageMode || (event.target as Element).closest('a,button')) return
-          startGalleryVideoDrag(event, item)
-        }}>
+      <div className="dsh-ig-gallery-card-media">
         <button type="button" className={`dsh-ig-card-checkbox ${isSelected ? 'is-checked' : ''}`}
           title={isSelected ? t('clearSelect') : t('manage')} onClick={e => actions.toggleSelect(item, index, e)}>
           {isSelected && <Check size={11} strokeWidth={3} />}
