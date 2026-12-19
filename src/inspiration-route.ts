@@ -17,6 +17,7 @@ import {
   type ResolvedInspirationCatalog,
   type ResolvedSource,
 } from './inspiration.js'
+import { resolveDshHomeDir } from './workspace-save.js'
 
 const MAX_INDEX_BYTES = 3 * 1024 * 1024
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
@@ -246,16 +247,16 @@ function jsonError(res: ServerResponse, status: number, error: string): void {
 }
 
 // ── 磁盘 LRU 缓存 (全异步非阻塞) ────────────────────────────────────
-// 缓存目录跟随 DSH 用户数据目录 (~/.dsh/cache/dsh-image-gen/inspiration/)
+// 缓存目录跟随 DSH 用户数据目录 (DSH_HOME 或 ~/.dsh 下的 cache/dsh-image-gen/inspiration/)
 // 读写不阻塞 Node.js 事件循环；Windows NTFS 默认不记录 atime，使用 mtime（修改时间）作为 FIFO 淘汰基准。
 
 const MIME_TO_EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }
 const EXT_TO_MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }
 
 async function getCacheDir(): Promise<string> {
-  const home = process.env.USERPROFILE || process.env.HOME || ''
-  if (!home) return ''
-  const dir = join(home, '.dsh', 'cache', 'dsh-image-gen', 'inspiration')
+  const dshHome = resolveDshHomeDir()
+  if (!dshHome) return ''
+  const dir = join(dshHome, 'cache', 'dsh-image-gen', 'inspiration')
   try {
     await mkdir(dir, { recursive: true })
     return dir
