@@ -82,6 +82,8 @@ export const VIDEO_PROVIDER_NAMES: Record<Exclude<VideoProvider, 'openai-compat'
 }
 
 export interface VideoStudioInput {
+  /** One image shared by all shots. The provider decides how to use it. */
+  reference?: ImageAttachmentRef
   shots?: string[]
   shotSeconds?: number[]
   workspaceId?: string
@@ -118,6 +120,7 @@ export interface VideoStudioState {
 
 /** Persist the final cut's order independently of each shot's original generation task. */
 export interface VideoHistoryAsset extends VideoAsset {
+  reference?: ImageAttachmentRef
   clipIds?: string[]
   /** Films use a short title for display. Keep the full, editable prompt separately. */
   storyboard?: { prompt: string; shots: string[]; shotSeconds: number[] }

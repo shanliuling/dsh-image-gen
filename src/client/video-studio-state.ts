@@ -57,7 +57,7 @@ export function videoInputFromAsset(asset: VideoHistoryAsset): VideoStudioInput 
   const size = VIDEO_RATIOS.find(ratio => ratio === asset.size)
     ?? VIDEO_RATIOS.find(ratio => ratio === getItemRatio(asset)) ?? '9:16'
   const provider = asset.provider ?? (asset.channel ? 'openai-compat' : undefined)
-  const base = { size, ...(provider ? { provider } : {}),
+  const base = { size, ...(asset.reference ? { reference: asset.reference } : {}), ...(provider ? { provider } : {}),
     ...(provider === 'openai-compat' && asset.channel ? { channel: asset.channel } : {}) }
   if (asset.storyboard) {
     const { prompt, shots, shotSeconds } = asset.storyboard
@@ -77,14 +77,25 @@ export function studioSelection(entries: StudioEntry[], selected: string, partId
   return { entry, partIndex: entry?.parts?.findIndex(item => item.id === part) ?? -1 }
 }
 
+/** A live task can finish before the next full history sync. Keep its editable inputs. */
+function taskMovie(task: VideoStudioTask, asset: VideoAsset): VideoHistoryAsset {
+  return {
+    ...asset,
+    ...(task.reference ? { reference: task.reference } : {}),
+    ...(task.clips?.length ? { clipIds: task.clips.map(clip => clip.id) } : {}),
+    ...(task.shots && task.shotSeconds ? { storyboard: { prompt: task.prompt, shots: task.shots, shotSeconds: task.shotSeconds } } : {}),
+  }
+}
+
 /** Keep one history slot while shots arrive and when the finished film replaces the job. */
 export function studioEntries(items: GalleryVideo[], tasks: VideoStudioTask[]) {
   const entries = new Map<string, StudioEntry>()
+  const library = new Map(items.map(asset => [asset.id, asset]))
   for (const task of tasks) {
     if (!entries.has(task.task_id)) entries.set(task.task_id, {
       id: task.task_id, prompt: task.prompt, createdAt: task.createdAt, task,
-      ...(task.clips?.length ? { parts: task.clips } : {}),
-      ...(task.asset ? { asset: task.asset } : {}),
+      ...(task.clips?.length ? { parts: task.clips.map(c => library.get(c.id) ?? c) } : {}),
+      ...(task.asset ? { asset: library.get(task.asset.id) ?? taskMovie(task, task.asset) } : {}),
     })
   }
   for (const { item, clips, originals } of galleryRows(items, false).rows) {
@@ -92,7 +103,7 @@ export function studioEntries(items: GalleryVideo[], tasks: VideoStudioTask[]) {
     const key = videoGroupId(item)
     const job = key && entries.get(key)
     if (job && job.task) {
-      job.parts = job.task.clips?.length ? job.task.clips : clips ?? [item]
+      job.parts ??= clips ?? [item]
       continue
     }
     if (clips && key) {
@@ -141,11 +152,12 @@ export function useStudioVideos(zh: boolean, enabled = true) {
         }
         const assets = new Map<string, GalleryVideo>()
         for (const asset of state.history ?? []) assets.set(asset.id, asset)
-        for (const { asset, clips } of state.tasks) {
-          for (const clip of clips ?? []) if (!synced.has(clip.id)) assets.set(clip.id, clip)
-          if (asset && !synced.has(asset.id) && !assets.has(asset.id)) {
-            assets.set(asset.id, clips?.length ? { ...asset, clipIds: clips.map(c => c.id) } : asset)
+        for (const task of state.tasks) {
+          const { asset, clips, reference } = task
+          for (const clip of clips ?? []) {
+            if (!synced.has(clip.id) && !assets.has(clip.id)) assets.set(clip.id, reference ? { ...clip, reference } : clip)
           }
+          if (asset && !synced.has(asset.id) && !assets.has(asset.id)) assets.set(asset.id, taskMovie(task, asset))
         }
         await syncGalleryVideos([...assets.values()])
         if (!active) return

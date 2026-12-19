@@ -200,8 +200,11 @@ describe('native video providers', () => {
     })
     failure = { error: { message: 'quota exceeded' } }
     const native = omniApi({ base: google.url + '/v1beta/models/x:generateContent?alt=sse', key, signal })
-    await native.submit(input, signal)
+    await native.submit({ ...input, reference: { mediaType: 'image/jpeg', data: 'YWJj' } }, signal)
     await expect(native.download('interaction', signal)).rejects.toThrow('Generate video HTTP 400: quota exceeded')
+    expect(google.seen[1]?.body).toMatchObject({ input: [
+      { type: 'image', mime_type: 'image/jpeg', data: 'YWJj' }, { type: 'text', text: 'a cat' },
+    ] })
     await expect(native.poll('interaction', signal)).rejects.toThrow(/quota exceeded/)
     expect(google.seen[1]!.path).toBe('/v1beta/interactions')
   })

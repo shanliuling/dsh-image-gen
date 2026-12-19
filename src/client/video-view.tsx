@@ -241,7 +241,7 @@ export function videoGalleryRecords(assets: readonly VideoAsset[], film?: VideoA
   const session = sessionId ? { sessionId } : {}
   // Replaying a saved plan also upgrades older cards. Only carry editable settings,
   // never the plan ID, workspace destination or the list of previously paid shots.
-  const settings = input ? { size: input.size, ...(input.provider ? { provider: input.provider } : {}),
+  const settings = input ? { size: input.size, ...(input.reference ? { reference: input.reference } : {}), ...(input.provider ? { provider: input.provider } : {}),
     ...(input.channel ? { channel: input.channel } : {}) } : {}
   const clipGroup = !film && assets.length > 1 ? assets[0]!.filmId ?? assets[0]!.id : undefined
   const records: GalleryVideo[] = assets.map((asset, clipIndex) => {
@@ -278,7 +278,7 @@ export function VideoResultNode({ node, locale, sessionId, input }: {
       .catch(() => setFailed(true))
   }, [assets, film, sessionId, input])
   return <>
-    <VideoCard asset={film && !showClips ? film : asset} lang={zh ? 'zh' : 'en'}>
+    <VideoCard asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>
       {film && <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <strong style={{ marginRight: 'auto', overflowWrap: 'anywhere' }}>{film.prompt}</strong>
         <button type="button" aria-expanded={showClips} onClick={() => setShowClips(!showClips)}>

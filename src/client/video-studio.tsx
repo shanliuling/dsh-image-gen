@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, Clapperboard, Copy, Download, Film, Layers, LoaderCircle, Play, RefreshCw, Sparkles, PanelsTopLeft, ArrowLeft, RotateCw } from 'lucide-react'
-import { VIDEO_RATIOS, videoUrl, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioTask } from '../shared.js'
+import { IMPORT_ROUTE, imageUrlFor, previewUrlFor, thumbUrlFor, VIDEO_RATIOS, videoUrl, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioTask } from '../shared.js'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { running, studioEntries, studioSelection, useStudioVideos, planRequest, usePlanStatus, videoInputFromAsset } from './video-studio-state.js'
 import { VideoClipStrip, VideoThumbnail } from './video-view.js'
 import { VIDEO_STUDIO_STYLE } from './video-studio-style.js'
 
-import { durationRange, inputError, sameShot, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
+import { supportsVideoReference, durationRange, inputError, sameShot, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
 import { DurationPicker, ShotBoard, repartition } from './video-board.js'
 
 function Elapsed({ task }: { task: VideoStudioTask }) {
@@ -21,6 +22,7 @@ function Elapsed({ task }: { task: VideoStudioTask }) {
 
 interface StudioProps {
   lang: 'zh' | 'en'
+  initialImage?: VideoStudioInput['reference']
   initialPrompt?: string
   initialSource?: { asset: VideoHistoryAsset; parentId?: string }
   workspaceId?: string | undefined
@@ -37,15 +39,17 @@ function localDraft(key: string, fallback: VideoStudioInput): VideoStudioInput {
   return fallback
 }
 
-export function VideoStudio({ lang, initialPrompt = '', initialSource, workspaceId, initialPlan, onReturn }: StudioProps) {
+export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSource, workspaceId, initialPlan, onReturn }: StudioProps) {
   const zh = lang === 'zh'
   const { items, tasks, channels, defaultSource, error, reload } = useStudioVideos(zh)
   const storageKey = 'dsh-ig-video-draft:' + (workspaceId ?? 'local')
   const destination = workspaceId ? { workspaceId } : {}
   const empty = { prompt: initialPrompt, size: '9:16', ...destination }
   const [previous, setPrevious] = useState<{ draft: VideoStudioInput; plan?: VideoPlan | undefined } | undefined>(() =>
-    initialSource ? { draft: localDraft(storageKey, empty) } : undefined)
-  const [draft, update] = useState<VideoStudioInput>(() => initialPlan?.input ?? (initialSource
+    initialSource || initialImage ? { draft: localDraft(storageKey, empty) } : undefined)
+  const [draft, update] = useState<VideoStudioInput>(() => initialPlan?.input ?? (initialImage
+    ? { ...empty, reference: initialImage, provider: 'google', size: initialImage.width === initialImage.height ? '1:1' : initialImage.width > initialImage.height ? '16:9' : '9:16' }
+    : initialSource
     ? { ...videoInputFromAsset(initialSource.asset), ...destination }
     : initialPrompt || onReturn ? empty : localDraft(storageKey, empty)))
   const [plan, setPlan] = useState(initialPlan)
@@ -59,9 +63,11 @@ export function VideoStudio({ lang, initialPrompt = '', initialSource, workspace
   const [editing, edit] = useState(!!draft.shots)
   const [submitting, setSubmitting] = useState(false)
   const [failure, setFailure] = useState('')
+  const [referenceBusy, setReferenceBusy] = useState(false)
   const [broken, setBroken] = useState('')
   const lock = useRef(false)
   const editor = useRef<HTMLTextAreaElement>(null)
+  const referenceInput = useRef<HTMLInputElement>(null)
   const preferred = draft.provider ? draft.provider === 'openai-compat' ? 'openai-compat:' + draft.channel : draft.provider : defaultSource
   const current = preferred ? channels?.find(c => c.id === preferred) : channels?.find(c => c.configured) ?? channels?.[0]
   const range = durationRange(current?.provider, current?.model)
@@ -75,13 +81,29 @@ export function VideoStudio({ lang, initialPrompt = '', initialSource, workspace
   const result = tracked.plan ?? plan
   const latest = result?.task
   const duplicate = tasks.some(t => running(t) && t.prompt === prompt.trim() && (t.provider ?? 'openai-compat') === current?.provider
+    && t.reference?.attachmentId === draft.reference?.attachmentId
     && t.channel === current.channel && t.size === size && t.seconds === draft.seconds && JSON.stringify(t.shots) === JSON.stringify(shots)
     && JSON.stringify(t.shotSeconds) === JSON.stringify(shotSeconds))
   const pendingChange = custom !== undefined && Number(custom) !== total
-  const ready = current?.configured && !invalid && !pendingChange && !submitting && !duplicate && !error
+  const reference = draft.reference
+  const [unreadable, setUnreadable] = useState('')
+  function fallbackImage(img: HTMLImageElement) {
+    if (!reference) return
+    const src = imageUrlFor(reference)
+    if (img.getAttribute('src') === src) setUnreadable(reference.attachmentId)
+    else img.src = src
+  }
+  const referenceIssue = !reference ? '' : !['image/png', 'image/jpeg', 'image/webp'].includes(reference.mediaType)
+    ? zh ? '请使用 PNG、JPEG 或 WebP 参考图。' : 'Use a PNG, JPEG or WebP reference.'
+    : reference.attachmentId === unreadable ? zh ? '参考图加载失败，请移除后重新选择。' : 'Remove and reselect the unavailable image.'
+    : channels && !supportsVideoReference(current?.provider, current?.model)
+      ? zh ? '请切换到 Google 原生 Gemini Omni 1.2 Flash，或移除参考图。' : 'Choose native Google Gemini Omni 1.2 Flash or remove the reference.'
+      : ''
+  const ready = !referenceIssue && current?.configured && !invalid && !pendingChange && !submitting && !duplicate && !error
   const clips = useMemo(() => studioEntries(items, latest ? [latest, ...tasks] : tasks), [items, latest, tasks])
   const { entry, partIndex } = studioSelection(clips, selected, partId)
-  const clip = entry ?? (onReturn ? undefined : clips[0])
+  const showReference = !!reference && !selected
+  const clip = entry ?? (onReturn || showReference ? undefined : clips[0])
   const task = clip?.task
   const parts = clip?.parts
   const activeIndex = clip?.asset || task ? partIndex : Math.max(0, partIndex)
@@ -112,6 +134,54 @@ export function VideoStudio({ lang, initialPrompt = '', initialSource, workspace
     change({ ...draft, prompt: text })
     editor.current?.focus()
   }
+  async function addReferenceFile(file: File | undefined) {
+    if (!file || referenceBusy) return
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setFailure(zh ? '请选择 PNG、JPEG 或 WebP 图片。' : 'Choose a PNG, JPEG, or WebP image.')
+      return
+    }
+    if (file.size <= 0 || file.size > 10 * 1024 * 1024) {
+      setFailure(zh ? '参考图不能超过 10MB。' : 'The reference image must be 10 MB or smaller.')
+      return
+    }
+    setReferenceBusy(true)
+    setFailure('')
+    try {
+      const form = new FormData()
+      form.append('images', file, file.name || 'video-reference.' + file.type.slice('image/'.length))
+      const response = await fetch(IMPORT_ROUTE, { method: 'POST', credentials: 'same-origin', body: form })
+      if (!response.ok) throw new Error('HTTP ' + String(response.status))
+      const payload = await response.json() as { images?: { attachment?: ImageAttachmentRef }[] }
+      const reference = payload.images?.[0]?.attachment
+      if (!reference) throw new Error(zh ? '参考图上传失败，请重试。' : 'The reference image could not be uploaded. Try again.')
+      const refChannel = channels?.find(channel => channel.configured && supportsVideoReference(channel.provider, channel.model))
+      const ratio = reference.width === reference.height ? '1:1' : reference.width > reference.height ? '16:9' : '9:16'
+      change({ ...draft, reference, size: ratio, ...(refChannel && !supportsVideoReference(current?.provider, current?.model)
+        ? { provider: refChannel.provider, ...(refChannel.channel ? { channel: refChannel.channel } : {}) } : {}) })
+      setSelected('')
+    } catch (cause) {
+      setFailure((cause as Error).message || (zh ? '参考图上传失败，请重试。' : 'Reference upload failed.'))
+    } finally {
+      setReferenceBusy(false)
+    }
+  }
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const plainText = event.clipboardData?.getData('text/plain') ?? ''
+      if (target?.matches('textarea, input, [contenteditable="true"]') || target?.isContentEditable) {
+        if (plainText.trim()) return
+      }
+      const image = Array.from(event.clipboardData?.items ?? [])
+        .filter(item => item.kind === 'file' && ['image/png', 'image/jpeg', 'image/webp'].includes(item.type))
+        .map(item => item.getAsFile()).find((item): item is File => item !== null)
+      if (!image) return
+      event.preventDefault()
+      void addReferenceFile(image)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  })
   function reuseSettings(source: VideoHistoryAsset) {
     change({ ...videoInputFromAsset(source), ...destination })
     setPrevious({ draft, plan })
@@ -206,7 +276,7 @@ export function VideoStudio({ lang, initialPrompt = '', initialSource, workspace
           <ShotBoard {...props} reused={reused}/>
         </> : <>
         <header>
-          <b><Film size={16} />{zh ? '视频预览' : 'Preview'}</b>
+          <b><Film size={16} />{showReference ? zh ? '参考图预览' : 'Reference' : zh ? '视频预览' : 'Preview'}</b>
           {shots && <button type="button" onClick={() => edit(true)}><PanelsTopLeft size={14}/>{zh ? '分镜' : 'Shots'}</button>}
           {asset && !onReturn ? <button type="button" disabled={submitting} onClick={() => reuseSettings(asset)}>
             <Copy size={14} />{zh ? '复用设置' : 'Reuse settings'}</button>
@@ -214,7 +284,8 @@ export function VideoStudio({ lang, initialPrompt = '', initialSource, workspace
           {asset && <a href={videoUrl(asset.id) + '&download=1'} download={'video-' + asset.id + '.mp4'}><Download size={15} />{zh ? '下载' : 'Download'}</a>}
         </header>
         <div className="ig-vs-stage">
-          {asset ? <video key={asset.id} src={videoUrl(asset.id)} controls playsInline preload="metadata" aria-label={asset.prompt} onError={() => setBroken(asset.id)} />
+          {showReference ? <img key={reference.attachmentId} className="ig-vs-still" src={previewUrlFor(reference)} onError={e => fallbackImage(e.currentTarget)} alt={zh ? '视频参考图' : 'Video reference'} />
+            : asset ? <video key={asset.id} src={videoUrl(asset.id)} controls playsInline preload="metadata" aria-label={asset.prompt} onError={() => setBroken(asset.id)} />
             : task ? <div className="ig-vs-message" role="status">
               {running(task) ? <LoaderCircle className="ig-vs-spin" size={34} /> : <AlertCircle size={34} />}
               <strong>{states[task.status]} {task.progress !== undefined && task.progress + '%'} · {running(task) ? <Elapsed key={task.task_id} task={task} /> : task.elapsed_seconds + 's'}</strong>
@@ -270,7 +341,7 @@ export function VideoStudio({ lang, initialPrompt = '', initialSource, workspace
         <header><b><Clapperboard size={16} />{zh ? '视频创作' : 'Create video'}</b>
           {onReturn && <button type="button" onClick={() => onReturn()}><ArrowLeft size={14}/>{zh ? '返回对话' : 'Back to chat'}</button>}</header>
         {previous && <div className="ig-vs-handoff" role="status">
-          <span>{shots ? zh ? '已带入 ' + shots.length + ' 段分镜' : shots.length + ' shots loaded'
+          <span>{reference && !shots ? zh ? '已带入参考图' : 'Reference loaded' : shots ? zh ? '已带入 ' + shots.length + ' 段分镜' : shots.length + ' shots loaded'
             : zh ? '已带入视频设置' : 'Video settings loaded'}</span>
           <small>{size}{total ? ' · ' + total + 's' : ''}</small>
           <button type="button" onClick={() => {
@@ -295,6 +366,30 @@ export function VideoStudio({ lang, initialPrompt = '', initialSource, workspace
           {channels && !current?.configured && <div role="note">{preferred && !current
             ? zh ? '原生成渠道已不可用，请重新选择。' : 'The original channel is unavailable. Choose another.'
             : zh ? '请在插件设置中为一个渠道或厂商填写视频模型、地址和 API Key。' : 'Set a video model, address and API key for a channel or provider in the plugin settings.'}</div>}
+          {reference && <>
+            <div className="ig-vs-reference">
+              <button type="button" title={zh ? '预览参考图' : 'Preview reference'} onClick={() => { select(''); edit(false) }}>
+                <img key={reference.attachmentId} src={thumbUrlFor(reference, 128)} alt={zh ? '参考图' : 'Reference'}
+                onLoad={() => setUnreadable('')} onError={e => fallbackImage(e.currentTarget)} />
+              </button>
+              <div><strong>{shots ? zh ? '所有分镜共用参考图' : 'Reference for all shots' : zh ? '视频参考图' : 'Video reference'}</strong>
+                <small>{zh ? '生成时随提示词发送，不锁定首帧' : 'Sent with your prompt. First frame may vary.'}</small></div>
+              <button type="button" onClick={() => {
+                const { reference: _reference, ...rest } = draft
+                change(rest)
+              }}>{zh ? '移除' : 'Remove'}</button>
+            </div>
+            {referenceIssue && <div role="alert">{referenceIssue}</div>}
+          </>}
+          {!reference && <div className="ig-vs-reference-add">
+            <input ref={referenceInput} type="file" accept="image/png,image/jpeg,image/webp" hidden
+              onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void addReferenceFile(file) }} />
+            <button type="button" disabled={referenceBusy} onClick={() => referenceInput.current?.click()}>
+              {referenceBusy ? <LoaderCircle className="ig-vs-spin" size={14} /> : <Sparkles size={14} />}
+              {zh ? '添加参考图' : 'Add reference image'}
+            </button>
+            <small>{zh ? '也可以直接 Ctrl+V 粘贴。当前图片会随提示词发送，暂不保证严格首帧。' : 'You can also paste with Ctrl+V. The image is sent with the prompt and is not guaranteed to be an exact first frame.'}</small>
+          </div>}
           <label>{shots ? zh ? '公共提示词' : 'Shared prompt' : zh ? '提示词' : 'Prompt'}
             <textarea ref={editor} rows={4} maxLength={8000} value={prompt} onChange={e => change({ ...draft, prompt: e.target.value })}
               placeholder={zh ? '描述主体、动作、环境和镜头运动…' : 'Subject, action, setting and camera movement…'}

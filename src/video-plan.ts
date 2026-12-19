@@ -15,10 +15,14 @@ export interface VideoPlan {
 export interface DurationRange { min: number; max: number; step: number; known: boolean }
 export const MAX_SHOTS = 32
 
-// Native text-to-video only. A relay with an identical model name can use a different contract.
+// A relay with an identical model name may use a different contract.
+export function supportsVideoReference(provider?: VideoProvider, model = '') {
+  return provider === 'google' && /^(?:models\/)?gemini-omni-1\.2-flash(?:-preview)?$/.test(model.trim().toLowerCase())
+}
+
 export function durationRange(provider?: VideoProvider, model = ''): DurationRange {
   const name = model.trim().toLowerCase()
-  if (provider === 'google' && /^(?:models\/)?gemini-omni-1\.2-flash(?:-preview)?$/.test(name)) {
+  if (supportsVideoReference(provider, name)) {
     return { min: 3, max: 15, step: 1, known: true }
   }
   if (provider === 'dashscope') {
@@ -82,5 +86,6 @@ export function totalSeconds(input: VideoStudioInput) {
 
 export function sameShot(before: VideoStudioInput, after: VideoStudioInput, i: number) {
   return before.provider === after.provider && before.channel === after.channel && before.size === after.size
+    && before.reference?.attachmentId === after.reference?.attachmentId
     && before.prompt === after.prompt && before.shots?.[i] === after.shots?.[i] && before.shotSeconds?.[i] === after.shotSeconds?.[i]
 }

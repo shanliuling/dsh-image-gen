@@ -4,6 +4,7 @@ import { assertStrictDownloadTransport, type ProviderTransport } from './provide
 import { redactSecrets } from './redact.js'
 
 export interface VideoRequest {
+  reference?: { data: string; mediaType: string }
   prompt: string
   model: string
   size?: string

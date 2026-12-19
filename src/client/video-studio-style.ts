@@ -25,7 +25,8 @@ export const VIDEO_STUDIO_STYLE = `
 .ig-vs-preview .dsh-ig-clip-strip button[aria-pressed=true]{color:white}
 .ig-vs-none{font-size:12px;color:var(--ig-fg-3);text-align:center;padding-block:14px}
 .ig-vs-stage{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;background-color:color-mix(in srgb,var(--ig-blue) 2%,var(--ig-bg));background-image:radial-gradient(var(--ig-line) .8px,transparent .9px);background-size:18px 18px;padding:16px}
-.ig-vs-stage video{max-width:100%;max-height:100%;border-radius:8px;background:#111;box-shadow:0 5px 20px #0002}
+.ig-vs-preview header{flex-wrap:wrap;row-gap:4px;height:auto;padding-block:7px;flex-shrink:0}
+.ig-vs-stage video,.ig-vs-stage .ig-vs-still{max-width:100%;max-height:100%;border-radius:8px;background:#111;box-shadow:0 5px 20px #0002}
 .ig-vs-message{align-items:center;max-width:360px;padding:14px;gap:10px;text-align:center;overflow-wrap:anywhere;max-height:100%;overflow:auto;color:var(--ig-fg-2)}
 .ig-vs-message strong{font-size:16px;color:var(--ig-fg)}
 .ig-vs-frame{flex:none;display:grid;place-items:center;color:var(--ig-blue);width:88px;height:58px;border-radius:11px;border:2px solid var(--ig-blue-line);background:var(--ig-bg);box-shadow:0 -6px 0 -2px var(--ig-bg),0 -8px 0 -2px var(--ig-blue-line);margin-block:12px}
@@ -41,6 +42,14 @@ export const VIDEO_STUDIO_STYLE = `
 .ig-vs-prompt[open] summary svg{transform:rotate(180deg)}
 .ig-vs-prompt>div{white-space:pre-wrap;margin-top:6px;line-height:1.65}
 .ig-vs form{border-left:1px solid var(--ig-line);margin:0}
+.ig-vs-reference{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;border:1px solid var(--ig-line);background:var(--ig-bg)}
+.ig-vs-reference img{width:48px;height:54px;object-fit:contain;border-radius:6px;background:var(--ig-line)}
+.ig-vs-reference strong,.ig-vs-reference small{display:block;font-size:12px}
+.ig-vs-reference small{color:var(--ig-fg-2);font-size:11px}
+.ig-vs-reference button:last-child{margin-left:auto;color:var(--ig-blue);flex:none}
+.ig-vs-reference-add{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px dashed var(--ig-blue-line);border-radius:10px;color:var(--ig-fg-2);font-size:11px}
+.ig-vs-reference-add button{display:inline-flex;align-items:center;gap:6px;color:var(--ig-blue);font-size:12px}
+.ig-vs-reference-add small{flex:1 1 180px;color:var(--ig-fg-2)}
 .ig-vs-handoff{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--ig-line);background:color-mix(in srgb,var(--ig-blue) 6%,var(--ig-bg));color:var(--ig-blue);font-size:12px}
 .ig-vs-handoff small{color:var(--ig-fg-2);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ig-vs-handoff button{margin-left:auto;flex:none;color:var(--ig-blue)}

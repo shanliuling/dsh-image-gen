@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import type { Config } from './config.js'
 import { VIDEO_RATIOS, VIDEO_PROVIDERS, type VideoAsset, type VideoStudioInput, type VideoStudioTask } from './shared.js'
 import { durationRange, inputError, sameShot, splitDuration, totalSeconds, type VideoPlan } from './video-plan.js'
+import { videoReference } from './video-reference.js'
 import { selectVideoSource } from './video-sources.js'
 import { readVideo } from './video-store.js'
 import { prepareVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
@@ -80,7 +81,7 @@ async function legacyRetry(original: RecordData): Promise<string | undefined> {
 }
 
 function checked(config: Config, input: VideoStudioInput, model?: string) {
-  if (!input || Object.keys(input).some(k => !['provider','channel','prompt','size','seconds','shots','shotSeconds','workspaceId'].includes(k))
+  if (!input || Object.keys(input).some(k => !['provider','channel','prompt','size','seconds','shots','shotSeconds','workspaceId','reference'].includes(k))
     || !input.provider || !VIDEO_PROVIDERS.includes(input.provider)
     || (input.provider === 'openai-compat' ? typeof input.channel !== 'string' || !input.channel.trim() : input.channel !== undefined)
     || (input.workspaceId !== undefined && (typeof input.workspaceId !== 'string' || !input.workspaceId || input.workspaceId.length > 512))) {
@@ -88,6 +89,7 @@ function checked(config: Config, input: VideoStudioInput, model?: string) {
   }
   const source = selectVideoSource(config, input.provider, input.channel)
   if (source.model !== model) throw new Error('Video model changed. Review the channel before submitting.')
+  if (input.reference !== undefined) input.reference = videoReference(input.reference, source.provider, source.model)
   const reason = inputError(input, durationRange(source.provider, source.model))
   if (reason) throw new Error('Invalid video draft: ' + reason)
   if ((input.seconds || input.shotSeconds) && ('seconds' in source.extra || 'duration' in source.extra
@@ -276,6 +278,7 @@ export function registerPlanTool(ctx: Context, current: () => Config, plans: Vid
         const workspace = prev ? undefined : (await getDshWorkspacesFull()).find(w => w.sessionIds.includes(exec.agent!.session.header.id))
         const workspaceId = prev?.input.workspaceId ?? workspace?.workspaceId
         const input: VideoStudioInput = {
+          ...(prev?.input.reference ? { reference: prev.input.reference } : {}),
           prompt: args.prompt ?? prev?.input.prompt ?? '', size: args.size ?? prev?.input.size ?? '9:16',
           provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), ...(workspaceId ? { workspaceId } : {}),
           ...(shots && times ? { shots, shotSeconds: times } : total ? { seconds: String(total) } : {}),

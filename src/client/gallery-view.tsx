@@ -113,9 +113,10 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const [activeTab, setActiveTab] = useState<TabKey>(defaultTab ?? 'gallery')
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
+  const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
   const [videoSource, setVideoSource] = useState<{ asset: GalleryVideo; parentId?: string }>()
   // Consume once on mount, so changing workspaces cannot replay this handoff into another draft.
-  useEffect(() => { if (activeTab === 'video-studio') setVideoSource(undefined) }, [activeTab])
+  useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined) } }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
   const [openInfiniteCanvasRequest, setOpenInfiniteCanvasRequest] = useState<number | undefined>(undefined)
@@ -640,6 +641,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     setPreviewUrl(null)
     setPreviewBlob(null)
     setPreviewLoading(false)
+  }
+
+  const openImageInVideo = (reference: ImageAttachmentRef) => {
+    handleClosePreview()
+    setVideoImage(reference)
+    setActiveTab('video-studio')
   }
 
   const goToPrev = () => {
@@ -1516,6 +1523,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           )
         ) : activeTab === 'video-studio' ? (
           <VideoStudio key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
+            {...(videoImage ? { initialImage: videoImage } : {})}
             {...(videoSource ? { initialSource: videoSource } : {})} workspaceId={videoWorkspace?.workspaceId} />
         ) : activeTab === 'inspiration' ? (
           <InspirationView locale={locale} onUsePrompt={useInspirationPrompt} onUseReference={useInspirationReference} />
@@ -1996,6 +2004,11 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 <Copy size={14} />
                 <span>{t('copyImg')}</span>
               </button>
+
+              {gifPreview === undefined && <button type="button" className="dsh-ig-lightbox-btn" onClick={() => openImageInVideo(preview.attachment)}>
+                <Clapperboard size={14} />
+                <span>{lang === 'en' ? 'Use in video' : '用作视频参考图'}</span>
+              </button>}
 
               {gifPreview !== undefined ? <GalleryGifDownload preview={gifPreview} /> : <button
                 type="button"
