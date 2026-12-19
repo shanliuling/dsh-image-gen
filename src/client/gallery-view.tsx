@@ -53,7 +53,7 @@ import {
 } from './gallery-store.js'
 import { StudioView } from './studio-view.js'
 import { deselectStudioTlCanvases } from './tl/studio-tl-canvas.js'
-import { galleryLanding, galleryVideoLanding } from './tl/gallery-image-transfer.js'
+import { galleryLanding } from './tl/gallery-image-transfer.js'
 import { pushTlLandings } from './tl/tl-canvas-bridge.js'
 import { InspirationView } from './inspiration-view.js'
 import { evictAttachmentCache, fetchAttachmentBlob } from './image-cache.js'
@@ -113,10 +113,9 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const [activeTab, setActiveTab] = useState<TabKey>(defaultTab ?? 'gallery')
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
-  const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
   const [videoSource, setVideoSource] = useState<{ asset: GalleryVideo; parentId?: string }>()
   // Consume once on mount, so changing workspaces cannot replay this handoff into another draft.
-  useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined) } }, [activeTab])
+  useEffect(() => { if (activeTab === 'video-studio') setVideoSource(undefined) }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
   const [openInfiniteCanvasRequest, setOpenInfiniteCanvasRequest] = useState<number | undefined>(undefined)
@@ -240,7 +239,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     toggleSelect: (item, index, event) => cardActionsRef.current?.toggleSelect(item, index, event),
     requestDelete: item => cardActionsRef.current?.requestDelete(item),
     preview: (item, blob) => cardActionsRef.current?.preview(item, blob),
-    openCanvas: item => cardActionsRef.current?.openCanvas?.(item),
     toast: message => cardActionsRef.current?.toast(message),
   }), [])
   const [toast, setToast] = useState<string | null>(null)
@@ -658,18 +656,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     }
   }
 
-  const openImageInVideo = (reference: ImageAttachmentRef) => {
-    handleClosePreview()
-    setVideoImage(reference)
-    setActiveTab('video-studio')
-  }
-
-  const openCanvasMedia = (item: GalleryMedia) => {
+  const handleEditInCanvas = () => {
+    const item = previewItem
+    if (item === null) return
     handleClosePreview()
     setActiveTab('studio')
     openInfiniteCanvasNonceRef.current += 1
     setOpenInfiniteCanvasRequest(openInfiniteCanvasNonceRef.current)
-    pushTlLandings([{ ...(isVideo(item) ? galleryVideoLanding(item) : galleryLanding(item)), focus: true }])
+    pushTlLandings([{ ...galleryLanding(item), focus: true }])
   }
 
   const handleOpenRegenerate = () => {
@@ -1263,7 +1257,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       toggleSelect: (_item, index, event) => handleToggleSelect(index, event),
       requestDelete: item => requestDelete([item]),
       preview: (item, blob) => openPreviewItem(item, blob),
-      openCanvas: openCanvasMedia,
       toast: showToast,
     }
   })
@@ -1522,15 +1515,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             </div>
           )
         ) : activeTab === 'video-studio' ? (
-          <VideoStudio initialImage={videoImage} onCanvas={openCanvasMedia} key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
+          <VideoStudio key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
             {...(videoSource ? { initialSource: videoSource } : {})} workspaceId={videoWorkspace?.workspaceId} />
         ) : activeTab === 'inspiration' ? (
           <InspirationView locale={locale} onUsePrompt={useInspirationPrompt} onUseReference={useInspirationReference} />
         ) : (
-          <StudioView onAnimate={openImageInVideo} onOpenVideo={source => {
-            setVideoSource(source)
-            setActiveTab('video-studio')
-          }} locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onOpenInspiration={() => setActiveTab('inspiration')} />
+          <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onOpenInspiration={() => setActiveTab('inspiration')} />
         )}
       </div>
 
@@ -1978,9 +1968,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                   handleClosePreview()
                   openClips(preview.id, true)
                 }}><Clapperboard size={14} />{t('originalCount', { n: String(films.get(preview.id)!.length) })}<ChevronRight size={13} /></button>}
-                <button className="dsh-ig-lightbox-btn" type="button" onClick={() => openCanvasMedia(preview)}>
-                  <Frame size={14} />{lang === 'en' ? 'Open on canvas' : '放到画布'}
-                </button>
                 <a className="dsh-ig-lightbox-btn" href={videoUrl(preview.id) + '&download=1'} download>
                   <Download size={14} />{t('downloadVideo')}
                 </a>
@@ -1990,9 +1977,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                   setActiveTab('video-studio')
                 }}><Clapperboard size={14} />{t('useVideoPrompt')}</button>
               </> : <>
-              <button type="button" className="dsh-ig-lightbox-btn" onClick={() => openImageInVideo(preview.attachment)}>
-                <Clapperboard size={14} />{lang === 'en' ? 'Use in video' : '用作视频参考图'}
-              </button>
               <button
                 type="button"
                 className="dsh-ig-lightbox-btn"
@@ -2042,7 +2026,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                   type="button"
                   className="dsh-ig-lightbox-btn"
                   title={t('editInCanvas')}
-                  onClick={() => previewItem && openCanvasMedia(previewItem)}
+                  onClick={handleEditInCanvas}
                 >
                   <Frame size={14} />
                   <span>{t('editInCanvas')}</span>

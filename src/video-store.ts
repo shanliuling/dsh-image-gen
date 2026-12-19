@@ -18,7 +18,6 @@ type VideoSource =
 
 export type StoredVideo = VideoSource & {
   clipIds?: string[]
-  reference?: VideoHistoryAsset['reference']
   storyboard?: VideoHistoryAsset['storyboard']
   owner: string
   asset: VideoAsset
@@ -69,7 +68,6 @@ export async function videoHistory(owner: string): Promise<VideoHistoryAsset[]> 
     const record = await readVideo(name.slice(0, -5)).catch(() => undefined)
     if (record?.owner === owner && record.asset?.id + '.json' === name) {
         assets.push({ ...record.asset, ...(record.clipIds?.length ? { clipIds: record.clipIds } : {}),
-          ...(record.reference ? { reference: record.reference } : {}),
           ...(record.storyboard ? { storyboard: record.storyboard } : {}) })
     }
   }

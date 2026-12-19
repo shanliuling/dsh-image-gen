@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleCheck, Clapperboard, PanelsTopLeft, RotateCw, Sparkles } from 'lucide-react'
-import { thumbUrlFor } from '../shared.js'
 import { durationRange, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
@@ -111,10 +110,6 @@ export function VideoPlanCard({ node, locale, sessionId }: {
         {zh ? '成片已完成' : 'Film ready'} · {done.seconds}s</span>}
       <small>{model} · {input.size}</small>
     </div>
-    {input.reference && <div className="ig-film-row">
-      <img src={thumbUrlFor(input.reference, 128)} alt={zh ? '参考图' : 'Reference'} width={44} height={44} style={{ objectFit: 'contain', borderRadius: 6 }}/>
-      <small>{zh ? '参考图随提示词发送至每一镜' : 'Image reference sent with every shot'}</small>
-    </div>}
     {times.length > 0 && <ShotTimeline times={times} zh={zh}/>}
     {task ? <details className="ig-plan-details">
       <summary>{zh ? '查看生成提示词' : 'View prompts'}</summary>{details}

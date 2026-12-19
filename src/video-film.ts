@@ -7,7 +7,7 @@ import { readVideoForZip, saveVideoBytes, storeVideo, type StoredVideo } from '.
 class FilmError extends Error {}
 
 /** Join finished clips in the given order into one stored MP4 that keeps their original audio. */
-export async function mergeVideos(ctx: Context, film: { id: string; title: string; reference?: VideoHistoryAsset['reference']; storyboard?: VideoHistoryAsset['storyboard'] }, owner: string, clips: VideoAsset[],
+export async function mergeVideos(ctx: Context, film: { id: string; title: string; storyboard?: VideoHistoryAsset['storyboard'] }, owner: string, clips: VideoAsset[],
   signal: AbortSignal, target?: { root: string; path: string }): Promise<StoredVideo> {
   if (clips.reduce((sum, clip) => sum + clip.bytes, 0) > MAX_VIDEO_BYTES) throw new FilmError('Combined clips exceed 256 MB.')
   const start = Date.now()
@@ -28,7 +28,6 @@ export async function mergeVideos(ctx: Context, film: { id: string; title: strin
     id: film.id, model: first.model, prompt: film.title,
     ...info, createdAt: Date.now(), warnings: warning ? [warning] : [] }
   const record = { owner, asset, ...source, elapsed: Math.floor((Date.now() - start) / 1000), clipIds: clips.map(clip => clip.id),
-    ...(film.reference ? { reference: film.reference } : {}),
     ...(film.storyboard ? { storyboard: film.storyboard } : {}) }
   await storeVideo(record)
   return record

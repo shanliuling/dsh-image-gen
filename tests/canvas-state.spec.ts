@@ -67,18 +67,6 @@ describe('canvas state push validation', () => {
     expect(parseCanvasStatePush({ ...base, selection: { count: 1, kinds: ['nope'] } })).toBeUndefined()
   })
 
-  it('preserves fractional video timings and tells chat what a selected still represents', () => {
-    const item = { kind: 'video' as const, videoId: 'clip-b', seconds: 5.035, filmId: 'movie', shotIndex: 2, shotCount: 2, prompt: 'wide shot' }
-    const push = validPush({ nodeCount: 1, nodes: [item], selection: { count: 1, kinds: ['video'], items: [item] } })
-    expect(push.selection?.items).toEqual([item])
-    const mirror = new CanvasMirror()
-    mirror.apply(push)
-    expect(mirror.digest()).toContain('video (preview is a still) clip-b shot 2/2 from movie 5.035s')
-    for (const change of [{ seconds: Infinity }, { seconds: -1 }, { shotIndex: 0 }, { shotCount: 1 }, { shotCount: 1.5 }]) {
-      expect(validPush({ nodes: [{ ...item, ...change }] })).toBeUndefined()
-    }
-  })
-
   it('accepts generation provenance on image nodes and rejects over-bound values', () => {
     const base = { clientInstance: 'e', connected: true, nodeCount: 1, updatedAt: Date.now() }
     const node = { kind: 'image', galleryId: 'g1', prompt: 'a cat in the sun', provider: 'google', model: 'gemini-2.5-flash-image' }

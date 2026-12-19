@@ -12,15 +12,11 @@ export function omniApi(options: VideoApiOptions & { signal: AbortSignal }): Vid
   let run: Promise<Buffer> | undefined
   let settled: { error?: unknown } | undefined
   return {
-    async submit({ prompt, model, size, seconds, extra, reference }) {
+    async submit({ prompt, model, size, seconds, extra }) {
       const ratio = videoRatio(size)
       const format = { type: 'video', ...(ratio ? { aspect_ratio: ratio } : {}), ...(seconds ? { duration: seconds + 's' } : {}), ...extra }
-      const input = reference ? [
-        { type: 'image', data: reference.data, mime_type: reference.mediaType },
-        { type: 'text', text: prompt },
-      ] : prompt
       run = http.json('Generate video', http.base, options.signal, {
-        headers: { 'x-goog-api-key': options.key }, body: { model, input, response_format: format },
+        headers: { 'x-goog-api-key': options.key }, body: { model, input: prompt, response_format: format },
       }, Math.ceil(MAX_VIDEO_BYTES * 1.4)).then(data => {
         if (videoStatus(data.status) !== 'completed') throw new Error('Video generation failed: ' + http.clean(data.error ? http.detail(data) : 'status ' + String(data.status)))
         const steps = Array.isArray(data.steps) ? data.steps : []

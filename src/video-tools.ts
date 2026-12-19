@@ -5,10 +5,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { mediaFolder, type Config } from './config.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 import { redactSecrets } from './redact.js'
-import { type VideoStudioInput, VIDEO_PROVIDERS, videoQuotaExhausted, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
+import { VIDEO_PROVIDERS, videoQuotaExhausted, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
 import { connectFailure, transientFailure, type VideoApi, type VideoRequest } from './video-api.js'
 import { mergeVideos } from './video-film.js'
-import { readVideoReference } from './video-reference.js'
 import { durationRange, validateTimings } from './video-plan.js'
 import { parameterWarnings } from './video-mp4.js'
 import { selectVideoSource, videoKey, VIDEO_TIMEOUT_MS } from './video-sources.js'
@@ -38,7 +37,6 @@ interface Jobs {
 }
 
 export interface VideoTask {
-  reference?: VideoStudioInput['reference']
   jobId?: string
   quotaFailure?: PromiseWithResolvers<void>
   clips?: VideoAsset[]
@@ -260,7 +258,7 @@ async function generate(ctx: Context, config: Config, api: VideoApi, task: Video
     ...(task.size ? { size: task.size } : {}), ...(request.seconds ? { requestedSeconds: request.seconds } : {}),
     id: task.id, model: task.model, prompt: request.prompt,
     createdAt: task.createdAt, ...info, warnings: task.warnings }
-  await storeVideo({ owner: task.owner, ...(task.reference ? { reference: task.reference } : {}), asset, ...source, elapsed: snapshot(task).elapsed_seconds })
+  await storeVideo({ owner: task.owner, asset, ...source, elapsed: snapshot(task).elapsed_seconds })
   task.asset = asset
   task.status = 'completed'
   task.progress = 100
@@ -294,7 +292,6 @@ export function videoTasks<T extends VideoTask = VideoTask>(ctx: Context) {
 }
 
 interface VideoInput {
-  reference?: VideoStudioInput['reference']
   shotSeconds?: number[]
   reuse?: ReadonlyMap<number, VideoAsset>
   workspaceId?: string
@@ -319,10 +316,8 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
   if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Image generation.`)
-  const reference = args.reference !== undefined ? await readVideoReference(ctx, args.reference, source.provider, model) : undefined
   const key: string = stored
   const makeTask = (): VideoTask => ({
-    ...(args.reference ? { reference: args.reference } : {}),
     ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), provider: source.provider,
     ...(source.channel ? { channel: source.channel } : {}), ...(args.size ? { size: args.size.trim() } : {}),
     id: randomUUID(), owner, model,
@@ -333,7 +328,7 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     task.shotCount = shots.length
     task.quotaFailure = Promise.withResolvers<void>()
   }
-  const request = { ...(reference ? { reference } : {}), prompt: source.prompt(args.prompt, model), model, extra: source.extra, ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}) }
+  const request = { prompt: source.prompt(args.prompt, model), model, extra: source.extra, ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}) }
   return { task, run }
 
   // One DSH job owns the whole story. Only the provider sees a request per shot.
@@ -397,7 +392,7 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     }
     progress('Joining video clips')
     const title = args.prompt.trim().split('\n')[0]!.slice(0, 150)
-    const cut = { id: task.id, title, ...(args.reference ? { reference: args.reference } : {}), ...(args.shotSeconds
+    const cut = { id: task.id, title, ...(args.shotSeconds
       ? { storyboard: { prompt: args.prompt, shots: plan, shotSeconds: args.shotSeconds } } : {}) }
     const film = await mergeVideos(ctx, cut, owner, completed, cancel, videoTarget(config, task.id, root, path))
     task.asset = film.asset

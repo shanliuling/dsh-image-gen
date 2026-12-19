@@ -79,13 +79,6 @@ function describeNode(node: CanvasNodeSummary): string {
       const prompt = typeof node.prompt === 'string' && node.prompt.length > 0 ? `prompt "${node.prompt}"` : undefined
       return ['image', size, name, attachment, generatedBy, prompt].filter(part => part !== undefined).join(' ')
     }
-    case 'video': {
-      const shot = node.shotIndex ? 'shot ' + node.shotIndex + (node.shotCount ? '/' + node.shotCount : '')
-        : node.shotCount ? 'film with ' + node.shotCount + ' shots' : undefined
-      return ['video (preview is a still)', node.videoId || node.name, shot, node.filmId && 'from ' + node.filmId,
-        node.seconds !== undefined && node.seconds + 's', node.width && node.height && node.width + 'x' + node.height,
-        node.provider, node.model, node.prompt && 'prompt "' + node.prompt + '"'].filter(Boolean).join(' ')
-    }
     case 'draw':
       return 'draw (freehand stroke)'
     case 'text':

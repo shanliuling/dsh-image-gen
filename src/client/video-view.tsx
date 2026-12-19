@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { ChevronLeft, ChevronRight, Download, Film, Frame } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Film } from 'lucide-react'
 import { videoQuotaExhausted, videoUrl, type VideoAsset, type VideoStudioInput } from '../shared.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
-import { hasTlLandingConsumer, sendTlLandingToOpenCanvas, subscribeTlLandingAvailability } from './tl/tl-canvas-bridge.js'
-import { galleryVideoLanding } from './tl/gallery-image-transfer.js'
 import { syncGalleryVideos, type GalleryVideo } from './gallery-store.js'
 
 type Language = 'zh' | 'en'
@@ -181,7 +179,6 @@ function VideoCard({ asset, lang, children }: {
 }) {
   const zh = lang === 'zh'
   const [error, setError] = useState('')
-  const canvasOpen = useSyncExternalStore(subscribeTlLandingAvailability, hasTlLandingConsumer, () => false)
   const url = videoUrl(asset.id)
   useEffect(() => { setError('') }, [asset.id])
   return <article className="dsh-ig-video" style={{ minWidth: 0, maxWidth: 640, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, paddingBlock: 8, fontSize: 13 }}>
@@ -191,10 +188,6 @@ function VideoCard({ asset, lang, children }: {
     {children}
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
       <span style={{ opacity: 0.8, marginRight: 'auto', overflowWrap: 'anywhere' }}>{asset.model} · {asset.width}×{asset.height} · {asset.seconds || '—'}s</span>
-      {canvasOpen && <button type="button" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'inherit', cursor: 'pointer' }}
-        onClick={() => sendTlLandingToOpenCanvas({ ...galleryVideoLanding(asset), focus: true })}>
-        <Frame size={14} />{zh ? '放到画布' : 'Send to canvas'}
-      </button>}
       <a href={url + '&download=1'} download={'video-' + asset.id + '.mp4'} style={{ display: 'inline-flex', gap: 4, alignItems: 'center', color: 'inherit' }}>
         <Download size={14} />{zh ? '下载' : 'Download'}
       </a>
@@ -248,7 +241,7 @@ export function videoGalleryRecords(assets: readonly VideoAsset[], film?: VideoA
   const session = sessionId ? { sessionId } : {}
   // Replaying a saved plan also upgrades older cards. Only carry editable settings,
   // never the plan ID, workspace destination or the list of previously paid shots.
-  const settings = input ? { size: input.size, ...(input.reference ? { reference: input.reference } : {}), ...(input.provider ? { provider: input.provider } : {}),
+  const settings = input ? { size: input.size, ...(input.provider ? { provider: input.provider } : {}),
     ...(input.channel ? { channel: input.channel } : {}) } : {}
   const clipGroup = !film && assets.length > 1 ? assets[0]!.filmId ?? assets[0]!.id : undefined
   const records: GalleryVideo[] = assets.map((asset, clipIndex) => {
@@ -285,7 +278,7 @@ export function VideoResultNode({ node, locale, sessionId, input }: {
       .catch(() => setFailed(true))
   }, [assets, film, sessionId, input])
   return <>
-    <VideoCard asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>
+    <VideoCard asset={film && !showClips ? film : asset} lang={zh ? 'zh' : 'en'}>
       {film && <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <strong style={{ marginRight: 'auto', overflowWrap: 'anywhere' }}>{film.prompt}</strong>
         <button type="button" aria-expanded={showClips} onClick={() => setShowClips(!showClips)}>
