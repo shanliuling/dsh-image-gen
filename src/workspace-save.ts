@@ -160,13 +160,21 @@ export async function saveImageToWorkspace(options: {
 /** Regex pattern strictly matching generated image file names (e.g. image-01234567.png). */
 const GENERATED_IMAGE_NAME_REGEX = /^image-[0-9a-f]{8,}\.(png|jpg|jpeg|webp|gif|svg)$/i
 
+/** DSH data directory: `DSH_HOME` when set, otherwise `.dsh` under the user's home. */
+export function resolveDshHomeDir(): string {
+  const custom = process.env.DSH_HOME?.trim()
+  if (custom) return custom
+  const home = process.env.USERPROFILE || process.env.HOME || ''
+  return home ? join(home, '.dsh') : ''
+}
+
 /** Discover all DSH workspace paths recorded in local application storage. */
 export async function getDshWorkspaceRoots(): Promise<string[]> {
   const roots: string[] = []
   try {
-    const home = process.env.USERPROFILE || process.env.HOME || ''
-    if (home) {
-      const workspaceJsonPath = join(home, '.dsh', 'storages', 'workspace.json')
+    const dshHome = resolveDshHomeDir()
+    if (dshHome) {
+      const workspaceJsonPath = join(dshHome, 'storages', 'workspace.json')
       const content = await readFile(workspaceJsonPath, 'utf8')
       const parsed = JSON.parse(content)
       const workspaces = parsed?.tables?.workspaces
@@ -189,9 +197,9 @@ export async function getDshWorkspaceRoots(): Promise<string[]> {
 export async function getDshWorkspacesFull(): Promise<StudioWorkspaceInfo[]> {
   const list: StudioWorkspaceInfo[] = []
   try {
-    const home = process.env.USERPROFILE || process.env.HOME || ''
-    if (home) {
-      const workspaceJsonPath = join(home, '.dsh', 'storages', 'workspace.json')
+    const dshHome = resolveDshHomeDir()
+    if (dshHome) {
+      const workspaceJsonPath = join(dshHome, 'storages', 'workspace.json')
       const content = await readFile(workspaceJsonPath, 'utf8')
       const parsed = JSON.parse(content)
       const workspaces = parsed?.tables?.workspaces

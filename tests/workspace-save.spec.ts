@@ -460,6 +460,43 @@ describe('getDshWorkspaceRoots & dynamic deletion', () => {
       await rm(fakeWs, { recursive: true, force: true }).catch(() => {})
     }
   })
+
+  it('reads workspace.json from DSH_HOME when it is set', async () => {
+    const fakeHome = await mkdtemp(join(tmpdir(), 'dsh-fake-home-'))
+    const fakeDshHome = await mkdtemp(join(tmpdir(), 'dsh-fake-dsh-home-'))
+    const fakeWs = await mkdtemp(join(tmpdir(), 'dsh-fake-ws-'))
+    const savedUserProfile = process.env.USERPROFILE
+    const savedHome = process.env.HOME
+    const savedDshHome = process.env.DSH_HOME
+
+    try {
+      process.env.USERPROFILE = fakeHome
+      process.env.HOME = fakeHome
+      process.env.DSH_HOME = fakeDshHome
+
+      const storagesDir = join(fakeDshHome, 'storages')
+      await mkdir(storagesDir, { recursive: true })
+      await writeFile(join(storagesDir, 'workspace.json'), JSON.stringify({
+        tables: {
+          workspaces: {
+            'ws-1': { path: fakeWs, title: 'Custom Home Workspace' },
+          },
+        },
+      }), 'utf8')
+
+      const { getDshWorkspaceRoots, getDshWorkspacesFull } = await import('../src/workspace-save.js')
+      expect(await getDshWorkspaceRoots()).toEqual([fakeWs])
+      expect((await getDshWorkspacesFull()).map(ws => ws.path)).toEqual([fakeWs])
+    } finally {
+      process.env.USERPROFILE = savedUserProfile
+      process.env.HOME = savedHome
+      if (savedDshHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = savedDshHome
+      await rm(fakeHome, { recursive: true, force: true }).catch(() => {})
+      await rm(fakeDshHome, { recursive: true, force: true }).catch(() => {})
+      await rm(fakeWs, { recursive: true, force: true }).catch(() => {})
+    }
+  })
 })
 
 
