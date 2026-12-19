@@ -316,7 +316,7 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
 
 const TL_COMPONENTS = { Toolbar: StudioToolbar, StylePanel: StudioStylePanel, InFrontOfTheCanvas: CanvasEraseInFront }
 
-export const StudioTlCanvas: FC<CanvasMediaHandlers & { lang?: 'zh' | 'en'; licenseKey?: string | undefined; editTarget?: CanvasEraseTarget | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey, editTarget, onOpenVideo, onAnimate }) {
+export const StudioTlCanvas: FC<CanvasMediaHandlers & { lang?: 'zh' | 'en'; licenseKey?: string | undefined; editTarget?: CanvasEraseTarget | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey, editTarget, onOpenVideo, onAnimate, conversationSessionId }) {
   // tldraw 5.3.0 reads licenseKey once when LicenseProvider mounts; it has no
   // runtime update path. StudioView gates mounting until the config read
   // settles, so capture that one value here: a later config refresh must not
@@ -438,7 +438,7 @@ export const StudioTlCanvas: FC<CanvasMediaHandlers & { lang?: 'zh' | 'en'; lice
           {...(initialLicenseKey === undefined || initialLicenseKey.length === 0 ? {} : { licenseKey: initialLicenseKey })}
         />
       </CanvasEraseTargetContext.Provider>
-      {mounted && !eraseSessionActive && <CanvasMediaActions resolveImage={mounted.sync.resolveImage} editor={mounted.editor} zh={lang === 'zh'} onOpenVideo={onOpenVideo} onAnimate={onAnimate} />}
+      {mounted && !eraseSessionActive && <CanvasMediaActions resolveImage={mounted.sync.resolveImage} editor={mounted.editor} zh={lang === 'zh'} onOpenVideo={onOpenVideo} onAnimate={onAnimate} conversationSessionId={conversationSessionId} />}
       {(landingError || syncStatus.phase !== 'idle') && (
         <div className="dsh-ig-canvas-sync-status" data-phase={landingError ? 'error' : syncStatus.phase} role="status" aria-live="polite">
           <span>{landingError

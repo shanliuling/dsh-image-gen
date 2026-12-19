@@ -3,14 +3,50 @@ import { Camera, Clapperboard, Film, Pause, Play } from 'lucide-react'
 import { AssetRecordType, createShapeId, useValue, type Editor, type TLImageShape, type TLVideoShape } from 'tldraw'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { galleryVideos, type GalleryVideo } from '../gallery-store.js'
+import { previewUrlFor, videoUrl } from '../../shared.js'
+import { requestShotEditDraft } from '../shot-edit-draft-bridge.js'
 
 export interface CanvasMediaHandlers {
   onOpenVideo?: ((source: { asset: GalleryVideo; parentId?: string }) => void) | undefined
   onAnimate?: ((image: ImageAttachmentRef) => void) | undefined
+  conversationSessionId?: string | undefined
 }
 
 function player(editor: Editor, shape: TLVideoShape) {
   return editor.getContainer().querySelector<HTMLVideoElement>('#' + CSS.escape(shape.id) + ' video')
+}
+
+interface CanvasShotRow {
+  index: number
+  start: number
+  end: number
+  seconds: number
+  prompt: string
+  asset?: GalleryVideo
+}
+
+export function shotRows(film: GalleryVideo, parts: readonly { asset: GalleryVideo; n: number }[]): CanvasShotRow[] {
+  const prompts = film.storyboard?.shots ?? []
+  const durations = film.storyboard?.shotSeconds ?? []
+  const partByIndex = new Map(parts.map(part => [part.n - 1, part.asset]))
+  const count = Math.max(prompts.length, durations.length, ...parts.map(part => part.n))
+  const rows: CanvasShotRow[] = []
+  let start = 0
+  for (let index = 0; index < count; index++) {
+    const part = partByIndex.get(index)
+    const seconds = Number.isFinite(durations[index]) && durations[index]! > 0 ? durations[index]! : part?.seconds ?? 0
+    const end = start + seconds
+    rows.push({
+      index,
+      start,
+      end,
+      seconds,
+      prompt: prompts[index] ?? part?.prompt ?? '',
+      ...(part ? { asset: part } : {}),
+    })
+    start = end
+  }
+  return rows
 }
 
 /** Freeze exactly the displayed frame. Keep the image and both arrow bindings in one undo step. */
@@ -65,7 +101,84 @@ export function captureCanvasFrame(editor: Editor, shape: TLVideoShape, video: H
     { animation: { duration: 220 }, inset: 64 })
 }
 
-function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & { editor: Editor; shape: TLVideoShape; zh: boolean }) {
+function CanvasShotInspector({ film, rows, activeShot, onSelect, onOpenVideo, conversationSessionId, zh }: {
+  film: GalleryVideo
+  rows: readonly CanvasShotRow[]
+  activeShot: number
+  onSelect: (index: number) => void
+  onOpenVideo?: CanvasMediaHandlers['onOpenVideo']
+  conversationSessionId?: string | undefined
+  zh: boolean
+}) {
+  const [review, setReview] = useState(false)
+  const current = rows[activeShot] ?? rows[0]
+  if (!current) return null
+  const editInChat = () => {
+    if (!conversationSessionId) return
+    const range = `${current.start.toFixed(2)}–${current.end.toFixed(2)}s`
+    requestShotEditDraft({
+      sessionId: conversationSessionId,
+      text: zh
+        ? `请只修改这部视频的第${current.index + 1}镜（${range}）。\n当前镜头提示词：${current.prompt || '沿用当前动作与风格'}\n保留其他镜头和作品设定，只调整这一镜。先给我修改后的方案，等我确认后再生成，不要直接生成。`
+        : `Please edit only shot ${current.index + 1} (${range}) of this video.\nCurrent shot direction: ${current.prompt || 'Keep the current action and style.'}\nKeep the other shots and film settings unchanged. Show the revised plan first, wait for my confirmation, and do not generate yet.`,
+    })
+  }
+  return <aside className="dsh-ig-shot-inspector" aria-label={zh ? '镜头检查器' : 'Shot inspector'}>
+    <header className="dsh-ig-shot-inspector-head">
+      <div>
+        <small>{zh ? '当前作品' : 'Current film'}</small>
+        <strong>{film.storyboard?.prompt ? film.storyboard.prompt.slice(0, 30) : zh ? '视频作品' : 'Video film'}</strong>
+      </div>
+      <span>{zh ? '镜头检查' : 'Shot review'}</span>
+    </header>
+    <div className="dsh-ig-shot-inspector-tabs" role="tablist" aria-label={zh ? '选择镜头' : 'Select shot'}>
+      {rows.map(row => <button key={row.index} type="button" role="tab" aria-selected={row.index === current.index}
+        className={row.index === current.index ? 'is-active' : ''} onClick={() => onSelect(row.index)}>
+        <b>{String(row.index + 1).padStart(2, '0')}</b><small>{row.seconds}s</small>
+      </button>)}
+    </div>
+    <div className="dsh-ig-shot-inspector-title">
+      <strong>{zh ? '第 ' + (current.index + 1) + ' 镜' : 'Shot ' + (current.index + 1)}</strong>
+      <span>{current.start}–{current.end}s</span>
+    </div>
+    <div className="dsh-ig-shot-sources">
+      <small className="dsh-ig-shot-section-label">{zh ? '画面来源' : 'Sources'}</small>
+      {current.asset && <div className="dsh-ig-shot-source">
+        <div className="dsh-ig-shot-thumb"><video src={videoUrl(current.asset.id)} muted playsInline preload="metadata" /></div>
+        <div><b>{zh ? '原片' : 'Original clip'}</b><span>{current.asset.seconds.toFixed(2)}s · {current.asset.width} × {current.asset.height}</span></div>
+      </div>}
+      {activeShot > 0 && <div className="dsh-ig-shot-source is-muted">
+        <div className="dsh-ig-shot-source-mark">↗</div>
+        <div><b>{zh ? '上一镜末帧' : 'Previous end frame'}</b><span>{zh ? '取帧后可作为参考' : 'Capture to use as a reference'}</span></div>
+      </div>}
+      {film.reference && <div className="dsh-ig-shot-source">
+        <img src={previewUrlFor(film.reference)} alt={zh ? '人物参考' : 'Character reference'} />
+        <div><b>{zh ? '人物参考' : 'Character reference'}</b><span>{film.reference.width} × {film.reference.height}</span></div>
+      </div>}
+      {!film.reference && <div className="dsh-ig-shot-source is-empty"><div><b>{zh ? '人物参考' : 'Character reference'}</b><span>{zh ? '可从画布图片带入' : 'Add from a canvas image'}</span></div></div>}
+    </div>
+    <div className="dsh-ig-shot-prompt">
+      <small className="dsh-ig-shot-section-label">{zh ? '镜头描述' : 'Shot direction'}</small>
+      <p>{current.prompt || (zh ? '暂无镜头描述' : 'No shot direction')}</p>
+    </div>
+    {onOpenVideo && current.asset && <button type="button" className="dsh-ig-shot-primary" onClick={() => onOpenVideo({ asset: current.asset!, parentId: film.id })}>
+      <Clapperboard size={14} />{zh ? '在工作台改这一镜' : 'Edit this shot in Studio'}
+    </button>}
+    {conversationSessionId && <button type="button" className="dsh-ig-shot-chat" onClick={editInChat}>
+      {zh ? '在对话里改这一镜' : 'Edit this shot in chat'} <span aria-hidden="true">↗</span>
+    </button>}
+    <button type="button" className="dsh-ig-shot-review" onClick={() => setReview(value => !value)}>
+      {review ? (zh ? '收起范围预览' : 'Hide scope preview') : (zh ? '查看重做范围' : 'Review redo scope')}
+    </button>
+    {review && <div className="dsh-ig-shot-scope" role="status">
+      <b>{zh ? '本次范围预览' : 'Scope preview'}</b>
+      <span>{zh ? '保留其他镜头 · 只编辑第 ' + (current.index + 1) + ' 镜 · 预计 1 次请求' : 'Keep other shots · edit shot ' + (current.index + 1) + ' · 1 request'}</span>
+      <small>{zh ? '这里只预览范围，不会自动发起生成。' : 'Preview only. No generation is started.'}</small>
+    </div>}
+  </aside>
+}
+
+function VideoActions({ editor, shape, zh, onOpenVideo, conversationSessionId }: CanvasMediaHandlers & { editor: Editor; shape: TLVideoShape; zh: boolean }) {
   const id = shape.meta.videoId
   const [film, setFilm] = useState<GalleryVideo>()
   const [parts, setParts] = useState<Array<{ asset: GalleryVideo; n: number }>>([])
@@ -74,6 +187,7 @@ function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & 
   const [playing, setPlaying] = useState(false)
   const [position, setPosition] = useState(0)
   const [duration, setDuration] = useState(Number(shape.meta.seconds) || 0)
+  const [activeShot, setActiveShot] = useState(Math.max(0, (Number(shape.meta.shotIndex) || 1) - 1))
   useEffect(() => {
     if (!id) return
     let active = true
@@ -90,6 +204,10 @@ function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & 
     }, () => { if (active) setFailed(true) })
     return () => { active = false }
   }, [id])
+  const rows = film ? shotRows(film, parts) : []
+  useEffect(() => {
+    if (rows.length > 0) setActiveShot(value => Math.min(value, rows.length - 1))
+  }, [rows.length])
   useEffect(() => {
     const container = editor.getContainer()
     let activePlayer: HTMLVideoElement | null = null
@@ -99,6 +217,11 @@ function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & 
       setPlaying(!video.paused)
       setPosition(video.currentTime)
       if (Number.isFinite(video.duration)) setDuration(video.duration)
+      const filmRows = film ? shotRows(film, parts) : []
+      if (filmRows.length > 1 && Number.isFinite(video.currentTime)) {
+        const index = filmRows.findIndex(row => video.currentTime < row.end - 0.02)
+        if (index >= 0) setActiveShot(index)
+      }
     }
     const events = ['loadedmetadata', 'timeupdate', 'play', 'pause']
     events.forEach(event => container.addEventListener(event, update, true))
@@ -107,7 +230,7 @@ function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & 
       events.forEach(event => container.removeEventListener(event, update, true))
       activePlayer?.pause()
     }
-  }, [editor, shape.id])
+  }, [editor, shape.id, film, parts])
   // The host can move the canvas between full width and a narrow sidebar.
   // Keep the selected movie visible after a resize without overriding a manual pan.
   useEffect(() => {
@@ -134,6 +257,15 @@ function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & 
       action(video)
     } catch { setError(unavailable) }
   }
+  function selectShot(index: number) {
+    setActiveShot(index)
+    const row = rows[index]
+    if (!row) return
+    act(video => {
+      video.pause()
+      video.currentTime = Math.min(Math.max(0, row.start + 0.02), Math.max(0, video.duration - 0.02))
+    })
+  }
   return <>
     <div>
       <button type="button" aria-label={playing ? zh ? '暂停' : 'Pause' : zh ? '播放' : 'Play'}
@@ -149,14 +281,9 @@ function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & 
       {film && onOpenVideo && <button type="button" className="ig-media-primary" onClick={() => onOpenVideo({ asset: film })}>
         <Clapperboard size={14} />{zh ? '视频工作台' : 'Video studio'}</button>}
     </div>
-    {film && onOpenVideo && parts.length > 0 && <div className="ig-media-shots">
-      <small>{zh ? '单独编辑' : 'Edit clip'}</small>
-      {parts.map(({ asset: part, n }) =>
-        <button type="button" key={n} title={part.prompt} onClick={() => onOpenVideo({ asset: part, parentId: film.id })}>
-          {String(n).padStart(2, '0')} · {Number(part.seconds.toFixed(1))}s</button>
-      )}
-    </div>}
+    {film && rows.length > 1 && <small className="dsh-ig-shot-hint">{zh ? '点击右侧镜头编号可定位到这一段' : 'Select a shot on the right to seek this segment'}</small>}
     {(error || failed) && <small role="alert">{error || (zh ? '素材库中未找到该视频' : 'Video missing from library')}</small>}
+    {film && rows.length > 0 && <CanvasShotInspector film={film} rows={rows} activeShot={activeShot} onSelect={selectShot} onOpenVideo={onOpenVideo} conversationSessionId={conversationSessionId} zh={zh} />}
   </>
 }
 
@@ -188,12 +315,12 @@ function ImageActions({ editor, shape, zh, onAnimate, resolveImage }: MediaProps
   </div>
 }
 
-export function CanvasMediaActions({ editor, zh, onAnimate, onOpenVideo, resolveImage }: MediaProps) {
+export function CanvasMediaActions({ editor, zh, onAnimate, onOpenVideo, resolveImage, conversationSessionId }: MediaProps) {
   const shape = useValue('selected media', () => editor.getOnlySelectedShape(), [editor])
   if (shape?.type !== 'video' && !(shape?.type === 'image' && onAnimate)) return null
   return <div className="dsh-ig-media-actions" key={shape.id}>
     {shape.type === 'video'
-      ? <VideoActions editor={editor} shape={shape} zh={zh} onOpenVideo={onOpenVideo} />
+      ? <VideoActions editor={editor} shape={shape} zh={zh} onOpenVideo={onOpenVideo} conversationSessionId={conversationSessionId} />
       : <ImageActions resolveImage={resolveImage} editor={editor} shape={shape} zh={zh} onAnimate={onAnimate} />}
   </div>
 }
