@@ -780,7 +780,7 @@ export function seedreamGeneratesTransparent(model: string): boolean {
 /** Default model names. */
 export const DEFAULT_GOOGLE_MODEL = 'gemini-3.1-flash-image'
 export const DEFAULT_OPENAI_MODEL = 'gpt-image-2.6-flare'
-export const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-5-0-pro-260628'
+export const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-5-5-261028'
 
 /**
  * Seedream models Volcano Ark retires on 2026-11-24 (batch 10), mapped to the

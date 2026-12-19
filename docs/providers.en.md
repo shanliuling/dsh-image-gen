@@ -11,7 +11,7 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 | Google Gemini | `gemini-3.1-flash-image` | `https://generativelanguage.googleapis.com/v1beta/interactions` |
 | OpenAI Images | `gpt-image-2.6-flare` | `https://api.openai.com/v1` |
 | OpenAI Compatible | Custom | Custom Base URL |
-| ByteDance Seedream | `doubao-seedream-5-0-pro-260628` | `https://ark.cn-beijing.volces.com/api/v3` |
+| ByteDance Seedream | `doubao-seedream-5-5-261028` | `https://ark.cn-beijing.volces.com/api/v3` |
 | Aliyun DashScope | `qwen-image-3.0` | `https://dashscope.aliyuncs.com/api/v1` |
 | xAI Grok Imagine | `grok-imagine-image-2.0` | `https://api.x.ai/v1` |
 | Zhipu GLM-Image | `glm-image` | `https://open.bigmodel.cn/api/paas/v4` |
@@ -20,7 +20,7 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 | Grok subscription | `grok-imagine-image-2.0` (channel-fixed) | Account sign-in, no configuration |
 | Google subscription | `gemini-3.1-flash-image` (channel-fixed) | Account sign-in, no configuration |
 
-> Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on `doubao-seedream-5-0-pro-260628`, whose tiers are 1K / 1.5K / 2K.
+> Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on the current default `doubao-seedream-5-5-261028`, with 1K / 1.5K / 2K tiers.
 
 ## Video generation
 

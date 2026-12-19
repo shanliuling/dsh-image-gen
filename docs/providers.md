@@ -11,7 +11,7 @@
 | Google Gemini      | `gemini-3.1-flash-image`     | `https://generativelanguage.googleapis.com/v1beta/interactions` |
 | OpenAI Images      | `gpt-image-2.6-flare`        | `https://api.openai.com/v1`                                     |
 | OpenAI Compatible  | 自定义                       | 自定义 Base URL                                                 |
-| ByteDance Seedream | `doubao-seedream-5-0-pro-260628` | `https://ark.cn-beijing.volces.com/api/v3`                      |
+| ByteDance Seedream | `doubao-seedream-5-5-261028` | `https://ark.cn-beijing.volces.com/api/v3`                      |
 | Aliyun DashScope   | `qwen-image-3.0`             | `https://dashscope.aliyuncs.com/api/v1`                         |
 | xAI Grok Imagine   | `grok-imagine-image-2.0`     | `https://api.x.ai/v1`                                           |
 | 智谱 GLM-Image     | `glm-image`                  | `https://open.bigmodel.cn/api/paas/v4`                         |
@@ -20,7 +20,7 @@
 | Grok 订阅         | `grok-imagine-image-2.0`（通道固定） | 账号登录，无需配置                                    |
 | Google 订阅       | `gemini-3.1-flash-image`（通道固定） | 账号登录，无需配置                                        |
 
-> 火山方舟于 2026-11-24 下线 `doubao-seedream-5-0-260128`（插件原默认）、`doubao-seedream-5-0-lite-260128` 与 `doubao-seedream-4-5-251128`；设置里保存的这些型号会自动改用 `doubao-seedream-5-0-pro-260628`，清晰度相应变为 1K / 1.5K / 2K。
+> 火山方舟于 2026-11-24 下线 `doubao-seedream-5-0-260128`（插件原默认）、`doubao-seedream-5-0-lite-260128` 与 `doubao-seedream-4-5-251128`；设置里保存的这些型号会自动改用当前默认的 `doubao-seedream-5-5-261028`，清晰度为 1K / 1.5K / 2K。
 
 ## 生成视频
 

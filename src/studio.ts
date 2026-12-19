@@ -693,7 +693,7 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
   const model = active.model
   if (provider === 'google') {
     const cap = CLOUD_CAPABILITIES.google
-    return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality)
+    return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, model))
   }
   if (provider === 'openai-compat') {
     // An empty model is valid at request time (the relay falls back to its
@@ -707,12 +707,19 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
     const groups = openAICompatTable({ openaiCompatSizes: table }).sort((a, b) => order.indexOf(a.ratio) - order.indexOf(b.ratio))
     const resolutionOptions = Object.fromEntries(groups.map(group => [group.ratio, group.tiers.map(entry => ({ value: entry.tier, label: `${entry.tier} · ${entry.size}` }))]))
     const defaultRatio = groups.some(group => group.ratio === '1:1') ? '1:1' : groups[0]?.ratio ?? '1:1'
-    return { ...profile(provider, model, configured, groups.map(group => option(group.ratio)), officialQualityOptions(model), defaultRatio, 'auto'),
+    return { ...profile(provider, model, configured, groups.map(group => option(group.ratio)), officialQualityOptions(model), defaultRatio, 'auto', selectedImageModelOptions(config, provider, model)),
       resolutionOptions, defaultResolution: resolutionOptions[defaultRatio]?.[0]?.value ?? '1K' }
   }
   // Every remaining cloud row reads its picker shape from the capability table.
   const cap = cloudCapability(provider as Exclude<CloudImageProvider, 'openai-compat'>, model)
-  return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality)
+  return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, model))
+}
+
+/** Saved official model choices are optional. An empty list keeps the single-model UI. */
+function selectedImageModelOptions(config: Config, provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): StudioOption[] | undefined {
+  const selected = config.imageModels?.[provider]
+  if (selected === undefined || selected.length === 0) return undefined
+  return resolveOpenAICompatModels({ openaiCompatModel: model, openaiCompatModels: selected }).map(value => ({ value, label: value }))
 }
 
 /** Output capabilities remain visible before credentials, address or model are configured. */
@@ -744,6 +751,7 @@ function profile(
   qualityOptions: StudioOption[],
   defaultRatio: string,
   defaultQuality: string,
+  modelOptions?: StudioOption[],
 ): StudioProviderProfile {
   return {
     provider,
@@ -755,6 +763,7 @@ function profile(
     qualityOptions,
     defaultRatio,
     defaultQuality,
+    ...(modelOptions === undefined ? {} : { modelOptions }),
   }
 }
 

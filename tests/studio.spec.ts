@@ -108,9 +108,8 @@ describe('image workbench provider capabilities', () => {
 
     const seedream = studioProfile({}, 'seedream', true)
     expect(seedream).toMatchObject({ model: DEFAULT_SEEDREAM_MODEL, defaultRatio: 'auto', defaultQuality: '2K', configured: true })
-    // Seedream 5.0 pro (the default since 5.0/5.0 lite retire on 2026-11-24)
-    // takes 1K/1.5K/2K; the earlier models keep 2K/3K/4K, where 1K used to be
-    // a guaranteed upstream error.
+    // Seedream 5.5 takes 1K/1.5K/2K; the earlier models keep 2K/3K/4K, where
+    // 1K used to be a guaranteed upstream error.
     expect(seedream.ratioOptions.map(o => o.value)).toEqual(['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'])
     expect(seedream.qualityOptions.map(o => o.value)).toEqual(['1K', '1.5K', '2K'])
     expect(studioProfile({ seedreamModel: 'doubao-seedream-5-5-261028' }, 'seedream', true).qualityOptions.map(o => o.value)).toEqual(['1K', '1.5K', '2K'])
@@ -118,6 +117,14 @@ describe('image workbench provider capabilities', () => {
     expect(studioProfile({ seedreamModel: 'doubao-seedream-4-0-250828' }, 'seedream', true).qualityOptions.map(o => o.value)).toEqual(['2K', '3K', '4K'])
     // A saved retired model, the former default among them, runs on its replacement.
     expect(studioProfile({ seedreamModel: 'doubao-seedream-5-0-260128' }, 'seedream', true).model).toBe(DEFAULT_SEEDREAM_MODEL)
+
+    const selected = studioProfile({
+      seedreamModel: DEFAULT_SEEDREAM_MODEL,
+      imageModels: { seedream: [DEFAULT_SEEDREAM_MODEL, 'doubao-seedream-5-0-flash-260915'] },
+    }, 'seedream', true)
+    expect(selected.modelOptions?.map(option => option.value)).toEqual([
+      DEFAULT_SEEDREAM_MODEL, 'doubao-seedream-5-0-flash-260915',
+    ])
 
     const dashscope = studioProfile({}, 'dashscope', true)
     expect(dashscope).toMatchObject({ model: DEFAULT_DASHSCOPE_MODEL, defaultRatio: '1:1', defaultQuality: '1K', configured: true })

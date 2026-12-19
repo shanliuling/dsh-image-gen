@@ -83,10 +83,14 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   // The card renders open on the plugin's own page now, so the provider row
   // and the advanced section (proxy, tldraw license) still need clicks to expand.
   find(element => element.props.className === 'dsh-ig-provider-head').props.onClick()
+  elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined && element.props['data-advanced-disclosure'] === undefined)?.props.onClick()
   elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!.props.onClick()
   return {
     setKey, setSetting, hostSet,
-    expand: () => find(element => element.props.className === 'dsh-ig-provider-head').props.onClick(),
+    expand: () => {
+      find(element => element.props.className === 'dsh-ig-provider-head').props.onClick()
+      elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined && element.props['data-advanced-disclosure'] === undefined)?.props.onClick()
+    },
     expandAdvanced: () => {
       const disclosure = elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!
       if (disclosure.props['aria-expanded'] !== true) disclosure.props.onClick()
@@ -97,12 +101,11 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       return elements(field).find(element => element.type === 'input')!
     },
     fetchedModelOptions: () => {
-      const field = elements(render()).find(element => element.type === 'div' && element.props.className === 'dsh-ig-field' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
-      return elements(field).filter(element => element.type === 'button' && element.props.className?.includes('dsh-ig-fetched-model-option')).map(element => ({ value: element.props.title, label: text(element) }))
+      return elements(row()).filter(element => element.type === 'label' && element.props.className?.includes('dsh-ig-fetched-model-option')).map(element => ({ value: element.props.title, label: text(element), checked: elements(element).find(input => input.type === 'input')?.props.checked }))
     },
     chooseFetchedModel: (value: string) => {
-      const field = elements(render()).find(element => element.type === 'div' && element.props.className === 'dsh-ig-field' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
-      elements(field).find(element => element.type === 'button' && element.props.title === value)!.props.onClick()
+      const option = elements(row()).find(element => element.type === 'label' && element.props.className?.includes('dsh-ig-fetched-model-option') && element.props.title === value)!
+      elements(option).find(element => element.type === 'input')!.props.onChange({ target: { checked: true } })
     },
     syncScope: () => {
       for (const setup of hooks.scopeEffects.splice(0)) setup()
@@ -121,6 +124,7 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
     videoExpand: (id: string) => {
       const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
       elements(item).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
+      elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined)?.props.onClick()
     },
     videoText: (id: string) => text(elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!),
     videoField: (id: string, label: string, value: string) => {
@@ -487,7 +491,7 @@ describe('settings card credential actions', () => {
     expect(JSON.parse(fetch.mock.calls[2]![1].body as string)).toEqual({ provider: 'openai-compat', action: 'models' })
   })
 
-  it('shows fetched official models separately without replacing the current default', async () => {
+  it('shows fetched official models as selectable choices without replacing the current default', async () => {
     const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
       ok: true,
       models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare'],
@@ -503,7 +507,23 @@ describe('settings card credential actions', () => {
     expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
 
     form.chooseFetchedModel('gpt-image-2.6-sunburst')
-    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-sunburst')
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
+    expect(form.fetchedModelOptions().find(option => option.value === 'gpt-image-2.6-sunburst')?.checked).toBe(true)
+  })
+
+  it('persists selected official models separately from the default model', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true,
+      models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
+    }) }))
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh', { openaiModel: 'gpt-image-2.6-flare' }, 'openai')
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(2))
+    form.chooseFetchedModel('gpt-image-2.6-sunburst')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('imageModels', { openai: ['gpt-image-2.6-sunburst'] }))
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
   })
 
   it.each(['拉取模型', '测试连接'])('disables saving until the outstanding %s request finishes', async action => {

@@ -112,6 +112,7 @@ interface ImageSettings {
   googleNative?: boolean
   openaiBaseURL?: string
   openaiModel?: string
+  imageModels?: Partial<Record<CloudImageProvider, string[]>>
   openaiSizes?: Record<string, Record<string, string>>
   openaiCompatLabel?: string
   openaiCompatBaseURL?: string
@@ -632,6 +633,7 @@ type KeyStatus = 'checking' | 'configured' | 'missing' | 'unknown' | 'unavailabl
 /** Per-provider editable form state; every provider row saves independently. */
 interface ProviderRowState {
   expanded: boolean
+  advancedExpanded: boolean
   label: string
   model: string
   models: string[]
@@ -685,6 +687,7 @@ interface VideoRowState {
   videoWorkflow: string
   timeoutSeconds: number
   expanded: boolean
+  advancedExpanded: boolean
   saving: boolean
   message: string
   messageIsError: boolean
@@ -695,6 +698,7 @@ interface VideoRowState {
 function emptyProviderRow(): ProviderRowState {
   return {
     expanded: false,
+    advancedExpanded: false,
     label: '',
     model: '',
     models: [],
@@ -817,6 +821,8 @@ function persistedRowFields(value: ImageSettings | undefined, provider: Provider
   return {
     model: modelOf(provider, value),
     baseURL: baseURLOf(provider, value),
+    ...(provider !== 'openai-compat' && !isSubscriptionProvider(provider) && provider !== 'comfyui'
+      ? { models: value?.imageModels?.[provider] ?? [] } : {}),
     ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
     ...(provider === 'comfyui' ? {
       workflows: resolveComfyUIWorkflows(value ?? {}),
@@ -853,6 +859,8 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
       ...emptyProviderRow(),
       model: modelOf(provider, value),
       baseURL: baseURLOf(provider, value),
+      ...(provider !== 'openai-compat' && !isSubscriptionProvider(provider) && provider !== 'comfyui'
+        ? { models: value?.imageModels?.[provider] ?? [] } : {}),
       ...(provider === 'google' ? { googleNative: value?.googleNative === true } : {}),
       ...(provider === 'openai' ? { sizeTableText: editExtraTextOf(value?.openaiSizes) } : {}),
       ...(provider === 'comfyui' ? {
@@ -882,7 +890,7 @@ function videoRowsFromSettings(value: ImageSettings | undefined): VideoRows {
       id: source.id, provider: source.provider, ...(source.channel === undefined ? {} : { channel: source.channel }), label: source.label,
       model: source.model, baseURL: source.baseURL, keyRef: videoKeyRef(source), keyInput: '', keyStatus: 'checking', keyInfo: undefined,
       extraText: editExtraTextOf(source.extraBody), workflows, videoWorkflow: source.provider === 'comfyui' ? source.model : '',
-      timeoutSeconds: Math.max(1, Math.round((source.timeoutMs || DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)), expanded: false,
+      timeoutSeconds: Math.max(1, Math.round((source.timeoutMs || DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)), expanded: false, advancedExpanded: false,
       saving: false, message: '', messageIsError: false, testing: false, testResult: undefined,
     }
   }
@@ -1219,7 +1227,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         for (const key of ['model', 'baseURL', 'extraText', 'videoWorkflow', 'timeoutSeconds'] as const) {
           if (previous !== undefined && !sameDraftValue(draft[key], previous[key])) (nextRow as unknown as Record<string, unknown>)[key] = draft[key]
         }
-        next[id] = { ...nextRow, expanded: draft.expanded, keyInput: draft.keyInput, keyStatus: draft.keyStatus, keyInfo: draft.keyInfo, message: draft.message, messageIsError: draft.messageIsError }
+        next[id] = { ...nextRow, expanded: draft.expanded, advancedExpanded: draft.advancedExpanded, keyInput: draft.keyInput, keyStatus: draft.keyStatus, keyInfo: draft.keyInfo, message: draft.message, messageIsError: draft.messageIsError }
       }
       return next
     })
@@ -1357,6 +1365,13 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         if (provider === 'openai') for (const tiers of Object.values(sizeTable)) for (const size of Object.values(tiers)) validateOfficialSize(row.model, size)
         await saveSetting(modelFieldOf(provider), row.model)
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
+        if (provider !== 'openai-compat' && !isSubscriptionProvider(provider)) {
+          const imageModels = { ...(snapshot.value?.imageModels ?? {}) }
+          const selected = [...new Set(row.models.map(model => model.trim()).filter(Boolean))]
+          if (selected.length > 0) imageModels[provider] = selected
+          else delete imageModels[provider]
+          await saveSetting('imageModels', imageModels)
+        }
         if (provider === 'google') await saveSetting('googleNative', row.googleNative)
         if (provider === 'openai') await saveSetting('openaiSizes', sizeTable)
         if (provider === 'openai-compat') {
@@ -1793,7 +1808,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       : []
     const fetchedModelChoices = provider === 'openai-compat'
       ? []
-      : [...new Set(row.modelOptions.map(model => model.trim()).filter(Boolean))]
+      : [...new Set([...row.modelOptions, ...row.models].map(model => model.trim()).filter(Boolean))]
+    const recommendedSeedreamModel = DEFAULT_MODELS.seedream
     return (
       <div className="dsh-ig-provider-body">
         <form onSubmit={(event) => { event.preventDefault(); void saveProviderRow(provider, channel) }}>
@@ -1836,15 +1852,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             </div>
             <span className="dsh-ig-hint">{t(provider === 'google' && row.googleNative ? 'endpointHintGoogleNative' : CLOUD_HINT_KEYS[provider])}</span>
           </label>
-          {provider === 'google' ? (
-            <label className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('googleProtocol')}</span>
-              <select className="dsh-ig-input" value={row.googleNative ? 'native' : 'interactions'} onChange={event => { update({ googleNative: event.target.value === 'native' }) }} disabled={!settingsWritable}>
-                <option value="interactions">{t('googleInteractions')}</option>
-                <option value="native">{t('googleNative')}</option>
-              </select>
-            </label>
-          ) : null}
           <label className="dsh-ig-field">
             <span className="dsh-ig-label">{t(provider === 'openai-compat' ? 'defaultModel' : 'model')}</span>
             {modelPullSupported(provider) ? (
@@ -1865,6 +1872,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   disabled={row.fetchingModels || row.saving || !settingsWritable}
                   onClick={() => { void fetchProviderModels(provider, channel) }}
                 >{row.fetchingModels ? t('fetchingModels') : t('fetchModels')}</button>
+                {provider === 'seedream' && row.model.trim() !== recommendedSeedreamModel ? (
+                  <button
+                    type="button"
+                    className="dsh-ig-btn-secondary"
+                    title={t('recommendedModelTitle')}
+                    onClick={() => { update({ model: recommendedSeedreamModel }) }}
+                    disabled={!settingsWritable}
+                  >{t('useRecommendedModel')}</button>
+                ) : null}
               </div>
             ) : (
               <input className="dsh-ig-input" value={row.model} onChange={event => { update({ model: event.target.value }) }} required disabled={!settingsWritable} />
@@ -1879,28 +1895,54 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           </label>
           {fetchedModelChoices.length > 0 ? (
             <div className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('fetchedModels')}</span>
-              <div className="dsh-ig-fetched-model-list" role="list">
+              <span className="dsh-ig-label">{t('availableModels')}</span>
+              <div className="dsh-ig-model-picker dsh-ig-fetched-model-picker">
                 {fetchedModelChoices.map(id => {
                   const isDefault = row.model.trim() === id
+                  const checked = isDefault || row.models.includes(id)
                   return (
-                    <button
-                      type="button"
-                      key={id}
-                      className={`dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`}
-                      aria-pressed={isDefault}
-                      title={id}
-                      disabled={!settingsWritable}
-                      onClick={() => { update({ model: id }) }}
-                    >
-                      <span>{id}</span>
+                    <label className="dsh-ig-check-row dsh-ig-fetched-model-option" key={id} title={id}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!settingsWritable || isDefault}
+                        onChange={event => {
+                          const models = event.target.checked ? [...row.models, id] : row.models.filter(model => model !== id)
+                          update({ models: [...new Set(models)] })
+                        }}
+                      />
+                      <span className="dsh-ig-model-option">{id}</span>
                       {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
-                    </button>
+                    </label>
                   )
                 })}
               </div>
-              <span className="dsh-ig-hint">{t('fetchedModelsHint')}</span>
+              <span className="dsh-ig-hint">{t('officialModelsHint')}</span>
             </div>
+          ) : null}
+          <div className="dsh-ig-provider-advanced">
+            <button
+              type="button"
+              className="dsh-ig-inline-disclosure"
+              data-provider-advanced-disclosure=""
+              aria-expanded={row.advancedExpanded}
+              onClick={() => { update({ advancedExpanded: !row.advancedExpanded }) }}
+            >
+              <span>{t('providerAdvancedSection')}</span>
+              <span className={`dsh-ig-provider-chevron${row.advancedExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
+              </span>
+            </button>
+            {row.advancedExpanded ? <div className="dsh-ig-advanced-body">
+          {provider === 'google' ? (
+            <label className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('googleProtocol')}</span>
+              <select className="dsh-ig-input" value={row.googleNative ? 'native' : 'interactions'} onChange={event => { update({ googleNative: event.target.value === 'native' }) }} disabled={!settingsWritable}>
+                <option value="interactions">{t('googleInteractions')}</option>
+                <option value="native">{t('googleNative')}</option>
+              </select>
+              <span className="dsh-ig-hint">{t('googleProtocolAdvancedHint')}</span>
+            </label>
           ) : null}
           {provider === 'openai-compat' && compatModelChoices.length > 0 ? (
             <div className="dsh-ig-field">
@@ -2052,6 +2094,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             </label>
             </>
           ) : null}
+            </div> : null}
+          </div>
           <div className="dsh-ig-row-actions">
             <p className={`dsh-ig-status${row.messageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{row.message || testResultText(row.testResult)}</p>
             <span className="dsh-ig-row-buttons">
@@ -2124,11 +2168,27 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             ) : null}
             <span className="dsh-ig-hint">{t('workflowHint')}</span>
           </div>
-          <label className="dsh-ig-field">
-            <span className="dsh-ig-label">{t('timeout')}</span>
-            <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => { updateRow('comfyui', { timeoutSeconds: Number(event.target.value) }) }} required disabled={!settingsWritable} />
-            <span className="dsh-ig-hint">{t('timeoutHint')}</span>
-          </label>
+          <div className="dsh-ig-provider-advanced">
+            <button
+              type="button"
+              className="dsh-ig-inline-disclosure"
+              data-provider-advanced-disclosure=""
+              aria-expanded={row.advancedExpanded}
+              onClick={() => { updateRow('comfyui', { advancedExpanded: !row.advancedExpanded }) }}
+            >
+              <span>{t('providerAdvancedSection')}</span>
+              <span className={`dsh-ig-provider-chevron${row.advancedExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
+              </span>
+            </button>
+            {row.advancedExpanded ? <div className="dsh-ig-advanced-body">
+              <label className="dsh-ig-field">
+                <span className="dsh-ig-label">{t('timeout')}</span>
+                <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => { updateRow('comfyui', { timeoutSeconds: Number(event.target.value) }) }} required disabled={!settingsWritable} />
+                <span className="dsh-ig-hint">{t('timeoutHint')}</span>
+              </label>
+            </div> : null}
+          </div>
           <div className="dsh-ig-row-actions">
             <p className={`dsh-ig-status${row.messageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{row.message || testResultText(row.testResult)}</p>
             <span className="dsh-ig-row-buttons">
@@ -2378,18 +2438,34 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   <span className="dsh-ig-hint">{t('videoModelHint')}</span>
                 </label>
               )}
-              {row.provider === 'comfyui' ? (
-                <label className="dsh-ig-field">
-                  <span className="dsh-ig-label">{t('timeout')}</span>
-                  <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => updateVideoRow(id, { timeoutSeconds: Number(event.target.value) })} required disabled={!settingsWritable} />
-                  <span className="dsh-ig-hint">{t('timeoutHint')}</span>
-                </label>
-              ) : null}
-              <label className="dsh-ig-field">
-                <span className="dsh-ig-label">{t('videoExtra')}</span>
-                <textarea className="dsh-ig-input dsh-ig-textarea" value={row.extraText} onChange={event => updateVideoRow(id, { extraText: event.target.value })} rows={3} disabled={!settingsWritable} />
-                <span className="dsh-ig-hint">{t(row.provider === 'google' ? 'videoExtraHintOmni' : row.provider === 'seedream' ? 'videoExtraHintSeedance' : row.provider === 'dashscope' ? 'videoExtraHintWan' : row.provider === 'kling' ? 'videoExtraHintKling' : 'videoExtraHintCompat')}</span>
-              </label>
+              <div className="dsh-ig-provider-advanced">
+                <button
+                  type="button"
+                  className="dsh-ig-inline-disclosure"
+                  data-provider-advanced-disclosure=""
+                  aria-expanded={row.advancedExpanded}
+                  onClick={() => { updateVideoRow(id, { advancedExpanded: !row.advancedExpanded }) }}
+                >
+                  <span>{t('providerAdvancedSection')}</span>
+                  <span className={`dsh-ig-provider-chevron${row.advancedExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
+                  </span>
+                </button>
+                {row.advancedExpanded ? <div className="dsh-ig-advanced-body">
+                  {row.provider === 'comfyui' ? (
+                    <label className="dsh-ig-field">
+                      <span className="dsh-ig-label">{t('timeout')}</span>
+                      <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => updateVideoRow(id, { timeoutSeconds: Number(event.target.value) })} required disabled={!settingsWritable} />
+                      <span className="dsh-ig-hint">{t('timeoutHint')}</span>
+                    </label>
+                  ) : null}
+                  <label className="dsh-ig-field">
+                    <span className="dsh-ig-label">{t('videoExtra')}</span>
+                    <textarea className="dsh-ig-input dsh-ig-textarea" value={row.extraText} onChange={event => updateVideoRow(id, { extraText: event.target.value })} rows={3} disabled={!settingsWritable} />
+                    <span className="dsh-ig-hint">{t(row.provider === 'google' ? 'videoExtraHintOmni' : row.provider === 'seedream' ? 'videoExtraHintSeedance' : row.provider === 'dashscope' ? 'videoExtraHintWan' : row.provider === 'kling' ? 'videoExtraHintKling' : 'videoExtraHintCompat')}</span>
+                  </label>
+                </div> : null}
+              </div>
               <div className="dsh-ig-row-actions">
                 <p className={`dsh-ig-status${row.messageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{row.message}</p>
                 <button className="dsh-ig-save" type="submit" disabled={row.saving || !settingsWritable}>{row.saving ? t('saving') : t('save')}</button>

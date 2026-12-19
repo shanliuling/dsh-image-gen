@@ -111,6 +111,8 @@ export interface Config extends VideoSettings {
   googleNative?: boolean
   openaiBaseURL?: string
   openaiModel?: string
+  /** Official image models selected for the workbench model picker. */
+  imageModels?: Partial<Record<Exclude<ImageProvider, 'openai-compat' | 'comfyui' | 'chatgpt-sub' | 'grok-sub' | 'google-sub'>, string[]>>
   /** Official model size table: ratio -> resolution tier -> pixels. Empty uses model presets. */
   openaiSizes?: Record<string, Record<string, string>>
   /** OpenAI-compatible relay settings; independent from the official OpenAI row. */
@@ -251,6 +253,7 @@ export const Config = z.object({
   googleNative: volatile(z.boolean().default(false)),
   openaiBaseURL: volatile(z.string().default(DEFAULT_OPENAI_BASE_URL)),
   openaiModel: volatile(z.string().default(DEFAULT_OPENAI_MODEL)),
+  imageModels: volatile(z.dict(z.array(z.string())).default({})),
   openaiSizes: volatile(z.dict(z.dict(z.string())).default({})),
   openaiCompatLabel: volatile(z.string().default('')),
   openaiCompatBaseURL: volatile(z.string().default('')),
