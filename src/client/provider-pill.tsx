@@ -484,8 +484,6 @@ export function ImageProviderPill(props: ProviderPillFace) {
         await writeSetting(props.scope, modelField, model, t('writeRejected'))
       }
       if (provider === 'openai-compat' && channelId !== undefined && currentChannel?.id !== channelId) {
-        // Preserve the implicit video default when changing a legacy image relay for the first time.
-        if (!snapshot.value?.videoSource && activeVideo) await writeSetting(props.scope, 'videoSource', activeVideo.id, t('writeRejected'))
         await writeSetting(props.scope, 'openaiCompatActiveChannel', channelId, t('writeRejected'))
       }
       if (provider !== current) await writeSetting(props.scope, 'provider', provider, t('writeRejected'))

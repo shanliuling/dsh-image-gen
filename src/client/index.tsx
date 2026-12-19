@@ -6,11 +6,12 @@ import { videoPlanDefinition, VideoPlanCard } from './video-plan-card.js'
 import { VIDEO_BOARD_STYLE } from './video-board-style.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
-import { useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
+import { Fragment, useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { fetchSettingsHealth, settingsState, type SettingsScopeSnapshot, type SettingsState } from './settings-state.js'
 import type { SettingsHealth } from '../shared.js'
+import type { Config } from '../config.js'
 export type { SettingsScopeSnapshot } from './settings-state.js'
 export interface SettingsScope<T> {
   getSnapshot(): SettingsScopeSnapshot<T>
@@ -31,13 +32,12 @@ import {
   DEFAULT_BASE_URLS,
   DEFAULT_CLOUD_TIMEOUT_MS,
   DEFAULT_COMFYUI_TIMEOUT_MS,
-  DEFAULT_KLING_BASE_URL,
   DEFAULT_MODELS,
-  KLING_API_KEY_ENV,
   IMAGE_GENERATION_ENTRY_ID,
   IMAGE_GENERATION_NAMESPACE,
   IMAGE_PROVIDERS,
   IMAGE_ROUTE,
+  VIDEO_CREDENTIAL_COPY_ROUTE,
   MAX_COMFYUI_WORKFLOW_BYTES,
   STUDIO_ROUTE,
   SUBSCRIPTION_LOGIN_ROUTE,
@@ -53,6 +53,7 @@ import {
   resolveOpenAICompatModels,
   uniqueComfyUIWorkflowName,
   localizeChannelLabel,
+  VIDEO_PROVIDERS,
   type CloudImageProvider,
   type ComfyUIWorkflowEntry,
   type OpenAICompatChannel,
@@ -60,6 +61,7 @@ import {
   type StudioGenerateResponse,
   type SubscriptionProvider,
 } from '../shared.js'
+import { defaultVideoKeyRef, videoKeyRef, videoRows } from '../video-config.js'
 import { validateComfyUIWorkflowJson } from '../comfyui-workflow.js'
 import { saveGalleryItem } from './gallery-store.js'
 import { GalleryViewTab, type GalleryViewTabProps, type LocaleService } from './gallery-view.js'
@@ -98,8 +100,10 @@ if (typeof __CANVAS_BUILD_TS__ !== 'undefined') {
 }
 
 type Provider = ImageProvider
-type ProviderRowTarget = Provider | `openai-compat:${string}` | 'kling'
+type ProviderRowTarget = Provider | `openai-compat:${string}`
 type ProviderRows = Record<ProviderRowTarget, ProviderRowState>
+type VideoRowTarget = string
+type VideoRows = Record<VideoRowTarget, VideoRowState>
 interface ImageSettings {
   provider?: Provider
   cloudTimeoutMs?: number
@@ -117,16 +121,8 @@ interface ImageSettings {
   openaiCompatActiveChannel?: string
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
-  openaiCompatVideoModel?: string
-  openaiCompatVideoExtraBody?: Record<string, unknown>
-  googleVideoModel?: string
+  videoChannels?: Record<string, { model?: string; label?: string; baseURL?: string; keyRef?: string; extraBody?: Record<string, unknown>; workflows?: ComfyUIWorkflowEntry[]; timeoutMs?: number }>
   videoSource?: string
-  seedreamVideoModel?: string
-  dashscopeVideoModel?: string
-  klingBaseURL?: string
-  klingVideoModel?: string
-  comfyuiVideoWorkflow?: string
-  videoExtraBody?: Record<string, Record<string, unknown>>
   openaiCompatSizes?: Record<string, Record<string, string>>
   openaiCompatQuality?: string
   openaiCompatQualityOptions?: string[]
@@ -628,6 +624,8 @@ interface ProbeOutcome {
 /** Credential badge states a provider row can render. */
 type ProviderProxyFilter = 'configured' | 'unconfigured' | 'all'
 const PROVIDER_PROXY_FILTERS = ['configured', 'unconfigured', 'all'] as const satisfies readonly ProviderProxyFilter[]
+type SettingsChannelFilter = 'configured' | 'all'
+const SETTINGS_CHANNEL_FILTERS = ['configured', 'all'] as const satisfies readonly SettingsChannelFilter[]
 
 type KeyStatus = 'checking' | 'configured' | 'missing' | 'unknown' | 'unavailable'
 
@@ -639,10 +637,6 @@ interface ProviderRowState {
   models: string[]
   supportsGif: boolean
   editModel: string
-  videoModel: string
-  videoExtraText: string
-  /** comfyui only: name of the workflow that renders video. */
-  videoWorkflow: string
   baseURL: string
   googleNative: boolean
   keyInput: string
@@ -675,6 +669,29 @@ interface ProviderRowState {
   background: 'opaque' | 'transparent'
 }
 
+interface VideoRowState {
+  id: string
+  provider: typeof VIDEO_PROVIDERS[number]
+  channel?: string
+  label: string
+  model: string
+  baseURL: string
+  keyRef: string | undefined
+  keyInput: string
+  keyStatus: KeyStatus
+  keyInfo: CredentialInfo | undefined
+  extraText: string
+  workflows: ComfyUIWorkflowEntry[]
+  videoWorkflow: string
+  timeoutSeconds: number
+  expanded: boolean
+  saving: boolean
+  message: string
+  messageIsError: boolean
+  testing: boolean
+  testResult: ProbeOutcome | undefined
+}
+
 function emptyProviderRow(): ProviderRowState {
   return {
     expanded: false,
@@ -683,9 +700,6 @@ function emptyProviderRow(): ProviderRowState {
     models: [],
     supportsGif: false,
     editModel: '',
-    videoModel: '',
-    videoExtraText: '',
-    videoWorkflow: '',
     baseURL: '',
     googleNative: false,
     keyInput: '',
@@ -749,27 +763,6 @@ const CLOUD_HINT_KEYS = {
   zhipu: 'endpointHintZhipu',
 } as const satisfies Record<CloudImageProvider, DictKey>
 
-/** Image rows that also generate video with the same key and endpoint. */
-const VIDEO_ROWS = {
-  google: { field: 'googleVideoModel', hint: 'videoModelHintOmni', extraHint: 'videoExtraHintOmni', placeholder: 'gemini-omni-1.2-flash' },
-  seedream: { field: 'seedreamVideoModel', hint: 'videoModelHintSeedance', extraHint: 'videoExtraHintSeedance', placeholder: 'doubao-seedance-2-0-260128' },
-  dashscope: { field: 'dashscopeVideoModel', hint: 'videoModelHintWan', extraHint: 'videoExtraHintWan', placeholder: 'wan3.0-video' },
-} as const satisfies Partial<Record<CloudImageProvider, { field: keyof ImageSettings; hint: DictKey; extraHint: DictKey; placeholder: string }>>
-
-function isVideoRow(provider: Provider): provider is keyof typeof VIDEO_ROWS {
-  return provider in VIDEO_ROWS
-}
-
-/** Persisted video fields of one row; empty for rows without video. */
-function videoRowFields(value: ImageSettings | undefined, provider: Provider | 'kling'): Partial<ProviderRowState> {
-  if (provider === 'comfyui') return { videoWorkflow: value?.comfyuiVideoWorkflow ?? '' }
-  if (provider === 'kling') {
-    return { baseURL: value?.klingBaseURL ?? DEFAULT_KLING_BASE_URL, videoModel: value?.klingVideoModel ?? '', videoExtraText: editExtraTextOf(value?.videoExtraBody?.kling) }
-  }
-  if (!isVideoRow(provider)) return {}
-  return { videoModel: value?.[VIDEO_ROWS[provider].field] ?? '', videoExtraText: editExtraTextOf(value?.videoExtraBody?.[provider]) }
-}
-
 /** Config field a cloud provider persists its model under. */
 function modelFieldOf(provider: CloudImageProvider): string {
   return CLOUD_MODEL_FIELDS[provider]
@@ -808,8 +801,6 @@ function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState
     models: resolveOpenAICompatModels({ openaiCompatModel: channel.model, openaiCompatModels: channel.models ?? [] }),
     supportsGif: channel.supportsGif === true,
     editModel: channel.editModel ?? '',
-    videoModel: channel.videoModel ?? '',
-    videoExtraText: editExtraTextOf(channel.videoExtraBody),
     baseURL: channel.baseURL,
     editFormat: parseEditFormat(channel.editFormat),
     editExtraText: editExtraTextOf(channel.editExtra),
@@ -826,7 +817,6 @@ function persistedRowFields(value: ImageSettings | undefined, provider: Provider
   return {
     model: modelOf(provider, value),
     baseURL: baseURLOf(provider, value),
-    ...videoRowFields(value, provider),
     ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
     ...(provider === 'comfyui' ? {
       workflows: resolveComfyUIWorkflows(value ?? {}),
@@ -845,7 +835,6 @@ function persistedRowFields(value: ImageSettings | undefined, provider: Provider
 function derivePersistedRows(value: ImageSettings | undefined): Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> {
   const derived: Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>> = {}
   for (const provider of IMAGE_PROVIDERS) derived[provider] = persistedRowFields(value, provider)
-  derived.kling = videoRowFields(value, 'kling')
   for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) derived[compatChannelRowKey(channel.id)] = compatRowFields(channel)
   return derived
 }
@@ -864,7 +853,6 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
       ...emptyProviderRow(),
       model: modelOf(provider, value),
       baseURL: baseURLOf(provider, value),
-      ...videoRowFields(value, provider),
       ...(provider === 'google' ? { googleNative: value?.googleNative === true } : {}),
       ...(provider === 'openai' ? { sizeTableText: editExtraTextOf(value?.openaiSizes) } : {}),
       ...(provider === 'comfyui' ? {
@@ -883,8 +871,38 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
   for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) {
     rows[compatChannelRowKey(channel.id)] = { ...emptyProviderRow(), ...compatRowFields(channel) }
   }
-  rows.kling = { ...emptyProviderRow(), ...videoRowFields(value, 'kling') }
   return rows
+}
+
+function videoRowsFromSettings(value: ImageSettings | undefined): VideoRows {
+  const rows = {} as VideoRows
+  for (const source of videoRows((value ?? {}) as Config)) {
+    const workflows = source.provider === 'comfyui' ? resolveComfyUIWorkflows(value ?? {}) : source.workflows ?? []
+    rows[source.id] = {
+      id: source.id, provider: source.provider, ...(source.channel === undefined ? {} : { channel: source.channel }), label: source.label,
+      model: source.model, baseURL: source.baseURL, keyRef: videoKeyRef(source), keyInput: '', keyStatus: 'checking', keyInfo: undefined,
+      extraText: editExtraTextOf(source.extraBody), workflows, videoWorkflow: source.provider === 'comfyui' ? source.model : '',
+      timeoutSeconds: Math.max(1, Math.round((source.timeoutMs || DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)), expanded: false,
+      saving: false, message: '', messageIsError: false, testing: false, testResult: undefined,
+    }
+  }
+  return rows
+}
+
+/** Return the image-side credential that a video provider can copy once, without exposing its value to the browser. */
+function imageCredentialRefForVideo(row: Pick<VideoRowState, 'provider' | 'channel'>, value: ImageSettings | undefined): string | undefined {
+  switch (row.provider) {
+    case 'google': return cloudCredentialRef('google')
+    case 'seedream': return cloudCredentialRef('seedream')
+    case 'dashscope': return cloudCredentialRef('dashscope')
+    case 'openai-compat': {
+      const channelId = row.channel ?? 'default'
+      return resolveOpenAICompatChannels(value ?? {}).find(channel => channel.id === channelId)?.keyRef ?? openAICompatKeyRef(channelId)
+    }
+    case 'kling':
+    case 'comfyui':
+      return undefined
+  }
 }
 
 /** Edit each provider independently, pick an explicit default, and verify keys inline. */
@@ -900,9 +918,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const settingsWritable = state === 'ready'
   const [lang, setLang] = useState(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
   const [defaultProvider, setDefaultProvider] = useState<Provider>(() => props.scope.getSnapshot().value?.provider ?? 'google')
+  const [defaultVideoSource, setDefaultVideoSource] = useState(() => props.scope.getSnapshot().value?.videoSource ?? '')
   const [providerMessage, setProviderMessage] = useState('')
   const [providerMessageIsError, setProviderMessageIsError] = useState(false)
+  const [videoMessage, setVideoMessage] = useState('')
+  const [videoMessageIsError, setVideoMessageIsError] = useState(false)
   const [advancedExpanded, setAdvancedExpanded] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<'image' | 'video'>('image')
+  const [imageChannelFilter, setImageChannelFilter] = useState<SettingsChannelFilter>('configured')
+  const [videoChannelFilter, setVideoChannelFilter] = useState<SettingsChannelFilter>('configured')
   const [proxyFilter, setProxyFilter] = useState<ProviderProxyFilter>('configured')
   const proxyPanelId = useId()
   const advancedPanelId = useId()
@@ -933,10 +957,12 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [workspaceMessage, setWorkspaceMessage] = useState('')
   const [workspaceMessageIsError, setWorkspaceMessageIsError] = useState(false)
   const [rows, setRows] = useState<ProviderRows>(() => rowsFromSettings(props.scope.getSnapshot().value))
+  const [videoRowsState, setVideoRowsState] = useState<VideoRows>(() => videoRowsFromSettings(props.scope.getSnapshot().value))
   // Last persisted derivation per row: a field is only re-adopted while the
   // draft still mirrors it, so unrelated snapshot changes (a proxy-only save)
   // never reset in-progress edits (#180 review).
   const persistedRows = useRef<Partial<Record<ProviderRowTarget, Partial<ProviderRowState>>>>({})
+  const persistedVideoRows = useRef<VideoRows>(videoRowsFromSettings(props.scope.getSnapshot().value))
   const [compatChannels, setCompatChannels] = useState<OpenAICompatChannel[]>(() => resolveOpenAICompatChannels(props.scope.getSnapshot().value ?? {}).slice(1))
   // Bumped by host credential events so every badge re-checks without remounting.
   const [keyTick, setKeyTick] = useState(0)
@@ -951,6 +977,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   // the badge flips without closing and reopening the settings card.
   const [subPending, setSubPending] = useState<Array<{ provider: SubscriptionProvider; startedAt: number }>>([])
 
+  const videoCredentialSignature = Object.values(videoRowsState).map(row => row.id + ':' + (row.keyRef ?? '')).join('|')
   useEffect(() => {
     const sync = (): void => { setSnapshot(props.scope.getSnapshot()) }
     const unsubscribe = props.scope.subscribe(sync)
@@ -1147,6 +1174,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   useEffect(() => {
     const value = snapshot.value
     setDefaultProvider(value?.provider ?? 'google')
+    setDefaultVideoSource(value?.videoSource ?? '')
     setCloudTimeoutSeconds((value?.cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS) / 1000)
     setSaveToWorkspace(value?.saveToWorkspace ?? true)
     setSaveVideoToWorkspace(value?.saveVideoToWorkspace ?? true)
@@ -1176,11 +1204,26 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         next[target] = merged
       }
       for (const provider of IMAGE_PROVIDERS) adopt(provider, persisted[provider]!)
-      adopt('kling', persisted.kling!)
       for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) adopt(compatChannelRowKey(channel.id), persisted[compatChannelRowKey(channel.id)]!)
       return next
     })
     persistedRows.current = persisted
+    const persistedVideo = videoRowsFromSettings(value)
+    const previousPersistedVideo = persistedVideoRows.current
+    setVideoRowsState(current => {
+      const next = videoRowsFromSettings(value)
+      for (const [id, draft] of Object.entries(current)) {
+        const nextRow = next[id]
+        if (nextRow === undefined) continue
+        const previous = previousPersistedVideo[id]
+        for (const key of ['model', 'baseURL', 'extraText', 'videoWorkflow', 'timeoutSeconds'] as const) {
+          if (previous !== undefined && !sameDraftValue(draft[key], previous[key])) (nextRow as unknown as Record<string, unknown>)[key] = draft[key]
+        }
+        next[id] = { ...nextRow, expanded: draft.expanded, keyInput: draft.keyInput, keyStatus: draft.keyStatus, keyInfo: draft.keyInfo, message: draft.message, messageIsError: draft.messageIsError }
+      }
+      return next
+    })
+    persistedVideoRows.current = persistedVideo
   }, [snapshot])
 
   const credentials = props.credentials
@@ -1193,7 +1236,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         return keyRef === undefined ? [] : [{ key: provider as ProviderRowTarget, keyRef }]
       }),
       ...compatChannels.map(channel => ({ key: compatChannelRowKey(channel.id), keyRef: channel.keyRef })),
-      { key: 'kling', keyRef: KLING_API_KEY_ENV },
     ]
     if (!credentialsAvailable()) {
       setRows(current => {
@@ -1217,8 +1259,33 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return () => { active = false }
   }, [credentials, credentialsAvailable, keyTick, compatChannels])
 
+  useEffect(() => {
+    let active = true
+    const targets = Object.values(videoRowsState).filter(row => row.keyRef !== undefined && row.keyRef.trim().length > 0)
+    if (!credentialsAvailable()) {
+      setVideoRowsState(current => Object.fromEntries(Object.entries(current).map(([id, row]) => [id, { ...row, keyStatus: 'unavailable', keyInfo: undefined }])) as VideoRows)
+      return () => { active = false }
+    }
+    for (const row of targets) {
+      const keyRef = row.keyRef!
+      void credentials.describe([keyRef]).then(response => {
+        if (!active) return
+        const info = response.ok ? response.value?.[keyRef] : undefined
+        updateVideoRow(row.id, { keyStatus: response.ok ? (info?.configured ? 'configured' : 'missing') : 'unknown', keyInfo: info })
+      }).catch(() => { if (active) updateVideoRow(row.id, { keyStatus: 'unknown' }) })
+    }
+    return () => { active = false }
+  }, [credentials, credentialsAvailable, keyTick, videoCredentialSignature])
+
   const updateRow = (target: ProviderRowTarget, patch: Partial<ProviderRowState>): void => {
     setRows(current => ({ ...current, [target]: { ...current[target], ...patch } }))
+  }
+
+  const updateVideoRow = (target: VideoRowTarget, patch: Partial<VideoRowState>): void => {
+    setVideoRowsState(current => {
+      const existing = current[target]
+      return existing === undefined ? current : { ...current, [target]: { ...existing, ...patch } }
+    })
   }
 
   /** The only action that ever changes the default provider; saving a key never does. */
@@ -1232,7 +1299,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
-  const saveProviderRow = async (provider: Provider | 'kling', channel?: OpenAICompatChannel): Promise<void> => {
+  const saveProviderRow = async (provider: Provider, channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const row = rows[target]!
     updateRow(target, { saving: true, message: '', messageIsError: false })
@@ -1248,8 +1315,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }),
           supportsGif: row.supportsGif,
           editModel: row.editModel.trim(),
-          videoModel: row.videoModel.trim(),
-          videoExtraBody: parseExtraFields(row.videoExtraText, t('editExtraInvalid')),
           quality: row.generationQuality.trim(),
           qualityOptions: [...new Set(row.qualityOptionsText.split(',').map(value => value.trim()).filter(Boolean))],
           extraBody: parseExtraFields(row.generateExtraText, t('editExtraInvalid')),
@@ -1269,17 +1334,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
           updateRow(target, { keyInput: '', keyStatus: 'configured' })
         }
-      } else if (provider === 'kling') {
-        const videoExtra = parseExtraFields(row.videoExtraText, t('editExtraInvalid'))
-        await saveSetting('klingBaseURL', row.baseURL.trim())
-        await saveSetting('klingVideoModel', row.videoModel.trim())
-        await saveSetting('videoExtraBody', { ...snapshot.value?.videoExtraBody, kling: videoExtra })
-        if (row.keyInput.trim().length > 0) {
-          if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
-          const response = await props.credentials.set(KLING_API_KEY_ENV, row.keyInput.trim())
-          if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
-          updateRow(target, { keyInput: '', keyStatus: 'configured' })
-        }
       } else if (provider === 'comfyui') {
         const entries = row.workflows.map(entry => ({ name: entry.name.trim(), json: entry.json, presetPrompt: (entry.presetPrompt ?? '').trim() }))
         for (const entry of entries) {
@@ -1294,14 +1348,12 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         await saveSetting('comfyuiWorkflowJson', activeEntry === undefined ? '' : activeEntry.json)
         await saveSetting('comfyuiWorkflowName', activeEntry === undefined ? '' : activeEntry.name)
         await saveSetting('comfyuiTimeoutMs', Math.max(1, Math.round(row.timeoutSeconds)) * 1000)
-        await saveSetting('comfyuiVideoWorkflow', entries.some(entry => entry.name === row.videoWorkflow) ? row.videoWorkflow : '')
       } else if (isSubscriptionProvider(provider)) {
         await Promise.resolve()
       } else {
         const editExtra = provider === 'openai-compat' ? parseExtraFields(row.editExtraText, t('editExtraInvalid')) : {}
         const sizeTable = provider === 'openai' || provider === 'openai-compat' ? parseSizeTable(row.sizeTableText, t('sizeTableInvalid')) : {}
         const generateExtra = provider === 'openai-compat' ? parseExtraFields(row.generateExtraText, t('editExtraInvalid')) : {}
-        const videoExtra = provider === 'openai-compat' || isVideoRow(provider) ? parseExtraFields(row.videoExtraText, t('editExtraInvalid')) : {}
         if (provider === 'openai') for (const tiers of Object.values(sizeTable)) for (const size of Object.values(tiers)) validateOfficialSize(row.model, size)
         await saveSetting(modelFieldOf(provider), row.model)
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
@@ -1312,8 +1364,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('openaiCompatModels', resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }))
           await saveSetting('openaiCompatSupportsGif', row.supportsGif)
           await saveSetting('openaiCompatEditModel', row.editModel.trim())
-          await saveSetting('openaiCompatVideoModel', row.videoModel.trim())
-          await saveSetting('openaiCompatVideoExtraBody', videoExtra)
           await saveSetting('openaiCompatEditFormat', row.editFormat)
           await saveSetting('openaiCompatEditExtra', editExtra)
           await saveSetting('openaiCompatSizes', sizeTable)
@@ -1326,10 +1376,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('seedreamOutputFormat', row.outputFormat)
           await saveSetting('seedreamWatermark', row.watermark)
           await saveSetting('seedreamBackground', row.background)
-        }
-        if (isVideoRow(provider)) {
-          await saveSetting(VIDEO_ROWS[provider].field, row.videoModel.trim())
-          await saveSetting('videoExtraBody', { ...snapshot.value?.videoExtraBody, [provider]: videoExtra })
         }
         if (row.keyInput.trim().length > 0) {
           const keyRef = cloudCredentialRef(provider)
@@ -1351,6 +1397,78 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
   }
 
+  const copyVideoCredential = async (id: string): Promise<void> => {
+    const row = videoRowsState[id]
+    if (row === undefined) return
+    const source = imageCredentialRefForVideo(row, snapshot.value)
+    const target = defaultVideoKeyRef(row.provider, row.channel)
+    if (source === undefined || target === undefined || target === source) {
+      updateVideoRow(id, { message: t('videoCredentialCopyUnavailable'), messageIsError: true })
+      return
+    }
+    updateVideoRow(id, { saving: true, message: '', messageIsError: false })
+    try {
+      const response = await fetch(VIDEO_CREDENTIAL_COPY_ROUTE, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ from: source, to: target }),
+      })
+      const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string }
+      if (!response.ok || result.ok !== true) throw new Error(result.error ?? t('videoCredentialCopyFailed'))
+      const current = snapshot.value?.videoChannels ?? {}
+      const old = current[id] ?? { model: row.model, baseURL: row.baseURL, extraBody: parseExtraFields(row.extraText, t('editExtraInvalid')) }
+      await saveSetting('videoChannels', { ...current, [id]: { ...old, keyRef: target } })
+      updateVideoRow(id, { keyRef: target, keyStatus: 'configured', message: t('videoCredentialCopied'), messageIsError: false })
+    } catch (cause) {
+      updateVideoRow(id, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
+    } finally {
+      updateVideoRow(id, { saving: false })
+    }
+  }
+
+  const saveVideoRow = async (id: string): Promise<void> => {
+    const row = videoRowsState[id]
+    if (row === undefined) return
+    updateVideoRow(id, { saving: true, message: '', messageIsError: false })
+    try {
+      const extraBody = parseExtraFields(row.extraText, t('editExtraInvalid'))
+      const current = snapshot.value?.videoChannels ?? {}
+      const independentKeyRef = defaultVideoKeyRef(row.provider, row.channel)
+      const keyRef = row.keyInput.trim().length > 0 ? independentKeyRef : row.keyRef ?? independentKeyRef
+      const entry = {
+        model: row.provider === 'comfyui' ? row.videoWorkflow.trim() : row.model.trim(),
+        label: row.label.trim(),
+        baseURL: row.baseURL.trim(),
+        ...(keyRef === undefined ? {} : { keyRef }),
+        extraBody,
+        ...(row.provider === 'comfyui' ? { workflows: row.workflows, timeoutMs: Math.max(1, Math.round(row.timeoutSeconds)) * 1000 } : {}),
+      }
+      await saveSetting('videoChannels', { ...current, [id]: entry })
+      if (row.keyInput.trim().length > 0) {
+        if (keyRef === undefined) throw new Error(t('comfyuiNoKey'))
+        if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
+        const response = await props.credentials.set(keyRef, row.keyInput.trim())
+        if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
+        updateVideoRow(id, { keyInput: '', keyStatus: 'configured', keyRef })
+      }
+      updateVideoRow(id, { keyRef, message: t('saved'), messageIsError: false, testResult: undefined })
+    } catch (cause) {
+      updateVideoRow(id, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
+    } finally {
+      updateVideoRow(id, { saving: false })
+    }
+  }
+
+  const selectDefaultVideoSource = (id: string): void => {
+    const previous = defaultVideoSource
+    setDefaultVideoSource(id)
+    setVideoMessage(''); setVideoMessageIsError(false)
+    void saveSetting('videoSource', id).catch((cause: unknown) => {
+      setDefaultVideoSource(previous)
+      setVideoMessage(cause instanceof Error ? cause.message : String(cause))
+      setVideoMessageIsError(true)
+    })
+  }
+
   const addCompatChannel = (): void => {
     const id = `channel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     const label = `OpenAI 兼容 ${compatChannels.length + 2}`
@@ -1363,6 +1481,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       models: [],
       qualityOptions: [...DEFAULT_COMPAT_QUALITIES],
     }
+    // A new channel starts without a key, so the configured-only view would
+    // hide it as soon as the credential probe reports "missing". Keep the
+    // newly created draft visible and expanded for the user to finish setup.
+    setImageChannelFilter('all')
     setCompatChannels(current => [...current, channel])
     setRows(current => ({
       ...current,
@@ -1483,9 +1605,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
   }
 
-  const clearProviderKey = async (provider: CloudImageProvider | 'kling', channel?: OpenAICompatChannel): Promise<void> => {
+  const clearProviderKey = async (provider: CloudImageProvider, channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
-    const keyRef = channel !== undefined ? channel.keyRef : provider === 'kling' ? KLING_API_KEY_ENV : cloudCredentialRef(provider)
+    const keyRef = channel !== undefined ? channel.keyRef : cloudCredentialRef(provider)
     if (keyRef === undefined) return
     if (typeof props.credentials.unset !== 'function') {
       updateRow(target, { message: t('clearKeyUnsupported'), messageIsError: true })
@@ -1511,9 +1633,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return `${t('testFailed')}${result.message !== undefined && result.message.length > 0 ? `: ${providerErrorMessage(result.message)}` : ''}`
   }
 
-  const badgeOf = (provider: Provider | 'kling', channel?: OpenAICompatChannel): { text: string; className: string } => {
+  const badgeOf = (provider: Provider, channel?: OpenAICompatChannel): { text: string; className: string } => {
     if (provider === 'comfyui') return { text: t('comfyuiNoKey'), className: 'dsh-ig-badge dsh-ig-badge-neutral' }
-    if (provider !== 'kling' && isSubscriptionProvider(provider)) {
+    if (isSubscriptionProvider(provider)) {
       const status = subStatus[provider].state
       if (status === 'logged-in') return { text: t('subBadgeLoggedIn'), className: 'dsh-ig-badge dsh-ig-badge-ok' }
       if (status === 'logged-out') return { text: t('subBadgeLoggedOut'), className: 'dsh-ig-badge dsh-ig-badge-missing' }
@@ -1789,20 +1911,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               <span className="dsh-ig-label"><input type="checkbox" checked={row.supportsGif} disabled={!settingsWritable} onChange={event => update({ supportsGif: event.target.checked })} /> {t('supportsGif')}</span>
             </label>
           ) : null}
-          {provider === 'openai-compat' || isVideoRow(provider) ? (
-            <label className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('videoModel')}</span>
-              <input className="dsh-ig-input" value={row.videoModel} onChange={event => update({ videoModel: event.target.value })} placeholder={isVideoRow(provider) ? VIDEO_ROWS[provider].placeholder : ''} disabled={!settingsWritable} />
-              <span className="dsh-ig-hint">{t(isVideoRow(provider) ? VIDEO_ROWS[provider].hint : 'videoModelHint')}</span>
-            </label>
-          ) : null}
-          {(provider === 'openai-compat' || isVideoRow(provider)) && row.videoModel.trim().length > 0 ? (
-            <label className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('videoExtra')}</span>
-              <textarea className="dsh-ig-input dsh-ig-textarea" value={row.videoExtraText} onChange={event => update({ videoExtraText: event.target.value })} rows={2} disabled={!settingsWritable} />
-              <span className="dsh-ig-hint">{t(isVideoRow(provider) ? VIDEO_ROWS[provider].extraHint : 'videoExtraHintCompat')}</span>
-            </label>
-          ) : null}
+          {null}
           {provider === 'openai-compat' ? (
             <label className="dsh-ig-field">
               <span className="dsh-ig-label">{t('editModel')}</span>
@@ -1992,16 +2101,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             ) : null}
             <span className="dsh-ig-hint">{t('workflowHint')}</span>
           </div>
-          {row.workflows.length > 0 ? (
-            <label className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('comfyuiVideoWorkflow')}</span>
-              <select className="dsh-ig-input" value={row.workflows.some(entry => entry.name === row.videoWorkflow) ? row.videoWorkflow : ''} onChange={event => { updateRow('comfyui', { videoWorkflow: event.target.value }) }} disabled={!settingsWritable}>
-                <option value="">{t('comfyuiVideoWorkflowNone')}</option>
-                {row.workflows.map((entry, index) => <option key={String(index)} value={entry.name}>{entry.name}</option>)}
-              </select>
-              <span className="dsh-ig-hint">{t('comfyuiVideoWorkflowHint')}</span>
-            </label>
-          ) : null}
           <label className="dsh-ig-field">
             <span className="dsh-ig-label">{t('timeout')}</span>
             <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => { updateRow('comfyui', { timeoutSeconds: Number(event.target.value) }) }} required disabled={!settingsWritable} />
@@ -2067,15 +2166,29 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   // and a dozen providers expanded at once would make it far too long. The row
   // carries no card chrome — the header is a plain row and the body sits
   // directly under it on the page.
+  const rowMeta = (model: string, endpoint: string, fallback = ''): string => {
+    const compactEndpoint = endpoint.trim().replace(/^https?:\/\//, '').replace(/\/$/, '')
+    return [model.trim(), compactEndpoint].filter(Boolean).join(' · ') || fallback
+  }
+
   const renderProviderRow = (provider: Provider) => {
     const row = rows[provider]
     const badge = badgeOf(provider)
     const label = provider === 'openai-compat' && row.label.trim().length > 0 ? row.label.trim() : providerLabels[provider]
+    const meta = isSubscriptionProvider(provider)
+      ? rowMeta(row.model, '', t('subscriptionChannelMeta'))
+      : provider === 'comfyui'
+        ? rowMeta(row.activeWorkflow, row.baseURL, t('workflowMissing'))
+        : rowMeta(row.model, row.baseURL)
     return (
       <div key={provider} className="dsh-ig-provider-row">
         <div className="dsh-ig-provider-head-row">
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateRow(provider, { expanded: !row.expanded }) }}>
-            <span className="dsh-ig-provider-name">{label}</span>
+            <span className="dsh-ig-provider-mark" aria-hidden="true">{label.slice(0, 1)}</span>
+            <span className="dsh-ig-provider-main">
+              <span className="dsh-ig-provider-name">{label}</span>
+              <span className="dsh-ig-provider-meta">{meta}</span>
+            </span>
             <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
             <span className={`dsh-ig-provider-chevron ${row.expanded ? 'dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
@@ -2086,71 +2199,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           </button> : null}
         </div>
         {row.expanded ? (provider === 'comfyui' ? renderComfyUIBody() : isSubscriptionProvider(provider) ? renderSubscriptionBody(provider) : renderCloudBody(provider)) : null}
-      </div>
-    )
-  }
-
-  /** Kling has no image row; it only carries a key, an endpoint and a video model. */
-  const renderKlingRow = () => {
-    const row = rows.kling
-    const badge = badgeOf('kling')
-    const keyReadOnly = row.keyInfo?.writable === false
-    const keyUnavailable = !credentialsAvailable()
-    const update = (patch: Partial<ProviderRowState>): void => { updateRow('kling', patch) }
-    return (
-      <div key="kling" className="dsh-ig-provider-row">
-        <div className="dsh-ig-provider-head-row">
-          <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { update({ expanded: !row.expanded }) }}>
-            <span className="dsh-ig-provider-name">{t('providerKling')}</span>
-            <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
-            <span className={`dsh-ig-provider-chevron ${row.expanded ? 'dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
-            </span>
-          </button>
-        </div>
-        {row.expanded ? (
-          <div className="dsh-ig-provider-body">
-            <form onSubmit={(event) => { event.preventDefault(); void saveProviderRow('kling') }}>
-              <label className="dsh-ig-field">
-                <span className="dsh-ig-label">{t('apiKeyLabel', { provider: t('providerKling') })}</span>
-                <input className="dsh-ig-input" type="password" autoComplete="off" value={row.keyInput} onChange={event => { update({ keyInput: event.target.value }) }}
-                  placeholder={row.keyStatus === 'configured' ? t('apiKeyPlaceholder') : ''} disabled={!settingsWritable || keyReadOnly || keyUnavailable} />
-                <span className="dsh-ig-hint">
-                  {keyUnavailable ? t('credentialsUnavailable') : keyReadOnly ? t('keyReadOnly', { source: row.keyInfo?.source ?? '' }) : t('apiKeyHint', { key: KLING_API_KEY_ENV })}
-                </span>
-              </label>
-              <label className="dsh-ig-field">
-                <span className="dsh-ig-label">{t('endpoint')}</span>
-                <div className="dsh-ig-input-group">
-                  <input className="dsh-ig-input" type="url" value={row.baseURL} onChange={event => { update({ baseURL: event.target.value }) }} required disabled={!settingsWritable} />
-                  <button type="button" className="dsh-ig-btn-reset" title={t('resetTitle')} onClick={() => { update({ baseURL: DEFAULT_KLING_BASE_URL }) }} disabled={!settingsWritable}>{t('reset')}</button>
-                </div>
-                <span className="dsh-ig-hint">{t('endpointHintKling')}</span>
-              </label>
-              <label className="dsh-ig-field">
-                <span className="dsh-ig-label">{t('videoModel')}</span>
-                <input className="dsh-ig-input" value={row.videoModel} onChange={event => update({ videoModel: event.target.value })} placeholder="kling-4.0" disabled={!settingsWritable} />
-                <span className="dsh-ig-hint">{t('videoModelHintKling')}</span>
-              </label>
-              {row.videoModel.trim().length > 0 ? (
-                <label className="dsh-ig-field">
-                  <span className="dsh-ig-label">{t('videoExtra')}</span>
-                  <textarea className="dsh-ig-input dsh-ig-textarea" value={row.videoExtraText} onChange={event => update({ videoExtraText: event.target.value })} rows={2} disabled={!settingsWritable} />
-                  <span className="dsh-ig-hint">{t('videoExtraHintKling')}</span>
-                </label>
-              ) : null}
-              <div className="dsh-ig-row-actions">
-                <p className={`dsh-ig-status${row.messageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{row.message}</p>
-                <span className="dsh-ig-row-buttons">
-                  {row.keyStatus === 'configured' && !keyReadOnly ? (
-                    <button type="button" className="dsh-ig-btn-secondary dsh-ig-btn-danger" disabled={row.saving} onClick={() => { void clearProviderKey('kling') }}>{t('clearKey')}</button>
-                  ) : null}
-                  <button className="dsh-ig-save" type="submit" disabled={row.saving || !settingsWritable}>{row.saving ? t('saving') : t('save')}</button>
-                </span>
-              </div>
-            </form>
-          </div>
-        ) : null}
       </div>
     )
   }
@@ -2234,7 +2282,11 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       <div key={target} className="dsh-ig-provider-row dsh-ig-compat-channel-row">
         <div className="dsh-ig-provider-head-row">
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateRow(target, { expanded: !row.expanded }) }}>
-            <span className="dsh-ig-provider-name">{localizeChannelLabel(channel.label, lang === 'en' ? 'en' : 'zh')}</span>
+            <span className="dsh-ig-provider-mark" aria-hidden="true">中</span>
+            <span className="dsh-ig-provider-main">
+              <span className="dsh-ig-provider-name">{localizeChannelLabel(channel.label, lang === 'en' ? 'en' : 'zh')}</span>
+              <span className="dsh-ig-provider-meta">{rowMeta(row.model, row.baseURL)}</span>
+            </span>
             <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
             <span className={`dsh-ig-provider-chevron ${row.expanded ? 'dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
@@ -2247,6 +2299,180 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     )
   }
 
+  const renderVideoRow = (id: string) => {
+    const row = videoRowsState[id]
+    if (row === undefined) return null
+    const configured = row.keyStatus === 'configured' ? t('badgeConfigured') : row.keyStatus === 'missing' ? t('badgeMissing') : row.keyStatus === 'unavailable' ? t('badgeUnavailable') : t('badgeUnknown')
+    const keyReadOnly = row.keyInfo?.writable === false
+    const targetKey = defaultVideoKeyRef(row.provider, row.channel)
+    const imageKey = imageCredentialRefForVideo(row, snapshot.value)
+    const canCopy = imageKey !== undefined && targetKey !== undefined && imageKey !== targetKey
+    const meta = row.provider === 'comfyui'
+      ? rowMeta(row.videoWorkflow, row.baseURL, t('comfyuiVideoWorkflowNone'))
+      : rowMeta(row.model, row.baseURL, t('videoModelNotConfigured'))
+    return (
+      <div key={id} className="dsh-ig-provider-row">
+        <div className="dsh-ig-provider-head-row">
+          <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateVideoRow(id, { expanded: !row.expanded }) }}>
+            <span className="dsh-ig-provider-mark" aria-hidden="true">{row.label.slice(0, 1)}</span>
+            <span className="dsh-ig-provider-main">
+              <span className="dsh-ig-provider-name">{row.label}</span>
+              <span className="dsh-ig-provider-meta">{meta}</span>
+            </span>
+            <span className={`dsh-ig-badge ${row.keyStatus === 'configured' ? 'dsh-ig-badge-ok' : 'dsh-ig-badge-missing'}`}><span className="dsh-ig-badge-dot" aria-hidden="true" />{configured}</span>
+            <span className={`dsh-ig-provider-chevron ${row.expanded ? 'dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg></span>
+          </button>
+        </div>
+        {row.expanded ? (
+          <div className="dsh-ig-provider-body">
+            <form onSubmit={event => { event.preventDefault(); void saveVideoRow(id) }}>
+              {row.provider !== 'comfyui' ? (
+                <div className="dsh-ig-field">
+                  <span className="dsh-ig-label">{t('apiKeyLabel', { provider: row.label })}</span>
+                  <input className="dsh-ig-input" type="password" autoComplete="off" value={row.keyInput} onChange={event => updateVideoRow(id, { keyInput: event.target.value })} placeholder={row.keyStatus === 'configured' ? t('apiKeyPlaceholder') : ''} disabled={!settingsWritable || keyReadOnly || !credentialsAvailable()} />
+                  <span className="dsh-ig-hint">{row.keyRef ? t('apiKeyHint', { key: row.keyRef }) : t('credentialsUnavailable')}</span>
+                  {canCopy ? <button type="button" className="dsh-ig-btn-secondary" onClick={() => { void copyVideoCredential(id) }} disabled={!settingsWritable || row.saving}>{t('copyImageCredential')}</button> : null}
+                </div>
+              ) : null}
+              <label className="dsh-ig-field">
+                <span className="dsh-ig-label">{t('endpoint')}</span>
+                <input className="dsh-ig-input" type="url" value={row.baseURL} onChange={event => updateVideoRow(id, { baseURL: event.target.value })} required disabled={!settingsWritable} />
+                <span className="dsh-ig-hint">{t('videoEndpointHint')}</span>
+              </label>
+              {row.provider === 'comfyui' ? (
+                <label className="dsh-ig-field">
+                  <span className="dsh-ig-label">{t('comfyuiVideoWorkflow')}</span>
+                  <select className="dsh-ig-input" value={row.videoWorkflow} onChange={event => updateVideoRow(id, { videoWorkflow: event.target.value, model: event.target.value })} disabled={!settingsWritable}>
+                    <option value="">{t('comfyuiVideoWorkflowNone')}</option>
+                    {row.workflows.map(entry => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                  </select>
+                  <span className="dsh-ig-hint">{t('comfyuiVideoWorkflowHint')}</span>
+                </label>
+              ) : (
+                <label className="dsh-ig-field">
+                  <span className="dsh-ig-label">{t('videoModel')}</span>
+                  <input className="dsh-ig-input" value={row.model} onChange={event => updateVideoRow(id, { model: event.target.value })} disabled={!settingsWritable} />
+                  <span className="dsh-ig-hint">{t('videoModelHint')}</span>
+                </label>
+              )}
+              {row.provider === 'comfyui' ? (
+                <label className="dsh-ig-field">
+                  <span className="dsh-ig-label">{t('timeout')}</span>
+                  <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => updateVideoRow(id, { timeoutSeconds: Number(event.target.value) })} required disabled={!settingsWritable} />
+                  <span className="dsh-ig-hint">{t('timeoutHint')}</span>
+                </label>
+              ) : null}
+              <label className="dsh-ig-field">
+                <span className="dsh-ig-label">{t('videoExtra')}</span>
+                <textarea className="dsh-ig-input dsh-ig-textarea" value={row.extraText} onChange={event => updateVideoRow(id, { extraText: event.target.value })} rows={3} disabled={!settingsWritable} />
+                <span className="dsh-ig-hint">{t(row.provider === 'google' ? 'videoExtraHintOmni' : row.provider === 'seedream' ? 'videoExtraHintSeedance' : row.provider === 'dashscope' ? 'videoExtraHintWan' : row.provider === 'kling' ? 'videoExtraHintKling' : 'videoExtraHintCompat')}</span>
+              </label>
+              <div className="dsh-ig-row-actions">
+                <p className={`dsh-ig-status${row.messageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{row.message}</p>
+                <button className="dsh-ig-save" type="submit" disabled={row.saving || !settingsWritable}>{row.saving ? t('saving') : t('save')}</button>
+              </div>
+            </form>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  type ChannelReadiness = 'configured' | 'unconfigured' | 'unknown'
+  interface SettingsChannelEntry {
+    id: string
+    readiness: ChannelReadiness
+    render: () => ReactNode
+  }
+  interface SettingsChannelGroup {
+    id: string
+    title: string
+    entries: SettingsChannelEntry[]
+  }
+  const readinessFromKeyStatus = (status: KeyStatus): ChannelReadiness => {
+    if (status === 'configured') return 'configured'
+    if (status === 'checking' || status === 'unknown' || status === 'unavailable') return 'unknown'
+    return 'unconfigured'
+  }
+  const imageReadiness = (target: ProviderRowTarget): ChannelReadiness => {
+    const row = rows[target]
+    if (row === undefined) return 'unknown'
+    if (target === 'comfyui') return row.workflows.length > 0 && row.activeWorkflow.length > 0 ? 'configured' : 'unconfigured'
+    if (!target.includes(':') && isSubscriptionProvider(target as Provider)) {
+      const status = subStatus[target as SubscriptionProvider].state
+      return status === 'logged-in' ? 'configured' : status === 'logged-out' ? 'unconfigured' : 'unknown'
+    }
+    return readinessFromKeyStatus(row.keyStatus)
+  }
+  const videoReadiness = (row: VideoRowState): ChannelReadiness => {
+    if (row.provider === 'comfyui') return row.videoWorkflow.trim().length > 0 ? 'configured' : 'unconfigured'
+    return readinessFromKeyStatus(row.keyStatus)
+  }
+  const imageGroupEntries = (providers: readonly Provider[]): SettingsChannelEntry[] => providers.map(provider => ({
+    id: provider,
+    readiness: imageReadiness(provider),
+    render: () => renderProviderRow(provider),
+  }))
+  const imageGroups: SettingsChannelGroup[] = [
+    { id: 'native', title: t('imageGroupNative'), entries: imageGroupEntries(CLOUD_IMAGE_PROVIDERS.filter(provider => provider !== 'openai-compat')) },
+    {
+      id: 'compat', title: t('imageGroupCompat'), entries: [
+        { id: 'openai-compat', readiness: imageReadiness('openai-compat'), render: () => renderProviderRow('openai-compat') },
+        ...compatChannels.map(channel => ({ id: compatChannelRowKey(channel.id), readiness: imageReadiness(compatChannelRowKey(channel.id)), render: () => renderCompatChannelRow(channel) })),
+      ],
+    },
+    { id: 'subscription', title: t('imageGroupSubscription'), entries: imageGroupEntries(SUBSCRIPTION_PROVIDERS) },
+    { id: 'local', title: t('imageGroupLocal'), entries: [{ id: 'comfyui', readiness: imageReadiness('comfyui'), render: () => renderProviderRow('comfyui') }] },
+  ]
+  const videoGroups: SettingsChannelGroup[] = [
+    {
+      id: 'native', title: t('videoGroupNative'), entries: Object.values(videoRowsState)
+        .filter(row => row.provider !== 'openai-compat' && row.provider !== 'comfyui')
+        .map(row => ({ id: row.id, readiness: videoReadiness(row), render: () => renderVideoRow(row.id) })),
+    },
+    {
+      id: 'compat', title: t('videoGroupCompat'), entries: Object.values(videoRowsState)
+        .filter(row => row.provider === 'openai-compat')
+        .map(row => ({ id: row.id, readiness: videoReadiness(row), render: () => renderVideoRow(row.id) })),
+    },
+    {
+      id: 'local', title: t('videoGroupLocal'), entries: Object.values(videoRowsState)
+        .filter(row => row.provider === 'comfyui')
+        .map(row => ({ id: row.id, readiness: videoReadiness(row), render: () => renderVideoRow(row.id) })),
+    },
+  ]
+  const configuredCount = (groups: SettingsChannelGroup[]): number => groups.reduce((count, group) => count + group.entries.filter(entry => entry.readiness === 'configured').length, 0)
+  const totalCount = (groups: SettingsChannelGroup[]): number => groups.reduce((count, group) => count + group.entries.length, 0)
+  const visibleEntries = (entries: SettingsChannelEntry[], filter: SettingsChannelFilter): SettingsChannelEntry[] => filter === 'all'
+    ? entries
+    : entries.filter(entry => entry.readiness !== 'unconfigured')
+  const renderChannelGroups = (groups: SettingsChannelGroup[], filter: SettingsChannelFilter) => {
+    const visibleCount = groups.reduce((count, group) => count + visibleEntries(group.entries, filter).length, 0)
+    if (visibleCount === 0) return <p className="dsh-ig-status dsh-ig-empty-channels" role="status">{t('channelsEmptyConfigured')}</p>
+    return groups.map(group => {
+      const entries = visibleEntries(group.entries, filter)
+      if (entries.length === 0) return null
+      return <section className="dsh-ig-provider-group" key={group.id} data-channel-group={group.id}>
+        <div className="dsh-ig-provider-group-head">
+          <span className="dsh-ig-section-title">{group.title}</span>
+          <span className="dsh-ig-count">{entries.length}</span>
+        </div>
+        <div className="dsh-ig-providers">{entries.map(entry => <Fragment key={entry.id}>{entry.render()}</Fragment>)}</div>
+      </section>
+    })
+  }
+  const renderChannelFilter = (filter: SettingsChannelFilter, setFilter: (value: SettingsChannelFilter) => void, total: number, label: string) => (
+    <div className="dsh-ig-channel-filter" role="group" aria-label={label}>
+      {SETTINGS_CHANNEL_FILTERS.map(option => <button key={option} type="button" className={filter === option ? 'dsh-ig-filter-active' : ''} onClick={() => setFilter(option)}>
+        {option === 'configured' ? t('channelsFilterConfigured') : t('channelsFilterAll', { count: String(total) })}
+      </button>)}
+    </div>
+  )
+  const imageConfiguredCount = configuredCount(imageGroups)
+  const imageTotalCount = totalCount(imageGroups)
+  const videoConfiguredCount = configuredCount(videoGroups)
+  const videoTotalCount = totalCount(videoGroups)
+
   return (
     <li className="dsh-ig-card">
       <div className="dsh-ig-head">
@@ -2257,46 +2483,77 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       </div>
       <div className="dsh-ig-body">
           {settingsMessage !== undefined ? <p className="dsh-ig-status dsh-ig-status-readonly" role="note">{settingsMessage}</p> : null}
-          <div className="dsh-ig-field">
-            <span className="dsh-ig-label">{t('defaultProvider')}</span>
-            <div className="dsh-ig-radios" role="radiogroup" aria-label={t('defaultProvider')}>
-              {IMAGE_PROVIDERS.map(provider => (
-                <label key={provider} className={`dsh-ig-radio${defaultProvider === provider ? ' dsh-ig-radio-checked' : ''}`}>
-                  <input
-                    type="radio"
-                    name="dsh-ig-default-provider"
-                    checked={defaultProvider === provider}
-                    onChange={() => { selectDefaultProvider(provider) }}
-                    disabled={!settingsWritable}
-                  />
-                  {providerLabels[provider]}
+          <div className="dsh-ig-tabs" role="tablist" aria-label={t('settingsTabs')}>
+            <button type="button" role="tab" aria-selected={settingsTab === 'image'} className={`dsh-ig-tab${settingsTab === 'image' ? ' dsh-ig-tab-active' : ''}`} onClick={() => setSettingsTab('image')}>{t('imageGenerationTab')}</button>
+            <button type="button" role="tab" aria-selected={settingsTab === 'video'} className={`dsh-ig-tab${settingsTab === 'video' ? ' dsh-ig-tab-active' : ''}`} onClick={() => setSettingsTab('video')}>{t('videoGenerationTab')}</button>
+          </div>
+          {settingsTab === 'image' ? <>
+            <div className="dsh-ig-settings-summary">
+              <div>
+                <span className="dsh-ig-summary-title">{t('imageChannelsSummaryTitle')}</span>
+                <span className="dsh-ig-hint">{t('imageChannelsSummary', { configured: String(imageConfiguredCount), total: String(imageTotalCount) })}</span>
+              </div>
+              <div className="dsh-ig-summary-controls">
+                <span className="dsh-ig-badge dsh-ig-badge-ok"><span className="dsh-ig-badge-dot" aria-hidden="true" />{t('channelsConfiguredCount', { count: String(imageConfiguredCount) })}</span>
+                <label className="dsh-ig-summary-select-label">
+                  <span className="dsh-ig-sr-only">{t('defaultProvider')}</span>
+                  <select className="dsh-ig-default-select" aria-label={t('defaultProvider')} value={defaultProvider} onChange={event => { selectDefaultProvider(event.target.value as Provider) }} disabled={!settingsWritable}>
+                    {IMAGE_PROVIDERS.map(provider => <option key={provider} value={provider}>{t('defaultOptionPrefix')} {providerLabels[provider]}</option>)}
+                  </select>
                 </label>
-              ))}
+              </div>
             </div>
-            <span className="dsh-ig-hint">{t('defaultProviderHint')}</span>
-            {providerMessage.length > 0 ? <span className={`dsh-ig-status${providerMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{providerMessage}</span> : null}
-          </div>
-          <label className="dsh-ig-field">
-            <span className="dsh-ig-label">{t('cloudTimeout')}</span>
-            <input
-              className="dsh-ig-input"
-              type="number" min="5" max="3600" step="1"
-              value={cloudTimeoutSeconds}
-              onChange={event => { setCloudTimeoutSeconds(Number(event.target.value)) }}
-              onBlur={() => { commitCloudTimeout() }}
-              onKeyDown={event => { if (event.key === 'Enter') commitCloudTimeout() }}
-              required disabled={!settingsWritable}
-            />
-            <span className="dsh-ig-hint">{t('cloudTimeoutHint')}</span>
-            {cloudTimeoutMessage.length > 0 ? <span className="dsh-ig-status dsh-ig-status-error" role="status">{cloudTimeoutMessage}</span> : null}
-          </label>
-          <div className="dsh-ig-providers">
-            {IMAGE_PROVIDERS.flatMap(provider => [
-              ...(provider === 'comfyui' ? [renderKlingRow()] : []),
-              renderProviderRow(provider),
-              ...(provider === 'openai-compat' ? compatChannels.map(channel => renderCompatChannelRow(channel)) : []),
-            ])}
-          </div>
+            <div className="dsh-ig-channel-toolbar">
+              <div>
+                <span className="dsh-ig-section-title">{t('imageChannelsSection')}</span>
+                <span className="dsh-ig-count">{imageTotalCount}</span>
+              </div>
+              {renderChannelFilter(imageChannelFilter, setImageChannelFilter, imageTotalCount, t('channelsFilterLabel'))}
+            </div>
+            {renderChannelGroups(imageGroups, imageChannelFilter)}
+            <label className="dsh-ig-field dsh-ig-shared-timeout-field">
+              <span className="dsh-ig-label">{t('cloudTimeout')}</span>
+              <input
+                className="dsh-ig-input"
+                type="number" min="5" max="3600" step="1"
+                value={cloudTimeoutSeconds}
+                onChange={event => { setCloudTimeoutSeconds(Number(event.target.value)) }}
+                onBlur={() => { commitCloudTimeout() }}
+                onKeyDown={event => { if (event.key === 'Enter') commitCloudTimeout() }}
+                required disabled={!settingsWritable}
+              />
+              <span className="dsh-ig-hint">{t('cloudTimeoutHint')}</span>
+              {cloudTimeoutMessage.length > 0 ? <span className="dsh-ig-status dsh-ig-status-error" role="status">{cloudTimeoutMessage}</span> : null}
+            </label>
+            {providerMessage.length > 0 ? <p className={`dsh-ig-status${providerMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{providerMessage}</p> : null}
+          </> : <>
+            <div className="dsh-ig-settings-summary">
+              <div>
+                <span className="dsh-ig-summary-title">{t('videoChannelsSummaryTitle')}</span>
+                <span className="dsh-ig-hint">{t('videoChannelsSummary', { configured: String(videoConfiguredCount), total: String(videoTotalCount) })}</span>
+              </div>
+              <div className="dsh-ig-summary-controls">
+                <span className="dsh-ig-badge dsh-ig-badge-ok"><span className="dsh-ig-badge-dot" aria-hidden="true" />{t('channelsConfiguredCount', { count: String(videoConfiguredCount) })}</span>
+                <label className="dsh-ig-summary-select-label">
+                  <span className="dsh-ig-sr-only">{t('defaultVideoSource')}</span>
+                  <select className="dsh-ig-default-select" aria-label={t('defaultVideoSource')} value={defaultVideoSource} onChange={event => { selectDefaultVideoSource(event.target.value) }} disabled={!settingsWritable}>
+                    <option value="">{t('defaultOptionEmpty')}</option>
+                    {Object.values(videoRowsState).map(row => <option key={row.id} value={row.id}>{t('defaultOptionPrefix')} {row.label}</option>)}
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div className="dsh-ig-channel-toolbar">
+              <div>
+                <span className="dsh-ig-section-title">{t('videoChannelsSection')}</span>
+                <span className="dsh-ig-count">{videoTotalCount}</span>
+              </div>
+              {renderChannelFilter(videoChannelFilter, setVideoChannelFilter, videoTotalCount, t('channelsFilterLabel'))}
+            </div>
+            {renderChannelGroups(videoGroups, videoChannelFilter)}
+            <span className="dsh-ig-hint dsh-ig-default-hint">{t('defaultVideoSourceHint')}</span>
+            {videoMessage.length > 0 ? <p className={`dsh-ig-status${videoMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{videoMessage}</p> : null}
+          </>}
           <div className="dsh-ig-section">
             <span className="dsh-ig-section-title">{t('workspaceSection')}</span>
             <div className="dsh-ig-field">
@@ -2330,6 +2587,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             ) : null}
             {workspaceMessage.length > 0 ? <p className={`dsh-ig-status${workspaceMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{workspaceMessage}</p> : null}
           </div>
+          {settingsTab === 'image' ? <>
           <div className="dsh-ig-section">
             <span className="dsh-ig-section-title">{t('uiSection')}</span>
             <div className="dsh-ig-field">
@@ -2386,6 +2644,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               </div>
             </div>
           </div>
+          </> : null}
         </div>
     </li>
   )

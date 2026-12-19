@@ -7,6 +7,7 @@ import { klingApi } from '../src/video-kling.js'
 import { omniApi } from '../src/video-omni.js'
 import { seedanceApi } from '../src/video-seedance.js'
 import { selectVideoSource, videoSources } from '../src/video-sources.js'
+import { videoRows } from '../src/video-config.js'
 import { wanApi } from '../src/video-wan.js'
 
 interface Seen { method: string; path: string; headers: IncomingMessage['headers']; body: any }
@@ -196,17 +197,22 @@ describe('native video providers', () => {
     expect((await api.poll(submitted.id, signal)).status).toBe('completed')
     expect(google.seen[0]).toMatchObject({
       path: '/v1beta/interactions', headers: { 'x-goog-api-key': key },
-      body: { model: 'gemini-omni-1.2-flash', input: 'a cat', response_format: { type: 'video', aspect_ratio: '9:16', duration: '5s', resolution: '1080p' } },
+      body: {
+        model: 'gemini-omni-1.2-flash', input: 'a cat',
+        generation_config: { video_config: { task: 'text_to_video' } },
+        response_format: { type: 'video', aspect_ratio: '9:16', duration: '5s', resolution: '1080p' },
+      },
     })
     failure = { error: { message: 'quota exceeded' } }
     const native = omniApi({ base: google.url + '/v1beta/models/x:generateContent?alt=sse', key, signal })
     await native.submit({ ...input, reference: { mediaType: 'image/jpeg', data: 'YWJj' } }, signal)
     await expect(native.download('interaction', signal)).rejects.toThrow('Generate video HTTP 400: quota exceeded')
     expect(google.seen[1]?.body).toMatchObject({ input: [
-      { type: 'image', mime_type: 'image/jpeg', data: 'YWJj' }, { type: 'text', text: 'a cat' },
-    ] })
+      { type: 'text', text: 'a cat' }, { type: 'image', mime_type: 'image/jpeg', data: 'YWJj' },
+    ], generation_config: { video_config: { task: 'image_to_video' } } })
     await expect(native.poll('interaction', signal)).rejects.toThrow(/quota exceeded/)
     expect(google.seen[1]!.path).toBe('/v1beta/interactions')
+    await expect(native.submit({ ...input, size: '1:1' }, signal)).rejects.toThrow(/supports aspect_ratio 16:9 or 9:16/)
   })
 
   it('runs a ComfyUI video workflow and fetches the saved MP4', async () => {
@@ -320,5 +326,28 @@ describe('video source selection', () => {
     expect(() => selectVideoSource(many, undefined, 'nope')).toThrow(/Unknown OpenAI-compatible channel/)
     expect(selectVideoSource({ ...many, openaiCompatActiveChannel: 'muse' }).id).toBe('openai-compat:muse')
     expect(selectVideoSource({ ...many, openaiCompatVideoModel: 'default-video', openaiCompatBaseURL: 'https://a.example/v1' }).id).toBe('openai-compat:default')
+  })
+
+  it('uses independent credentials and endpoints for new video channels', () => {
+    const sources = videoSources({
+      googleEndpoint: 'https://image.example/google',
+      googleVideoModel: 'legacy-google',
+      videoChannels: {
+        google: { model: 'gemini-omni-1.2-flash', baseURL: 'https://video.example/google', keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY' },
+        'openai-compat:default': { model: 'relay/video', baseURL: 'https://video.example/relay', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY' },
+      },
+      openaiCompatBaseURL: 'https://image.example/relay',
+      openaiCompatVideoModel: 'legacy-relay',
+    })
+    expect(sources.find(source => source.id === 'google')).toMatchObject({ model: 'gemini-omni-1.2-flash', keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY' })
+    expect(videoRows({ videoChannels: { google: { model: 'gemini-omni-1.2-flash', baseURL: 'https://video.example/google', keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY' } }, googleEndpoint: 'https://image.example/google' }).find(row => row.id === 'google')).toMatchObject({ baseURL: 'https://video.example/google' })
+    expect(sources.find(source => source.id === 'google')?.api).toBeTypeOf('function')
+    expect(sources.find(source => source.id === 'openai-compat:default')).toMatchObject({ model: 'relay/video', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY' })
+    expect(sources.find(source => source.id === 'google')?.ready).toBe(true)
+    expect(videoSources({
+      videoChannels: { comfyui: { model: 'wan-t2v', baseURL: 'http://localhost:8188', workflows: [{ name: 'wan-t2v', json: '{}' }] } },
+      comfyuiBaseURL: 'http://image.example/comfy',
+    }).find(source => source.id === 'comfyui')).toMatchObject({ ready: true })
+    expect(videoRows({ comfyuiVideoWorkflow: 'legacy', comfyuiBaseURL: 'http://legacy.example/comfy' }).find(row => row.id === 'comfyui')).toMatchObject({ baseURL: 'http://legacy.example/comfy' })
   })
 })

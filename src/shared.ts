@@ -71,6 +71,7 @@ export const PREVIEW_ROUTE = pluginRoute('preview')
 export const VAULT_ROUTE = pluginRoute('vault')
 export const VIDEO_ROUTE = pluginRoute('video')
 export const VIDEO_STUDIO_ROUTE = pluginRoute('video-studio')
+export const VIDEO_CREDENTIAL_COPY_ROUTE = pluginRoute('video-credential-copy')
 
 export const VIDEO_RATIOS = ['16:9', '9:16', '1:1'] as const
 

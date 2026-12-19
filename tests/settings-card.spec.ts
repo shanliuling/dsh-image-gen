@@ -104,6 +104,39 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       for (const setup of hooks.snapshotEffects.splice(0)) setup()
     },
     rowText: () => text(row()),
+    videoTab: () => elements(render()).find(element => element.type === 'button' && text(element) === (lang === 'zh' ? '视频生成' : 'Video generation'))!.props.onClick(),
+    channelFilter: (label: string) => elements(render()).find(element => element.type === 'button' && text(element) === label)!.props.onClick(),
+    channelGroupIds: () => elements(render()).filter(element => element.props['data-channel-group'] !== undefined).map(element => element.props['data-channel-group'] as string),
+    activeChannelFilter: () => text(elements(render()).find(element => element.type === 'button' && element.props.className === 'dsh-ig-filter-active')!),
+    defaultSelect: () => elements(render()).find(element => element.props.className === 'dsh-ig-default-select')!,
+    videoRow: (id: string) => elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!,
+    videoExpand: (id: string) => {
+      const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
+      elements(item).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
+    },
+    videoText: (id: string) => text(elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!),
+    videoField: (id: string, label: string, value: string) => {
+      const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
+      const field = elements(item).find(element => element.type === 'label' && text(element).startsWith(label))!
+      elements(field).find(element => ['input', 'textarea', 'select'].includes(String(element.type)))!.props.onChange({ target: { value } })
+    },
+    videoValue: (id: string, label: string) => {
+      const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
+      const field = elements(item).find(element => element.type === 'label' && text(element).startsWith(label))!
+      return elements(field).find(element => ['input', 'textarea', 'select'].includes(String(element.type)))!.props.value
+    },
+    videoTypeKey: (id: string, value: string) => {
+      const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
+      elements(item).find(element => element.props.type === 'password')!.props.onChange({ target: { value } })
+    },
+    videoSave: (id: string) => {
+      const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
+      elements(item).find(element => element.type === 'form')!.props.onSubmit({ preventDefault() {} })
+    },
+    videoCopy: (id: string) => {
+      const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
+      return elements(item).find(element => element.type === 'button' && text(element) === (lang === 'zh' ? '从图片配置复制凭据' : 'Copy credential from image'))!.props.onClick()
+    },
     providerHeadChildren: () => elements(row()).find(element => element.props.className === 'dsh-ig-provider-head-row')!.props.children as Element[],
     addChannel: () => elements(render()).find(element => element.props['aria-label'] === (lang === 'zh' ? '新增 OpenAI 兼容渠道' : 'Add OpenAI-compatible channel'))!.props.onClick(),
     channelExists: () => channelRow() !== undefined,
@@ -135,6 +168,27 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('settings card credential actions', () => {
+  it('shows grouped configured channels first and reveals local channels with All', () => {
+    const form = formHarness('zh')
+    expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription'])
+    form.channelFilter('全部 11')
+    expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription', 'local'])
+    form.videoTab()
+    expect(form.channelGroupIds()).toEqual(['native', 'compat'])
+    form.channelFilter('全部 6')
+    expect(form.channelGroupIds()).toEqual(['native', 'compat', 'local'])
+  })
+
+  it('uses compact default selects without coupling image and video defaults', async () => {
+    const form = formHarness('zh')
+    form.defaultSelect().props.onChange({ target: { value: 'openai' } })
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('provider', 'openai'))
+    form.videoTab()
+    form.defaultSelect().props.onChange({ target: { value: 'google' } })
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoSource', 'google'))
+    expect(form.setSetting).not.toHaveBeenCalledWith('provider', 'google')
+  })
+
   it.each(['zh', 'en'])('saves and reopens the global cloud timeout in %s', async lang => {
     const form = formHarness(lang)
     const label = lang === 'zh' ? '云端生成超时（秒）' : 'Cloud generation timeout (seconds)'
@@ -481,6 +535,14 @@ describe('settings card compat channels', () => {
     expect(form.setSetting).not.toHaveBeenCalled()
   })
 
+  it('keeps a newly added channel visible when the configured filter is active', () => {
+    const form = formHarness()
+    expect(form.activeChannelFilter()).toBe('已配置')
+    form.addChannel()
+    expect(form.activeChannelFilter()).toMatch(/^全部 /)
+    expect(form.channelExists()).toBe(true)
+  })
+
   it('saves a newly added channel with its own endpoint and model', async () => {
     const form = formHarness()
     form.addChannel()
@@ -622,67 +684,89 @@ describe('settings card endpoint actions', () => {
 })
 
 describe('settings card video sources', () => {
-  it('saves a native video model on its image row without dropping other providers extras', async () => {
-    const form = formHarness('zh', { videoExtraBody: { kling: { settings: { resolution: '720p' } } } }, 'seedream')
-    expect(form.rowText()).toContain('视频模型（可选）')
-    expect(form.rowText()).not.toContain('视频附加字段')
-    form.field('视频模型', ' doubao-seedance-2-0-260128 ')
-    form.field('视频附加字段', '{"resolution":"1080p"}')
-    form.save()
-    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoExtraBody', {
-      kling: { settings: { resolution: '720p' } }, seedream: { resolution: '1080p' },
-    }))
-    expect(form.setSetting).toHaveBeenCalledWith('seedreamVideoModel', 'doubao-seedance-2-0-260128')
-    expect(form.setKey).not.toHaveBeenCalled()
+  it('keeps video controls out of the image tab and exposes a separate video tab', () => {
+    const form = formHarness('zh', { seedreamVideoModel: 'doubao-seedance-2-0-260128' }, 'seedream')
+    expect(form.rowText()).not.toContain('视频模型')
+    form.videoTab()
+    form.videoExpand('seedream')
+    expect(form.videoValue('seedream', '视频模型')).toBe('doubao-seedance-2-0-260128')
   })
 
-  it('offers video only on rows that have a video adapter', () => {
-    expect(formHarness('zh', {}, 'xai').rowText()).not.toContain('视频模型')
-    hooks.values = []
-    expect(formHarness('en', {}, 'google').rowText()).toContain('gemini-omni-1.2-flash')
+  it('saves native video settings into videoChannels without writing image fields', async () => {
+    const form = formHarness('zh', { seedreamVideoModel: 'old-video', videoExtraBody: { kling: { old: true } } }, 'seedream')
+    form.videoTab()
+    form.videoExpand('seedream')
+    form.videoField('seedream', '视频模型', ' doubao-seedance-2-0-260128 ')
+    form.videoField('seedream', '视频附加字段', '{"resolution":"1080p"}')
+    form.videoSave('seedream')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ seedream: expect.objectContaining({ model: 'doubao-seedance-2-0-260128', extraBody: { resolution: '1080p' } }) })))
+    expect(form.setSetting).not.toHaveBeenCalledWith('seedreamVideoModel', expect.anything())
   })
 
-  it('rejects invalid video JSON before any settings write', async () => {
+  it('rejects invalid video JSON before saving the video channel', async () => {
     const form = formHarness('zh', { dashscopeVideoModel: 'wan3.0-video' }, 'dashscope')
-    form.field('视频附加字段', '[1]')
-    form.save()
-    await vi.waitFor(() => expect(form.rowText()).toContain('合法的 JSON 对象'))
-    expect(form.setSetting).not.toHaveBeenCalled()
+    form.videoTab()
+    form.videoExpand('dashscope')
+    form.videoField('dashscope', '视频附加字段', '[1]')
+    form.videoSave('dashscope')
+    await vi.waitFor(() => expect(form.videoText('dashscope')).toContain('合法的 JSON 对象'))
+    expect(form.setSetting).not.toHaveBeenCalledWith('videoChannels', expect.anything())
   })
 
-  it('keeps relay video fields on the relay row', async () => {
-    const form = formHarness()
-    form.field('视频模型', 'muse/muse-video')
-    form.field('视频附加字段', '{"metadata":{"resolution":"720p"}}')
-    form.save()
-    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatVideoExtraBody', { metadata: { resolution: '720p' } }))
-    expect(form.setSetting).toHaveBeenCalledWith('openaiCompatVideoModel', 'muse/muse-video')
-    expect(form.setSetting).not.toHaveBeenCalledWith('videoExtraBody', expect.anything())
+  it('saves OpenAI-compatible video settings separately from the image channel', async () => {
+    const form = formHarness('zh', { openaiCompatBaseURL: 'https://image.example/v1', openaiCompatVideoModel: 'old-video' })
+    form.videoTab()
+    form.videoExpand('openai-compat:default')
+    form.videoField('openai-compat:default', '视频模型', 'muse/muse-video')
+    form.videoField('openai-compat:default', '视频附加字段', '{"metadata":{"resolution":"720p"}}')
+    form.videoSave('openai-compat:default')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ 'openai-compat:default': expect.objectContaining({ model: 'muse/muse-video', extraBody: { metadata: { resolution: '720p' } } }) })))
+    expect(form.setSetting).not.toHaveBeenCalledWith('openaiCompatVideoModel', expect.anything())
   })
 
-  it('saves the video-only Kling row with its own key, endpoint and model', async () => {
-    const form = formHarness('zh', {}, 'kling')
-    expect(form.urlValue()).toBe('https://api-beijing.klingai.com')
-    form.typeKey(' kling-key ')
-    form.typeURL('https://api-singapore.klingai.com')
-    form.field('视频模型', 'kling-4.0')
-    form.field('视频附加字段', '{"settings":{"resolution":"1080p"}}')
-    form.save()
-    await vi.waitFor(() => expect(form.setKey).toHaveBeenCalledWith('KLING_API_KEY', 'kling-key'))
-    expect(form.setSetting).toHaveBeenCalledWith('klingBaseURL', 'https://api-singapore.klingai.com')
-    expect(form.setSetting).toHaveBeenCalledWith('klingVideoModel', 'kling-4.0')
-    expect(form.setSetting).toHaveBeenCalledWith('videoExtraBody', { kling: { settings: { resolution: '1080p' } } })
-    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
-    expect(form.keyValue()).toBe('')
+  it('writes a Kling key to the independent video credential reference', async () => {
+    const form = formHarness('zh', { klingVideoModel: 'kling-4.0' }, 'openai-compat')
+    form.videoTab()
+    form.videoExpand('kling')
+    form.videoTypeKey('kling', ' kling-key ')
+    form.videoField('kling', '接口地址', 'https://api-singapore.klingai.com')
+    form.videoField('kling', '视频模型', 'kling-4.0')
+    form.videoSave('kling')
+    await vi.waitFor(() => expect(form.setKey).toHaveBeenCalledWith('DSH_VIDEO_GEN_KLING_KEY', 'kling-key'))
+    expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ kling: expect.objectContaining({ keyRef: 'DSH_VIDEO_GEN_KLING_KEY' }) }))
   })
 
-  it('stores the chosen ComfyUI video workflow and clears a stale one', async () => {
+  it('keeps an in-progress video draft when an unrelated setting changes', () => {
+    const form = formHarness('zh', { videoChannels: { google: { model: 'old-video', baseURL: 'https://video.example', keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY' } } }, 'google')
+    form.videoTab()
+    form.videoExpand('google')
+    form.videoField('google', '视频模型', 'draft-video')
+    form.hostSet('saveVideoToWorkspace', false)
+    form.syncScope()
+    expect(form.videoValue('google', '视频模型')).toBe('draft-video')
+  })
+
+  it('keeps the manual image-credential copy available for a new video row', async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ from: 'GEMINI_API_KEY', to: 'DSH_VIDEO_GEN_GOOGLE_KEY' })
+      return Response.json({ ok: true })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh', {}, 'google')
+    form.videoTab()
+    form.videoExpand('google')
+    form.videoCopy('google')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ google: expect.objectContaining({ keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY' }) })))
+  })
+
+  it('stores the selected ComfyUI video workflow in videoChannels', async () => {
     const workflows = [{ name: 'flux', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }, { name: 'wan-t2v', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }]
     const form = formHarness('zh', { comfyuiWorkflows: workflows, comfyuiVideoWorkflow: 'deleted' }, 'comfyui')
-    form.save()
-    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('comfyuiVideoWorkflow', ''))
-    form.field('视频工作流', 'wan-t2v')
-    form.save()
-    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('comfyuiVideoWorkflow', 'wan-t2v'))
+    form.videoTab()
+    form.videoExpand('comfyui')
+    form.videoField('comfyui', '视频工作流', 'wan-t2v')
+    form.videoSave('comfyui')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ comfyui: expect.objectContaining({ model: 'wan-t2v' }) })))
   })
 })

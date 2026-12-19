@@ -115,7 +115,7 @@ describe('video generation from a configured source', () => {
     expect(calls).toHaveLength(0)
     expect(await run(() => {}).done).toMatchObject({ status: 'completed' })
     expect(readImage).toHaveBeenCalledTimes(1)
-    expect(calls).toMatchObject([{ input: [{ type: 'image', mime_type: 'image/jpeg', data: 'ZnJhbWU=' }, { type: 'text', text: 'a dancer' }] }])
+    expect(calls).toMatchObject([{ input: [{ type: 'text', text: 'a dancer' }, { type: 'image', mime_type: 'image/jpeg', data: 'ZnJhbWU=' }] }])
     const record = await readVideo(task.id)
     expect(record?.reference).toEqual(reference)
     expect(JSON.stringify(record)).not.toContain('ZnJhbWU=')

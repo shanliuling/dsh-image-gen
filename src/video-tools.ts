@@ -6,7 +6,7 @@ import { mediaFolder, type Config } from './config.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 import { redactSecrets } from './redact.js'
 import { type VideoStudioInput, VIDEO_PROVIDERS, videoQuotaExhausted, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
-import { connectFailure, transientFailure, type VideoApi, type VideoRequest } from './video-api.js'
+import { connectFailure, transientFailure, videoRatio, type VideoApi, type VideoRequest } from './video-api.js'
 import { mergeVideos } from './video-film.js'
 import { readVideoReference } from './video-reference.js'
 import { durationRange, validateTimings } from './video-plan.js'
@@ -315,10 +315,16 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   const source = selectVideoSource(config, args.provider, args.channel)
   const model = (args.model ?? source.model).trim()
   validateTimings(durationRange(source.provider, model), shots, args.shotSeconds, args.seconds)
-  if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in Settings > Plugins > Image generation first.`)
+  if (source.provider === 'google') {
+    const ratio = videoRatio(args.size)
+    if (ratio !== undefined && ratio !== '16:9' && ratio !== '9:16') {
+      throw new Error('Gemini Omni video supports 16:9 or 9:16 only.')
+    }
+  }
+  if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in Settings > Plugins > Video generation first.`)
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
-  if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Image generation.`)
+  if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)
   const reference = args.reference !== undefined ? await readVideoReference(ctx, args.reference, source.provider, model) : undefined
   const key: string = stored
   const makeTask = (): VideoTask => ({

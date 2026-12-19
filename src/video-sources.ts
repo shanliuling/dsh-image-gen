@@ -1,14 +1,9 @@
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  DEFAULT_COMFYUI_BASE_URL, DEFAULT_COMFYUI_TIMEOUT_MS, DEFAULT_DASHSCOPE_ENDPOINT, DEFAULT_GOOGLE_ENDPOINT, DEFAULT_SEEDREAM_BASE_URL,
-  DASHSCOPE_API_KEY_ENV, GOOGLE_API_KEY_ENV, SEEDREAM_API_KEY_ENV, resolveComfyUIWorkflows, type Config,
-} from './config.js'
+import type { Config } from './config.js'
 import { providerTransport } from './provider-transport.js'
-import {
-  DEFAULT_KLING_BASE_URL, KLING_API_KEY_ENV, VIDEO_PROVIDER_NAMES, mergeComfyUIPrompt, resolveOpenAICompatChannel, resolveOpenAICompatChannels,
-  type ImageProvider, type VideoProvider,
-} from './shared.js'
+import { VIDEO_PROVIDER_NAMES, mergeComfyUIPrompt, type VideoProvider } from './shared.js'
+import { videoKeyRef, videoRows } from './video-config.js'
 import { openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
 import { comfyVideoApi } from './video-comfyui.js'
 import { klingApi } from './video-kling.js'
@@ -18,7 +13,7 @@ import { wanApi } from './video-wan.js'
 
 export const VIDEO_TIMEOUT_MS = 600_000
 
-/** One configured place a video can be generated: a relay channel or a native provider row. */
+/** One configured video source, shared by tools and the studio. */
 export interface VideoSource {
   id: string
   provider: VideoProvider
@@ -34,46 +29,35 @@ export interface VideoSource {
 }
 
 export function videoSources(config: Config): VideoSource[] {
-  const options = (provider: VideoProvider, base: string, key: string): VideoApiOptions => ({
-    base, key, strictDownloads: config.strictImageDownloads === true,
-    // Kling has no image row. It follows the process proxy until it gets its own setting.
-    transport: provider === 'kling' ? undefined : providerTransport(config.providerProxies, provider satisfies ImageProvider),
+  return videoRows(config).filter(row => row.model).map(row => {
+    const { provider, id, channel, label, model, baseURL, workflows = [] } = row
+    const keyRef = videoKeyRef(row)
+    const workflow = (name: string) => {
+      const found = workflows.find(entry => entry.name === name)
+      if (!found) throw new Error(`No ComfyUI workflow named "${name}" is configured. Available workflows: ${workflows.map(entry => entry.name).join(', ')}.`)
+      return found
+    }
+    return {
+      id, provider, label, model, ...(channel ? { channel } : {}), ...(keyRef ? { keyRef } : {}),
+      ready: Boolean(baseURL) && (provider !== 'comfyui' || workflows.some(w => w.name === model)),
+      timeoutMs: Math.max(VIDEO_TIMEOUT_MS, row.timeoutMs ?? 0), extra: row.extraBody ?? {},
+      prompt: (text, name) => provider === 'comfyui' ? mergeComfyUIPrompt(workflow(name).presetPrompt, text) : text,
+      api(key, name, signal) {
+        const options: VideoApiOptions = {
+          base: baseURL, key, strictDownloads: config.strictImageDownloads === true,
+          transport: provider === 'kling' ? undefined : providerTransport(config.providerProxies, provider),
+        }
+        switch (provider) {
+          case 'openai-compat': return openaiVideoApi(options)
+          case 'seedream': return seedanceApi(options)
+          case 'dashscope': return wanApi(options)
+          case 'kling': return klingApi(options)
+          case 'google': return omniApi({ ...options, signal })
+          case 'comfyui': return comfyVideoApi({ ...options, workflowJson: workflow(name).json })
+        }
+      },
+    }
   })
-  const sources: VideoSource[] = []
-  const add = (source: Pick<VideoSource, 'id' | 'provider' | 'label' | 'model' | 'api'> & Partial<VideoSource>) => {
-    if (source.model) sources.push({ ready: true, timeoutMs: VIDEO_TIMEOUT_MS, extra: {}, prompt: text => text, ...source })
-  }
-  for (const channel of resolveOpenAICompatChannels(config)) {
-    add({
-      id: 'openai-compat:' + channel.id, provider: 'openai-compat', channel: channel.id, label: channel.label,
-      model: channel.videoModel ?? '', keyRef: channel.keyRef, ready: Boolean(channel.baseURL.trim()), extra: channel.videoExtraBody ?? {},
-      api: key => openaiVideoApi(options('openai-compat', channel.baseURL, key)),
-    })
-  }
-  const native = (provider: Exclude<VideoProvider, 'openai-compat' | 'comfyui'>, model: string | undefined, base: string, keyRef: string,
-    api: (options: VideoApiOptions, signal: AbortSignal) => VideoApi) => add({
-    id: provider, provider, label: VIDEO_PROVIDER_NAMES[provider], model: model?.trim() ?? '', keyRef, ready: Boolean(base.trim()),
-    extra: config.videoExtraBody?.[provider] ?? {}, api: (key, _model, signal) => api(options(provider, base, key), signal),
-  })
-  native('seedream', config.seedreamVideoModel, config.seedreamBaseURL ?? DEFAULT_SEEDREAM_BASE_URL, SEEDREAM_API_KEY_ENV, seedanceApi)
-  native('dashscope', config.dashscopeVideoModel, config.dashscopeEndpoint ?? DEFAULT_DASHSCOPE_ENDPOINT, DASHSCOPE_API_KEY_ENV, wanApi)
-  native('kling', config.klingVideoModel, config.klingBaseURL ?? DEFAULT_KLING_BASE_URL, KLING_API_KEY_ENV, klingApi)
-  native('google', config.googleVideoModel, config.googleEndpoint ?? DEFAULT_GOOGLE_ENDPOINT, GOOGLE_API_KEY_ENV,
-    (options, signal) => omniApi({ ...options, signal }))
-  const workflows = resolveComfyUIWorkflows(config)
-  const workflow = (name: string) => {
-    const found = workflows.find(entry => entry.name === name)
-    if (!found) throw new Error(`No ComfyUI workflow named "${name}" is configured. Available workflows: ${workflows.map(entry => entry.name).join(', ')}.`)
-    return found
-  }
-  const base = config.comfyuiBaseURL ?? DEFAULT_COMFYUI_BASE_URL
-  add({
-    id: 'comfyui', provider: 'comfyui', label: VIDEO_PROVIDER_NAMES.comfyui, model: config.comfyuiVideoWorkflow?.trim() ?? '', ready: Boolean(base.trim()),
-    timeoutMs: Math.max(VIDEO_TIMEOUT_MS, config.comfyuiTimeoutMs ?? DEFAULT_COMFYUI_TIMEOUT_MS),
-    prompt: (text, name) => mergeComfyUIPrompt(workflow(name).presetPrompt, text),
-    api: (_key, name) => comfyVideoApi({ ...options('comfyui', base, ''), workflowJson: workflow(name).json }),
-  })
-  return sources
 }
 
 function describe(source: VideoSource): string {
@@ -89,7 +73,7 @@ export function selectVideoSource(config: Config, provider?: VideoProvider, chan
     if (!source) throw new Error('The selected video source is no longer configured. Choose another in the chat video menu.')
     return source
   }
-  const missing = 'Set a video model in Settings > Plugins > Image generation first.'
+  const missing = 'Set a video model in Settings > Plugins > Video generation first.'
   if (provider && provider !== 'openai-compat') {
     if (channel) throw new Error('channel is only valid with provider=openai-compat')
     const source = sources.find(entry => entry.provider === provider)
@@ -97,11 +81,15 @@ export function selectVideoSource(config: Config, provider?: VideoProvider, chan
     return source
   }
   const relays = sources.filter(entry => entry.provider === 'openai-compat')
-  const selected = resolveOpenAICompatChannel(config, channel).id
-  const active = relays.find(entry => entry.channel === selected)
-  if (active) return active
-  if (channel) throw new Error('Set the video model and base URL in the OpenAI-compatible channel settings first.')
+  if (channel) {
+    const selected = relays.find(entry => entry.channel === channel)
+    if (selected) return selected
+    if (channel === 'default') throw new Error('Set the video model and base URL in the OpenAI-compatible channel settings first.')
+    throw new Error('Unknown OpenAI-compatible channel "' + channel + '" in video settings.')
+  }
   const candidates = provider ? relays : sources
+  const active = relays.find(entry => entry.channel === (config.openaiCompatActiveChannel?.trim() || (config.openaiCompatVideoModel?.trim() ? 'default' : '')))
+  if (active) return active
   if (candidates.length === 1) return candidates[0]!
   if (!candidates.length) throw new Error(provider ? 'Set the video model and base URL in the OpenAI-compatible channel settings first.' : missing)
   throw new Error('Several video sources are configured. Select one: ' + candidates.map(describe).join(', '))

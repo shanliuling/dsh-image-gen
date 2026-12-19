@@ -1,4 +1,4 @@
-/** User-facing configuration for supported image providers. */
+import type { VideoSettings } from './video-config.js'
 import z from '@deepseek-ai/schemastery'
 import { compatEditFormat } from './watermark.js'
 import type { ProviderProxySettings } from './proxy-settings.js'
@@ -97,7 +97,7 @@ export type AspectRatio = typeof ASPECT_RATIOS[number]
 export type ImageSize = typeof IMAGE_SIZES[number]
 
 /** Bundle configuration from the profile patch and the Web settings page. */
-export interface Config {
+export interface Config extends VideoSettings {
   /** Opt in to public HTTPS:443 result downloads with pinned DNS and no redirects. */
   strictImageDownloads?: boolean
   providerProxies?: ProviderProxySettings
@@ -125,21 +125,6 @@ export interface Config {
   /** Editing model; empty reuses the generation model. */
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
-  openaiCompatVideoModel?: string
-  /** Pinned video source id. Empty keeps the legacy relay selection. */
-  videoSource?: string
-  /** Video request fields merged last, e.g. metadata for a relay dialect. */
-  openaiCompatVideoExtraBody?: Record<string, unknown>
-  /** Native video models share their image row's key, endpoint and proxy. Empty disables video. */
-  googleVideoModel?: string
-  seedreamVideoModel?: string
-  dashscopeVideoModel?: string
-  klingBaseURL?: string
-  klingVideoModel?: string
-  /** Name of the imported ComfyUI workflow that renders MP4 video. */
-  comfyuiVideoWorkflow?: string
-  /** Native video request fields per provider, merged last. */
-  videoExtraBody?: Record<string, Record<string, unknown>>
   openaiCompatQuality?: string
   /** Quality values accepted by this relay; independent of resolution tiers. */
   openaiCompatQualityOptions?: string[]
@@ -293,6 +278,15 @@ export const Config = z.object({
   openaiCompatActiveChannel: volatile(z.string().default('')),
   openaiCompatSupportsGif: volatile(z.boolean().default(false)),
   openaiCompatEditModel: volatile(z.string().default('')),
+  videoChannels: volatile(z.dict(z.object({
+    model: z.string().default(''),
+    label: z.string().default(''),
+    baseURL: z.string().default(''),
+    keyRef: z.string().default(''),
+    extraBody: z.dict(z.any()).default({}),
+    workflows: z.array(z.object({ name: z.string(), json: z.string(), presetPrompt: z.string().default('') })).default([]),
+    timeoutMs: z.number().min(1_000).max(3_600_000).default(600_000),
+  })).default({})),
   openaiCompatVideoModel: volatile(z.string().default('')),
   openaiCompatVideoExtraBody: volatile(z.dict(z.any()).default({})),
   googleVideoModel: volatile(z.string().default('')),

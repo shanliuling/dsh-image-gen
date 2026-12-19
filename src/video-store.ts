@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, link, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile, type FileHandle } from 'node:fs/promises'
+import { access, copyFile, link, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -175,7 +175,25 @@ export async function exportVideo(root: string, path: string, source: string, si
     await copyFile(source, staging)
     signal.throwIfAborted()
     // Publish without overwriting an existing file or following a symlink.
-    await link(staging, target)
+    try {
+      await link(staging, target)
+    } catch (cause) {
+      // Windows can report ERROR_ACCESS_DENIED/EPERM for a hard-link collision
+      // where POSIX reports EEXIST. Preserve the public conflict contract.
+      const code = (cause as NodeJS.ErrnoException).code
+      if (code === 'EPERM' || code === 'EACCES') {
+        try {
+          await access(target)
+          const conflict = new Error(`Target already exists: ${target}`) as NodeJS.ErrnoException
+          conflict.code = 'EEXIST'
+          conflict.path = target
+          throw conflict
+        } catch (probeError) {
+          if ((probeError as NodeJS.ErrnoException).code === 'EEXIST') throw probeError
+        }
+      }
+      throw cause
+    }
     return target
   } finally {
     await unlink(staging).catch(() => {})
