@@ -2483,6 +2483,12 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     if (row.provider === 'comfyui') return row.videoWorkflow.trim().length > 0 ? 'configured' : 'unconfigured'
     return readinessFromKeyStatus(row.keyStatus)
   }
+  const videoSourceAvailable = (row: VideoRowState): boolean => {
+    if (!row.model.trim() || !row.baseURL.trim()) return false
+    if (row.provider === 'comfyui') return row.workflows.some(workflow => workflow.name === row.videoWorkflow.trim())
+    return row.keyStatus === 'configured'
+  }
+  const videoSourceRows = Object.values(videoRowsState).filter(row => videoSourceAvailable(row) || row.id === defaultVideoSource)
   const imageGroupEntries = (providers: readonly Provider[]): SettingsChannelEntry[] => providers.map(provider => ({
     id: provider,
     readiness: imageReadiness(provider),
@@ -2613,7 +2619,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   <span className="dsh-ig-sr-only">{t('defaultVideoSource')}</span>
                   <select className="dsh-ig-default-select" aria-label={t('defaultVideoSource')} value={defaultVideoSource} onChange={event => { selectDefaultVideoSource(event.target.value) }} disabled={!settingsWritable}>
                     <option value="">{t('defaultOptionEmpty')}</option>
-                    {Object.values(videoRowsState).map(row => <option key={row.id} value={row.id}>{t('defaultOptionPrefix')} {row.label}</option>)}
+                    {defaultVideoSource && !videoRowsState[defaultVideoSource] ? <option value={defaultVideoSource} disabled>{t('defaultOptionPrefix')} {defaultVideoSource}</option> : null}
+                    {videoSourceRows.map(row => <option key={row.id} value={row.id} disabled={!videoSourceAvailable(row)}>{t('defaultOptionPrefix')} {row.label}</option>)}
                   </select>
                 </label>
               </div>

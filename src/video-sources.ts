@@ -29,7 +29,10 @@ export interface VideoSource {
 }
 
 export function videoSources(config: Config): VideoSource[] {
-  return videoRows(config).filter(row => row.model).map(row => {
+  return videoRows(config).filter(row => {
+    if (!row.model.trim() || !row.baseURL.trim()) return false
+    return row.provider !== 'comfyui' || row.workflows?.some(workflow => workflow.name === row.model) === true
+  }).map(row => {
     const { provider, id, channel, label, model, baseURL, workflows = [] } = row
     const keyRef = videoKeyRef(row)
     const workflow = (name: string) => {

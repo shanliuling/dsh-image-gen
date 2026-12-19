@@ -295,6 +295,11 @@ describe('video source selection', () => {
     expect(sources[1]!.prompt('a cat', 'm')).toBe('a cat')
   })
 
+  it('does not expose a source until its endpoint is configured', () => {
+    expect(videoSources({ videoChannels: { google: { model: 'gemini-omni-1.2-flash', baseURL: '' } } })).toEqual([])
+    expect(videoSources({ videoChannels: { google: { model: 'gemini-omni-1.2-flash', baseURL: 'https://video.example' } } }).map(source => source.id)).toEqual(['google'])
+  })
+
   it('keeps the selected video source independent of the image provider and relay', () => {
     const config = {
       provider: 'google' as const, googleVideoModel: 'gemini-omni-1.2-flash', videoSource: 'google',

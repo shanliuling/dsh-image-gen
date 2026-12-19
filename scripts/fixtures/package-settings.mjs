@@ -134,6 +134,8 @@ async function card(ctx, provider = 'openai-compat') {
   const targetRow = row()
   assert.ok(targetRow, `Missing ${provider}; rendered rows: ${JSON.stringify(rows().map(node => text(node.findByProps({ className: 'dsh-ig-provider-name' }))))}`)
   await act(async () => { targetRow.findByProps({ className: 'dsh-ig-provider-head' }).props.onClick() })
+  const advanced = () => row().findByProps({ 'data-provider-advanced-disclosure': '' })
+  await act(async () => { advanced().props.onClick() })
   const input = type => row().findAllByType('input').find(element => element.props.type === type)
   const field = label => row().findAllByType('label').find(element => text(element).trimStart().startsWith(label)).findByType('input')
   const save = async () => { await act(async () => { row().findByType('form').props.onSubmit({ preventDefault() {} }) }) }
