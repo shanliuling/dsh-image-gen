@@ -96,6 +96,14 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       const field = elements(render()).find(element => element.type === 'label' && text(element).startsWith(label))!
       return elements(field).find(element => element.type === 'input')!
     },
+    fetchedModelOptions: () => {
+      const field = elements(render()).find(element => element.type === 'label' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
+      return elements(field).filter(element => element.type === 'option').map(element => ({ value: element.props.value, label: text(element) }))
+    },
+    chooseFetchedModel: (value: string) => {
+      const field = elements(render()).find(element => element.type === 'label' && text(element).startsWith(lang === 'zh' ? '已拉取模型' : 'Fetched models'))!
+      elements(field).find(element => element.type === 'select')!.props.onChange({ target: { value } })
+    },
     syncScope: () => {
       for (const setup of hooks.scopeEffects.splice(0)) setup()
       // React reruns the field-sync effect when the snapshot state changes.
@@ -477,6 +485,25 @@ describe('settings card credential actions', () => {
     form.click('拉取模型')
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
     expect(JSON.parse(fetch.mock.calls[2]![1].body as string)).toEqual({ provider: 'openai-compat', action: 'models' })
+  })
+
+  it('shows fetched official models separately without replacing the current default', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true,
+      models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare'],
+    }) }))
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh', { openaiModel: 'gpt-image-2.6-flare' }, 'openai')
+
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.fetchedModelOptions().map(option => option.value)).toEqual([
+      '', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare',
+    ]))
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
+
+    form.chooseFetchedModel('gpt-image-2.6-sunburst')
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-sunburst')
   })
 
   it.each(['拉取模型', '测试连接'])('disables saving until the outstanding %s request finishes', async action => {

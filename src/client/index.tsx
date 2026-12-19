@@ -1792,6 +1792,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const compatModelChoices = provider === 'openai-compat'
       ? resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, ...row.modelOptions] })
       : []
+    const fetchedModelChoices = provider === 'openai-compat'
+      ? []
+      : [...new Set(row.modelOptions.map(model => model.trim()).filter(Boolean))]
     return (
       <div className="dsh-ig-provider-body">
         <form onSubmit={(event) => { event.preventDefault(); void saveProviderRow(provider, channel) }}>
@@ -1879,6 +1882,24 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               )
             ) : null}
           </label>
+          {fetchedModelChoices.length > 0 ? (
+            <label className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('fetchedModels')}</span>
+              <select
+                className="dsh-ig-input"
+                value=""
+                onChange={event => {
+                  const selected = event.target.value.trim()
+                  if (selected.length > 0) update({ model: selected })
+                }}
+                disabled={!settingsWritable}
+              >
+                <option value="">{t('fetchedModelsSelectPlaceholder')}</option>
+                {fetchedModelChoices.map(id => <option key={id} value={id}>{id}{row.model.trim() === id ? ' · ' + t('defaultModelTag') : ''}</option>)}
+              </select>
+              <span className="dsh-ig-hint">{t('fetchedModelsHint')}</span>
+            </label>
+          ) : null}
           {provider === 'openai-compat' && compatModelChoices.length > 0 ? (
             <div className="dsh-ig-field">
               <span className="dsh-ig-label">{t('availableModels')}</span>
