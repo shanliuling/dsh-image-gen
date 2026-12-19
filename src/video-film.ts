@@ -1,13 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { joinMp4 } from './video-remux.js'
-import type { VideoAsset } from './shared.js'
+import type { VideoAsset, VideoHistoryAsset } from './shared.js'
 import { MAX_VIDEO_BYTES } from './video-api.js'
 import { readVideoForZip, saveVideoBytes, storeVideo, type StoredVideo } from './video-store.js'
 
 class FilmError extends Error {}
 
 /** Join finished clips in the given order into one stored MP4 that keeps their original audio. */
-export async function mergeVideos(ctx: Context, film: { id: string; title: string }, owner: string, clips: VideoAsset[],
+export async function mergeVideos(ctx: Context, film: { id: string; title: string; storyboard?: VideoHistoryAsset['storyboard'] }, owner: string, clips: VideoAsset[],
   signal: AbortSignal, target?: { root: string; path: string }): Promise<StoredVideo> {
   if (clips.reduce((sum, clip) => sum + clip.bytes, 0) > MAX_VIDEO_BYTES) throw new FilmError('Combined clips exceed 256 MB.')
   const start = Date.now()
@@ -21,10 +21,14 @@ export async function mergeVideos(ctx: Context, film: { id: string; title: strin
   }
   async function* chunks() { yield bytes }
   const { info, source, warning } = await saveVideoBytes(ctx, chunks(), signal, target)
-  const workspaceId = clips[0]?.workspaceId
-  const asset = { ...(workspaceId ? { workspaceId } : {}), id: film.id, model: clips[0]!.model, prompt: film.title,
+  const first = clips[0]!
+  const workspaceId = first.workspaceId
+  const asset = { ...(workspaceId ? { workspaceId } : {}), ...(first.provider ? { provider: first.provider } : {}),
+    ...(first.channel ? { channel: first.channel } : {}), ...(first.size ? { size: first.size } : {}),
+    id: film.id, model: first.model, prompt: film.title,
     ...info, createdAt: Date.now(), warnings: warning ? [warning] : [] }
-  const record = { owner, asset, ...source, elapsed: Math.floor((Date.now() - start) / 1000), clipIds: clips.map(clip => clip.id) }
+  const record = { owner, asset, ...source, elapsed: Math.floor((Date.now() - start) / 1000), clipIds: clips.map(clip => clip.id),
+    ...(film.storyboard ? { storyboard: film.storyboard } : {}) }
   await storeVideo(record)
   return record
 }

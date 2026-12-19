@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FilePathSource, Input, MP4 } from 'mediabunny'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -129,6 +130,12 @@ describe('merging clips', () => {
 
   const list = process.env.DSH_FILM_TEST_LIST
   it.runIf(list)('merges real ordered MP4s via the verified store and restores the resulting record', async () => {
+    // The MP4 movie duration can include AAC padding. Cuts follow the picture track.
+    async function picture(path: string) {
+      using input = new Input({ formats: [MP4], source: new FilePathSource(path) })
+      const video = (await input.getPrimaryVideoTrack())!
+      return { seconds: await video.computeDuration(), packets: (await video.computePacketStats()).packetCount }
+    }
     const files = (await readFile(list!, 'utf8')).trim().split(/\r?\n/).map(line => /^file '(.+)'$/.exec(line)![1]!)
     const home = await mkdtemp(join(tmpdir(), 'dsh-film-test-'))
     const ctx = {} as Context
@@ -137,17 +144,24 @@ describe('merging clips', () => {
     vi.stubEnv('PATH', '')
     try {
       const clips: VideoAsset[] = []
+      const sources = await Promise.all(files.map(picture))
       for (const [i, path] of files.entries()) {
         const { info, source } = await saveVideoBytes(ctx, createReadStream(path), signal, { root: home, path: 'shots/' + i + '.mp4' })
-        const asset = { ...clip(), ...info, workspaceId: 'test' }
+        const asset = { ...clip(), ...info, workspaceId: 'test', provider: 'google' as const, size: '9:16' }
         await storeVideo({ ...source, owner: 'chat', asset, elapsed: 0 })
         clips.push(asset)
       }
       const id = randomUUID()
-      await mergeVideos(ctx, { id, title: 'Story' }, 'chat', clips, signal, { root: home, path: 'out/film.mp4' })
+      const storyboard = { prompt: 'Full prompt', shots: clips.map(clip => clip.prompt), shotSeconds: sources.map(s => Math.round(s.seconds)) }
+      await mergeVideos(ctx, { id, title: 'Story', storyboard }, 'chat', clips, signal, { root: home, path: 'out/film.mp4' })
       const record = await readVideo(id)
-      expect(record?.asset.workspaceId).toBe('test')
-      expect(record?.asset.seconds).toBeCloseTo(clips.reduce((n, item) => n + item.seconds, 0), 1)
+      expect(record?.asset).toMatchObject({ workspaceId: 'test', provider: 'google', size: '9:16' })
+      expect(record?.storyboard).toEqual(storyboard)
+      const output = await picture(join(home, 'out/film.mp4'))
+      const seconds = sources.reduce((n, item) => n + item.seconds, 0)
+      expect(record?.asset.seconds).toBeCloseTo(seconds, 2)
+      expect(output.seconds).toBeCloseTo(seconds, 2)
+      expect(output.packets).toBe(sources.reduce((n, item) => n + item.packets, 0))
       expect(record?.clipIds).toEqual(clips.map(item => item.id))
     } finally {
       vi.unstubAllEnvs()

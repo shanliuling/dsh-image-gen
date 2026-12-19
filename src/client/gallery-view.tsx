@@ -47,6 +47,7 @@ import {
   getGalleryThumbStats,
   isVideo,
   type GalleryMedia,
+  type GalleryVideo,
   type MediaFilter,
   type GalleryItem,
 } from './gallery-store.js'
@@ -66,7 +67,7 @@ import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } f
 
 import { DICT, type DictKey } from './gallery-i18n.js'
 import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBlob, formatStorageBytes, galleryDownloadName, imageMediaTypeOf, persistGalleryRecord, postZipDownload, syncVaultRefs, vaultKeysOf, vaultProfileId, type GalleryStorageStats } from './gallery-media.js'
-import { galleryRows, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
+import { galleryRows, videoGroupId, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
 import { GalleryCard, GalleryClipGroup, GalleryVideoCard, type GalleryCardActions } from './gallery-card.js'
 import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPreview } from './gif-gallery.js'
 
@@ -112,14 +113,15 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const [activeTab, setActiveTab] = useState<TabKey>(defaultTab ?? 'gallery')
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
-  const [videoDraft, setVideoDraft] = useState('')
-  useEffect(() => { if (activeTab !== 'video-studio') setVideoDraft('') }, [activeTab])
+  const [videoSource, setVideoSource] = useState<{ asset: GalleryVideo; parentId?: string }>()
+  // Consume once on mount, so changing workspaces cannot replay this handoff into another draft.
+  useEffect(() => { if (activeTab === 'video-studio') setVideoSource(undefined) }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
   const [openInfiniteCanvasRequest, setOpenInfiniteCanvasRequest] = useState<number | undefined>(undefined)
   const openInfiniteCanvasNonceRef = useRef(0)
   const [items, setItems] = useState<GalleryItem[]>([])
-  const [openGroup, setOpenGroup] = useState<string>()
+  const [openGroup, setOpenGroup] = useState<{ id: string; film: boolean }>()
   const listScroll = useRef(0)
   const [renderLimit, setRenderLimit] = useState(GALLERY_RENDER_BATCH)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -458,7 +460,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const matchingItems = useMemo(() => {
     return scopedItems
       .filter((item) => {
-        const provider = isVideo(item) ? 'openai-compat' : item.provider
+        const provider = item.provider ?? 'openai-compat'
         // Provider filter
         if (selectedProvider !== 'all' && provider !== selectedProvider) {
           return false
@@ -495,20 +497,26 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       })
   }, [scopedItems, selectedProvider, selectedRatio, deferredSearch, sortBy, onlyCurrentWorkspace, activeWorkspace, videoWorkspace])
 
+  const { rows, groups, films } = useMemo(() => galleryRows(matchingItems, false), [matchingItems])
   const counts = useMemo(() => {
-    const videos = matchingItems.filter(isVideo).length
-    return { all: matchingItems.length, images: matchingItems.length - videos, videos }
-  }, [matchingItems])
-  const mediaItems = useMemo(() => mediaFilter === 'all' ? matchingItems
-    : matchingItems.filter(item => isVideo(item) === (mediaFilter === 'videos')), [matchingItems, mediaFilter])
+    const videos = rows.filter(row => isVideo(row.item)).length
+    return { all: rows.length, images: rows.length - videos, videos }
+  }, [rows])
 
   // Render the grid in batches so a very large library does not mount every
   // card on first paint; select-all still works on the full filtered list.
   const galleryFilterKey = [activeTab, mediaFilter, selectedProvider, selectedRatio, deferredSearch, sortBy, String(onlyCurrentWorkspace), activeWorkspace?.path ?? ''].join('|')
-  const { rows, groups } = useMemo(() => galleryRows(mediaItems, false), [mediaItems])
-  const clips = openGroup ? groups.get(openGroup) : undefined
-  const filteredItems = clips ?? mediaItems
-  const visibleRows = useMemo(() => clips ? galleryRows(clips, true).rows : rows, [clips, rows])
+  const clips = openGroup && (openGroup.film ? films : groups).get(openGroup.id)
+  const parentFilm = openGroup?.film ? rows.find(row => row.item.id === openGroup.id)?.item : undefined
+  const visibleRows = useMemo(() => clips ? galleryRows(clips, true).rows : mediaFilter === 'all' ? rows
+    : rows.filter(row => isVideo(row.item) === (mediaFilter === 'videos')), [clips, rows, mediaFilter])
+  // Lightbox arrows follow the grid. Hidden originals are only selectable in their own view.
+  const filteredItems = useMemo(() => visibleRows.map(row => row.clips?.[0] ?? row.item), [visibleRows])
+  const selectableItems = useMemo(() => visibleRows.flatMap(row => row.clips ?? [row.item]), [visibleRows])
+  const openClips = (id: string, film: boolean) => {
+    listScroll.current = bodyRef.current?.scrollTop ?? 0
+    setOpenGroup({ id, film })
+  }
 
   useLayoutEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = openGroup ? 0 : listScroll.current
@@ -543,10 +551,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   }, [visibleRows.length, renderLimit])
 
   // Count of items belonging to the current workspace (before other search/filter criteria)
-  const workspaceItemsCount = useMemo(() => {
-    return scopedItems.filter(item => isVideo(item)
+  const [workspaceItemsCount, libraryCount] = useMemo(() => {
+    const workspaceItems = scopedItems.filter(item => isVideo(item)
       ? videoInWorkspace(item, videoWorkspace)
-      : isItemInWorkspace(item, activeWorkspace)).length
+      : isItemInWorkspace(item, activeWorkspace))
+    const total = galleryRows(scopedItems, false).rows.length
+    return [workspaceItems.length === scopedItems.length ? total : galleryRows(workspaceItems, false).rows.length, total]
   }, [scopedItems, activeWorkspace, videoWorkspace])
 
   // Current item index in the active filtered sequence
@@ -821,13 +831,13 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   }
 
   const handleSelectAll = () => {
-    setSelectedIds(new Set(filteredItems.map((i) => i.id)))
+    setSelectedIds(new Set(selectableItems.map((i) => i.id)))
   }
 
   const handleInvertSelect = () => {
     setSelectedIds((prev) => {
       const next = new Set<string>()
-      for (const item of filteredItems) {
+      for (const item of selectableItems) {
         if (!prev.has(item.id)) {
           next.add(item.id)
         }
@@ -860,6 +870,9 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     if (selectedIds.size === 0) return []
     return library.filter((item) => selectedIds.has(item.id))
   }, [library, selectedIds])
+  const selectedRows = useMemo(() => selectedIds.size ? visibleRows.filter(row =>
+    row.clips ? row.clips.some(clip => selectedIds.has(clip.id)) : selectedIds.has(row.item.id)).length : 0,
+  [visibleRows, selectedIds])
   const selectedVideoIds = useMemo(() => selectedItems.filter(isVideo).map(item => item.id), [selectedItems])
   const selectedImageIds = useMemo(() => selectedItems.filter(item => !isVideo(item)).map(item => item.id), [selectedItems])
 
@@ -1330,6 +1343,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               <option value="openai-compat">{t('filterOpenAICompat')}</option>
               <option value="seedream">{t('filterSeedream')}</option>
               <option value="dashscope">{t('filterDashScope')}</option>
+              <option value="kling">Kling</option>
               <option value="xai">{t('filterXAI')}</option>
               <option value="zhipu">{t('filterZhipu')}</option>
               <option value="comfyui">{t('filterComfyUI')}</option>
@@ -1362,7 +1376,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               />
               <span className="dsh-ig-workspace-filter-text">{t('filterCurrentWorkspace')}</span>
               <span className="dsh-ig-workspace-filter-badge">
-                {workspaceItemsCount}/{scopedItems.length}
+                {workspaceItemsCount}/{libraryCount}
               </span>
             </label>
           </div>
@@ -1436,7 +1450,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             handleExitManage()
             setOpenGroup(undefined)
           }}><ChevronLeft size={15} />{t('backToList')}</button>
-          {t('clipGroup')} · {t('clipCount', { n: String(clips.length) })}
+          {parentFilm ? <>
+            {t('originalCount', { n: String(clips.length) })}
+            <button type="button" className="dsh-ig-clip-back" onClick={() => {
+              handleExitManage()
+              setOpenGroup(undefined)
+              openPreviewItem(parentFilm)
+            }}><Clapperboard size={14} />{t('playFilm')}</button>
+          </> : <>{t('clipGroup')} · {t('clipCount', { n: String(clips.length) })}</>}
         </div>}
         {videos.error && <div className="dsh-ig-library-note" role="alert">{videos.error}</div>}
         {pendingVideos > 0 && activeTab === 'gallery' && mediaFilter !== 'images' &&
@@ -1477,17 +1498,16 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             </div>
           ) : (
             <div className="dsh-ig-gallery-grid">
-              {visibleRows.slice(0, renderLimit).map(({ item, clips: group }, index) => {
+              {visibleRows.slice(0, renderLimit).map(({ item, clips: group, originals }, index) => {
                 if (group) return <GalleryClipGroup key={item.id} clips={group} t={t}
                   isManageMode={isManageMode} isSelected={group.every(clip => selectedIds.has(clip.id))}
                   onSelect={event => handleToggleSelect(index, event)}
                   onDelete={() => requestDelete(group)}
-                  onOpen={() => {
-                    listScroll.current = bodyRef.current?.scrollTop ?? 0
-                    setOpenGroup(group[0]!.clipGroup)
-                  }} />
+                  onOpen={() => openClips(videoGroupId(group[0]!)!, false)} />
                 const common = { lang, index, isManageMode, isSelected: selectedIds.has(item.id), t, actions: cardActions }
-                return isVideo(item) ? <GalleryVideoCard key={item.id} item={item} {...common} /> : <GalleryCard key={item.id} item={item} {...common} />
+                return isVideo(item) ? <GalleryVideoCard key={item.id} item={item} {...common}
+                  {...(originals ? { originals: originals.length, onOpen: () => openClips(item.id, true) } : {})}
+                  {...(clips ? { position: index + 1 } : {})} /> : <GalleryCard key={item.id} item={item} {...common} />
               })}
               {visibleRows.length > renderLimit && (
                 <div ref={gallerySentinelRef} className="dsh-ig-gallery-sentinel" aria-hidden="true" />
@@ -1495,7 +1515,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             </div>
           )
         ) : activeTab === 'video-studio' ? (
-          <VideoStudio lang={lang} initialPrompt={videoDraft} workspaceId={videoWorkspace?.workspaceId} />
+          <VideoStudio key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
+            {...(videoSource ? { initialSource: videoSource } : {})} workspaceId={videoWorkspace?.workspaceId} />
         ) : activeTab === 'inspiration' ? (
           <InspirationView locale={locale} onUsePrompt={useInspirationPrompt} onUseReference={useInspirationReference} />
         ) : (
@@ -1510,7 +1531,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         <div className="dsh-ig-batch-bar">
           <div className="dsh-ig-batch-bar-left">
             <span className="dsh-ig-batch-counter">
-              {t('selectedCount', { n: String(selectedIds.size) })}
+              {t('selectedCount', { n: String(selectedRows) })}
+              {selectedRows < selectedIds.size && t('selectedFiles', { n: String(selectedIds.size) })}
             </span>
             <button
               type="button"
@@ -1942,12 +1964,16 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               </button>
 
               {isVideo(preview) ? <>
+                {!clips && films.has(preview.id) && <button className="dsh-ig-lightbox-btn" type="button" onClick={() => {
+                  handleClosePreview()
+                  openClips(preview.id, true)
+                }}><Clapperboard size={14} />{t('originalCount', { n: String(films.get(preview.id)!.length) })}<ChevronRight size={13} /></button>}
                 <a className="dsh-ig-lightbox-btn" href={videoUrl(preview.id) + '&download=1'} download>
                   <Download size={14} />{t('downloadVideo')}
                 </a>
                 <button className="dsh-ig-lightbox-btn" type="button" onClick={() => {
                   handleClosePreview()
-                  setVideoDraft(preview.prompt)
+                  setVideoSource({ asset: preview, ...(openGroup ? { parentId: openGroup.id } : {}) })
                   setActiveTab('video-studio')
                 }}><Clapperboard size={14} />{t('useVideoPrompt')}</button>
               </> : <>

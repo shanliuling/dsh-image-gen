@@ -294,7 +294,7 @@ describe('DSH client compatibility', () => {
     }
     const toolRegistrations = harness.slotRegistrations.filter(({ options }) =>
       options.name === 'tool.call.toolview')
-    expect(toolRegistrations.map(({ options }) => options.key)).toEqual(['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result', 'merge_videos'])
+    expect(toolRegistrations.map(({ options }) => options.key)).toEqual(['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result', 'merge_videos', 'plan_video'])
     for (const { options } of toolRegistrations) {
       expect((options.inject as () => unknown)()).toMatchObject({ promoted: true })
     }

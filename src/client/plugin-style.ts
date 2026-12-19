@@ -212,6 +212,9 @@ button.dsh-ig-library-note{cursor:pointer}
 .dsh-ig-video-tile canvas,.dsh-ig-video-tile video{width:100%;height:100%;object-fit:cover}
 .dsh-ig-video-tile video{position:absolute;inset:0;pointer-events:none}
 .dsh-ig-video-open{position:absolute;right:9px;bottom:9px;display:flex;gap:5px;align-items:center;border:0;border-radius:5px;background:#0b1225bf;color:white;font-size:12px;font-weight:500;padding:3px 7px;cursor:pointer;font-variant-numeric:tabular-nums}
+.dsh-ig-video-parts{left:9px;right:auto;gap:3px;backdrop-filter:blur(6px);padding-inline:6px}
+button.dsh-ig-video-parts:is(:hover,:focus-visible){background:var(--dsw-alias-brand-primary,#366bf5)}
+@media(max-width:680px){.dsh-ig-video-tile .dsh-ig-video-open{font-size:11px;gap:2px;padding-inline:4px;bottom:6px}.dsh-ig-video-parts{left:5px}}
 .dsh-ig-video-tile a,.dsh-ig-lightbox-actions a{text-decoration:none}
 .dsh-ig-gallery-card:focus-within .dsh-ig-card-toolbar{opacity:1;pointer-events:auto}
 .dsh-ig-page-in-sidebar .dsh-ig-library-controls{padding-inline:14px}

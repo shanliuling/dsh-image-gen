@@ -2,6 +2,8 @@
 // module-scope environment probe runs (#40, #172); see css-supports-shim.ts.
 import './tl/css-supports-shim.js'
 import { videoDefinition, VideoResultNode, VideoToolRow, watchVideoJob } from './video-view.js'
+import { videoPlanDefinition, VideoPlanCard } from './video-plan-card.js'
+import { VIDEO_BOARD_STYLE } from './video-board-style.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
 import { useEffect, useId, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
@@ -195,7 +197,7 @@ type SettingsCardProps = PropsRuntime<'settings.plugins.tab'> & InjectFace<Setti
 type SlotInject = (key: string, factory: () => () => void) => void
 
 interface ModernUiConversation {
-  events: { register(definition: ReturnType<typeof createImageResultDefinition> | typeof videoDefinition): () => void }
+  events: { register(definition: ReturnType<typeof createImageResultDefinition> | typeof videoDefinition | typeof videoPlanDefinition): () => void }
 }
 
 /** Right-sidebar tab-type registration id (DSH 0.1.5 `sidebarRightTabs`). */
@@ -314,6 +316,7 @@ export function apply(ctx: Context): void {
     const style = document.createElement('style')
     style.dataset.plugin = 'dsh-image-gen'
     style.textContent = `${PLUGIN_STYLE}\n${GIF_STYLE}\n${STUDIO_STYLE}\n${INSPIRATION_STYLE}\n${PROVIDER_PILL_STYLE}\n${TL_CSS}\n${TL_THEME_CSS}`
+    style.textContent += VIDEO_BOARD_STYLE
     document.head.appendChild(style)
     return () => {
       style.remove()
@@ -350,6 +353,10 @@ export function apply(ctx: Context): void {
         inject: () => ({ locale }),
       }, PromotedImageResultNode))
       owner.effect(() => uiConversation.events.register(videoDefinition), 'dsh-image-gen: video result node')
+      owner.effect(() => uiConversation.events.register(videoPlanDefinition), 'dsh-image-gen: video plan node')
+      ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
+        name: 'conversation.chat.node', key: videoPlanDefinition.kind, inject: () => ({ locale }),
+      }, VideoPlanCard))
       ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
         name: 'conversation.chat.node',
         key: videoDefinition.kind,
@@ -485,7 +492,7 @@ export function apply(ctx: Context): void {
     inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
   }, GeneratedImageCard))
 
-  for (const key of ['generate_video', 'video_result', 'merge_videos']) {
+  for (const key of ['generate_video', 'video_result', 'merge_videos', 'plan_video']) {
     ctx.slots.inject('tool.call.toolview', () => register({
       name: 'tool.call.toolview', key,
       inject: (sessionId: string) => ({

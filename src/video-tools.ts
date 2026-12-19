@@ -8,6 +8,7 @@ import { redactSecrets } from './redact.js'
 import { VIDEO_PROVIDERS, videoQuotaExhausted, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
 import { connectFailure, transientFailure, type VideoApi, type VideoRequest } from './video-api.js'
 import { mergeVideos } from './video-film.js'
+import { durationRange, validateTimings } from './video-plan.js'
 import { parameterWarnings } from './video-mp4.js'
 import { selectVideoSource, videoKey, VIDEO_TIMEOUT_MS } from './video-sources.js'
 import { checkVideoPath, saveVideoBytes, readVideo, storeVideo, type StoredVideo } from './video-store.js'
@@ -42,6 +43,9 @@ export interface VideoTask {
   shotCount?: number
   shot?: { filmId: string; shotIndex: number; shotCount: number }
   workspaceId?: string
+  provider?: VideoProvider
+  channel?: string
+  size?: string
   id: string
   owner: string
   model: string
@@ -78,7 +82,8 @@ type Result = ReturnType<typeof snapshot>
 const warningsSchema = { type: 'array', items: { type: 'string' }, required: true } as const
 const videoSchema = { type: 'object', additionalProperties: false, properties: {
   filmId: { type: 'string' }, shotIndex: { type: 'integer' }, shotCount: { type: 'integer' },
-  workspaceId: { type: 'string' },
+  workspaceId: { type: 'string' }, provider: { type: 'string' }, channel: { type: 'string' }, size: { type: 'string' },
+  requestedSeconds: { type: 'string' },
   id: { type: 'string', required: true }, prompt: { type: 'string', required: true },
   model: { type: 'string', required: true }, createdAt: { type: 'number', required: true },
   seconds: { type: 'number', required: true }, width: { type: 'integer', required: true },
@@ -248,7 +253,11 @@ async function generate(ctx: Context, config: Config, api: VideoApi, task: Video
   if (!root && config.saveVideoToWorkspace !== false) task.warnings.push('No active workspace. The video was saved in DSH attachments.')
   if (source.savedTo) task.savedTo = source.savedTo
   task.warnings.push(...parameterWarnings(info, request.size, request.seconds))
-  const asset = { ...task.shot, ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}), id: task.id, model: task.model, prompt: request.prompt, createdAt: task.createdAt, ...info, warnings: task.warnings }
+  const asset = { ...task.shot, ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}),
+    ...(task.provider ? { provider: task.provider } : {}), ...(task.channel ? { channel: task.channel } : {}),
+    ...(task.size ? { size: task.size } : {}), ...(request.seconds ? { requestedSeconds: request.seconds } : {}),
+    id: task.id, model: task.model, prompt: request.prompt,
+    createdAt: task.createdAt, ...info, warnings: task.warnings }
   await storeVideo({ owner: task.owner, asset, ...source, elapsed: snapshot(task).elapsed_seconds })
   task.asset = asset
   task.status = 'completed'
@@ -283,6 +292,8 @@ export function videoTasks<T extends VideoTask = VideoTask>(ctx: Context) {
 }
 
 interface VideoInput {
+  shotSeconds?: number[]
+  reuse?: ReadonlyMap<number, VideoAsset>
   workspaceId?: string
   prompt: string
   shots?: string[]
@@ -298,18 +309,18 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   if (args.seconds !== undefined && !/^[1-9]\d*$/.test(args.seconds)) throw new Error('seconds must be a positive integer string')
   if (args.size !== undefined && !args.size.trim()) throw new Error('size cannot be blank')
   const shots = args.shots
-  if (shots && (shots.length < 2 || shots.length > 32 || shots.some(shot => !shot.trim()))) {
-    throw new Error('shots must contain 2 to 32 non-empty scene descriptions in playback order')
-  }
   const source = selectVideoSource(config, args.provider, args.channel)
   const model = (args.model ?? source.model).trim()
+  validateTimings(durationRange(source.provider, model), shots, args.shotSeconds, args.seconds)
   if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in Settings > Plugins > Image generation first.`)
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
   if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Image generation.`)
   const key: string = stored
   const makeTask = (): VideoTask => ({
-    ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), id: randomUUID(), owner, model,
+    ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), provider: source.provider,
+    ...(source.channel ? { channel: source.channel } : {}), ...(args.size ? { size: args.size.trim() } : {}),
+    id: randomUUID(), owner, model,
     createdAt: Date.now(), status: 'submitting', controller: new AbortController(), warnings: [],
   })
   const task = makeTask()
@@ -325,6 +336,8 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     const cancel = task.controller.signal
     task.status = 'processing'
     const completed: VideoAsset[] = []
+    for (const [index, asset] of args.reuse ?? []) completed[index] = asset
+    task.clips = completed.filter(Boolean)
     let next = 0
     let failure: Error | undefined
     let timeoutFailure = false
@@ -333,13 +346,15 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     async function worker() {
       while (!failure && next < plan.length && !cancel.aborted) {
         const index = next++
+        if (completed[index]) continue
         const clip = makeTask()
         clip.shot = { filmId: task.id, shotIndex: index + 1, shotCount: plan.length }
         const timeout = AbortSignal.timeout(source.timeoutMs)
         const signal = AbortSignal.any([timeout, cancel])
         try {
           const prompt = source.prompt(args.prompt.trim() + '\n' + plan[index]!.trim(), model)
-          await generate(ctx, config, source.api(key, model, signal), clip, { ...request, prompt }, signal, cancel,
+          const seconds = args.shotSeconds?.[index]
+          await generate(ctx, config, source.api(key, model, signal), clip, { ...request, prompt, ...(seconds ? { seconds: String(seconds) } : {}) }, signal, cancel,
             () => {}, root)
           completed[index] = clip.asset!
           task.clips = completed.filter(Boolean)
@@ -377,7 +392,9 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     }
     progress('Joining video clips')
     const title = args.prompt.trim().split('\n')[0]!.slice(0, 150)
-    const film = await mergeVideos(ctx, { id: task.id, title }, owner, completed, cancel, videoTarget(config, task.id, root, path))
+    const cut = { id: task.id, title, ...(args.shotSeconds
+      ? { storyboard: { prompt: args.prompt, shots: plan, shotSeconds: args.shotSeconds } } : {}) }
+    const film = await mergeVideos(ctx, cut, owner, completed, cancel, videoTarget(config, task.id, root, path))
     task.asset = film.asset
     if (film.savedTo) task.savedTo = film.savedTo
     task.warnings.push(...film.asset.warnings)
@@ -407,13 +424,13 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   }
 }
 
-export function registerVideoTools(ctx: Context, current: () => Config): void {
+export function registerVideoTools(ctx: Context, current: () => Config, hasPlanner = () => false): void {
   const jobs = ctx.get('jobs') as Jobs
   const tasks = videoTasks(ctx)
 
   ctx.tools.register(defineTool({
     name: 'generate_video',
-    description: 'Generate a video on explicit request. For a multi-shot story or a video longer than one clip, plan the scenes yourself and make ONE generate_video call with shots, even when the user only describes the idea. Each shot is a separate paid generation. The plugin joins them in order with original sound. For a single clip omit shots. Returns one task_id immediately. Call video_result once to wait and deliver. Do not inspect files, run shell commands, poll or perform extra editing.',
+    description: 'Generate one video on explicit request. Prefer a single clip when the duration fits. For a story or a video longer than one clip use plan_video when available. Only on clients without plan_video use ordered shots here. Each shot is a separate paid generation. Call video_result once to wait and deliver.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Single video prompt, or a short film title followed by shared characters and style for all shots.' },
       shots: { type: 'array', items: { type: 'string' }, description: 'For ONE story only, 2–32 ordered scene prompts. Use the fewest shots needed. Do not combine independent alternatives.' },
@@ -427,6 +444,7 @@ export function registerVideoTools(ctx: Context, current: () => Config): void {
     output: submittedOutput(),
     async execute(args, exec): Promise<Result & { job_id: string }> {
       const owner = ownerOf(exec)
+      if (args.shots && hasPlanner()) throw new Error('Use plan_video with shots and total_seconds first. No paid request was made.')
       if (args.path !== undefined) {
         checkVideoPath(args.path)
         if (!exec.agent?.session.header.cwd) throw new Error('Cannot save path without a session workspace')

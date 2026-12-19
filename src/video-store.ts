@@ -10,7 +10,7 @@ import { videoInfo } from './video-mp4.js'
 import { MAX_VIDEO_BYTES } from './video-api.js'
 import { prepareWorkspaceImageDir } from './workspace-save.js'
 import { resolveDshHome } from './vault-store.js'
-import type { VideoAsset } from './shared.js'
+import type { VideoAsset, VideoHistoryAsset } from './shared.js'
 
 type VideoSource =
   | { ref: FileAttachmentRef; savedTo?: string; sha256?: never }
@@ -18,6 +18,7 @@ type VideoSource =
 
 export type StoredVideo = VideoSource & {
   clipIds?: string[]
+  storyboard?: VideoHistoryAsset['storyboard']
   owner: string
   asset: VideoAsset
   elapsed: number
@@ -55,17 +56,20 @@ export async function readVideo(id: string): Promise<StoredVideo | undefined> {
 }
 
 /** Only surface workbench outputs here. Chat results are scoped to their session. */
-export async function videoHistory(owner: string): Promise<VideoAsset[]> {
+export async function videoHistory(owner: string): Promise<VideoHistoryAsset[]> {
   const dir = videoDir()
   const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return []
     throw error
   })
-  const assets: VideoAsset[] = []
+  const assets: VideoHistoryAsset[] = []
   for (const name of names) {
     if (!name.endsWith('.json')) continue
     const record = await readVideo(name.slice(0, -5)).catch(() => undefined)
-    if (record?.owner === owner && record.asset?.id + '.json' === name) assets.push(record.asset)
+    if (record?.owner === owner && record.asset?.id + '.json' === name) {
+        assets.push({ ...record.asset, ...(record.clipIds?.length ? { clipIds: record.clipIds } : {}),
+          ...(record.storyboard ? { storyboard: record.storyboard } : {}) })
+    }
   }
   return assets.sort((a, b) => b.createdAt - a.createdAt)
 }

@@ -3,7 +3,10 @@ import type { DictKey } from './gallery-i18n.js'
 
 interface GalleryRow {
   item: GalleryMedia
+  /** A batch without a film is selected as a group. */
   clips?: GalleryVideo[]
+  /** A film is selected on its own. Its sources are managed inside the film. */
+  originals?: GalleryVideo[]
 }
 
 /** Shift selection follows visible cards, including every matching clip in each group. */
@@ -23,27 +26,58 @@ export function toggleGalleryRow(
   return next
 }
 
-/** Group only the clips surviving the current filters, at the first matching position. */
+export function videoGroupId(video: GalleryVideo) {
+  return video.clipGroup ?? video.filmId
+}
+
+function shotOrder(clip: GalleryVideo) {
+  return clip.clipIndex ?? (clip.shotIndex ?? 1) - 1
+}
+
+/** Only group records in the filtered set. Never infer relationships from timestamps or prompts. */
 export function galleryRows(items: GalleryMedia[], expanded: boolean) {
   const groups = new Map<string, GalleryVideo[]>()
-  if (!expanded) {
-    for (const item of items) {
-      if (!isVideo(item) || !item.clipGroup) continue
-      const clips = groups.get(item.clipGroup)
-      if (clips) clips.push(item)
-      else groups.set(item.clipGroup, [item])
-    }
-  }
+  const films = new Map<string, GalleryVideo[]>()
   const rows: GalleryRow[] = []
-  items.forEach(item => {
-    const clips = isVideo(item) && item.clipGroup ? groups.get(item.clipGroup) : undefined
-    if (!clips || clips.length < 2) rows.push({ item })
-    else if (clips[0] === item) rows.push({ item, clips })
-  })
-  for (const clips of groups.values()) {
-    clips.sort((a, b) => (a.clipIndex ?? 0) - (b.clipIndex ?? 0))
+  if (expanded) return { rows: items.map((item): GalleryRow => ({ item })), groups, films }
+  const videos = new Map<string, GalleryVideo>()
+  const batches = new Map<string, GalleryVideo[]>()
+  for (const item of items) {
+    if (!isVideo(item)) continue
+    videos.set(item.id, item)
+    const key = videoGroupId(item)
+    if (!key) continue
+    const clips = batches.get(key)
+    if (clips) clips.push(item)
+    else batches.set(key, [item])
   }
-  return { rows, groups }
+  const children = new Set<string>()
+  for (const film of videos.values()) {
+    // Legacy chat records link clipGroup to the film. A loose batch instead
+    // uses its first clip's ID as the key, which must not turn it into a film.
+    if (!film.clipIds?.length && videoGroupId(film)) continue
+    const originals = film.clipIds?.length
+      ? Array.from(new Set(film.clipIds), id => videos.get(id)).filter((c): c is GalleryVideo => !!c && c !== film)
+      : batches.get(film.id)
+    if (!originals?.length) continue
+    if (!film.clipIds?.length) originals.sort((a, b) => shotOrder(a) - shotOrder(b))
+    films.set(film.id, originals)
+    for (const c of originals) children.add(c.id)
+  }
+  for (const item of items) {
+    if (!isVideo(item)) { rows.push({ item }); continue }
+    const originals = films.get(item.id)
+    if (originals) { rows.push({ item, originals }); continue }
+    if (children.has(item.id)) continue
+    const key = videoGroupId(item)
+    if (!key) { rows.push({ item }); continue }
+    if (groups.has(key)) continue
+    const clips = batches.get(key)!.filter(c => !children.has(c.id) && !films.has(c.id))
+    clips.sort((a, b) => shotOrder(a) - shotOrder(b))
+    groups.set(key, clips)
+    rows.push(clips.length > 1 ? { item, clips } : { item })
+  }
+  return { rows, groups, films }
 }
 
 export function formatRelativeTime(

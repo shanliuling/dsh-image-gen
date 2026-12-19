@@ -5,7 +5,7 @@
  */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { clearGalleryThumbs, deleteGalleryThumbs } from './gallery-thumbs.js'
-import type { ImageProvider, StudioWatermark, VideoAsset } from '../shared.js'
+import type { ImageProvider, StudioWatermark, VideoAsset, VideoHistoryAsset } from '../shared.js'
 
 export {
   GALLERY_THUMB_MAX_AGE_MS,
@@ -55,7 +55,7 @@ export interface GalleryItem {
 
 const DB_NAME = 'dsh_image_gen_db'
 const DB_VERSION = 5
-export interface GalleryVideo extends VideoAsset {
+export interface GalleryVideo extends VideoHistoryAsset {
   clipGroup?: string
   clipIndex?: number
   isFavorite?: boolean

@@ -51,7 +51,9 @@ import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
 import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
 import { registerVideoTools } from './video-tools.js'
-import { videoSources } from './video-sources.js'
+import { selectVideoSource, videoSources } from './video-sources.js'
+import { durationRange } from './video-plan.js'
+import { createVideoPlans, registerPlanTool } from './video-plans.js'
 import { videoStudioHandler } from './video-studio-route.js'
 import { readVideoForZip, serveVideo } from './video-store.js'
 
@@ -338,6 +340,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
   }, 'dsh-image-gen: request image cache upkeep')
   let webAdmission: WebAdmission | undefined
+  let hasVideoPlanner = false
   const getWebAdmission = () => resolveWebAdmission(webAdmission, current().requireHostAdmission === true)
   ctx.inject(['connection'], (connectionCtx: Context) => {
     const check: WebAdmission = request => connectionCtx.connection.requestRejection(request)
@@ -350,7 +353,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
     registerSubscriptionRoutes(webCtx, subscriptionManager, getWebAdmission)
-    const videoStudio = videoStudioHandler(webCtx, current)
+    const plans = createVideoPlans(webCtx, current)
+    registerPlanTool(webCtx, current, plans)
+    hasVideoPlanner = true
+    webCtx.effect(() => () => { hasVideoPlanner = false }, 'dsh-image-gen: video planning')
+    const videoStudio = videoStudioHandler(webCtx, current, plans)
     webCtx.effect(() => register({
       kind: 'exact', path: VIDEO_STUDIO_ROUTE, handler: videoStudio,
     }), 'dsh-image-gen: video studio route')
@@ -510,13 +517,25 @@ export function apply(ctx: Context, config: Config = {}): void {
     }), 'dsh-image-gen: canvas context')
   })
   ctx.inject(['jobs'], owner => {
-    registerVideoTools(owner, current)
+    registerVideoTools(owner, current, () => hasVideoPlanner)
     owner.inject(['systemPrompt'], scope => {
       scope.effect(() => scope.systemPrompt.context({
         name: 'dsh-image-gen:video', order: 61,
-        text: () => videoSources(current()).some(source => source.ready)
-          ? 'For a fresh video request, start directly with generate_video. Omit provider, channel and model unless the user explicitly names one. The saved video choice is independent of the image model and previous videos. For one film use a single call with ordered shots and per-shot seconds, then video_result({task_ids:[id]}) once. It waits and delivers the finished MP4 with original audio. Skip workspace inspection, shell tools, progress polling and extra editing unless requested. Report failures without repeating paid generation.'
-          : '',
+        text: () => {
+          const config = current()
+          if (!videoSources(config).some(source => source.ready)) return ''
+          let limits = 'Clip limits unknown. Follow model defaults for unspecified durations.'
+          try {
+            const source = selectVideoSource(config)
+            const r = durationRange(source.provider, source.model)
+            if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
+          } catch { /* The tool will ask the user to choose the channel. */ }
+          return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
+            + (hasVideoPlanner
+              ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
+              : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')
+            + ' Never resubmit failed paid work or inspect files unless asked.'
+        },
       }), 'dsh-image-gen: video tool context')
     })
   })

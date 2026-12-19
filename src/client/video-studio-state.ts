@@ -1,9 +1,108 @@
 import { useEffect, useState } from 'react'
-import { VIDEO_STUDIO_ROUTE, type VideoAsset, type VideoStudioState, type VideoStudioTask } from '../shared.js'
-import { type GalleryVideo, galleryVideos, subscribeGallery, syncGalleryVideos } from './gallery-store.js'
+import { VIDEO_RATIOS, VIDEO_STUDIO_ROUTE, type VideoAsset, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioState, type VideoStudioTask } from '../shared.js'
+import { type GalleryVideo, galleryVideos, isVideo, subscribeGallery, syncGalleryVideos } from './gallery-store.js'
+import { galleryRows, getItemRatio, videoGroupId } from './gallery-format.js'
+import type { PlanAction } from '../video-plans.js'
+import { durationRange, inputError, type VideoPlan } from '../video-plan.js'
+
+export function planRequest(id: string, action: PlanAction) {
+  return videoRequest<VideoPlan>('?plan=' + encodeURIComponent(id), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(action),
+  })
+}
+
+export function usePlanStatus(id?: string, revision?: number) {
+  // A chat card is addressed by its original ID even when the visible version changes.
+  const [loaded, setLoaded] = useState<{ id: string; plan: VideoPlan }>()
+  const [error, setError] = useState('')
+  const [reload, refresh] = useState(0)
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const check = async () => {
+      try {
+        const next = await planRequest(id, { action: 'read' })
+        if (!active) return
+        setLoaded(old => old?.id === id && old.plan.id === next.id
+          && old.plan.revision > next.revision ? old : { id, plan: next })
+        setError('')
+        if (next.task && running(next.task)) timer = setTimeout(check, 2200)
+      } catch (cause) {
+        if (active) setError((cause as Error).message)
+      }
+    }
+    void check()
+    return () => { active = false; clearTimeout(timer) }
+  }, [id, revision, reload])
+  return { plan: loaded && loaded.id === id ? loaded.plan : undefined,
+    error, reload: () => refresh(n => n + 1) }
+}
 
 export function running(task: VideoStudioTask): boolean {
   return ['submitting', 'processing', 'downloading'].includes(task.status)
+}
+
+export interface StudioEntry {
+  id: string
+  prompt: string
+  createdAt: number
+  asset?: VideoHistoryAsset
+  parts?: VideoAsset[]
+  task?: VideoStudioTask
+}
+
+/** Reopen a finished asset with the parameters that are safe to reuse. */
+export function videoInputFromAsset(asset: VideoHistoryAsset): VideoStudioInput {
+  const size = VIDEO_RATIOS.find(ratio => ratio === asset.size)
+    ?? VIDEO_RATIOS.find(ratio => ratio === getItemRatio(asset)) ?? '9:16'
+  const provider = asset.provider ?? (asset.channel ? 'openai-compat' : undefined)
+  const base = { size, ...(provider ? { provider } : {}),
+    ...(provider === 'openai-compat' && asset.channel ? { channel: asset.channel } : {}) }
+  if (asset.storyboard) {
+    const { prompt, shots, shotSeconds } = asset.storyboard
+    const input = { ...base, prompt, shots, shotSeconds }
+    if (Array.isArray(shots) && Array.isArray(shotSeconds) && !inputError(input, durationRange())) return input
+  }
+  const seconds = asset.requestedSeconds && /^[1-9]\d?$/.test(asset.requestedSeconds) ? asset.requestedSeconds
+    : Number.isFinite(asset.seconds) && asset.seconds > 0 ? String(Math.max(1, Math.round(asset.seconds))) : undefined
+  return { ...base, prompt: asset.prompt, ...(seconds ? { seconds } : {}) }
+}
+
+/** A source may be shared by several cuts. Prefer the work the user opened. */
+export function studioSelection(entries: StudioEntry[], selected: string, partId: string) {
+  const entry = entries.find(c => c.id === selected)
+    ?? entries.find(c => c.parts?.some(part => part.id === selected))
+  const part = entry?.id === selected ? partId : selected
+  return { entry, partIndex: entry?.parts?.findIndex(item => item.id === part) ?? -1 }
+}
+
+/** Keep one history slot while shots arrive and when the finished film replaces the job. */
+export function studioEntries(items: GalleryVideo[], tasks: VideoStudioTask[]) {
+  const entries = new Map<string, StudioEntry>()
+  for (const task of tasks) {
+    if (!entries.has(task.task_id)) entries.set(task.task_id, {
+      id: task.task_id, prompt: task.prompt, createdAt: task.createdAt, task,
+      ...(task.clips?.length ? { parts: task.clips } : {}),
+      ...(task.asset ? { asset: task.asset } : {}),
+    })
+  }
+  for (const { item, clips, originals } of galleryRows(items, false).rows) {
+    if (!isVideo(item)) continue
+    const key = videoGroupId(item)
+    const job = key && entries.get(key)
+    if (job && job.task) {
+      job.parts = job.task.clips?.length ? job.task.clips : clips ?? [item]
+      continue
+    }
+    if (clips && key) {
+      entries.set(key, { id: key, prompt: clips[0]!.prompt, createdAt: item.createdAt, parts: clips })
+    } else {
+      entries.set(item.id, { id: item.id, prompt: item.prompt, createdAt: item.createdAt, asset: item,
+        ...(originals ? { parts: originals } : {}) })
+    }
+  }
+  return [...entries.values()].sort((a, b) => b.createdAt - a.createdAt)
 }
 
 export async function videoRequest<T>(query: string, init?: RequestInit): Promise<T> {
@@ -40,15 +139,21 @@ export function useStudioVideos(zh: boolean, enabled = true) {
           setChannels(state.channels)
           setDefaultSource(state.defaultSource)
         }
-        const assets = new Map<string, VideoAsset>()
+        const assets = new Map<string, GalleryVideo>()
         for (const asset of state.history ?? []) assets.set(asset.id, asset)
-        for (const { asset } of state.tasks) if (asset && !synced.has(asset.id)) assets.set(asset.id, asset)
+        for (const { asset, clips } of state.tasks) {
+          for (const clip of clips ?? []) if (!synced.has(clip.id)) assets.set(clip.id, clip)
+          if (asset && !synced.has(asset.id) && !assets.has(asset.id)) {
+            assets.set(asset.id, clips?.length ? { ...asset, clipIds: clips.map(c => c.id) } : asset)
+          }
+        }
         await syncGalleryVideos([...assets.values()])
         if (!active) return
         for (const id of assets.keys()) synced.add(id)
         setTasks(state.tasks)
         setError('')
         if (state.tasks.some(running)) timer = setTimeout(() => void check(true), 2500)
+        else if (poll) void check()
       } catch (cause) {
         if (!active) return
         setError((zh ? '视频同步失败，正在重试。' : 'Sync failed. Retrying. ') + (cause as Error).message)

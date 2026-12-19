@@ -113,7 +113,8 @@ describe('video generation from a configured source', () => {
     expect(task.warnings).toEqual(['Requested 8s, received 5s.', 'Requested 9:16, received 1280x720.'])
     expect(saved).toHaveLength(1)
     expect(saved[0]!.equals(file)).toBe(true)
-    expect((await readVideo(task.id))?.owner).toBe('session')
+    expect(await readVideo(task.id)).toMatchObject({ owner: 'session',
+      asset: { provider: 'seedream', size: '9:16', requestedSeconds: '8', seconds: 5 } })
   })
 
   it('delivers from a relay that answers succeeded with a link instead of /content', async () => {

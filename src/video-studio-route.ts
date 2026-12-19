@@ -8,8 +8,8 @@ import { getDshWorkspacesFull } from './workspace-save.js'
 import { selectVideoSource, videoSources, videoKey } from './video-sources.js'
 import { videoHistory } from './video-store.js'
 import { prepareVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
+import { STUDIO_OWNER as OWNER, type VideoPlans, type PlanAction } from './video-plans.js'
 
-const OWNER = 'video-studio'
 
 export function parseVideoStudioRequest(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid video request')
@@ -40,17 +40,26 @@ function describe(task: StudioJob): VideoStudioTask {
 
 // Standalone workbench requests have no agent session. The plugin owns their
 // lifetime so a page refresh or a closed HTTP connection cannot cancel a job.
-export function videoStudioHandler(ctx: Context, current: () => Config) {
+export function videoStudioHandler(ctx: Context, current: () => Config, plans?: VideoPlans) {
   const jobs = videoTasks<StudioJob>(ctx)
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!sameOrigin(req) || req.headers['sec-fetch-site'] === 'cross-site') return jsonError(res, 403, 'origin-rejected')
     for (const [id, job] of jobs) {
       if (job.finishedAt && Date.now() - job.finishedAt > 3_600_000) jobs.delete(id)
     }
+    const query = new URL(req.url ?? '/', 'http://localhost').searchParams
+    if (query.has('plan') && plans) {
+      if (req.method !== 'POST' || req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') return jsonError(res, 400, 'expected-json')
+      try {
+        const request = JSON.parse(await readBody(req, 320 * 1024)) as PlanAction
+        if (req.aborted || res.destroyed) return
+        return json(res, 200, await plans.access(query.get('plan')!, request))
+      } catch (err) { return jsonError(res, 400, redactSecrets((err as Error).message)) }
+    }
     if (req.method === 'GET') {
       try {
-        const query = new URL(req.url ?? '/', 'http://localhost').searchParams
-        if (query.has('poll')) return json(res, 200, { tasks: [...jobs.values()].map(describe) })
+        const tasks = [...jobs.values()].map(describe).concat(plans?.studioJobs() ?? [])
+        if (query.has('poll')) return json(res, 200, { tasks })
         const config = current()
         const channels = await Promise.all(videoSources(config).map(async source => ({
           id: source.id, provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), label: source.label, model: source.model,
@@ -61,7 +70,7 @@ export function videoStudioHandler(ctx: Context, current: () => Config) {
           try { defaultSource = selectVideoSource(config).id } catch { /* No unambiguous default. */ }
         }
         if (query.has('channels')) return json(res, 200, { channels, defaultSource })
-        return json(res, 200, { channels, defaultSource, tasks: [...jobs.values()].map(describe), history: await videoHistory(OWNER) })
+        return json(res, 200, { channels, defaultSource, tasks, history: await videoHistory(OWNER) })
       } catch {
         return jsonError(res, 500, 'Video studio unavailable')
       }

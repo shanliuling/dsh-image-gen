@@ -366,8 +366,8 @@ export function GalleryClipGroup({ clips, t, onOpen, isManageMode, isSelected, o
 }
 
 export const GalleryVideoCard = memo(function GalleryVideoCard({
-  item, index, isManageMode, isSelected, t, actions,
-}: GalleryCardProps<GalleryVideo>) {
+  item, index, isManageMode, isSelected, t, actions, originals, onOpen, position,
+}: GalleryCardProps<GalleryVideo> & { originals?: number; onOpen?: () => void; position?: number }) {
   const [hovered, setHovered] = useState(false)
   const duration = Math.round(item.seconds)
   const src = videoUrl(item.id)
@@ -385,6 +385,11 @@ export const GalleryVideoCard = memo(function GalleryVideoCard({
         </button>
         <VideoThumbnail asset={item} pixels={480} />
         {hovered && !isManageMode && <video src={src} muted playsInline autoPlay loop />}
+        {originals && !isManageMode && <button type="button" className="dsh-ig-video-open dsh-ig-video-parts"
+          onClick={event => { event.stopPropagation(); onOpen?.() }}>
+          <Film size={13} />{t('originalCount', { n: String(originals) })}<ChevronRight size={12} />
+        </button>}
+        {position && <span className="dsh-ig-video-open dsh-ig-video-parts">{String(position).padStart(2, '0')}</span>}
         <button type="button" className="dsh-ig-video-open" aria-label={t('playVideo') + ' ' + item.prompt}>
           <Play size={12} fill="currentColor" />
           {Math.floor(duration / 60)}:{String(duration % 60).padStart(2, '0')}

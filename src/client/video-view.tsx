@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ChevronLeft, ChevronRight, Download, Film } from 'lucide-react'
-import { videoQuotaExhausted, videoUrl, type VideoAsset } from '../shared.js'
+import { videoQuotaExhausted, videoUrl, type VideoAsset, type VideoStudioInput } from '../shared.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
-import { syncGalleryVideos } from './gallery-store.js'
+import { syncGalleryVideos, type GalleryVideo } from './gallery-store.js'
 
 type Language = 'zh' | 'en'
 interface VideoState { film?: VideoAsset; assets: readonly VideoAsset[]; seq: number }
@@ -133,6 +133,12 @@ function LiveVideoProgress({ watch, id, zh }: { watch: NonNullable<VideoWatch>; 
 /** Tool rows stay compact. Full prompts and diagnostic output remain inspectable. */
 export function VideoToolRow(props: PropsRuntime<'tool.call.toolview'> & { locale?: LocaleService; watch?: VideoWatch }) {
   const zh = !props.locale?.getSnapshot?.().active?.startsWith('en')
+  if (props.toolName === 'plan_video') {
+    const failed = props.phase === 'result' && props.block.isError
+    return <button type="button" onClick={props.inspect} style={{ font: 'inherit', color: 'inherit', opacity: .8 }}>
+      {failed ? zh ? '视频方案失败，查看详情' : 'Video plan failed · Details' : zh ? '视频方案' : 'Video plan'}
+    </button>
+  }
   const submit = props.toolName === 'generate_video'
   const merge = props.toolName === 'merge_videos'
   const action = submit ? (zh ? '提交视频' : 'Submit video') : merge ? (zh ? '合并视频' : 'Join clips') : (zh ? '等待视频' : 'Wait for video')
@@ -230,50 +236,47 @@ export function VideoThumbnail({ asset, pixels = 180 }: { asset: VideoAsset; pix
   return <canvas ref={canvas} width={Math.max(1, Math.round(asset.width * scale))} height={Math.max(1, Math.round(asset.height * scale))} />
 }
 
-export function VideoResultNode({ node, locale, sessionId }: { node: { data: VideoState }; locale?: LocaleService; sessionId?: string }) {
+/** The film owns its edit order. A reused shot keeps its original task and turn. */
+export function videoGalleryRecords(assets: readonly VideoAsset[], film?: VideoAsset, sessionId?: string, input?: VideoStudioInput): GalleryVideo[] {
+  const session = sessionId ? { sessionId } : {}
+  // Replaying a saved plan also upgrades older cards. Only carry editable settings,
+  // never the plan ID, workspace destination or the list of previously paid shots.
+  const settings = input ? { size: input.size, ...(input.provider ? { provider: input.provider } : {}),
+    ...(input.channel ? { channel: input.channel } : {}) } : {}
+  const clipGroup = !film && assets.length > 1 ? assets[0]!.filmId ?? assets[0]!.id : undefined
+  const records: GalleryVideo[] = assets.map((asset, clipIndex) => {
+    const index = asset.shotIndex ? asset.shotIndex - 1 : clipIndex
+    const seconds = input?.shotSeconds?.[index] ?? input?.seconds
+    return {
+      ...asset, ...session, ...settings,
+      ...(seconds ? { requestedSeconds: String(seconds) } : {}),
+      ...(clipGroup ? { clipGroup, clipIndex: index } : {}),
+    }
+  })
+  if (film) records.push({ ...film, ...session, ...settings, clipIds: assets.map(a => a.id),
+    ...(input?.shots && input.shotSeconds ? { storyboard: {
+      prompt: input.prompt, shots: input.shots, shotSeconds: input.shotSeconds,
+    } } : {}) })
+  return records
+}
+
+export function VideoResultNode({ node, locale, sessionId, input }: {
+  node: { data: VideoState }; locale?: LocaleService; sessionId?: string; input?: VideoStudioInput
+}) {
   const { assets, film } = node.data
   const [showClips, setShowClips] = useState(false)
   const zh = !locale?.getSnapshot?.().active?.startsWith('en')
   const [selected, select] = useState(assets[0]?.id)
   const [failed, setFailed] = useState(false)
-  const strip = useRef<HTMLDivElement>(null)
   const index = Math.max(0, assets.findIndex(item => item.id === selected))
   const asset = assets[index]!
   const multiple = assets.length > 1
 
   // Save every result, including clips the user never selects.
   useEffect(() => {
-    // A separate manual merge reuses originals already filed by the clip card.
-    if (film && assets[0]?.filmId !== film.id) {
-      void syncGalleryVideos([{ ...film, ...(sessionId ? { sessionId } : {}) }]).catch(() => setFailed(true))
-      return
-    }
-    // The chat node already resolved the turn or PTC root. Its first asset
-    // is globally unique even on hosts that omit the session prop.
-    const clipGroup = assets[0]?.filmId ?? (assets.length > 1 ? assets[0]!.id : undefined)
-    const originals = assets.map((asset, clipIndex) => ({
-      ...asset,
-      ...(sessionId ? { sessionId } : {}),
-      ...(clipGroup ? { clipGroup, clipIndex: asset.shotIndex ? asset.shotIndex - 1 : clipIndex } : {}),
-    }))
-    void syncGalleryVideos(film ? [...originals, { ...film, ...(sessionId ? { sessionId } : {}) }] : originals)
+    void syncGalleryVideos(videoGalleryRecords(assets, film, sessionId, input))
       .catch(() => setFailed(true))
-  }, [assets, film, sessionId])
-  useEffect(() => {
-    const list = strip.current
-    const button = list?.children[index]
-    if (!list || !button) return
-    const outer = list.getBoundingClientRect()
-    const inner = button.getBoundingClientRect()
-    if (inner.left < outer.left) list.scrollLeft += inner.left - outer.left
-    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right
-  }, [index, showClips])
-
-  function move(delta: number) {
-    const next = assets[index + delta]
-    if (next) select(next.id)
-  }
-
+  }, [assets, film, sessionId, input])
   return <>
     <VideoCard asset={film && !showClips ? film : asset} lang={zh ? 'zh' : 'en'}>
       {film && <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -282,31 +285,54 @@ export function VideoResultNode({ node, locale, sessionId }: { node: { data: Vid
           {showClips ? (zh ? '返回成片' : 'Back to film') : (zh ? '查看原片 · ' + assets.length + ' 段' : 'View ' + assets.length + ' original clips')}
         </button>
       </div>}
-      {multiple && (!film || showClips) && <div className="dsh-ig-clips" role="group" aria-label={zh ? '本轮视频' : 'Videos in this turn'}>
-        <div className="dsh-ig-clip-nav">
-          <Film size={15} />
-          <span>{zh ? '视频片段' : 'Clips'}</span>
-          <button type="button" disabled={index === 0} onClick={() => move(-1)} aria-label={zh ? '上一段' : 'Previous clip'}><ChevronLeft size={16} /></button>
-          <span aria-live="polite">{index + 1} / {assets.length}</span>
-          <button type="button" disabled={index === assets.length - 1} onClick={() => move(1)} aria-label={zh ? '下一段' : 'Next clip'}><ChevronRight size={16} /></button>
-        </div>
-        <div ref={strip} className="dsh-ig-clip-strip" onKeyDown={event => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          event.preventDefault()
-          event.stopPropagation()
-          const delta = event.key === 'ArrowLeft' ? -1 : 1
-          move(delta)
-          strip.current?.querySelectorAll('button')[index + delta]?.focus({ preventScroll: true })
-        }}>
-          {assets.map((item, i) => <button type="button" key={item.id} aria-pressed={i === index}
-            aria-label={zh ? '第 ' + (i + 1) + ' 段，' + item.seconds + ' 秒' : 'Clip ' + (i + 1) + ', ' + item.seconds + 's'}
-            title={item.prompt} tabIndex={i === index ? 0 : -1} onClick={() => select(item.id)}>
-            <VideoThumbnail asset={item} />
-            <span>{String(i + 1).padStart(2, '0')}</span><span>{item.seconds}s</span>
-          </button>)}
-        </div>
-      </div>}
+      {multiple && (!film || showClips) && <VideoClipStrip assets={assets} index={index} select={select} zh={zh} />}
     </VideoCard>
     {failed && <div role="alert">{zh ? '未能写入素材库' : 'Could not save to Gallery'}</div>}
   </>
+}
+
+export function VideoClipStrip({ assets, index, select, zh, overview }: {
+  assets: readonly VideoAsset[]; index: number; select: (id: string) => void; zh: boolean
+  overview?: { label: string; show: () => void } | undefined
+}) {
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const list = strip.current
+    const button = list?.children[index]
+    if (!list || !button) return
+    const outer = list.getBoundingClientRect()
+    const inner = button.getBoundingClientRect()
+    if (inner.left < outer.left) list.scrollLeft += inner.left - outer.left
+    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right
+  }, [index])
+  function move(next: number) {
+    const item = assets[next]
+    if (item) select(item.id)
+  }
+  return <div className="dsh-ig-clips" role="group" aria-label={zh ? '本轮视频' : 'Videos in this turn'}>
+    <div className="dsh-ig-clip-nav">
+      {overview ? <button className="dsh-ig-clip-overview" type="button" aria-pressed={index < 0} onClick={overview.show}>
+        <Film size={14} />{overview.label}
+      </button> : <Film size={15} />}
+      <span>{overview ? (zh ? '原片' : 'Originals') : (zh ? '视频片段' : 'Clips')}</span>
+      <button type="button" disabled={index <= 0} onClick={() => move(index - 1)} aria-label={zh ? '上一段' : 'Previous clip'}><ChevronLeft size={16} /></button>
+      <span aria-live="polite">{index < 0 ? assets.length + (zh ? ' 段' : ' clips') : (index + 1) + ' / ' + assets.length}</span>
+      <button type="button" disabled={index === assets.length - 1} onClick={() => move(index + 1)} aria-label={zh ? '下一段' : 'Next clip'}><ChevronRight size={16} /></button>
+    </div>
+    <div ref={strip} className="dsh-ig-clip-strip" onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.preventDefault()
+      event.stopPropagation()
+      const next = Math.max(0, index) + (event.key === 'ArrowLeft' ? -1 : 1)
+      move(next)
+      strip.current?.querySelectorAll('button')[next]?.focus({ preventScroll: true })
+    }}>
+      {assets.map((item, i) => <button type="button" key={item.id} aria-pressed={i === index}
+        aria-label={zh ? '第 ' + (i + 1) + ' 段，' + item.seconds + ' 秒' : 'Clip ' + (i + 1) + ', ' + item.seconds + 's'}
+        title={item.prompt} tabIndex={i === Math.max(0, index) ? 0 : -1} onClick={() => select(item.id)}>
+        <VideoThumbnail asset={item} />
+        <span>{String(i + 1).padStart(2, '0')}</span><span>{item.seconds}s</span>
+      </button>)}
+    </div>
+  </div>
 }

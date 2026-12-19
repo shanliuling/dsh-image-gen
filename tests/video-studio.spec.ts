@@ -80,6 +80,10 @@ describe('video studio', () => {
       await storeVideo({ owner: 'session', asset: { ...asset, id: randomUUID() } } as StoredVideo)
       await writeFile(join(home, 'image-gen', 'videos', randomUUID() + '.json'), '{')
       expect(await videoHistory('video-studio')).toEqual([asset])
+      const clipIds = [randomUUID(), randomUUID()]
+      const storyboard = { prompt: 'Full prompt', shots: ['Wide', 'Close'], shotSeconds: [7, 5] }
+      await storeVideo({ owner: 'video-studio', asset, clipIds, storyboard, savedTo: 'private.mp4' } as StoredVideo)
+      expect(await videoHistory('video-studio')).toEqual([{ ...asset, clipIds, storyboard }])
     } finally {
       vi.unstubAllEnvs()
       await rm(home, { recursive: true, force: true })

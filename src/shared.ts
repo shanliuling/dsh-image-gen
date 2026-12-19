@@ -82,6 +82,8 @@ export const VIDEO_PROVIDER_NAMES: Record<Exclude<VideoProvider, 'openai-compat'
 }
 
 export interface VideoStudioInput {
+  shots?: string[]
+  shotSeconds?: number[]
   workspaceId?: string
   provider?: VideoProvider
   channel?: string
@@ -91,6 +93,10 @@ export interface VideoStudioInput {
 }
 
 export interface VideoStudioTask extends VideoStudioInput {
+  planId?: string
+  shot_count?: number
+  finished_shots?: number
+  clips?: VideoAsset[]
   task_id: string
   createdAt: number
   model: string
@@ -107,7 +113,14 @@ export interface VideoStudioState {
   defaultSource?: string
   channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean }[]
   tasks: VideoStudioTask[]
-  history: VideoAsset[]
+  history: VideoHistoryAsset[]
+}
+
+/** Persist the final cut's order independently of each shot's original generation task. */
+export interface VideoHistoryAsset extends VideoAsset {
+  clipIds?: string[]
+  /** Films use a short title for display. Keep the full, editable prompt separately. */
+  storyboard?: { prompt: string; shots: string[]; shotSeconds: number[] }
 }
 
 /** Provider-specific errors can arrive as text even on a successful HTTP response. */
@@ -120,6 +133,11 @@ export interface VideoAsset {
   shotIndex?: number
   shotCount?: number
   workspaceId?: string
+  /** Generation metadata used when a finished video is reopened in Studio. */
+  provider?: VideoProvider
+  channel?: string
+  size?: string
+  requestedSeconds?: string
   id: string
   model: string
   prompt: string
