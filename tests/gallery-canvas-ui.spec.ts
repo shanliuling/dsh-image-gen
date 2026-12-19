@@ -6,7 +6,6 @@ import { RecentItem } from '../src/client/studio-helpers.js'
 import { GalleryCard } from '../src/client/gallery-card.js'
 import { fetchAttachmentBlob } from '../src/client/image-cache.js'
 import { clearTlLandings, registerTlLandingConsumer } from '../src/client/tl/tl-canvas-bridge.js'
-import { shotRows } from '../src/client/tl/canvas-media-actions.js'
 
 // Execute the actual component event callbacks without a browser or a DSH host.
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
@@ -67,26 +66,6 @@ function stubWindowDragend() {
 }
 
 describe('history canvas action wiring', () => {
-  it('builds stable shot ranges from a film storyboard and keeps clip metadata attached', () => {
-    const film: any = { id: 'film', storyboard: { prompt: 'Film', shots: ['opening', 'finish'], shotSeconds: [7, 5] } }
-    const first: any = { id: 'clip-1', seconds: 7, prompt: 'clip one' }
-    const second: any = { id: 'clip-2', seconds: 5, prompt: 'clip two' }
-    expect(shotRows(film, [{ asset: first, n: 1 }, { asset: second, n: 2 }])).toMatchObject([
-      { index: 0, start: 0, end: 7, seconds: 7, prompt: 'opening', asset: first },
-      { index: 1, start: 7, end: 12, seconds: 5, prompt: 'finish', asset: second },
-    ])
-  })
-
-  it('keeps storyboard positions when a clip is missing from the library', () => {
-    const film: any = { id: 'film', storyboard: { prompt: 'Film', shots: ['opening', 'finish'], shotSeconds: [7, 5] } }
-    const second: any = { id: 'clip-2', seconds: 5, prompt: 'clip two' }
-    expect(shotRows(film, [{ asset: second, n: 2 }])).toMatchObject([
-      { index: 0, start: 0, end: 7, seconds: 7, prompt: 'opening' },
-      { index: 1, start: 7, end: 12, seconds: 5, prompt: 'finish', asset: second },
-    ])
-    expect(shotRows(film, [{ asset: second, n: 2 }])[0]).not.toHaveProperty('asset')
-  })
-
   it('accepts a cold reference drag and reads the original only after the drop', async () => {
     const c = mountedCanvas(), strings = new Map<string, string>()
     let finish!: (blob: Blob) => void

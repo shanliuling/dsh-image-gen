@@ -84,7 +84,6 @@ import { ImageProviderPill, PROVIDER_PILL_STYLE, type ProviderPillFace } from '.
 import { writeSetting } from './settings-write.js'
 import { parseProxyEndpoint, type ProviderProxyMode, type ProviderProxySettings } from '../proxy-settings.js'
 import { StudioShortcutButton, type SidebarRightFace } from './studio-shortcut.js'
-import { ShotEditDraftBridge } from './shot-edit-draft-bridge.js'
 import { createImageGenerationActivity, registerImageGenerationActivity, type SessionPanelActivities } from './session-activity.js'
 import { Image as ImageIcon } from 'lucide-react'
 
@@ -291,29 +290,6 @@ export function apply(ctx: Context): void {
       const sessions = owner.get('sessions') as CanvasSessions | undefined
       if (typeof sessions?.binding !== 'function' || typeof sessions.list?.subscribe !== 'function') return
       owner.effect(() => startConversationLandings(sessions, selection), 'dsh-image-gen: live canvas images')
-      // The canvas lives beside the conversation, so it cannot import the
-      // composer directly. A session-scoped overlay receives an edit request
-      // and writes a draft through the host's public input facade.
-      ;(owner.slots.inject as SlotInject)('conversation.input.overlay', () => owner.slots.register({
-        name: 'conversation.input.overlay',
-        id: 'video-shot-edit-draft',
-        order: 2,
-        inject: (sessionId: string) => {
-          const scopedSessions = sessions as CanvasSessions & { scope?: (id: string) => Context | undefined }
-          const actx = scopedSessions.scope?.(sessionId)
-          if (actx === undefined) return { sessionId, setDraft: (_text: string) => {} }
-          return {
-            sessionId,
-            setDraft: (text: string) => {
-              const conversation = actx.get('conversation') as { input?: { for: (ctx: unknown) => { setDraft(text: string): void; focus(): void } } } | undefined
-              const input = conversation?.input?.for(actx)
-              if (!input) return
-              input.setDraft(text)
-              input.focus()
-            },
-          }
-        },
-      }, ShotEditDraftBridge))
       // Optional injection keeps old hosts working and also handles uiSession
       // becoming available after the session controller has already started.
       ;(owner.inject as unknown as (services: string[], callback: (uiOwner: Context) => void) => void)(['uiSession'], uiOwner => {

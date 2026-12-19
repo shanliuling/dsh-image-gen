@@ -191,7 +191,6 @@ export interface StudioWorkspaceProps {
 }
 
 export const StudioView: FC<CanvasMediaHandlers & {
-  sessionId?: string | undefined
   locale?: LocaleService | undefined
   /** Host credential-change notifier; re-reads provider sign-in state silently. */
   credentialEvents?: { listen(callback: () => void): () => void } | undefined
@@ -218,7 +217,7 @@ export const StudioView: FC<CanvasMediaHandlers & {
   openInfiniteCanvasRequest?: number | undefined
   onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
-}> = ({ onAnimate, onOpenVideo, sessionId, locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
+}> = ({ onAnimate, onOpenVideo, locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
   const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -1961,7 +1960,7 @@ export const StudioView: FC<CanvasMediaHandlers & {
           )}
           {canvasSurface === 'infinite' ? (
             <StudioCanvasGate state={canvasLicenseState} loadingLabel={t('canvasLoading')}>
-              <StudioTlCanvas onOpenVideo={onOpenVideo} onAnimate={onAnimate} conversationSessionId={sessionId} lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
+              <StudioTlCanvas onOpenVideo={onOpenVideo} onAnimate={onAnimate} lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
             </StudioCanvasGate>
           ) : (
           <div
