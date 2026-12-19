@@ -101,11 +101,15 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       return elements(field).find(element => element.type === 'input')!
     },
     fetchedModelOptions: () => {
-      return elements(row()).filter(element => element.type === 'label' && element.props.className?.includes('dsh-ig-fetched-model-option')).map(element => ({ value: element.props.title, label: text(element), checked: elements(element).find(input => input.type === 'input')?.props.checked }))
+      return elements(row()).filter(element => element.type === 'div' && element.props.className?.includes('dsh-ig-fetched-model-option')).map(element => ({ value: element.props.title, label: text(element), checked: elements(element).find(input => input.type === 'input')?.props.checked }))
     },
     chooseFetchedModel: (value: string, checked = true) => {
-      const option = elements(row()).find(element => element.type === 'label' && element.props.className?.includes('dsh-ig-fetched-model-option') && element.props.title === value)!
+      const option = elements(row()).find(element => element.type === 'div' && element.props.className?.includes('dsh-ig-fetched-model-option') && element.props.title === value)!
       elements(option).find(element => element.type === 'input')!.props.onChange({ target: { checked } })
+    },
+    setDefaultFetchedModel: (value: string) => {
+      const option = elements(row()).find(element => element.type === 'div' && element.props.className?.includes('dsh-ig-fetched-model-option') && element.props.title === value)!
+      elements(option).find(element => element.type === 'button' && element.props.className === 'dsh-ig-model-name')!.props.onClick()
     },
     syncScope: () => {
       for (const setup of hooks.scopeEffects.splice(0)) setup()
@@ -509,6 +513,9 @@ describe('settings card credential actions', () => {
     form.chooseFetchedModel('gpt-image-2.6-sunburst')
     expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
     expect(form.fetchedModelOptions().find(option => option.value === 'gpt-image-2.6-sunburst')?.checked).toBe(true)
+
+    form.setDefaultFetchedModel('gpt-image-2.6-sunburst')
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-sunburst')
   })
 
   it('persists selected official models together with the default model', async () => {

@@ -1900,9 +1900,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   const isDefault = row.model.trim() === id
                   const checked = isDefault || row.models.includes(id)
                   return (
-                    <label className={`dsh-ig-check-row dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id}>
+                    <div className={`dsh-ig-check-row dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id} role="listitem">
                       <input
                         type="checkbox"
+                        aria-label={id}
                         checked={checked}
                         disabled={!settingsWritable || isDefault}
                         onChange={event => {
@@ -1910,9 +1911,16 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                           update({ models: provider === 'openai-compat' ? resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: models }) : [...new Set(models)] })
                         }}
                       />
-                      <span className="dsh-ig-model-option">{id}</span>
+                      <button
+                        type="button"
+                        className="dsh-ig-model-name"
+                        aria-label={`${t('setDefaultModel')}: ${id}`}
+                        title={t('setDefaultModel')}
+                        disabled={!settingsWritable || isDefault}
+                        onClick={() => { update({ model: id }) }}
+                      >{id}</button>
                       {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
-                    </label>
+                    </div>
                   )
                 })}
               </div>
