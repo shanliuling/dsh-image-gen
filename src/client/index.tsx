@@ -1367,7 +1367,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
         if (provider !== 'openai-compat' && !isSubscriptionProvider(provider)) {
           const imageModels = { ...(snapshot.value?.imageModels ?? {}) }
-          const selected = [...new Set(row.models.map(model => model.trim()).filter(Boolean))]
+          const selected = [...new Set([row.model, ...row.models].map(model => model.trim()).filter(Boolean))]
           if (selected.length > 0) imageModels[provider] = selected
           else delete imageModels[provider]
           await saveSetting('imageModels', imageModels)
@@ -1803,9 +1803,11 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const keyReadOnly = row.keyInfo?.writable === false
     const keyUnavailable = !credentialsAvailable()
     const providerLabel = provider === 'openai-compat' && row.label.trim().length > 0 ? row.label.trim() : providerLabels[provider]
-    const modelChoices = provider === 'openai-compat'
-      ? resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, ...row.modelOptions] })
-      : [...new Set([...row.modelOptions, ...row.models].map(model => model.trim()).filter(Boolean))]
+    const modelChoices = [...new Set([
+      ...row.models,
+      ...row.modelOptions,
+      ...(row.models.length > 0 || row.modelOptions.length > 0 ? [row.model] : []),
+    ].map(model => model.trim()).filter(Boolean))]
     const recommendedSeedreamModel = DEFAULT_MODELS.seedream
     return (
       <div className="dsh-ig-provider-body">
@@ -1868,7 +1870,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   className="dsh-ig-btn-secondary"
                   disabled={row.fetchingModels || row.saving || !settingsWritable}
                   onClick={() => { void fetchProviderModels(provider, channel) }}
-                >{row.fetchingModels ? t('fetchingModels') : row.modelOptions.length > 0 ? t('refreshModels') : t('fetchModels')}</button>
+                >{row.fetchingModels ? t('fetchingModels') : t('fetchModels')}</button>
                 {provider === 'seedream' && row.model.trim() !== recommendedSeedreamModel ? (
                   <button
                     type="button"
@@ -1892,13 +1894,13 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           </label>
           {modelChoices.length > 0 ? (
             <div className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('availableModels')}</span>
-              <div className="dsh-ig-model-picker dsh-ig-fetched-model-picker">
+              <span className="dsh-ig-label">{t('fetchedModels')}</span>
+              <div className="dsh-ig-model-picker dsh-ig-fetched-model-picker" role="list">
                 {modelChoices.map(id => {
                   const isDefault = row.model.trim() === id
                   const checked = isDefault || row.models.includes(id)
                   return (
-                    <label className="dsh-ig-check-row dsh-ig-fetched-model-option" key={id} title={id}>
+                    <label className={`dsh-ig-check-row dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id}>
                       <input
                         type="checkbox"
                         checked={checked}
@@ -1914,7 +1916,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   )
                 })}
               </div>
-              <span className="dsh-ig-hint">{t('availableModelsHint')}</span>
+              <span className="dsh-ig-hint">{t('fetchedModelsHint')}</span>
             </div>
           ) : null}
           <div className="dsh-ig-provider-advanced">
