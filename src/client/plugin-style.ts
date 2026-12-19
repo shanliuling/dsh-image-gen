@@ -77,20 +77,21 @@ export const PLUGIN_STYLE = `
 .dsh-ig-model-picker .dsh-ig-check-row{min-width:0}
 .dsh-ig-model-option{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .dsh-ig-model-default{flex:none;color:var(--dsw-alias-label-tertiary,#7b818b);font-size:11px}
-.dsh-ig-fetched-model-list{display:flex;flex-wrap:wrap;gap:7px;max-height:180px;overflow-y:auto;padding:1px 0}
 .dsh-ig-fetched-model-option{appearance:none;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;padding:6px 9px;border:1px solid var(--dsw-alias-border-l4,#d7dbe0);border-radius:7px;background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;line-height:1.2;text-align:left;cursor:pointer}
 .dsh-ig-fetched-model-picker{display:flex;flex-wrap:wrap;gap:7px;max-height:180px;overflow-y:auto;padding:1px 0}
 .dsh-ig-fetched-model-picker .dsh-ig-fetched-model-option{margin:0}
 .dsh-ig-fetched-model-picker .dsh-ig-fetched-model-option input[type=checkbox]{margin:0;flex:none}
 .dsh-ig-fetched-model-option>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-ig-fetched-model-option:hover:not(:disabled){border-color:var(--dsw-alias-label-dimmed,#9ca3af);background:var(--dsw-alias-bg-layer-2,#edf0f3)}
-.dsh-ig-fetched-model-option.is-active{border-color:var(--dsw-alias-brand-primary,#4c78ff);background:rgba(76,120,255,.08);color:var(--dsw-alias-label-primary,inherit)}
-.dsh-ig-fetched-model-option:disabled{opacity:.45;cursor:default}
-.dsh-ig-provider-advanced{margin-top:4px;border-top:1px solid var(--dsw-alias-border-l2,#e8ebf0)}
-.dsh-ig-inline-disclosure{appearance:none;display:flex;align-items:center;justify-content:space-between;width:100%;min-height:38px;padding:0;border:0;background:none;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;text-align:left;cursor:pointer}
-.dsh-ig-inline-disclosure:hover{color:var(--dsw-alias-label-primary,inherit)}
-.dsh-ig-inline-disclosure:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4c78ff);outline-offset:2px;border-radius:4px}
-.dsh-ig-advanced-body{padding:2px 0 2px}
+.dsh-ig-fetched-model-option:hover:not(:has(input:disabled)){border-color:var(--dsw-alias-label-dimmed,#9ca3af);background:var(--dsw-alias-bg-layer-2,#edf0f3)}
+.dsh-ig-fetched-model-option:has(input:disabled){opacity:.45;cursor:default}
+.dsh-ig-provider-advanced{margin-top:12px;border:1px solid var(--dsw-alias-border-l2,#e0e4ea);border-radius:9px;background:var(--dsw-alias-bg-layer-2,#f8f9fb);overflow:hidden}
+.dsh-ig-inline-disclosure{appearance:none;display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;padding:9px 12px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;text-align:left;cursor:pointer}
+.dsh-ig-inline-disclosure:hover{background:var(--dsw-alias-bg-layer-1,#f1f3f6);color:var(--dsw-alias-label-primary,inherit)}
+.dsh-ig-inline-disclosure:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4c78ff);outline-offset:-2px;border-radius:8px}
+.dsh-ig-inline-disclosure-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dsh-ig-inline-disclosure-title{font-size:13px;font-weight:550;line-height:18px;color:var(--dsw-alias-label-primary,inherit)}
+.dsh-ig-inline-disclosure-hint{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary,#7b818b)}
+.dsh-ig-advanced-body{padding:10px 12px 4px;background:var(--dsw-alias-bg-layer-3,#fff);border-top:1px solid var(--dsw-alias-border-l2,#e0e4ea)}
 .dsh-ig-savedto{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary,#7b818b);word-break:break-all}
 .dsh-ig-save{appearance:none;border:0;border-radius:var(--dsw-radius-md,6px);padding:5px 14px;background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-layer-3,#fff);font:inherit;font-size:13px;font-weight:400;cursor:pointer;transition:opacity .15s}
 .dsh-ig-save:disabled{opacity:.4;cursor:default}

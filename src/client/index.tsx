@@ -1803,11 +1803,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const keyReadOnly = row.keyInfo?.writable === false
     const keyUnavailable = !credentialsAvailable()
     const providerLabel = provider === 'openai-compat' && row.label.trim().length > 0 ? row.label.trim() : providerLabels[provider]
-    const compatModelChoices = provider === 'openai-compat'
+    const modelChoices = provider === 'openai-compat'
       ? resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, ...row.modelOptions] })
-      : []
-    const fetchedModelChoices = provider === 'openai-compat'
-      ? []
       : [...new Set([...row.modelOptions, ...row.models].map(model => model.trim()).filter(Boolean))]
     const recommendedSeedreamModel = DEFAULT_MODELS.seedream
     return (
@@ -1871,7 +1868,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   className="dsh-ig-btn-secondary"
                   disabled={row.fetchingModels || row.saving || !settingsWritable}
                   onClick={() => { void fetchProviderModels(provider, channel) }}
-                >{row.fetchingModels ? t('fetchingModels') : t('fetchModels')}</button>
+                >{row.fetchingModels ? t('fetchingModels') : row.modelOptions.length > 0 ? t('refreshModels') : t('fetchModels')}</button>
                 {provider === 'seedream' && row.model.trim() !== recommendedSeedreamModel ? (
                   <button
                     type="button"
@@ -1893,11 +1890,11 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               )
             ) : null}
           </label>
-          {fetchedModelChoices.length > 0 ? (
+          {modelChoices.length > 0 ? (
             <div className="dsh-ig-field">
               <span className="dsh-ig-label">{t('availableModels')}</span>
               <div className="dsh-ig-model-picker dsh-ig-fetched-model-picker">
-                {fetchedModelChoices.map(id => {
+                {modelChoices.map(id => {
                   const isDefault = row.model.trim() === id
                   const checked = isDefault || row.models.includes(id)
                   return (
@@ -1908,7 +1905,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                         disabled={!settingsWritable || isDefault}
                         onChange={event => {
                           const models = event.target.checked ? [...row.models, id] : row.models.filter(model => model !== id)
-                          update({ models: [...new Set(models)] })
+                          update({ models: provider === 'openai-compat' ? resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: models }) : [...new Set(models)] })
                         }}
                       />
                       <span className="dsh-ig-model-option">{id}</span>
@@ -1917,7 +1914,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   )
                 })}
               </div>
-              <span className="dsh-ig-hint">{t('officialModelsHint')}</span>
+              <span className="dsh-ig-hint">{t('availableModelsHint')}</span>
             </div>
           ) : null}
           <div className="dsh-ig-provider-advanced">
@@ -1928,7 +1925,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               aria-expanded={row.advancedExpanded}
               onClick={() => { update({ advancedExpanded: !row.advancedExpanded }) }}
             >
-              <span>{t('providerAdvancedSection')}</span>
+              <span className="dsh-ig-inline-disclosure-copy">
+                <span className="dsh-ig-inline-disclosure-title">{t('providerAdvancedSection')}</span>
+                <span className="dsh-ig-inline-disclosure-hint">{t('providerAdvancedHint')}</span>
+              </span>
               <span className={`dsh-ig-provider-chevron${row.advancedExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
               </span>
@@ -1943,33 +1943,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               </select>
               <span className="dsh-ig-hint">{t('googleProtocolAdvancedHint')}</span>
             </label>
-          ) : null}
-          {provider === 'openai-compat' && compatModelChoices.length > 0 ? (
-            <div className="dsh-ig-field">
-              <span className="dsh-ig-label">{t('availableModels')}</span>
-              <div className="dsh-ig-model-picker">
-                {compatModelChoices.map(id => {
-                  const isDefault = row.model.trim() === id
-                  const checked = isDefault || row.models.includes(id)
-                  return (
-                    <label className="dsh-ig-check-row" key={id} title={id}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={!settingsWritable || isDefault}
-                        onChange={event => {
-                          const models = event.target.checked ? [...row.models, id] : row.models.filter(model => model !== id)
-                          update({ models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: models }) })
-                        }}
-                      />
-                      <span className="dsh-ig-model-option">{id}</span>
-                      {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
-                    </label>
-                  )
-                })}
-              </div>
-              <span className="dsh-ig-hint">{t('availableModelsHint')}</span>
-            </div>
           ) : null}
           {provider === 'openai-compat' ? (
             <label className="dsh-ig-field">
@@ -2176,7 +2149,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               aria-expanded={row.advancedExpanded}
               onClick={() => { updateRow('comfyui', { advancedExpanded: !row.advancedExpanded }) }}
             >
-              <span>{t('providerAdvancedSection')}</span>
+              <span className="dsh-ig-inline-disclosure-copy">
+                <span className="dsh-ig-inline-disclosure-title">{t('providerAdvancedSection')}</span>
+                <span className="dsh-ig-inline-disclosure-hint">{t('providerAdvancedHint')}</span>
+              </span>
               <span className={`dsh-ig-provider-chevron${row.advancedExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
               </span>
@@ -2446,7 +2422,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   aria-expanded={row.advancedExpanded}
                   onClick={() => { updateVideoRow(id, { advancedExpanded: !row.advancedExpanded }) }}
                 >
-                  <span>{t('providerAdvancedSection')}</span>
+                  <span className="dsh-ig-inline-disclosure-copy">
+                    <span className="dsh-ig-inline-disclosure-title">{t('providerAdvancedSection')}</span>
+                    <span className="dsh-ig-inline-disclosure-hint">{t('providerAdvancedHint')}</span>
+                  </span>
                   <span className={`dsh-ig-provider-chevron${row.advancedExpanded ? ' dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true">
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
                   </span>
