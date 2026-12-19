@@ -40,7 +40,7 @@
 
 <table>
   <tr>
-    <td width="50%" align="center"><b>🔁 一句话，一整组图</b><br /><sub>一条消息Agent 批量生成几十张图片</sub></td>
+    <td width="50%" align="center"><b>🔁 一句话，一整组图</b><br /><sub>一条消息，Agent 批量生成几十张图片</sub></td>
     <td width="50%" align="center"><b>✏️ 画个草图、圈个地方，AI 就懂</b><br /><sub>圈出剑 → 换成斧头 · 火柴人 → 成图</sub></td>
   </tr>
   <tr>
@@ -128,7 +128,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 
 ### 2. 配置 Provider
 
-展开插件设置中的 **「各 Provider 的代理」**（默认折叠）。列表默认只显示已配置的 Provider，也可切换「未配置」或「全部」。每个 Provider 可独立选择：**继承宿主**（默认，保持原有网络行为）、**直连**（不使用 DSH 的应用层代理）、**使用代理**（填写 DSH Host 可访问的 `http://`、`https://` 或 `socks5://` 地址，如 `http://127.0.0.1:7890`）。地址不能包含用户名、密码、路径或查询参数。OpenAI 兼容 Provider 的所有中转渠道使用同一设置；对话模型的代理不受影响。保存后可用「测试连接」验证云端或 ComfyUI；订阅 Provider 的连接检查仅显示登录状态。
+展开插件设置中的 **「高级设置」**（默认折叠）；其中包含 **「各 Provider 的代理」** 和 **「无限画布」** 的 tldraw License Key。代理列表默认只显示已配置的 Provider，也可切换「未配置」或「全部」。每个 Provider 可独立选择：**继承宿主**（默认，保持原有网络行为）、**直连**（不使用 DSH 的应用层代理）、**使用代理**（填写 DSH Host 可访问的 `http://`、`https://` 或 `socks5://` 地址，如 `http://127.0.0.1:7890`）。地址不能包含用户名、密码、路径或查询参数。OpenAI 兼容 Provider 的所有中转渠道使用同一设置；对话模型的代理不受影响。保存后可用「测试连接」验证云端或 ComfyUI；订阅 Provider 的连接检查仅显示登录状态。
 
 代理用于该 Provider 的 API、任务轮询、模型列表及普通结果下载。订阅登录的浏览器页面仍使用浏览器自己的网络设置。严格下载必须直连校验；配置显式代理时，严格的 URL 下载会明确报错，不会绕过代理或降低校验。Seedream 图层拆分的图层下载同样遵守 `strictImageDownloads`：默认按普通结果下载，可走显式代理；开启后改为严格下载，不支持显式代理。
 
@@ -217,7 +217,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 - **组合参考**：把「最近生成」或图库里的图拖进画布，或点击缩略图上的「发送到画布」，多张一起选中作为参考。同一张历史图片重复导入会自动去重。
 - 每一步结果都留在画布上，随时可以从任意一版继续往下迭代。
 
-> **HTTPS 部署提示**：tldraw 5 在 HTTPS 域名（非 localhost）下按生产环境处理，必须配置有效的 tldraw License Key 才能渲染无限画布。请在插件设置页的「无限画布」区域填写自己的密钥（配置文件字段为 `tldrawLicenseKey`）；未配置时无限画布会在约 5 秒后停止渲染，控制台提示 `No tldraw license key provided!`，其他生图功能不受影响。许可证可在 [tldraw.dev](https://tldraw.dev/get-a-license/trial) 申请（提供 100 天试用）。
+> **HTTPS 部署提示**：tldraw 5 在 HTTPS 域名（非 localhost）下按生产环境处理，必须配置有效的 tldraw License Key 才能渲染无限画布。请在插件设置页的「高级设置 → 无限画布」区域填写自己的密钥（配置文件字段为 `tldrawLicenseKey`）；未配置时无限画布会在约 5 秒后停止渲染，控制台提示 `No tldraw license key provided!`，其他生图功能不受影响。许可证可在 [tldraw.dev](https://tldraw.dev/get-a-license/trial) 申请（提供 100 天试用）。
 
 <div align="center">
   <img src="docs/assets/readme/canvas-edit.webp" alt="在画布上圈出剑，说一句话，Agent 只把剑换成战斧" width="100%" />
@@ -245,6 +245,14 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
   <br />
   <sub>修改 Prompt 后原位重新生成，并在同一张图片卡片中切换历史版本。</sub>
 </div>
+
+<br />
+
+### 🧭 DSH 0.3 集成：会话面板与回合交付
+
+- **会话面板活动**：对话中调用 `generate_image`、`generate_images`、`edit_image` 或 `decompose_image_layers` 时，DSH 0.3 的会话面板会显示「图像生成」活动，展示运行中、完成、失败或已取消状态；条目会显示 Prompt 摘要或工具名称，完成项还会显示 Provider 与模型。
+- **回合交付卡片**：开启「保存到工作区」后，成功生成的图片会登记为当前回合的交付物；兼容的 DSH 0.3 版本会在回合结束时的交付卡片中列出这些图片。
+- 在 DSH 0.2 上这些集成会自动跳过，不影响原有功能。
 
 <br />
 
@@ -288,7 +296,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 想精细控制时，打开会话顶部或左侧栏的 **画廊 → 工作台**，所有参数都摆在面前。
 
 - **从灵感直接开工**：在灵感库里点「带入工作台」，Prompt 自动填好。
-- **参数一目了然**：Provider、模型、比例、生成质量、水印都能单独选；一次出 1–4 张候选，满意的才保存。
+- **参数一目了然**：Provider、模型、比例、生成质量、水印都能单独选；一次出 1–4 张候选。单模型单张成功结果会自动存入图库，多张候选或对比结果仍由你挑选保存。
 - 服务商选择器默认显示已配置的服务商，可勾选「显示全部服务商」查看全部。
 - 每个服务商会记住自己的比例、分辨率、生成质量和水印选择。
 - **拿历史结果继续改**：从「最近生成」拖一张图进来，点「继续编辑（垫图）」，它就自动成为图生图的参考图（最多 5 张）。
@@ -299,7 +307,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 <div align="center">
   <img src="docs/assets/readme/studio.webp" alt="从灵感库挑选 Prompt 带入工作台，调整参数后生成海报" width="100%" />
   <br />
-  <sub>灵感库挑一个 Prompt → 带入工作台 → 选好参数开始生成 → 出图后再决定保存。（等待部分已加速）</sub>
+  <sub>灵感库挑一个 Prompt → 带入工作台 → 选好参数开始生成 → 单张成功结果自动入库，多张或对比结果再决定保存。（等待部分已加速）</sub>
   <br /><br />
   <img src="docs/assets/readme/studio-ref.webp" alt="从最近生成拖入一张图，点继续编辑后自动切到图生图并作为参考图" width="100%" />
   <br />
@@ -326,6 +334,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 
 - 统一管理对话和 Studio 中保存的图片，并按工作区隔离。
 - 支持搜索、筛选、收藏、下载、继续编辑、重新生成和批量管理。
+- **在画布中编辑**：在静态图片的大图预览中点击「在画布中编辑」，会关闭预览、打开工作台的无限画布，并把这张图片选中、自动定位到视野中；已落在画布上的图片会原地聚焦。
 
 <br />
 
@@ -367,7 +376,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 | **OpenAI Images**                 |    ✅    |    ✅    | ✅ 多图  |   ✅   |     ✅     | ✅  |
 | **OpenAI Compatible（中转站）**   |    ✅    |    ✅    | ✅ 多图  |   ✅   |     ✅     | ✅  |
 | **ByteDance Seedream / 火山方舟** |    ✅    |    ✅    | ✅ 多图  |   ✅   |     ✅     |  —  |
-| **Aliyun DashScope / Qwen Image** |    ✅    |    ✅    | ✅ 多图  |   ✅   |     ✅     |  —  |
+| **Aliyun DashScope / Qwen Image / Wan 2.7** |    ✅    |    ✅    | ✅ 多图  |   ✅   |     ✅     |  —  |
 | **xAI Grok Imagine**              |    ✅    |    ✅    | ⚠️ 有限  |   ✅   |     ✅     |  —  |
 | **智谱 GLM-Image**                |    ✅    |    ✅    |    —     |   ✅   |     ✅     |  —  |
 | **Local ComfyUI**                 |    ✅    |    ✅    | ✅ 多图  |   —    |     —      |  —  |
@@ -379,6 +388,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 > 智谱 GLM-Image 上游本身不支持图生图；xAI 图生图走 OpenAI 兼容协议（multipart），部分网关可能需等待后续适配。
 > 订阅通道通过账号登录使用（免 API Key），图生图走各订阅渠道的编辑接口（最多 5 张参考图），比例与清晰度可在 Studio 中直接选择。
 > OpenAI 与兼容渠道的对话生图和图生图都可以直接要求输出 GIF 动图，例如把参考图里的角色做成动图（需模型与中转支持；图生图还要求中转支持改图接口），帧数、帧时长等参数见 [Provider 配置参考](docs/providers.md)。ChatGPT 订阅使用的接口暂不支持 GIF 输出。
+> DashScope 渠道同时支持 `wan2.7-image` 和 `wan2.7-image-pro`；Wan 2.7 的最小尺寸为 768×768，工作台提供 1K / 2K 档位。
 
 📖 **默认模型与 Endpoint、各 Provider 的比例 / 清晰度、尺寸表、水印、中转站编辑格式等高级配置，见 [Provider 配置参考](docs/providers.md)。**
 
@@ -391,7 +401,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 - **云端请求**：Prompt 与本次使用的参考图会发送给所选 Provider，请遵守对应服务条款。
 - **上游图片下载**：普通下载使用该 Provider 的代理设置，默认继承宿主网络；不额外拦截 Fake-IP、内网或回环地址。需要校验公网目的地时可开启 `strictImageDownloads`，其适用范围见上文。
 - **本地 ComfyUI**：请求发送到用户配置的 ComfyUI 地址。
-- **工作区文件**：开启工作区保存后，对话结果会落盘；Studio 仅保存用户选中的候选图。
+- **工作区文件**：开启工作区保存后，对话结果会落盘；Studio 单模型单张成功结果会自动存入图库，多张候选或对比结果由用户选中后保存。
 - **GIF 原图**：动图结果的原始文件另存于原图保险库（`vaultEnabled` 可关闭），供卡片播放与导出，随图库删除一并清理。
 - **图库与收藏**：图库元数据和收藏状态保存在当前浏览器本地存储中。
 - **删除记录**：普通删除会保留轻量的图片 ID 标记，超过 30 天也不会因重新打开旧会话而自动恢复到图库。
@@ -428,6 +438,8 @@ dsh --profile web --dump-config
 
 建议开启“视频保存到工作区”。视频默认只保留一份，显式指定的相对路径优先。关闭开关或无法写入工作区时，视频保存在 DSH 内部。移动、改名或删除工作区视频会影响后续播放。启用“仅看此工作区”时，未记录工作区或来源会话的历史视频会隐藏，取消勾选即可查看。
 
+兼容的 DSH 0.3 版本还会把成功生成的图片列入回合结束时的交付卡片。Studio 单模型单张成功结果会自动存入图库，多张候选或对比结果先留在临时画布，由用户选中后保存。
+
 </details>
 
 <details>
@@ -451,7 +463,7 @@ dsh --profile web --dump-config
 <details>
 <summary><strong>通过 HTTPS 域名访问时无限画布打不开，控制台提示 No tldraw license key provided 怎么办？</strong></summary>
 
-tldraw 5 的 SDK 在 HTTPS 非 localhost 的生产环境强制校验许可证。请在插件设置页的「无限画布」区域填写你自己的 tldraw License Key（配置文件字段为 `tldrawLicenseKey`），保存后重新打开工作台或刷新页面。该 Key 是公开字符串，会随前端下发，并按部署域名校验；请使用与当前访问域名匹配的许可证。
+tldraw 5 的 SDK 在 HTTPS 非 localhost 的生产环境强制校验许可证。请在插件设置页的「高级设置 → 无限画布」区域填写你自己的 tldraw License Key（配置文件字段为 `tldrawLicenseKey`），保存后重新打开工作台或刷新页面。该 Key 是公开字符串，会随前端下发，并按部署域名校验；请使用与当前访问域名匹配的许可证。
 
 未配置时，无限画布在 `localhost` 或开发环境中仍可用；通过 HTTPS 域名部署时会在约 5 秒后停止渲染，其他生图功能不受影响。可在 [tldraw.dev](https://tldraw.dev/get-a-license/trial) 申请 100 天试用，商业与爱好许可证见 [tldraw 定价页](https://tldraw.dev/pricing)。
 
