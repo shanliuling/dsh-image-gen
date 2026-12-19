@@ -1320,7 +1320,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           label,
           baseURL: row.baseURL.trim(),
           model: row.model.trim(),
-          models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }),
+          models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, ...row.modelOptions] }),
           supportsGif: row.supportsGif,
           editModel: row.editModel.trim(),
           quality: row.generationQuality.trim(),
@@ -1367,7 +1367,12 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
         if (provider !== 'openai-compat' && !isSubscriptionProvider(provider)) {
           const imageModels = { ...(snapshot.value?.imageModels ?? {}) }
-          const selected = [...new Set([row.model, ...row.models].map(model => model.trim()).filter(Boolean))]
+          const selected = [...new Set([
+            ...(imageModels[provider] ?? []),
+            ...row.models,
+            ...row.modelOptions,
+            row.model,
+          ].map(model => model.trim()).filter(Boolean))]
           if (selected.length > 0) imageModels[provider] = selected
           else delete imageModels[provider]
           await saveSetting('imageModels', imageModels)
@@ -1376,7 +1381,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         if (provider === 'openai') await saveSetting('openaiSizes', sizeTable)
         if (provider === 'openai-compat') {
           await saveSetting('openaiCompatLabel', row.label.trim())
-          await saveSetting('openaiCompatModels', resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }))
+          await saveSetting('openaiCompatModels', resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, ...row.modelOptions] }))
           await saveSetting('openaiCompatSupportsGif', row.supportsGif)
           await saveSetting('openaiCompatEditModel', row.editModel.trim())
           await saveSetting('openaiCompatEditFormat', row.editFormat)
@@ -1895,32 +1900,14 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           {modelChoices.length > 0 ? (
             <div className="dsh-ig-field">
               <span className="dsh-ig-label">{t('fetchedModels')}</span>
-              <div className="dsh-ig-model-picker dsh-ig-fetched-model-picker" role="list">
+              <div className="dsh-ig-fetched-model-picker" role="list">
                 {modelChoices.map(id => {
                   const isDefault = row.model.trim() === id
-                  const checked = isDefault || row.models.includes(id)
                   return (
-                    <div className={`dsh-ig-check-row dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id} role="listitem">
-                      <input
-                        type="checkbox"
-                        aria-label={id}
-                        checked={checked}
-                        disabled={!settingsWritable || isDefault}
-                        onChange={event => {
-                          const models = event.target.checked ? [...row.models, id] : row.models.filter(model => model !== id)
-                          update({ models: provider === 'openai-compat' ? resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: models }) : [...new Set(models)] })
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="dsh-ig-model-name"
-                        aria-label={`${t('setDefaultModel')}: ${id}`}
-                        title={t('setDefaultModel')}
-                        disabled={!settingsWritable || isDefault}
-                        onClick={() => { update({ model: id }) }}
-                      >{id}</button>
+                    <button type="button" className={`dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id} aria-pressed={isDefault} disabled={!settingsWritable} onClick={() => { update({ model: id }) }}>
+                      <span>{id}</span>
                       {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
-                    </div>
+                    </button>
                   )
                 })}
               </div>
