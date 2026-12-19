@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Editor } from 'tldraw'
+import { videoUrl } from '../src/shared.js'
+import { galleryVideoLanding } from '../src/client/tl/gallery-image-transfer.js'
 import { landTlItems } from '../src/client/tl/studio-tl-canvas.js'
 import { fetchAttachmentBlob } from '../src/client/image-cache.js'
 import type { TlLandingItem } from '../src/client/tl/tl-canvas-bridge.js'
@@ -38,6 +40,37 @@ function canvas() {
 
 beforeEach(() => vi.mocked(fetchAttachmentBlob).mockReset().mockResolvedValue(new Blob(['png'], { type: 'image/png' })))
 afterEach(() => vi.restoreAllMocks())
+
+describe('films on the shared canvas', () => {
+  const video = galleryVideoLanding({
+    id: image.galleryId, prompt: 'Film', provider: 'google', model: 'gemini-omni-1.2-flash',
+    createdAt: 1, bytes: 50000, width: 720, height: 1280, seconds: 12, warnings: [],
+    storyboard: { prompt: 'Full prompt', shots: ['A', 'B'], shotSeconds: [7, 5] }, clipIds: ['one', 'two'],
+  })
+  it('keeps just one paused film, separate from a same-id image, and focuses it on another page', async () => {
+    const c = canvas()
+    await landTlItems(c.editor, [image, video, video], () => true)
+    expect(c.shapes).toHaveLength(2)
+    expect(c.assets.size).toBe(2)
+    const film = c.shapes[1]
+    expect(film).toMatchObject({ type: 'video', props: { autoplay: false, playing: false },
+      meta: { videoId: image.galleryId, prompt: 'Full prompt', seconds: 12, shotCount: 2 } })
+    expect(film.meta).not.toHaveProperty('attachmentId')
+    expect(c.assets.get(film.props.assetId).props.src).toBe(videoUrl(video.video.id))
+    film.parentId = 'page:other'
+    await landTlItems(c.editor, [{ ...video, focus: true }], () => true)
+    expect(c.shapes).toHaveLength(2)
+    expect(c.editor.setCurrentPage).toHaveBeenCalledWith('page:other')
+    expect(c.editor.select).toHaveBeenCalledWith(film.id)
+    expect(fetchAttachmentBlob).toHaveBeenCalledTimes(1)
+  })
+  it('does not resurrect a video when the canvas was cleared', async () => {
+    const c = canvas()
+    expect(await landTlItems(c.editor, [video], () => false)).toBe(false)
+    expect(c.assets.size).toBe(0)
+    expect(c.shapes).toHaveLength(0)
+  })
+})
 
 describe('history images landing in the persistent canvas', () => {
   it('creates an image with the original data and generation provenance', async () => {

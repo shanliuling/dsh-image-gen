@@ -187,6 +187,8 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
   if (record === undefined) return undefined
   if (typeof record.kind !== 'string' || !(CANVAS_NODE_KINDS as readonly string[]).includes(record.kind)) return undefined
   const galleryId = optionalBoundedString(record.galleryId, MAX_ID_CHARS)
+  const videoId = optionalBoundedString(record.videoId, MAX_ID_CHARS)
+  const filmId = optionalBoundedString(record.filmId, MAX_ID_CHARS)
   const attachmentId = optionalBoundedString(record.attachmentId, MAX_ID_CHARS)
   const attachment = record.attachment === undefined ? undefined : parseImageAttachmentRef(record.attachment)
   if (record.attachment !== undefined && (attachment === undefined || attachment.attachmentId.length > MAX_ID_CHARS || (attachment.name?.length ?? 0) > MAX_ID_CHARS)) throw new InvalidPush()
@@ -195,11 +197,18 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
   const prompt = optionalBoundedString(record.prompt, CANVAS_MAX_PROMPT_CHARS)
   const provider = optionalBoundedString(record.provider, MAX_PROVIDER_CHARS)
   const model = optionalBoundedString(record.model, MAX_MODEL_CHARS)
+  const shotIndex = optionalShotNumber(record.shotIndex)
+  const shotCount = optionalShotNumber(record.shotCount)
+  if (shotIndex !== undefined && shotCount !== undefined && shotIndex > shotCount) throw new InvalidPush()
+  const seconds = record.seconds
+  if (seconds !== undefined && (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds > 86400)) throw new InvalidPush()
   const width = optionalDimension(record.width)
   const height = optionalDimension(record.height)
   return {
     kind: record.kind as CanvasNodeKind,
     ...(galleryId === undefined ? {} : { galleryId }),
+    ...(videoId === undefined ? {} : { videoId }),
+    ...(filmId === undefined ? {} : { filmId }),
     ...(attachmentId === undefined ? {} : { attachmentId }),
     ...(attachment === undefined ? {} : { attachment }),
     ...(name === undefined ? {} : { name }),
@@ -209,6 +218,9 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
     ...(prompt === undefined ? {} : { prompt }),
     ...(provider === undefined ? {} : { provider }),
     ...(model === undefined ? {} : { model }),
+    ...(shotIndex === undefined ? {} : { shotIndex }),
+    ...(shotCount === undefined ? {} : { shotCount }),
+    ...(seconds === undefined ? {} : { seconds }),
   }
 }
 
@@ -234,6 +246,13 @@ function optionalDimension(value: unknown): number | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1_000_000) throw new InvalidPush()
   return Math.round(value)
+}
+
+/** Absent is fine; present-but-not-an-integer rejects the whole push. */
+function optionalShotNumber(value: unknown): number | undefined {
+  if (value === undefined) return undefined
+  if (!nonNegativeInteger(value) || value < 1 || value > 10000) throw new InvalidPush()
+  return value
 }
 
 function nonNegativeInteger(value: unknown): value is number {

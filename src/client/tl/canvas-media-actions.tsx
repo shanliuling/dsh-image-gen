@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from 'react'
+import { Camera, Clapperboard, Film, Pause, Play } from 'lucide-react'
+import { AssetRecordType, createShapeId, useValue, type Editor, type TLImageShape, type TLVideoShape } from 'tldraw'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import { galleryVideos, type GalleryVideo } from '../gallery-store.js'
+
+export interface CanvasMediaHandlers {
+  onOpenVideo?: ((source: { asset: GalleryVideo; parentId?: string }) => void) | undefined
+  onAnimate?: ((image: ImageAttachmentRef) => void) | undefined
+}
+
+function player(editor: Editor, shape: TLVideoShape) {
+  return editor.getContainer().querySelector<HTMLVideoElement>('#' + CSS.escape(shape.id) + ' video')
+}
+
+/** Freeze exactly the displayed frame. Keep the image and both arrow bindings in one undo step. */
+export function captureCanvasFrame(editor: Editor, shape: TLVideoShape, video: HTMLVideoElement) {
+  const box = editor.getShapePageBounds(shape.id)
+  if (!box || video.readyState < 2 || video.seeking || !video.videoWidth || !video.videoHeight) throw new Error('frame-unavailable')
+  video.pause()
+  const canvas = video.ownerDocument.createElement('canvas')
+  canvas.width = video.videoWidth
+  canvas.height = video.videoHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('frame-unavailable')
+  ctx.drawImage(video, 0, 0)
+  const src = canvas.toDataURL('image/jpeg', 0.95)
+  if (!src.startsWith('data:image/jpeg;base64,')) throw new Error('frame-unavailable')
+  const seconds = Number(video.currentTime.toFixed(3))
+  const name = 'frame-' + seconds + 's.jpg'
+  const assetId = AssetRecordType.createId()
+  const id = createShapeId()
+  const arrow = createShapeId()
+  const scale = Math.min(380, Math.max(box.w, box.h)) / Math.max(canvas.width, canvas.height)
+  const w = canvas.width * scale, h = canvas.height * scale
+  const x = box.maxX + 80
+  let y = box.y + (box.h - h) / 2
+  const obstacles = editor.getCurrentPageShapes().flatMap(other => {
+    const bounds = editor.getShapePageBounds(other.id)
+    return bounds && bounds.maxX > x && bounds.x < x + w ? [bounds] : []
+  }).sort((a, b) => a.y - b.y)
+  for (const bounds of obstacles) {
+    if (bounds.y >= y + h + 32) break
+    if (bounds.maxY + 32 > y) y = bounds.maxY + 32
+  }
+  const meta = { role: 'frame', seconds, ...(typeof shape.meta.videoId === 'string' ? { sourceVideoId: shape.meta.videoId } : {}) }
+  editor.markHistoryStoppingPoint('capture frame')
+  editor.run(() => {
+    editor.createAssets([{ id: assetId, type: 'image', typeName: 'asset', meta: {}, props: {
+      name, src, w: canvas.width, h: canvas.height, mimeType: 'image/jpeg', isAnimated: false,
+    } }])
+    editor.createShapes([
+      { id, type: 'image', x, y, props: { assetId, w, h }, meta: { ...meta, name } },
+      { id: arrow, type: 'arrow', x: box.maxX, y: box.y + box.h / 2, meta,
+        props: { start: { x: 0, y: 0 }, end: { x: x - box.maxX, y: y + h / 2 - box.y - box.h / 2 }, color: 'blue', size: 's' } },
+    ])
+    editor.createBindings([
+      { type: 'arrow', fromId: arrow, toId: shape.id, props: { terminal: 'start', normalizedAnchor: { x: 1, y: .5 }, isPrecise: true } },
+      { type: 'arrow', fromId: arrow, toId: id, props: { terminal: 'end', normalizedAnchor: { x: 0, y: .5 }, isPrecise: true } },
+    ])
+    editor.select(id)
+  })
+  const top = Math.min(box.y, y)
+  editor.zoomToBounds({ x: box.x, y: top, w: x + w - box.x, h: Math.max(box.maxY, y + h) - top },
+    { animation: { duration: 220 }, inset: 64 })
+}
+
+function VideoActions({ editor, shape, zh, onOpenVideo }: CanvasMediaHandlers & { editor: Editor; shape: TLVideoShape; zh: boolean }) {
+  const id = shape.meta.videoId
+  const [film, setFilm] = useState<GalleryVideo>()
+  const [parts, setParts] = useState<Array<{ asset: GalleryVideo; n: number }>>([])
+  const [failed, setFailed] = useState(false)
+  const [error, setError] = useState('')
+  const [playing, setPlaying] = useState(false)
+  const [position, setPosition] = useState(0)
+  const [duration, setDuration] = useState(Number(shape.meta.seconds) || 0)
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    void galleryVideos().then(items => {
+      if (!active) return
+      const byId = new Map(items.map(item => [item.id, item]))
+      const asset = byId.get(String(id))
+      if (!asset) return setFailed(true)
+      setFilm(asset)
+      setParts((asset.clipIds ?? []).flatMap((key, index) => {
+        const clip = byId.get(key)
+        return clip ? [{ asset: clip, n: index + 1 }] : []
+      }))
+    }, () => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [id])
+  useEffect(() => {
+    const container = editor.getContainer()
+    let activePlayer: HTMLVideoElement | null = null
+    const update = () => {
+      const video = activePlayer = player(editor, shape)
+      if (!video) return
+      setPlaying(!video.paused)
+      setPosition(video.currentTime)
+      if (Number.isFinite(video.duration)) setDuration(video.duration)
+    }
+    const events = ['loadedmetadata', 'timeupdate', 'play', 'pause']
+    events.forEach(event => container.addEventListener(event, update, true))
+    update()
+    return () => {
+      events.forEach(event => container.removeEventListener(event, update, true))
+      activePlayer?.pause()
+    }
+  }, [editor, shape.id])
+  // The host can move the canvas between full width and a narrow sidebar.
+  // Keep the selected movie visible after a resize without overriding a manual pan.
+  useEffect(() => {
+    const container = editor.getContainer()
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (!container.clientWidth || editor.getOnlySelectedShape()?.id !== shape.id) return
+        editor.updateViewportScreenBounds(container)
+        const bounds = editor.getShapePageBounds(shape.id)
+        if (bounds && !editor.getViewportPageBounds().includes(bounds)) editor.zoomToSelection()
+      })
+    })
+    observer.observe(container)
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+  }, [editor, shape.id])
+  const unavailable = zh ? '请等画面加载完成后重试' : 'Wait for the frame to load and retry'
+  function act(action: (video: HTMLVideoElement) => void) {
+    setError('')
+    try {
+      const video = player(editor, shape)
+      if (!video) throw new Error()
+      action(video)
+    } catch { setError(unavailable) }
+  }
+  return <>
+    <div>
+      <button type="button" aria-label={playing ? zh ? '暂停' : 'Pause' : zh ? '播放' : 'Play'}
+        onClick={() => act(v => v.paused ? void v.play().catch(() => setError(unavailable)) : v.pause())}>
+        {playing ? <Pause size={14} /> : <Play size={14} />}
+      </button>
+      <input type="range" min={0} max={duration} step={0.01} value={position} aria-label={zh ? '定位画面' : 'Seek'}
+        onChange={e => act(v => { v.pause(); v.currentTime = Number(e.target.value) })} />
+      <small>{position.toFixed(2)} / {Number(duration.toFixed(2))}s</small>
+    </div>
+    <div>
+      <button type="button" onClick={() => act(v => captureCanvasFrame(editor, shape, v))}><Camera size={14} />{zh ? '取当前帧' : 'Capture frame'}</button>
+      {film && onOpenVideo && <button type="button" className="ig-media-primary" onClick={() => onOpenVideo({ asset: film })}>
+        <Clapperboard size={14} />{zh ? '视频工作台' : 'Video studio'}</button>}
+    </div>
+    {film && onOpenVideo && parts.length > 0 && <div className="ig-media-shots">
+      <small>{zh ? '单独编辑' : 'Edit clip'}</small>
+      {parts.map(({ asset: part, n }) =>
+        <button type="button" key={n} title={part.prompt} onClick={() => onOpenVideo({ asset: part, parentId: film.id })}>
+          {String(n).padStart(2, '0')} · {Number(part.seconds.toFixed(1))}s</button>
+      )}
+    </div>}
+    {(error || failed) && <small role="alert">{error || (zh ? '素材库中未找到该视频' : 'Video missing from library')}</small>}
+  </>
+}
+
+type MediaProps = CanvasMediaHandlers & {
+  editor: Editor
+  zh: boolean
+  resolveImage: (shape: TLImageShape, signal: AbortSignal) => Promise<ImageAttachmentRef>
+}
+
+function ImageActions({ editor, shape, zh, onAnimate, resolveImage }: MediaProps & { shape: TLImageShape }) {
+  const pending = useRef<AbortController | undefined>(undefined)
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle')
+  useEffect(() => () => pending.current?.abort(), [shape.props.assetId])
+  async function animate() {
+    if (pending.current && !pending.current.signal.aborted) return
+    const controller = pending.current = new AbortController()
+    setState('busy')
+    try {
+      const ref = await resolveImage(shape, controller.signal)
+      if (!controller.signal.aborted && editor.getOnlySelectedShape()?.id === shape.id) onAnimate?.(ref)
+    } catch { if (!controller.signal.aborted) setState('failed') }
+    finally { if (pending.current === controller) pending.current = undefined }
+  }
+  return <div>
+    <button type="button" className="ig-media-primary" disabled={state === 'busy'} onClick={() => void animate()}>
+      <Film size={14} />{state === 'busy' ? zh ? '准备中…' : 'Preparing…' : zh ? '用作视频参考图' : 'Use in video'}
+    </button>
+    {state === 'failed' && <small role="alert">{zh ? '无法读取原图，请重试' : 'Cannot load image. Retry.'}</small>}
+  </div>
+}
+
+export function CanvasMediaActions({ editor, zh, onAnimate, onOpenVideo, resolveImage }: MediaProps) {
+  const shape = useValue('selected media', () => editor.getOnlySelectedShape(), [editor])
+  if (shape?.type !== 'video' && !(shape?.type === 'image' && onAnimate)) return null
+  return <div className="dsh-ig-media-actions" key={shape.id}>
+    {shape.type === 'video'
+      ? <VideoActions editor={editor} shape={shape} zh={zh} onOpenVideo={onOpenVideo} />
+      : <ImageActions resolveImage={resolveImage} editor={editor} shape={shape} zh={zh} onAnimate={onAnimate} />}
+  </div>
+}

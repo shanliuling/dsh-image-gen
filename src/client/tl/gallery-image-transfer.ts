@@ -1,13 +1,18 @@
-import type { GalleryItem } from '../gallery-store.js'
-import type { TlLandingItem } from './tl-canvas-bridge.js'
+import type { GalleryItem, GalleryVideo } from '../gallery-store.js'
+import type { TlImageLandingItem, TlVideoLandingItem } from './tl-canvas-bridge.js'
 import { CANVAS_MAX_PROMPT_CHARS } from '../../shared.js'
 
 export const GALLERY_IMAGE_MIME = 'application/x-dsh-image-gen-gallery-image'
 const EXTENSIONS = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif']])
 type DragStart = { dataTransfer: DataTransfer | null; preventDefault(): void }
 
-export function galleryLanding(item: GalleryItem): TlLandingItem {
+export function galleryLanding(item: GalleryItem): TlImageLandingItem {
   return { galleryId: item.id, attachment: item.attachment, prompt: item.prompt.slice(0, CANVAS_MAX_PROMPT_CHARS), provider: item.provider, model: item.model }
+}
+
+/** Place a finished video or film card on the existing tldraw canvas. */
+export function galleryVideoLanding(item: GalleryVideo): TlVideoLandingItem {
+  return { galleryId: item.id, video: item }
 }
 
 /** Internal drops resolve the attachment after landing; loaded blobs also support file drag-out. */
@@ -40,7 +45,7 @@ export function startGalleryImageDrag(event: DragStart, item: GalleryItem, blob:
   return false
 }
 
-export function readGalleryImageDrop(transfer: Pick<DataTransfer, 'getData'>): TlLandingItem | undefined {
+export function readGalleryImageDrop(transfer: Pick<DataTransfer, 'getData'>): TlImageLandingItem | undefined {
   try {
     const raw = transfer.getData(GALLERY_IMAGE_MIME)
     if (!raw || raw.length > 64_000) return undefined

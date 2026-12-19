@@ -39,6 +39,7 @@ import { autoSaveStudioResult, canvasToolbarCenteredGridFitWidth, confirmedProvi
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
+import type { CanvasMediaHandlers } from './tl/canvas-media-actions.js'
 import { clearStudioTlCanvases, StudioTlCanvas } from './tl/studio-tl-canvas.js'
 import type { CanvasEraseTarget } from './tl/canvas-erase.js'
 import { StudioCanvasGate, studioCanvasLicenseState } from './tl/studio-canvas-gate.js'
@@ -189,7 +190,7 @@ export interface StudioWorkspaceProps {
   sessionIds?: readonly string[] | undefined
 }
 
-export const StudioView: FC<{
+export const StudioView: FC<CanvasMediaHandlers & {
   locale?: LocaleService | undefined
   /** Host credential-change notifier; re-reads provider sign-in state silently. */
   credentialEvents?: { listen(callback: () => void): () => void } | undefined
@@ -216,7 +217,7 @@ export const StudioView: FC<{
   openInfiniteCanvasRequest?: number | undefined
   onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
-}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
+}> = ({ onAnimate, onOpenVideo, locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
   const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -1959,7 +1960,7 @@ export const StudioView: FC<{
           )}
           {canvasSurface === 'infinite' ? (
             <StudioCanvasGate state={canvasLicenseState} loadingLabel={t('canvasLoading')}>
-              <StudioTlCanvas lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
+              <StudioTlCanvas onOpenVideo={onOpenVideo} onAnimate={onAnimate} lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
             </StudioCanvasGate>
           ) : (
           <div

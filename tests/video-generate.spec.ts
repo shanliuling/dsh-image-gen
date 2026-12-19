@@ -93,6 +93,34 @@ describe('video generation from a configured source', () => {
     keys[JSON.stringify(credentialRef(name))] = value
   }
 
+  it('resolves an image for Omni, sends it with the prompt and persists only the reference', async () => {
+    // Unlike a provider with a remote job id, Omni's local poll must yield for the HTTP body.
+    hooks.delay = () => new Promise(resolve => setTimeout(resolve, 5))
+    await credential('GEMINI_API_KEY', 'test-google-key-123')
+    const reference = { attachmentId: 'sha256:frame', bytes: 5, width: 32, height: 48, mediaType: 'image/jpeg' as const }
+    const readImage = vi.fn().mockResolvedValue({ ref: reference, data: Buffer.from('frame') })
+    const host = { ...ctx, attachments: { ...ctx.attachments, readImage, imageLimits: { maxImageBytes: 1024 } } } as unknown as Context
+    const calls: unknown[] = []
+    const server = createServer(async (req, res) => {
+      let text = ''
+      for await (const chunk of req) text += chunk
+      calls.push(JSON.parse(text))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ status: 'completed', steps: [{ type: 'model_output',
+        content: [{ type: 'video', mime_type: 'video/mp4', data: file.toString('base64') }] }] }))
+    })
+    servers.push(server)
+    const config = { googleEndpoint: await listen(server), googleVideoModel: 'gemini-omni-1.2-flash', saveVideoToWorkspace: false }
+    const { task, run } = await prepareVideo(host, config, 'session', { prompt: 'a dancer', reference, provider: 'google' })
+    expect(calls).toHaveLength(0)
+    expect(await run(() => {}).done).toMatchObject({ status: 'completed' })
+    expect(readImage).toHaveBeenCalledTimes(1)
+    expect(calls).toMatchObject([{ input: [{ type: 'image', mime_type: 'image/jpeg', data: 'ZnJhbWU=' }, { type: 'text', text: 'a dancer' }] }])
+    const record = await readVideo(task.id)
+    expect(record?.reference).toEqual(reference)
+    expect(JSON.stringify(record)).not.toContain('ZnJhbWU=')
+  })
+
   it('delivers a Seedance video with the image row credentials and reports parameter differences', async () => {
     await credential('ARK_API_KEY', 'ark-key-0123456789')
     const cdn = await serve((_method, _path, headers, res) => { expect(headers.authorization).toBeUndefined(); sendFile(res) })

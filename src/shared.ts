@@ -82,6 +82,8 @@ export const VIDEO_PROVIDER_NAMES: Record<Exclude<VideoProvider, 'openai-compat'
 }
 
 export interface VideoStudioInput {
+  /** One image shared by all shots. The provider decides how to use it. */
+  reference?: ImageAttachmentRef
   shots?: string[]
   shotSeconds?: number[]
   workspaceId?: string
@@ -118,6 +120,7 @@ export interface VideoStudioState {
 
 /** Persist the final cut's order independently of each shot's original generation task. */
 export interface VideoHistoryAsset extends VideoAsset {
+  reference?: ImageAttachmentRef
   clipIds?: string[]
   /** Films use a short title for display. Keep the full, editable prompt separately. */
   storyboard?: { prompt: string; shots: string[]; shotSeconds: number[] }
@@ -175,10 +178,10 @@ export const SUBSCRIPTION_LOGIN_ROUTE = pluginRoute('subscription-login')
 export const SUBSCRIPTION_STATUS_ROUTE = pluginRoute('subscription-status')
 
 /** Coarse model-facing kind of one shape on the workbench infinite canvas. */
-export type CanvasNodeKind = 'image' | 'draw' | 'text' | 'note' | 'geo' | 'arrow' | 'frame' | 'other'
+export type CanvasNodeKind = 'image' | 'video' | 'draw' | 'text' | 'note' | 'geo' | 'arrow' | 'frame' | 'other'
 
 /** Every accepted canvas node kind, for validating untrusted pushes. */
-export const CANVAS_NODE_KINDS: readonly CanvasNodeKind[] = ['image', 'draw', 'text', 'note', 'geo', 'arrow', 'frame', 'other']
+export const CANVAS_NODE_KINDS: readonly CanvasNodeKind[] = ['image', 'video', 'draw', 'text', 'note', 'geo', 'arrow', 'frame', 'other']
 
 /**
  * Cap on the selection identity list: the client trims `selection.items` to
@@ -195,7 +198,7 @@ export const CANVAS_MAX_SELECTION_ITEMS = 16
 export const CANVAS_MAX_NODES = 48
 
 /** Same shared-cap contract as CANVAS_MAX_NODES, for the selection kind list. */
-export const CANVAS_MAX_SELECTION_KINDS = 8
+export const CANVAS_MAX_SELECTION_KINDS = CANVAS_NODE_KINDS.length
 
 /**
  * Cap on the generation prompt copied onto canvas image shapes and into the
@@ -210,6 +213,13 @@ export interface CanvasNodeSummary {
   kind: CanvasNodeKind
   /** Gallery id when the shape is a generated image landed from the bus. */
   galleryId?: string
+  /** Video id when a finished video or film is landed from the bus. */
+  videoId?: string
+  /** Original film id and position when this video is one shot of a film. */
+  filmId?: string
+  shotIndex?: number
+  shotCount?: number
+  seconds?: number
   /** Conversation attachment id for generated images; edit_image can target it directly. */
   attachmentId?: string
   /** Complete host reference; remains usable after switching conversations. */

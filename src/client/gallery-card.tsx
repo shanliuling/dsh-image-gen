@@ -26,6 +26,7 @@ export interface GalleryCardActions {
   toggleSelect: (item: GalleryMedia, index: number, event: MouseEvent) => void
   requestDelete: (item: GalleryMedia) => void
   preview: (item: GalleryItem, blob?: Blob) => void
+  openCanvas?: (item: GalleryMedia) => void
   toast: (message: string) => void
 }
 
@@ -223,7 +224,7 @@ export const GalleryCard = memo(function GalleryCard({
 
         {/* Hover quick action toolbar */}
         <div className="dsh-ig-card-toolbar">
-          {!isManageMode && <GalleryCanvasButton item={item} lang={lang} className="dsh-ig-tool-btn" onToast={actions.toast} />}
+          {!isManageMode && <GalleryCanvasButton item={item} onOpen={actions.openCanvas} lang={lang} className="dsh-ig-tool-btn" onToast={actions.toast} />}
           <button
             type="button"
             className="dsh-ig-tool-btn"
@@ -366,7 +367,7 @@ export function GalleryClipGroup({ clips, t, onOpen, isManageMode, isSelected, o
 }
 
 export const GalleryVideoCard = memo(function GalleryVideoCard({
-  item, index, isManageMode, isSelected, t, actions, originals, onOpen, position,
+  lang, item, index, isManageMode, isSelected, t, actions, originals, onOpen, position,
 }: GalleryCardProps<GalleryVideo> & { originals?: number; onOpen?: () => void; position?: number }) {
   const [hovered, setHovered] = useState(false)
   const duration = Math.round(item.seconds)
@@ -395,6 +396,7 @@ export const GalleryVideoCard = memo(function GalleryVideoCard({
           {Math.floor(duration / 60)}:{String(duration % 60).padStart(2, '0')}
         </button>
         <div className="dsh-ig-card-toolbar">
+          {!isManageMode && <GalleryCanvasButton item={item} onOpen={actions.openCanvas} lang={lang} className="dsh-ig-tool-btn" onToast={actions.toast} />}
           <a className="dsh-ig-tool-btn" title={t('downloadVideo')} href={src + '&download=1'} download onClick={e => e.stopPropagation()}>
             <Download size={13} />
           </a>

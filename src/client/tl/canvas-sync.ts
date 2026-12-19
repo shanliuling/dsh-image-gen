@@ -14,6 +14,7 @@
  * change retries. Duplicate snapshots (e.g. camera pans that change nothing
  * in the summary) never hit the network.
  */
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Editor, TLShape } from 'tldraw'
 import { CANVAS_MAX_NODES, CANVAS_MAX_PROMPT_CHARS, CANVAS_MAX_SELECTION_ITEMS, CANVAS_MAX_SELECTION_KINDS, CANVAS_STATE_ROUTE, type CanvasNodeKind, type CanvasNodeSummary, type CanvasStatePush } from '../../shared.js'
 import { exportSelectionPreview, readCanvasImageLimit, syncCanvasOriginal, type CanvasOriginalCacheEntry } from './canvas-selection.js'
@@ -30,6 +31,7 @@ const MAX_TEXT_CHARS = 96
 function kindOf(shapeType: string): CanvasNodeKind {
   switch (shapeType) {
     case 'image': return 'image'
+    case 'video': return 'video'
     case 'draw':
     case 'highlight': return 'draw'
     case 'text': return 'text'
@@ -70,13 +72,18 @@ function previewOf(text: string | undefined): string | undefined {
  */
 function describeShape(editor: Editor, shape: TLShape): CanvasNodeSummary {
   const node: CanvasNodeSummary = { kind: kindOf(shape.type) }
-  if (shape.type === 'image') {
-    const meta = shape.meta as { galleryId?: unknown; attachmentId?: unknown; name?: unknown; prompt?: unknown; provider?: unknown; model?: unknown } | undefined
-    const galleryId = meta?.galleryId
-    if (typeof galleryId === 'string' && galleryId.length > 0) {
-      node.galleryId = galleryId
+  if (shape.type === 'image' || shape.type === 'video') {
+    const meta = shape.meta
+    if (shape.type === 'video') {
+      if (typeof meta?.videoId === 'string' && meta.videoId) node.videoId = meta.videoId
+      if (typeof meta?.filmId === 'string' && meta.filmId) node.filmId = meta.filmId
+      if (typeof meta?.seconds === 'number' && Number.isFinite(meta.seconds)) node.seconds = meta.seconds
+      if (typeof meta?.shotIndex === 'number' && Number.isInteger(meta.shotIndex)) node.shotIndex = meta.shotIndex
+      if (typeof meta?.shotCount === 'number' && Number.isInteger(meta.shotCount)) node.shotCount = meta.shotCount
+    } else {
+      if (typeof meta?.galleryId === 'string' && meta.galleryId) node.galleryId = meta.galleryId
+      if (typeof meta?.attachmentId === 'string' && meta.attachmentId) node.attachmentId = meta.attachmentId
     }
-    if (typeof meta?.attachmentId === 'string' && meta.attachmentId.length > 0) node.attachmentId = meta.attachmentId
     // Generation provenance written at landing time: lets the model reproduce
     // or precisely vary this image instead of guessing from pixels. Prompt is
     // truncated at landing; slice again defensively so a stale untruncated
@@ -88,9 +95,9 @@ function describeShape(editor: Editor, shape: TLShape): CanvasNodeSummary {
     if (typeof meta?.model === 'string' && meta.model.length > 0) node.model = meta.model
     const asset = shape.props.assetId === null ? undefined : editor.getAsset(shape.props.assetId)
     const assetName = typeof meta?.name === 'string' && meta.name.length > 0
-      ? meta.name : asset !== undefined && asset.type === 'image' ? asset.props.name : undefined
+      ? meta.name : asset !== undefined && asset.type === shape.type ? asset.props.name : undefined
     if (typeof assetName === 'string' && assetName.length > 0) node.name = assetName.slice(0, 128)
-    if (asset !== undefined && asset.type === 'image') {
+    if (asset !== undefined && asset.type === shape.type) {
       node.width = Math.round(asset.props.w)
       node.height = Math.round(asset.props.h)
     } else {
@@ -170,7 +177,10 @@ export interface CanvasSyncStatus {
   error?: string
 }
 
-export type CanvasSyncHandle = (() => void) & { retry(): void }
+export type CanvasSyncHandle = (() => void) & {
+  retry(): void
+  resolveImage(shape: TLShape, signal: AbortSignal): Promise<ImageAttachmentRef>
+}
 
 export function startCanvasSync(editor: Editor, onStatus: (status: CanvasSyncStatus) => void = () => {}): CanvasSyncHandle {
   // A fresh sync instance (including after clear) must not reuse sequence ids.
@@ -373,5 +383,11 @@ export function startCanvasSync(editor: Editor, onStatus: (status: CanvasSyncSta
       body: JSON.stringify({ clientInstance, connected: false, nodeCount: 0, sequence: ++sequence, updatedAt: Date.now() }),
     }).catch(() => {})
   }
-  return Object.assign(stop, { retry: resync })
+  return Object.assign(stop, {
+    retry: resync,
+    async resolveImage(shape: TLShape, signal: AbortSignal) {
+      imageLimit ??= await readCanvasImageLimit(signal)
+      return syncCanvasOriginal(editor, shape, imageLimit, signal, originalCache)
+    },
+  })
 }

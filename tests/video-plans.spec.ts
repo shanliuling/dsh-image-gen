@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { durationRange, shiftDuration, splitDuration, validateTimings, type VideoPlan } from '../src/video-plan.js'
+import { videoInputFromAsset } from '../src/client/video-studio-state.js'
+import { readVideoReference, videoReference } from '../src/video-reference.js'
+import { durationRange, sameShot, shiftDuration, splitDuration, validateTimings, type VideoPlan } from '../src/video-plan.js'
 import { createVideoPlans, registerPlanTool } from '../src/video-plans.js'
 import { videoPlanDefinition } from '../src/client/video-plan-card.js'
 import { repartition } from '../src/client/video-board.js'
@@ -62,6 +64,32 @@ describe('shared video plans', () => {
   afterEach(async () => {
     vi.unstubAllEnvs()
     await rm(home, { recursive: true, force: true })
+  })
+  it('saves only a host reference, restores it and invalidates reuse when it changes', async () => {
+    const plans = createVideoPlans(ctx, current)
+    const id = randomUUID()
+    const reference = { attachmentId: 'sha256:abc', width: 720, height: 1280, bytes: 3, mediaType: 'image/jpeg' as const }
+    const draft = { ...input, reference: { ...reference, url: 'file:///ignored', data: 'ignored' } }
+    const saved = await plans.access(id, { action: 'save', input: draft, revision: 0, model }, 'owner')
+    expect(saved.input.reference).toEqual(reference)
+    expect((await createVideoPlans(ctx, current).access(id, { action: 'read' }, 'owner')).input.reference).toEqual(reference)
+    expect(sameShot(saved.input, input, 0)).toBe(false)
+    expect(sameShot(saved.input, { ...input, reference: { ...reference, attachmentId: 'other' } }, 1)).toBe(false)
+    expect(sameShot(saved.input, { ...input, reference }, 0)).toBe(true)
+    expect(videoInputFromAsset({ ...reference, reference, model, prompt: 'p', id, createdAt: 0, warnings: [], seconds: 5 }).reference).toEqual(reference)
+    expect(prepareVideo).not.toHaveBeenCalled()
+  })
+  it('rejects unsupported channels, external paths, oversized and stale attachments before sending a request', async () => {
+    const reference = { attachmentId: 'sha256:abc', width: 4, height: 4, bytes: 3, mediaType: 'image/png' }
+    expect(() => videoReference(reference, 'openai-compat', model)).toThrow(/support/)
+    expect(() => videoReference(reference, 'google', 'other')).toThrow(/support/)
+    expect(() => videoReference({ url: 'file:///etc' }, 'google', model)).toThrow(/Invalid/)
+    const readImage = vi.fn().mockResolvedValue({ ref: reference, data: Buffer.from('abc') })
+    const host = { attachments: { readImage, imageLimits: { maxImageBytes: 10 } } } as unknown as Context
+    await expect(readVideoReference(host, { ...reference, bytes: 11 }, 'google', model)).rejects.toThrow(/too large/)
+    expect(readImage).not.toHaveBeenCalled()
+    await expect(readVideoReference(host, { ...reference, bytes: 2 }, 'google', model)).rejects.toThrow(/changed/)
+    expect(await readVideoReference(host, reference, 'google', model)).toEqual({ mediaType: 'image/png', data: 'YWJj' })
   })
   it('reopens a pre-link chat card on its completed retry, not the original 5s partial result', async () => {
     const id = randomUUID(), retry = randomUUID(), failedTask = randomUUID(), filmId = randomUUID()

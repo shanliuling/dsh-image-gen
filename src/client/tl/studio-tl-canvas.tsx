@@ -5,21 +5,23 @@ import {
   DefaultToolbar,
   Tldraw,
   createShapeId,
+  type TLAsset,
   type Editor,
   type TLAssetId,
   type TLCreateShapePartial,
-  type TLImageAsset,
   type TLImageShape,
   type TLPageId,
   type TLShapeId,
+  type TLVideoShape,
 } from 'tldraw'
 import { blobToDataUrl } from '../browser-image-utils.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
-import { CANVAS_MAX_PROMPT_CHARS } from '../../shared.js'
+import { CANVAS_MAX_PROMPT_CHARS, videoUrl } from '../../shared.js'
 import { applyBrandTheme, syncTldrawThemeWithHost } from './tl-brand-theme.js'
-import { startCanvasSync, type CanvasSyncStatus } from './canvas-sync.js'
-import { clearTlLandings, getTlLandingGeneration, registerTlLandingConsumer, type TlLandingItem } from './tl-canvas-bridge.js'
+import { startCanvasSync, type CanvasSyncHandle, type CanvasSyncStatus } from './canvas-sync.js'
+import { clearTlLandings, getTlLandingGeneration, landingKey, registerTlLandingConsumer, type TlLandingItem } from './tl-canvas-bridge.js'
 import { GALLERY_IMAGE_MIME, readGalleryImageDrop } from './gallery-image-transfer.js'
+import { CanvasMediaActions, type CanvasMediaHandlers } from './canvas-media-actions.js'
 import { CanvasEraseInFront, CanvasEraseTargetContext, notifyCanvasEraseClear, type CanvasEraseTarget } from './canvas-erase.js'
 
 /**
@@ -76,20 +78,34 @@ function tlAssetIdFor(galleryId: string): TLAssetId {
   return `asset:ig-${galleryId.replace(/[^A-Za-z0-9_-]/g, '_')}` as TLAssetId
 }
 
+function tlVideoAssetIdFor(videoId: string): TLAssetId {
+  return `asset:igv-${videoId.replace(/[^A-Za-z0-9_-]/g, '_')}` as TLAssetId
+}
+
 function displaySizeOf(attachment: ImageAttachmentRef): { w: number; h: number } {
-  const width = attachment.width > 0 ? attachment.width : 512
-  const height = attachment.height > 0 ? attachment.height : 512
+  return displaySizeOfDimensions(attachment.width, attachment.height)
+}
+
+function displaySizeOfDimensions(rawWidth: number, rawHeight: number): { w: number; h: number } {
+  const width = rawWidth > 0 ? rawWidth : 512
+  const height = rawHeight > 0 ? rawHeight : 512
   const scale = MAX_DISPLAY_SIDE / Math.max(width, height)
   return { w: Math.round(width * scale), h: Math.round(height * scale) }
 }
 
 /** Dedupe across the whole document, including images moved to other pages. */
+function landedKeyOf(shape: { type: string; meta?: Record<string, unknown> }): string | undefined {
+  if (shape.type === 'image' && typeof shape.meta?.galleryId === 'string') return 'image:' + shape.meta.galleryId
+  if (shape.type === 'video' && typeof shape.meta?.videoId === 'string') return 'video:' + shape.meta.videoId
+  return undefined
+}
+
 function landedIdsOf(editor: Editor): Set<string> {
   const landedIds = new Set<string>()
   for (const shape of editor.store.allRecords()) {
-    if (shape.typeName !== 'shape' || shape.type !== 'image') continue
-    const galleryId = (shape.meta as { galleryId?: unknown } | undefined)?.galleryId
-    if (typeof galleryId === 'string') landedIds.add(galleryId)
+    if (shape.typeName !== 'shape') continue
+    const key = landedKeyOf(shape)
+    if (key) landedIds.add(key)
   }
   return landedIds
 }
@@ -107,16 +123,16 @@ function shapePageId(shape: { parentId?: unknown; page?: unknown }): string | un
 }
 
 function focusLandedItems(editor: Editor, items: readonly TlLandingItem[]): boolean {
-  const wanted = new Set(items.filter(item => item.focus === true).map(item => item.galleryId))
+  const wanted = new Set(items.filter(item => item.focus === true).map(landingKey))
   if (wanted.size === 0) return false
   const currentPage = editor.getCurrentPageId()
   const matches = new Map<string, { id: TLShapeId; page?: string; current: boolean }>()
   for (const record of editor.store.allRecords()) {
-    if (record.typeName !== 'shape' || record.type !== 'image') continue
-    const galleryId = (record.meta as { galleryId?: unknown } | undefined)?.galleryId
-    if (typeof galleryId !== 'string' || !wanted.has(galleryId) || matches.has(galleryId)) continue
+    if (record.typeName !== 'shape') continue
+    const key = landedKeyOf(record)
+    if (key === undefined || !wanted.has(key) || matches.has(key)) continue
     const page = shapePageId(record as { parentId?: unknown; page?: unknown })
-    matches.set(galleryId, { id: record.id, ...(page === undefined ? {} : { page }), current: page === undefined || page === currentPage })
+    matches.set(key, { id: record.id, ...(page === undefined ? {} : { page }), current: page === undefined || page === currentPage })
   }
   if (matches.size === 0) return false
   const targets = [...matches.values()]
@@ -128,18 +144,56 @@ function focusLandedItems(editor: Editor, items: readonly TlLandingItem[]): bool
 }
 
 export async function landTlItems(editor: Editor, items: readonly TlLandingItem[], isActive: () => boolean, onUnreadable?: () => void): Promise<boolean> {
-  // Explicit saves may request an image that is already in the document.
+  // Explicit saves may request media that is already in the document.
   const landedIds = landedIdsOf(editor)
-  const pending = items.filter(item => !landedIds.has(item.galleryId))
+  const pending = items.filter(item => {
+    const key = landingKey(item)
+    if (landedIds.has(key)) return false
+    landedIds.add(key)
+    return true
+  })
   if (pending.length === 0) {
     focusLandedItems(editor, items)
     return true
   }
 
-  const assets: TLImageAsset[] = []
-  const landed: Array<{ galleryId: string; assetId: TLAssetId; w: number; h: number; attachmentId: string; name: string; fromConversation: boolean; prompt?: string; provider?: string; model?: string }> = []
+  const assets: TLAsset[] = []
+  type MediaShape = TLCreateShapePartial<TLImageShape> | TLCreateShapePartial<TLVideoShape>
+  const landed: Array<{ key: string; w: number; h: number; shape: MediaShape }> = []
   for (const item of pending) {
     if (!isActive()) return false
+    const key = landingKey(item)
+    const fromConversation = item.fromConversation === true
+    if ('video' in item) {
+      const { video } = item
+      const assetId = tlVideoAssetIdFor(video.id)
+      const name = 'video-' + video.id + '.mp4'
+      const w = video.width > 0 ? video.width : 720
+      const h = video.height > 0 ? video.height : 1280
+      if (editor.getAsset(assetId) === undefined) {
+        // Persist a same-origin media route, never an expiring blob URL or a copy of the MP4.
+        assets.push({
+          id: assetId, typeName: 'asset', type: 'video', meta: {},
+          props: { name, src: videoUrl(video.id), w, h, mimeType: 'video/mp4', isAnimated: true, fileSize: video.bytes },
+        })
+      }
+      const size = displaySizeOfDimensions(w, h)
+      const prompt = metaPromptOf(video.storyboard?.prompt ?? video.prompt)
+      const shotCount = video.storyboard?.shots.length ?? video.clipIds?.length ?? video.shotCount
+      landed.push({ key, ...size, shape: {
+        id: createShapeId('igv-' + video.id), type: 'video',
+        props: { assetId, ...size, autoplay: false, playing: false },
+        meta: {
+          videoId: video.id, name, fromConversation, model: video.model, seconds: video.seconds,
+          ...(video.provider ? { provider: video.provider } : {}),
+          ...(prompt ? { prompt } : {}),
+          ...(video.filmId ? { filmId: video.filmId } : {}),
+          ...(video.shotIndex ? { shotIndex: video.shotIndex } : {}),
+          ...(shotCount ? { shotCount } : {}),
+        },
+      } })
+      continue
+    }
     const assetId = tlAssetIdFor(item.galleryId)
     if (editor.getAsset(assetId) === undefined) {
       try {
@@ -168,23 +222,24 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
     }
     const size = displaySizeOf(item.attachment)
     const prompt = metaPromptOf(item.prompt)
-    landed.push({
-      galleryId: item.galleryId,
-      assetId,
-      attachmentId: String(item.attachment.attachmentId),
-      name: item.attachment.name ?? item.galleryId,
-      fromConversation: item.fromConversation === true,
-      w: size.w,
-      h: size.h,
-      ...(prompt !== undefined ? { prompt } : {}),
-      ...(typeof item.provider === 'string' && item.provider.length > 0 ? { provider: item.provider } : {}),
-      ...(typeof item.model === 'string' && item.model.length > 0 ? { model: item.model } : {}),
-    })
+    landed.push({ key, ...size, shape: {
+      id: createShapeId('ig-' + item.galleryId), type: 'image',
+      props: { assetId, ...size },
+      meta: {
+        galleryId: item.galleryId,
+        attachmentId: String(item.attachment.attachmentId),
+        name: item.attachment.name ?? item.galleryId,
+        fromConversation,
+        ...(prompt ? { prompt } : {}),
+        ...(item.provider ? { provider: item.provider } : {}),
+        ...(item.model ? { model: item.model } : {}),
+      },
+    } })
   }
   if (!isActive()) return false
-  // A second surface/tab may have synchronized this image during the fetch.
+  // A second surface/tab may have synchronized this media during the fetch.
   const nowLanded = landedIdsOf(editor)
-  const ready = landed.filter(item => !nowLanded.has(item.galleryId))
+  const ready = landed.filter(item => !nowLanded.has(item.key))
   if (ready.length === 0) {
     focusLandedItems(editor, items)
     return true
@@ -229,30 +284,13 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
     if (occupied) originY = contentBottom + GRID_GAP
   }
   let cursorY = originY
-  const shapes: TLCreateShapePartial<TLImageShape>[] = []
+  const shapes: MediaShape[] = []
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
     const row = rows[rowIndex]!
     const rowSize = rowSizes[rowIndex]!
     let cursorX = originX + (blockWidth - rowSize.width) / 2
     for (const cell of row) {
-      shapes.push({
-        id: createShapeId(`ig-${cell.galleryId}`),
-        type: 'image',
-        x: Math.round(cursorX),
-        y: Math.round(cursorY),
-        props: { assetId: cell.assetId, w: cell.w, h: cell.h },
-        // Generation provenance rides on meta: canvas-sync surfaces it in the
-        // model-facing digest so "regenerate this" reuses the original params.
-        meta: {
-          galleryId: cell.galleryId,
-          attachmentId: cell.attachmentId,
-          name: cell.name,
-          fromConversation: cell.fromConversation,
-          ...(cell.prompt !== undefined ? { prompt: cell.prompt } : {}),
-          ...(cell.provider !== undefined ? { provider: cell.provider } : {}),
-          ...(cell.model !== undefined ? { model: cell.model } : {}),
-        },
-      })
+      shapes.push({ ...cell.shape, x: Math.round(cursorX), y: Math.round(cursorY) })
       cursorX += cell.w + GRID_GAP
     }
     cursorY += rowSize.height + GRID_GAP
@@ -278,7 +316,7 @@ export async function landTlItems(editor: Editor, items: readonly TlLandingItem[
 
 const TL_COMPONENTS = { Toolbar: StudioToolbar, StylePanel: StudioStylePanel, InFrontOfTheCanvas: CanvasEraseInFront }
 
-export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | undefined; editTarget?: CanvasEraseTarget | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey, editTarget }) {
+export const StudioTlCanvas: FC<CanvasMediaHandlers & { lang?: 'zh' | 'en'; licenseKey?: string | undefined; editTarget?: CanvasEraseTarget | undefined }> = memo(function StudioTlCanvas({ lang = 'zh', licenseKey, editTarget, onOpenVideo, onAnimate }) {
   // tldraw 5.3.0 reads licenseKey once when LicenseProvider mounts; it has no
   // runtime update path. StudioView gates mounting until the config read
   // settles, so capture that one value here: a later config refresh must not
@@ -289,7 +327,7 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
   const [syncStatus, setSyncStatus] = useState<CanvasSyncStatus>({ phase: 'idle', count: 0 })
   const [landingError, setLandingError] = useState(false)
   const [eraseSessionActive, setEraseSessionActive] = useState(false)
-  const retrySync = useRef<() => void>(() => {})
+  const [mounted, setMounted] = useState<{ editor: Editor; sync: CanvasSyncHandle }>()
   const editorRef = useRef<Editor | null>(null)
   const editTargetRef = useRef<CanvasEraseTarget | undefined>(editTarget)
   useEffect(() => {
@@ -324,7 +362,7 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
           // Mirror this canvas into the host so the conversation agent can
           // see it (canvas_state / view_canvas / edit_image canvas_selection).
           let stopSync = startCanvasSync(editor, setSyncStatus)
-          retrySync.current = () => stopSync.retry()
+          setMounted({ editor, sync: stopSync })
           const clear = (): void => {
             setLandingError(false)
             notifyCanvasEraseClear(editor)
@@ -343,6 +381,7 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
             }, { history: 'ignore', ignoreShapeLock: true })
             editor.clearHistory()
             stopSync = startCanvasSync(editor, setSyncStatus)
+            setMounted({ editor, sync: stopSync })
           }
           mountedCanvases.add(clear)
           return () => {
@@ -353,7 +392,6 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
             stopLanding()
             stopThemeSync()
             stopSync()
-            retrySync.current = () => {}
           }
   }, [])
   const statusText = lang === 'en'
@@ -400,12 +438,13 @@ export const StudioTlCanvas: FC<{ lang?: 'zh' | 'en'; licenseKey?: string | unde
           {...(initialLicenseKey === undefined || initialLicenseKey.length === 0 ? {} : { licenseKey: initialLicenseKey })}
         />
       </CanvasEraseTargetContext.Provider>
+      {mounted && !eraseSessionActive && <CanvasMediaActions resolveImage={mounted.sync.resolveImage} editor={mounted.editor} zh={lang === 'zh'} onOpenVideo={onOpenVideo} onAnimate={onAnimate} />}
       {(landingError || syncStatus.phase !== 'idle') && (
         <div className="dsh-ig-canvas-sync-status" data-phase={landingError ? 'error' : syncStatus.phase} role="status" aria-live="polite">
           <span>{landingError
             ? lang === 'en' ? 'Could not read the original image. Reload it and try again.' : '无法读取原图，请重新加载图片后重试。'
             : <>{statusText}{syncStatus.phase === 'error' ? `：${canvasSyncError(syncStatus.error, lang)}` : ''}</>}</span>
-          {!landingError && syncStatus.phase === 'error' && <button type="button" onClick={() => retrySync.current()}>{lang === 'en' ? 'Retry' : '重试'}</button>}
+          {!landingError && syncStatus.phase === 'error' && <button type="button" onClick={() => mounted?.sync.retry()}>{lang === 'en' ? 'Retry' : '重试'}</button>}
         </div>
       )}
     </div>

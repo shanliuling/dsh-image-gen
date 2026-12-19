@@ -4,17 +4,21 @@
  * Delivered items are removed, so deleting a shape never triggers a replay.
  */
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { VideoHistoryAsset } from '../../shared.js'
 
-export interface TlLandingItem {
+interface LandingOptions {
   /** Gallery item id; also used to dedupe shapes via shape.meta.galleryId. */
   galleryId: string
-  attachment: ImageAttachmentRef
   /** Live conversation delivery; discard unfinished delivery when all canvases close. */
   fromConversation?: boolean
   /** Explicit history actions must not resume after the last canvas closes. */
   onlyWhileCanvasOpen?: boolean
-  /** Select and zoom to the landed image even when its shape already exists. */
+  /** Select and zoom to the landed item even when its shape already exists. */
   focus?: boolean
+}
+
+export interface TlImageLandingItem extends LandingOptions {
+  attachment: ImageAttachmentRef
   /**
    * Generation provenance copied onto the landed shape's meta: the canvas
    * digest then tells the model how each image was made, so "regenerate this"
@@ -25,6 +29,13 @@ export interface TlLandingItem {
   provider?: string
   model?: string
 }
+
+/** A durable video result that can be placed on the same canvas as images. */
+export interface TlVideoLandingItem extends LandingOptions {
+  video: VideoHistoryAsset
+}
+
+export type TlLandingItem = TlImageLandingItem | TlVideoLandingItem
 
 type TlLandingConsumer = (items: readonly TlLandingItem[]) => Promise<boolean>
 const pending = new Map<string, TlLandingItem>()
@@ -45,6 +56,10 @@ export function sendTlLandingToOpenCanvas(item: TlLandingItem): boolean {
   return true
 }
 
+export function landingKey(item: TlLandingItem): string {
+  return 'video' in item ? 'video:' + item.video.id : 'image:' + item.galleryId
+}
+
 /** Invalidates async landings that started before the user cleared the canvas. */
 export function getTlLandingGeneration(): number { return generation }
 
@@ -53,10 +68,11 @@ export function clearTlLandings(): void {
   pending.clear()
 }
 
-/** Queue freshly generated images for the tldraw canvases. Safe to call anywhere. */
+/** Queue media for the tldraw canvases. Safe to call anywhere. */
 export function pushTlLandings(newItems: readonly TlLandingItem[]): void {
   for (const item of newItems) {
-    if (!pending.has(item.galleryId)) pending.set(item.galleryId, item)
+    const key = landingKey(item)
+    if (!pending.has(key)) pending.set(key, item)
   }
   void deliver()
 }
@@ -103,7 +119,8 @@ async function deliver(): Promise<void> {
       }
       if (completed) {
         for (const item of batch) {
-          if (pending.get(item.galleryId) === item) pending.delete(item.galleryId)
+          const key = landingKey(item)
+          if (pending.get(key) === item) pending.delete(key)
         }
       }
     }
