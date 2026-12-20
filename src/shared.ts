@@ -109,6 +109,8 @@ export interface VideoStudioTask extends VideoStudioInput {
   downloadedBytes?: number
   asset?: VideoAsset
   error?: string
+  /** The provider accepted work that can be finished without a new paid request. */
+  resumable?: boolean
   warnings: string[]
 }
 

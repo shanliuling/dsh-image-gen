@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, Clapperboard, Copy, Download, Film, Layers, LoaderCircle, Play, RefreshCw, Sparkles, PanelsTopLeft, ArrowLeft, RotateCw } from 'lucide-react'
 import { IMPORT_ROUTE, imageUrlFor, previewUrlFor, thumbUrlFor, VIDEO_RATIOS, videoUrl, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioTask } from '../shared.js'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { running, studioEntries, studioSelection, useStudioVideos, planRequest, usePlanStatus, videoInputFromAsset } from './video-studio-state.js'
+import { running, studioEntries, studioSelection, useStudioVideos, planRequest, usePlanStatus, videoInputFromAsset, videoRequest } from './video-studio-state.js'
 import { VideoClipStrip, VideoThumbnail } from './video-view.js'
 import { VIDEO_STUDIO_STYLE } from './video-studio-style.js'
 
@@ -250,6 +250,18 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
       lock.current = false
     }
   }
+  // Finishing accepted upstream work is free and never submits a request.
+  async function resumeTask(target: VideoStudioTask) {
+    try {
+      if (target.planId) await planRequest(target.planId, { action: 'resume' })
+      else await videoRequest('?resume=' + encodeURIComponent(target.task_id), { method: 'POST' })
+      setFailure('')
+    } catch (cause) { setFailure((cause as Error).message) }
+    finally {
+      reload()
+      tracked.reload()
+    }
+  }
   async function fork(old: VideoPlan, redo?: number) {
     try {
       const next = await planRequest(old.id, { action: 'fork', revision: old.revision, ...(redo === undefined ? {} : { redo }) })
@@ -310,6 +322,8 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
               <span>{task.error ?? (task.status === 'downloading'
                 ? (zh ? '正在保存到素材库' : 'Saving to your library') + (task.downloadedBytes ? ' · ' + (task.downloadedBytes / 1048576).toFixed(2) + ' MB' : '')
                 : (zh ? '可以离开此页面，DSH 会继续生成。' : 'DSH will keep working if you leave this page.'))}</span>
+              {task.resumable && !running(task) && <button type="button" onClick={() => void resumeTask(task)}>
+                <RotateCw size={14} />{zh ? '继续完成（不重新生成）' : 'Finish without regenerating'}</button>}
               <small>{task.model} · {task.size}{task.seconds ? ' · ' + task.seconds + 's' : ''}</small>
             </div> : <div className="ig-vs-message">
               <div className="ig-coast" aria-hidden="true">
@@ -349,7 +363,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
         {result?.task && clip?.id === result.task.task_id && !running(result.task) && <div className="ig-takes">
           {result.task.clips?.map(c => <button type="button" key={c.id} onClick={() => void fork(result, c.shotIndex! - 1)}>
             <RotateCw size={12}/>{zh ? '重做第 ' + c.shotIndex + ' 段' : 'Redo shot ' + c.shotIndex}</button>)}
-          {result.task.error && !!result.task.clips?.length && (result.task.finished_shots ?? 0) < (result.task.shot_count ?? 0) &&
+          {result.task.error && !result.task.resumable && !!result.task.clips?.length && (result.task.finished_shots ?? 0) < (result.task.shot_count ?? 0) &&
             <button type="button" onClick={() => void fork(result, -1)}>{zh ? '只补未完成片段' : 'Retry missing shots'}</button>}
         </div>}
         </>}

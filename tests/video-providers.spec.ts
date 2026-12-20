@@ -7,7 +7,7 @@ import { klingApi } from '../src/video-kling.js'
 import { omniApi } from '../src/video-omni.js'
 import { seedanceApi } from '../src/video-seedance.js'
 import { selectVideoSource, videoSources } from '../src/video-sources.js'
-import { videoCredentialRefForWrite, videoRows } from '../src/video-config.js'
+import { releasableVideoSlot, videoCredentialRefForWrite, videoRows } from '../src/video-config.js'
 import { wanApi } from '../src/video-wan.js'
 
 interface Seen { method: string; path: string; headers: IncomingMessage['headers']; body: any }
@@ -175,44 +175,80 @@ describe('native video providers', () => {
     await expect(api.poll('k1', signal)).rejects.toThrow('Kling API error 1201: Invalid parameter: prompt')
   })
 
-  it('wraps the synchronous Gemini Omni interaction as one task', async () => {
-    let release!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    let failure: object | undefined
-    const google = await serve((_seen, res) => {
-      void gate.then(() => {
-        res.writeHead(failure ? 400 : 200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(failure ?? { id: 'v1_x', status: 'completed', steps: [
-          { type: 'thought', content: [{ type: 'thought', text: 'planning' }] },
-          { type: 'model_output', content: [{ type: 'video', mime_type: 'video/mp4', data: MP4.toString('base64') }] },
-        ] }))
-      })
-      return PENDING
+  const omniVideo = { id: 'v1_x', status: 'completed', steps: [
+    { type: 'thought', content: [{ type: 'thought', text: 'planning' }] },
+    { type: 'model_output', content: [{ type: 'video', mime_type: 'video/mp4', data: MP4.toString('base64') }] },
+  ] }
+
+  it('runs Gemini Omni as a background interaction that another process can follow', async () => {
+    let status = 'in_progress'
+    const google = await serve(seen => {
+      if (seen.method === 'POST') return { id: 'v1_x', status: 'in_progress' }
+      return status === 'completed' ? omniVideo : status === 'failed'
+        ? { id: 'v1_x', status: 'failed', errors: [{ code: 'RESOURCE_EXHAUSTED', message: 'quota exceeded' }] } : { id: 'v1_x', status }
     })
     const api = omniApi({ base: google.url + '/v1beta/interactions', key, signal })
     const submitted = await api.submit({ ...input, model: 'gemini-omni-1.2-flash', size: '9:16', extra: { resolution: '1080p' } }, signal)
-    expect((await api.poll(submitted.id, signal)).status).toBe('processing')
-    release()
-    expect((await bytes(api, submitted.id)).equals(MP4)).toBe(true)
-    expect((await api.poll(submitted.id, signal)).status).toBe('completed')
+    expect(submitted).toMatchObject({ id: 'v1_x', status: 'processing' })
+    expect(submitted.ephemeral).toBeUndefined()
     expect(google.seen[0]).toMatchObject({
       path: '/v1beta/interactions', headers: { 'x-goog-api-key': key },
       body: {
-        model: 'gemini-omni-1.2-flash', input: 'a cat',
+        model: 'gemini-omni-1.2-flash', input: 'a cat', background: true,
         generation_config: { video_config: { task: 'text_to_video' } },
         response_format: { type: 'video', aspect_ratio: '9:16', duration: '5s', resolution: '1080p' },
       },
     })
+    expect((await api.poll('v1_x', signal)).status).toBe('processing')
+    status = 'completed'
+    expect((await api.poll('v1_x', signal)).status).toBe('completed')
+    const polls = google.seen.length
+    expect((await bytes(api, 'v1_x')).equals(MP4)).toBe(true)
+    // The poll that saw completion already carried the video.
+    expect(google.seen).toHaveLength(polls)
+    expect(google.seen.at(-1)).toMatchObject({ method: 'GET', path: '/v1beta/interactions/v1_x', headers: { 'x-goog-api-key': key } })
+    // A fresh adapter, as after a restart, finishes the same interaction from its ID alone.
+    const later = omniApi({ base: google.url + '/v1beta/interactions', key, signal })
+    expect((await bytes(later, 'v1_x')).equals(MP4)).toBe(true)
+    expect(google.seen.filter(seen => seen.method === 'POST')).toHaveLength(1)
+    status = 'failed'
+    await expect(later.poll('v1_x', signal)).rejects.toThrow(/quota exceeded/)
+    await expect(api.submit({ ...input, size: '1:1' }, signal)).rejects.toThrow(/supports aspect_ratio 16:9 or 9:16/)
+  })
+
+  it('falls back to one synchronous Omni request when the endpoint refuses background', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let failure: object | undefined
+    const google = await serve((seen, res) => {
+      if (seen.body?.background === true) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'Unknown name "background": Cannot find field.' } }))
+        return PENDING
+      }
+      void gate.then(() => {
+        res.writeHead(failure ? 400 : 200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(failure ?? omniVideo))
+      })
+      return PENDING
+    })
+    const api = omniApi({ base: google.url + '/v1beta/interactions', key, signal })
+    const submitted = await api.submit({ ...input, model: 'gemini-omni-1.2-flash', size: '9:16' }, signal)
+    expect(submitted).toMatchObject({ id: 'interaction', ephemeral: true })
+    expect((await api.poll(submitted.id, signal)).status).toBe('processing')
+    release()
+    expect((await bytes(api, submitted.id)).equals(MP4)).toBe(true)
+    expect((await api.poll(submitted.id, signal)).status).toBe('completed')
+    expect(google.seen.map(seen => seen.body?.background)).toEqual([true, undefined])
     failure = { error: { message: 'quota exceeded' } }
     const native = omniApi({ base: google.url + '/v1beta/models/x:generateContent?alt=sse', key, signal })
     await native.submit({ ...input, reference: { mediaType: 'image/jpeg', data: 'YWJj' } }, signal)
     await expect(native.download('interaction', signal)).rejects.toThrow('Generate video HTTP 400: quota exceeded')
-    expect(google.seen[1]?.body).toMatchObject({ input: [
+    expect(google.seen.at(-1)?.body).toMatchObject({ input: [
       { type: 'text', text: 'a cat' }, { type: 'image', mime_type: 'image/jpeg', data: 'YWJj' },
     ], generation_config: { video_config: { task: 'image_to_video' } } })
     await expect(native.poll('interaction', signal)).rejects.toThrow(/quota exceeded/)
-    expect(google.seen[1]!.path).toBe('/v1beta/interactions')
-    await expect(native.submit({ ...input, size: '1:1' }, signal)).rejects.toThrow(/supports aspect_ratio 16:9 or 9:16/)
+    expect(google.seen.at(-1)!.path).toBe('/v1beta/interactions')
   })
 
   it('runs a ComfyUI video workflow and fetches the saved MP4', async () => {
@@ -295,6 +331,20 @@ describe('video source selection', () => {
     const next = videoCredentialRefForWrite('google', undefined, 'DSH_VIDEO_GEN_GOOGLE_KEY', true)
     expect(next).toMatch(/^DSH_VIDEO_GEN_GOOGLE_KEY_[A-Z0-9]{24}$/)
     expect(videoCredentialRefForWrite('google', undefined, 'GEMINI_API_KEY', true)).toBe('DSH_VIDEO_GEN_GOOGLE_KEY')
+  })
+
+  it('releases only video-owned slots that no video row refers to', () => {
+    const rows = videoRows({ videoChannels: {
+      google: { model: 'omni', baseURL: 'https://g.example', keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY_NEW' },
+      kling: { model: '', baseURL: 'https://kling.example', keyRef: undefined },
+    } })
+    expect(releasableVideoSlot('DSH_VIDEO_GEN_GOOGLE_KEY', rows)).toBe(true)
+    expect(releasableVideoSlot('DSH_VIDEO_GEN_GOOGLE_KEY_NEW', rows)).toBe(false)
+    // A row without an explicit reference still reads its default slot.
+    expect(releasableVideoSlot('DSH_VIDEO_GEN_KLING_KEY', rows)).toBe(false)
+    expect(releasableVideoSlot('GEMINI_API_KEY', rows)).toBe(false)
+    expect(releasableVideoSlot('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', rows)).toBe(false)
+    expect(releasableVideoSlot(undefined, rows)).toBe(false)
   })
 
   it('blocks only the video channels that share a credential reference', () => {

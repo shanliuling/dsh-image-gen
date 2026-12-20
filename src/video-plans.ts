@@ -9,7 +9,8 @@ import { durationRange, inputError, sameShot, splitDuration, totalSeconds, type 
 import { videoReference } from './video-reference.js'
 import { selectVideoSource } from './video-sources.js'
 import { readVideo } from './video-store.js'
-import { prepareVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
+import { pendingWork } from './video-pending.js'
+import { prepareVideo, resumeVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
 import { resolveDshHome } from './dsh-home.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 
@@ -23,7 +24,8 @@ interface RecordData {
   originals?: VideoAsset[]
 }
 export interface PlanAction {
-  action: 'read' | 'save' | 'generate' | 'fork'
+  /** `resume` finishes work the provider already accepted and never submits a request. */
+  action: 'read' | 'save' | 'generate' | 'fork' | 'resume'
   original?: boolean
   revision?: number
   input?: VideoStudioInput
@@ -182,6 +184,31 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
       }
       if (!existing) throw new Error('Video draft unavailable')
       const { plan } = action === 'read' && !request.original ? await currentVersion(existing) : existing
+      // Track a task and record its outcome on the plan when it settles.
+      const follow = (task: VideoTask, run: (progress: (line: string) => void, root?: string) => { done: Promise<unknown> }, root?: string) => {
+        live.set(id, task)
+        if (existing.owner === STUDIO_OWNER) visible.set(id, plan)
+        const { done } = run(() => {}, root)
+        void done.then(() => exclusive(id, async () => {
+          plan.task = describe(plan, task)
+          await save(existing)
+          live.delete(id)
+          visible.delete(id)
+        })).catch(() => ctx.logger.warn('dsh-image-gen: failed to persist video plan status'))
+      }
+      // Finish what the provider already accepted. This never submits a request.
+      const resume = async (): Promise<boolean> => {
+        const taskId = plan.task!.task_id
+        const resumed = await resumeVideo(ctx, current(), existing.owner, taskId, async () => {
+          plan.task = describe(plan, resumed!.task)
+          await save(existing)
+        })
+        if (!resumed) return false
+        plan.task = describe(plan, resumed.task)
+        await save(existing)
+        follow(resumed.task, resumed.run)
+        return true
+      }
       const running = live.get(plan.id)
       if (running) plan.task = describe(plan, running)
       else if (plan.task && ['processing', 'submitting', 'downloading'].includes(plan.task.status)) {
@@ -190,11 +217,22 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
           const clips = await restoreFilmClips(record, existing.owner)
           plan.task = { ...plan.task, status: 'completed', asset: record.asset, warnings: record.asset.warnings,
             ...(clips.length && record.clipIds ? { clips, shot_count: record.clipIds.length, finished_shots: clips.length } : {}), progress: 100 }
-        } else {
+        } else if (plan !== existing.plan || !await resume().catch(() => false)) {
+          // DSH stopped while this task ran. Accepted upstream work is tracked
+          // again above. Otherwise the outcome of the submission is unknown.
           plan.task = { ...plan.task, status: 'failed', error: 'Tracking interrupted. Verify upstream status before starting a new generation.' }
         }
       }
+      if (plan.task && !live.has(plan.id) && ['failed', 'timeout'].includes(plan.task.status)) {
+        const { resumable: _, ...task } = plan.task
+        plan.task = await pendingWork(existing.owner, task.task_id).catch(() => undefined) ? { ...task, resumable: true } : task
+      }
       if (action === 'read') return plan
+      if (action === 'resume') {
+        if (!plan.task || live.has(plan.id)) return plan
+        if (!await resume()) throw new Error('Nothing is left to finish for this task. Generate the missing shots instead.')
+        return plan
+      }
       if (action === 'generate' && plan.task) return plan
       if (revision !== plan.revision) throw new Error('Draft changed. Reload before submitting.')
       if (action === 'fork') {
@@ -226,7 +264,7 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
         reuse.set(clip.shotIndex! - 1, record.asset)
       }
       const { task, run } = await prepareVideo(ctx, config, existing.owner, {
-        ...plan.input, reuse,
+        ...plan.input, reuse, planId: id,
         persist: async () => {
           plan.task = describe(plan, task)
           await save(existing)
@@ -237,15 +275,7 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
       plan.task = describe(plan, task)
       // Persist the submission latch before any upstream POST, including during a restart.
       await save(existing)
-      live.set(id, task)
-      if (existing.owner === STUDIO_OWNER) visible.set(id, plan)
-      const { done } = run(() => {}, workspace?.path)
-      void done.then(() => exclusive(id, async () => {
-        plan.task = describe(plan, task)
-        await save(existing)
-        live.delete(id)
-        visible.delete(id)
-      })).catch(() => ctx.logger.warn('dsh-image-gen: failed to persist video plan status'))
+      follow(task, run, workspace?.path)
       return plan
     })
   }

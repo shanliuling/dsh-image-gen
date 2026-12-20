@@ -20,8 +20,18 @@ export interface VideoState {
   url?: string
 }
 
+/**
+ * The provider reported that the task itself failed or was cancelled. Polling
+ * it again cannot succeed, unlike a transport error or a tracking timeout.
+ */
+export class VideoTaskFailed extends Error {}
+
 export interface VideoApi {
-  submit(input: VideoRequest, signal: AbortSignal): Promise<VideoState & { id: string }>
+  /**
+   * Start one paid task. `ephemeral` marks an ID that only this process can
+   * follow, so the task cannot be tracked again after tracking stops.
+   */
+  submit(input: VideoRequest, signal: AbortSignal): Promise<VideoState & { id: string; ephemeral?: boolean }>
   poll(id: string, signal: AbortSignal): Promise<VideoState>
   download(id: string, signal: AbortSignal, url?: string): Promise<AsyncIterable<Uint8Array>>
 }
@@ -162,7 +172,7 @@ export function videoHttp({ base, key, transport, strictDownloads }: VideoApiOpt
     },
     state(raw: unknown, error: unknown, url: unknown): VideoState {
       const status = videoStatus(raw)
-      if (status === 'failed') throw new Error('Video generation failed: ' + clean(typeof error === 'string' ? error : detail({ error })))
+      if (status === 'failed') throw new VideoTaskFailed('Video generation failed: ' + clean(typeof error === 'string' ? error : detail({ error })))
       if (!status) throw new Error('Unexpected video status: ' + clean(String(raw)))
       if (status !== 'completed') return { status, warnings: [] }
       if (typeof url !== 'string' || !url) throw new Error('Video API reported completion without a video URL')
@@ -202,7 +212,7 @@ export function openaiVideoApi(options: VideoApiOptions): VideoApi {
   const headers = { authorization: 'Bearer ' + options.key }
   const check = (data: Json) => {
     const status = videoStatus(data.status)
-    if (status === 'failed' || data.error) throw new Error('Video generation failed: ' + http.clean(http.detail(data)))
+    if (status === 'failed' || data.error) throw new VideoTaskFailed('Video generation failed: ' + http.clean(http.detail(data)))
     if (!status) throw new Error('Unexpected video status: ' + http.clean(String(data.status)))
     const warnings = Array.isArray(data.warnings) ? data.warnings.slice(0, 10).map(http.clean) : []
     // Relays report the finished file under different names. /content stays the first choice.

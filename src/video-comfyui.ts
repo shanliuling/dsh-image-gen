@@ -1,5 +1,5 @@
 import { comfyUIRequestedSize, prepareComfyUIWorkflow, type ComfyUISize } from './comfyui-workflow.js'
-import { record, videoHttp, videoId, type Json, type VideoApi, type VideoApiOptions } from './video-api.js'
+import { record, videoHttp, videoId, VideoTaskFailed, type Json, type VideoApi, type VideoApiOptions } from './video-api.js'
 
 export const COMFYUI_SECONDS_PLACEHOLDER = '{{seconds}}'
 const DEFAULT_SECONDS = 5
@@ -56,7 +56,7 @@ export function comfyVideoApi(options: Omit<VideoApiOptions, 'key'> & { workflow
       const entry = record(history[id])
       if (!entry) return { status: 'queued', warnings: [] }
       const status = record(entry.status)
-      if (status?.status_str === 'error') throw new Error('ComfyUI workflow failed: ' + http.clean(JSON.stringify(status.messages ?? status)))
+      if (status?.status_str === 'error') throw new VideoTaskFailed('ComfyUI workflow failed: ' + http.clean(JSON.stringify(status.messages ?? status)))
       const { file, other } = savedVideo(entry.outputs)
       if (!file) {
         if (status?.completed !== true) return { status: 'processing', warnings: [] }
