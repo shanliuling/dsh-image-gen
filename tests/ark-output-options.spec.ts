@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { arkOutputBody, seedreamGeneratesTransparent } from '../src/shared.js'
+import { arkOutputBody, seedreamGeneratesTransparent, seedreamSupportsOutputFormat } from '../src/shared.js'
 import { generateOpenAICompatibleImage } from '../src/openai-compatible.js'
 import { editSeedreamImage } from '../src/seedream.js'
 
@@ -161,5 +161,25 @@ describe('Ark transparent background on text-to-image', () => {
     expect(arkOutputBody({ background: 'transparent' }, { background: false })).toEqual({})
     expect(arkOutputBody({ outputFormat: 'png', background: 'transparent' }, { background: false }))
       .toEqual({ output_format: 'png' })
+  })
+
+  it('omits output_format for Seedream 4.0 because Ark rejects that field', () => {
+    expect(seedreamSupportsOutputFormat('doubao-seedream-4-0-250828')).toBe(false)
+    expect(seedreamSupportsOutputFormat('seedream-4.0')).toBe(false)
+    expect(seedreamSupportsOutputFormat('doubao-seedream-5-5-261028')).toBe(true)
+    expect(arkOutputBody({ outputFormat: 'png', watermark: false }, { outputFormat: false }))
+      .toEqual({ watermark: false })
+  })
+
+  it('does not send output_format on a Seedream 4.0 generation request', async () => {
+    const fetchMock = stubImageFetch()
+    await generateOpenAICompatibleImage({
+      provider: 'seedream', apiKey: 'ark-key', ...SEEDREAM, model: 'doubao-seedream-4-0-250828',
+      prompt: 'a sword', size: '2K', maxBytes: 1024, signal,
+      arkOptions: { outputFormat: 'png', watermark: false, background: 'opaque' },
+    })
+    const body = bodyOf(fetchMock)
+    expect(body.output_format).toBeUndefined()
+    expect(body.watermark).toBe(false)
   })
 })

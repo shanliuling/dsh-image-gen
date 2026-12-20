@@ -572,8 +572,16 @@ describe('openai model pull', () => {
     }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     const result = await fetchOpenAIImageModels('openai-compat', { openaiCompatBaseURL: 'https://relay.example.com/v1/' }, 'sk-relay')
-    expect(result).toEqual({ ok: true, models: ['flux-pro-1.1', 'qwen-image'] })
+    expect(result).toEqual({ ok: true, models: ['flux-pro-1.1', 'deepseek-chat', 'qwen-image'] })
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://relay.example.com/v1/models')
+  })
+
+  it('keeps custom relay model ids even when their names do not mention images', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      data: [{ id: 'vision-prod-2026' }, { id: 'text-prod-2026' }],
+    }), { status: 200 })))
+    await expect(fetchOpenAIImageModels('openai-compat', { openaiCompatBaseURL: 'https://relay.example.com/v1' }, 'sk-relay'))
+      .resolves.toEqual({ ok: true, models: ['vision-prod-2026', 'text-prod-2026'] })
   })
 
   it('classifies missing keys, unconfigured relay addresses, and auth failures', async () => {

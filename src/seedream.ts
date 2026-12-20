@@ -6,7 +6,7 @@ import type { GeneratedCompatibleImage } from './openai-compatible.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
-import { arkOutputBody, seedreamGeneratesTransparent, type ArkOutputOptions } from './shared.js'
+import { arkOutputBody, seedreamGeneratesTransparent, seedreamSupportsOutputFormat, type ArkOutputOptions } from './shared.js'
 
 const ERROR_LIMIT = 4096
 
@@ -39,7 +39,7 @@ export async function editSeedreamImage(input: WithProviderTransport & {
     prompt: input.prompt,
     image: input.sourceImages.map(toDataUrl),
     ...(input.size === undefined || input.size.length === 0 ? {} : { size: input.size }),
-    ...arkOutputBody(input.arkOptions, { explicitOpaque: seedreamGeneratesTransparent(input.model) }),
+    ...arkOutputBody(input.arkOptions, { explicitOpaque: seedreamGeneratesTransparent(input.model), outputFormat: seedreamSupportsOutputFormat(input.model) }),
     response_format: 'b64_json',
   }
   const post = (requestBody: Record<string, unknown>) => guardedFetch('seedream image editing', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {

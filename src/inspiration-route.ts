@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { resolveDshHome } from './workspace-save.js'
 import {
   BUNDLED_INSPIRATION_CATALOG,
   HANDDRAW_SOURCE_ID,
@@ -253,9 +254,7 @@ const MIME_TO_EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png':
 const EXT_TO_MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }
 
 async function getCacheDir(): Promise<string> {
-  const home = process.env.USERPROFILE || process.env.HOME || ''
-  if (!home) return ''
-  const dir = join(home, '.dsh', 'cache', 'dsh-image-gen', 'inspiration')
+  const dir = join(resolveDshHome(), 'cache', 'dsh-image-gen', 'inspiration')
   try {
     await mkdir(dir, { recursive: true })
     return dir

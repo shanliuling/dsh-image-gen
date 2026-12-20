@@ -1,6 +1,7 @@
 /** Persist one generated image as a file under the session workspace. */
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { StudioWorkspaceInfo } from './shared.js'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -160,22 +161,30 @@ export async function saveImageToWorkspace(options: {
 /** Regex pattern strictly matching generated image file names (e.g. image-01234567.png). */
 const GENERATED_IMAGE_NAME_REGEX = /^image-[0-9a-f]{8,}\.(png|jpg|jpeg|webp|gif|svg)$/i
 
+/** Resolve the host data directory, honoring DSH_HOME before platform home. */
+export function resolveDshHome(): string {
+  const configured = process.env.DSH_HOME?.trim()
+  if (configured) return configured
+  const home = process.env.USERPROFILE?.trim() || process.env.HOME?.trim()
+  return join(home || homedir(), '.dsh')
+}
+
+function workspaceStoragePath(): string {
+  return join(resolveDshHome(), 'storages', 'workspace.json')
+}
+
 /** Discover all DSH workspace paths recorded in local application storage. */
 export async function getDshWorkspaceRoots(): Promise<string[]> {
   const roots: string[] = []
   try {
-    const home = process.env.USERPROFILE || process.env.HOME || ''
-    if (home) {
-      const workspaceJsonPath = join(home, '.dsh', 'storages', 'workspace.json')
-      const content = await readFile(workspaceJsonPath, 'utf8')
-      const parsed = JSON.parse(content)
-      const workspaces = parsed?.tables?.workspaces
-      if (workspaces && typeof workspaces === 'object') {
-        for (const ws of Object.values(workspaces)) {
-          if (ws && typeof ws === 'object' && 'path' in ws && typeof (ws as { path?: unknown }).path === 'string') {
-            const p = (ws as { path: string }).path
-            if (p.trim()) roots.push(p.trim())
-          }
+    const content = await readFile(workspaceStoragePath(), 'utf8')
+    const parsed = JSON.parse(content)
+    const workspaces = parsed?.tables?.workspaces
+    if (workspaces && typeof workspaces === 'object') {
+      for (const ws of Object.values(workspaces)) {
+        if (ws && typeof ws === 'object' && 'path' in ws && typeof (ws as { path?: unknown }).path === 'string') {
+          const p = (ws as { path: string }).path
+          if (p.trim()) roots.push(p.trim())
         }
       }
     }
@@ -189,27 +198,23 @@ export async function getDshWorkspaceRoots(): Promise<string[]> {
 export async function getDshWorkspacesFull(): Promise<StudioWorkspaceInfo[]> {
   const list: StudioWorkspaceInfo[] = []
   try {
-    const home = process.env.USERPROFILE || process.env.HOME || ''
-    if (home) {
-      const workspaceJsonPath = join(home, '.dsh', 'storages', 'workspace.json')
-      const content = await readFile(workspaceJsonPath, 'utf8')
-      const parsed = JSON.parse(content)
-      const workspaces = parsed?.tables?.workspaces
-      if (workspaces && typeof workspaces === 'object') {
-        for (const [id, ws] of Object.entries(workspaces)) {
-          const raw = ws as Record<string, unknown> | null | undefined
-          if (raw && typeof raw.path === 'string') {
-            const p = raw.path.trim()
-            if (!p) continue
-            const title = typeof raw.title === 'string' && raw.title.trim()
-              ? raw.title.trim()
-              : basename(p)
-            const rawSessions = raw.sessionIds
-            const sessionIds = Array.isArray(rawSessions)
-              ? rawSessions.filter((s): s is string => typeof s === 'string')
-              : []
-            list.push({ workspaceId: id, path: p, title, sessionIds })
-          }
+    const content = await readFile(workspaceStoragePath(), 'utf8')
+    const parsed = JSON.parse(content)
+    const workspaces = parsed?.tables?.workspaces
+    if (workspaces && typeof workspaces === 'object') {
+      for (const [id, ws] of Object.entries(workspaces)) {
+        const raw = ws as Record<string, unknown> | null | undefined
+        if (raw && typeof raw.path === 'string') {
+          const p = raw.path.trim()
+          if (!p) continue
+          const title = typeof raw.title === 'string' && raw.title.trim()
+            ? raw.title.trim()
+            : basename(p)
+          const rawSessions = raw.sessionIds
+          const sessionIds = Array.isArray(rawSessions)
+            ? rawSessions.filter((s): s is string => typeof s === 'string')
+            : []
+          list.push({ workspaceId: id, path: p, title, sessionIds })
         }
       }
     }

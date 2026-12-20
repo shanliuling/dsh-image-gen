@@ -762,11 +762,11 @@ export interface ArkOutputOptions {
  */
 export function arkOutputBody(
   options: ArkOutputOptions | undefined,
-  { background = true, explicitOpaque = false }: { background?: boolean; explicitOpaque?: boolean } = {},
+  { background = true, explicitOpaque = false, outputFormat = true }: { background?: boolean; explicitOpaque?: boolean; outputFormat?: boolean } = {},
 ): Record<string, unknown> {
   if (options === undefined) return {}
   const body: Record<string, unknown> = {}
-  if (options.outputFormat !== undefined) body.output_format = options.outputFormat
+  if (outputFormat && options.outputFormat !== undefined) body.output_format = options.outputFormat
   if (options.watermark !== undefined) body.watermark = options.watermark
   if (background && (options.background === 'transparent' || (explicitOpaque && options.background === 'opaque'))) body.background = options.background
   return body
@@ -775,6 +775,11 @@ export function arkOutputBody(
 /** Whether text-to-image accepts `background: transparent`: Seedream 5.5 only. */
 export function seedreamGeneratesTransparent(model: string): boolean {
   return /seedream-5-5(?:-\d+)?$/.test(model)
+}
+
+/** Seedream 4.0 rejects Ark's `output_format` request field. */
+export function seedreamSupportsOutputFormat(model: string): boolean {
+  return !/seedream-4(?:-0|\.0)(?:-|$)/i.test(model)
 }
 
 /** Default model names. */

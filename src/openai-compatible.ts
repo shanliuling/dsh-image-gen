@@ -6,7 +6,7 @@ import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
-import { arkOutputBody, seedreamGeneratesTransparent, type ArkOutputOptions } from './shared.js'
+import { arkOutputBody, seedreamGeneratesTransparent, seedreamSupportsOutputFormat, type ArkOutputOptions } from './shared.js'
 
 const ERROR_LIMIT = 4096
 
@@ -107,7 +107,7 @@ export async function generateOpenAICompatibleImage(input: WithProviderTransport
       ...(input.size === undefined ? {} : { size: input.size }),
       ...(input.quality === undefined ? {} : { quality: input.quality }),
       // Only Seedream 5.5 accepts `transparent` on text-to-image.
-      ...(input.provider === 'seedream' ? { response_format: 'url', ...arkOutputBody(input.arkOptions, { background: seedreamGeneratesTransparent(input.model), explicitOpaque: true }) } : {}),
+      ...(input.provider === 'seedream' ? { response_format: 'url', ...arkOutputBody(input.arkOptions, { background: seedreamGeneratesTransparent(input.model), explicitOpaque: true, outputFormat: seedreamSupportsOutputFormat(input.model) }) } : {}),
       ...(input.extraBody ?? {}),
     }),
   }), input.apiKey)

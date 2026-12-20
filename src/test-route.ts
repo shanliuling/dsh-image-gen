@@ -259,7 +259,12 @@ export async function fetchOpenAIImageModels(
   return {
     ok: true,
     models: provider === 'openai' ? filterOpenAIImageModelIds(ids)
-      : provider === 'openai-compat' ? filterRelayImageModelIds(ids)
+      // A relay's `/models` response has no portable capability field. A
+      // custom image model can therefore have an arbitrary id, so hiding it
+      // behind a keyword allow-list makes a usable model impossible to select.
+      // Keep official providers strict, while exposing every valid relay id as
+      // a candidate. The request path remains the final capability check.
+      : provider === 'openai-compat' ? ids
       : provider === 'seedream' ? filterSeedreamImageModelIds(ids)
       : provider === 'xai' ? ids
       : filterZhipuImageModelIds(ids),
