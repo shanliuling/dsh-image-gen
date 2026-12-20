@@ -83,6 +83,19 @@ beforeEach(() => { vi.resetModules() })
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('saveGalleryItem failure signalling', () => {
+  it('mirrors a saved record to the process store without delaying IndexedDB', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const fetch = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    const store = await loadStore()
+
+    await expect(store.saveGalleryItem(item('mirror-1'))).resolves.toBe(true)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as { records?: GalleryItem[] }
+    expect(body.records?.[0]).toMatchObject({ id: 'mirror-1', prompt: 'a red panda' })
+  })
+
   it('corrects a first-view timestamp on replay without moving it forward or losing favorites', async () => {
     const fake = createFakeIndexedDB()
     vi.stubGlobal('indexedDB', fake.indexedDB)

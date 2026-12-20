@@ -36,6 +36,7 @@ import {
   getGalleryItems,
   subscribeGallery,
   saveGalleryItem,
+  getGalleryTombstoneIds,
   deleteGalleryItem,
   bulkDeleteGalleryItems,
   getGalleryItemsStrict,
@@ -68,6 +69,7 @@ import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } f
 import { DICT, type DictKey } from './gallery-i18n.js'
 import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBlob, formatStorageBytes, galleryDownloadName, imageMediaTypeOf, persistGalleryRecord, postZipDownload, syncVaultRefs, vaultKeysOf, vaultProfileId, type GalleryStorageStats } from './gallery-media.js'
 import { galleryRows, videoGroupId, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
+import { pushGalleryMirror, readGalleryMirror } from './gallery-sync.js'
 import { GalleryCard, GalleryClipGroup, GalleryVideoCard, type GalleryCardActions } from './gallery-card.js'
 import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPreview } from './gif-gallery.js'
 import { uiLanguage } from './locale-language.js'
@@ -419,10 +421,23 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   useEffect(() => {
     let active = true
     let pruned = false
-    const load = () => {
+    let mirrored = false
+    const load = async () => {
       // Maintenance (vault gc) only runs after a complete read: a failed read
       // must not look like an empty gallery and delete every original.
-      void getGalleryItemsStrict().then((res) => {
+      try {
+        const local = await getGalleryItemsStrict()
+        if (!mirrored) {
+          mirrored = true
+          try {
+            await pushGalleryMirror(local, await getGalleryTombstoneIds())
+            const remote = await readGalleryMirror()
+            await Promise.all(remote.map(item => saveGalleryItem(item, { mirror: false })))
+          } catch (err) {
+            console.warn('[dsh-image-gen] Failed to sync gallery metadata:', err)
+          }
+        }
+        const res = await getGalleryItemsStrict()
         if (!active) return
         setItems(prev => mergeGalleryItems(prev, res))
         if (!pruned) {
@@ -435,17 +450,17 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             console.warn('[dsh-image-gen] Failed to sync original references:', err)
           })
         }
-      }).catch((err: unknown) => {
+      } catch (err: unknown) {
         console.warn('[dsh-image-gen] Failed to read gallery items:', err)
-      })
+      }
     }
-    load()
+    void load()
     // Batch favourite/delete operations notify once per record; coalesce the
     // full-table re-read so a bulk action does not re-render the grid N times.
     let timer: ReturnType<typeof setTimeout> | undefined
     const unsubscribe = subscribeGallery(() => {
       if (timer !== undefined) clearTimeout(timer)
-      timer = setTimeout(load, 120)
+      timer = setTimeout(() => { void load() }, 120)
     })
     return () => {
       active = false
