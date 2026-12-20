@@ -76,6 +76,13 @@ describe('gallery original reference sync', () => {
     expect(blob.type).toBe('image/jpeg')
     expect(galleryDownloadName(item, blob)).toBe('dsh-import-jpeg-fallback.jpg')
   })
+  it('names generated versions with short portable digests instead of the full record id', () => {
+    const attachment = { attachmentId: 'sha256:' + '0827a0838a4c'.padEnd(64, 'f'), mediaType: 'image/jpeg' as const, bytes: 3 }
+    const still: GalleryItem = { id: attachment.attachmentId, provider: 'openai-compat', model: '', prompt: '', createdAt: 0, attachment }
+    const kept: GalleryItem = { ...still, id: attachment.attachmentId + '#gif:' + '20b143cc'.padEnd(64, 'e'), original: { key: '20b143cc'.padEnd(64, 'e'), mediaType: 'image/png', bytes: 9 } }
+    expect(galleryDownloadName(still, new Blob([], { type: 'image/jpeg' }))).toBe('dsh-openai-compat-0827a0838a4c.jpg')
+    expect(galleryDownloadName(kept, new Blob([], { type: 'image/png' }))).toBe('dsh-openai-compat-0827a0838a4c-20b143cc.png')
+  })
   it('surfaces rejected references rather than reporting successful import', async () => {
     vi.stubGlobal('localStorage', { getItem: () => 'profile-browser-b' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"registry-unavailable"}', { status: 409 })))

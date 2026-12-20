@@ -1462,6 +1462,7 @@ export const StudioView: FC<{
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               attachment: entry.attachment,
+              ...(entry.original ? { original: entry.original } : {}),
               ...(root ? { workspaceRoot: root } : {}),
             }),
           })

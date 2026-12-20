@@ -452,6 +452,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       kind: 'exact', path: SAVE_WORKSPACE_ROUTE,
       handler: (req, res) => serveSaveWorkspace(req, res, {
         readImage: ref => ctx.attachments.readImage(ref),
+        readOriginal: (key, mediaType) => readOriginal(vaultConfig(), key, mediaType),
         saveToWorkspace: options => {
           if (options.workspaceRoot) {
             knownWorkspaceRoots.add(options.workspaceRoot)
