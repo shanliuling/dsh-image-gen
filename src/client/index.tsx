@@ -673,6 +673,8 @@ interface ProviderRowState extends ChannelDraft {
   testResult: ProbeOutcome | undefined
   fetchingModels: boolean
   modelOptions: string[]
+  /** Relay ids the image-model classifier does not recognize. Shown for explicit selection, never saved in bulk. */
+  otherModelOptions: string[]
   modelFetchMessage: string
   modelFetchIsError: boolean
   saving: boolean
@@ -754,6 +756,7 @@ function emptyProviderRow(): ProviderRowState {
     testResult: undefined,
     fetchingModels: false,
     modelOptions: [],
+    otherModelOptions: [],
     modelFetchMessage: '',
     modelFetchIsError: false,
     saving: false,
@@ -1862,13 +1865,16 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         body: JSON.stringify({ ...imageProbeTarget(provider, channel), action: 'models' }),
       })
       if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
-      const payload = await response.json() as { ok: boolean; models?: unknown; reason?: string; message?: string }
+      const payload = await response.json() as { ok: boolean; models?: unknown; otherModels?: unknown; reason?: string; message?: string }
       if (payload.ok && Array.isArray(payload.models)) {
         const models = payload.models.filter((id): id is string => typeof id === 'string')
+        const otherModels = Array.isArray(payload.otherModels) ? payload.otherModels.filter((id): id is string => typeof id === 'string') : []
+        const found = models.length > 0 ? t('modelsFound', { n: String(models.length) }) : t('modelsNone')
         updateRow(target, {
           modelOptions: models,
-          modelFetchMessage: models.length > 0 ? t('modelsFound', { n: String(models.length) }) : t('modelsNone'),
-          modelFetchIsError: models.length === 0,
+          otherModelOptions: otherModels,
+          modelFetchMessage: otherModels.length > 0 ? found + t('otherModelsFound', { n: String(otherModels.length) }) : found,
+          modelFetchIsError: models.length === 0 && otherModels.length === 0,
         })
       } else if (payload.reason === 'missing-key') {
         updateRow(target, { modelFetchMessage: t('badgeMissing'), modelFetchIsError: true })
@@ -2298,6 +2304,23 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               </div>
               <span className="dsh-ig-hint">{t('fetchedModelsHint')}</span>
             </div>
+          ) : null}
+          {row.otherModelOptions.length > 0 ? (
+            <details className="dsh-ig-field">
+              <summary className="dsh-ig-label">{t('otherModels', { n: String(row.otherModelOptions.length) })}</summary>
+              <div className="dsh-ig-fetched-model-picker" role="list">
+                {row.otherModelOptions.map(id => {
+                  const isDefault = row.model.trim() === id
+                  return (
+                    <button type="button" className={`dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id} aria-pressed={isDefault} disabled={row.saving || row.testing || !settingsWritable} onClick={() => { update({ model: id }) }}>
+                      <span>{id}</span>
+                      {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
+                    </button>
+                  )
+                })}
+              </div>
+              <span className="dsh-ig-hint">{t('otherModelsHint')}</span>
+            </details>
           ) : null}
           <div className="dsh-ig-provider-advanced">
             <button

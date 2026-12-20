@@ -777,9 +777,22 @@ export function seedreamGeneratesTransparent(model: string): boolean {
   return /seedream-5-5(?:-\d+)?$/.test(model)
 }
 
-/** Seedream 4.0 rejects Ark's `output_format` request field. */
+/**
+ * Ark documents `output_format` for Seedream 5.x only; Seedream 4.x, 3.x and
+ * SeedEdit reject the field. Other names, such as `ep-` inference endpoint
+ * IDs, still send it and rely on {@link seedreamRejectsOutputFormat} to retry.
+ */
 export function seedreamSupportsOutputFormat(model: string): boolean {
-  return !/seedream-4(?:-0|\.0)(?:-|$)/i.test(model)
+  return !/seed(?:ream-[34](?:[-.]\d+)?(?:-|$)|edit)/i.test(model)
+}
+
+/**
+ * Whether an Ark HTTP 400 body rejects only the `output_format` field. Such a
+ * request was refused before generation, so sending it once more without the
+ * field cannot charge twice.
+ */
+export function seedreamRejectsOutputFormat(status: number, text: string): boolean {
+  return status === 400 && /output_format/i.test(text) && /not\s+(?:supported|valid)|unsupported|invalid|不支持|无效/i.test(text)
 }
 
 /** Default model names. */
