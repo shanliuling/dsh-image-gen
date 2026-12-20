@@ -64,7 +64,7 @@ import {
 } from '../shared.js'
 import {
   DEFAULT_VIDEO_RELAY, VIDEO_ENDPOINTS, assertUniqueVideoCredentialRefs, defaultVideoKeyRef, isLegacyVideoKeyRef,
-  videoCredentialRefForWrite, videoDisplayLabels, videoEndpointProblem, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
+  releasableVideoSlot, videoCredentialRefForWrite, videoDisplayLabels, videoEndpointProblem, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
 } from '../video-config.js'
 import { inspectVideoWorkflow, usableVideoWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../comfyui-workflow.js'
 import { saveGalleryItem } from './gallery-store.js'
@@ -1578,11 +1578,34 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return write
   }
 
+  // Clear a video-owned slot that no saved row refers to: the key a save
+  // replaced, or a new slot whose settings write failed. Best effort, because a
+  // leftover slot is never read.
+  const releaseVideoSlot = async (slot: string | undefined): Promise<void> => {
+    const unset = props.credentials.unset
+    if (!unset || !releasableVideoSlot(slot, videoRows((props.scope.getSnapshot().value ?? {}) as Config)) || !credentialsAvailable()) return
+    try { await unset(slot) } catch { /* The slot stays until the user clears it. */ }
+  }
+
+  // Whether the row's video-owned slot may hold a key. Only a slot known to be
+  // empty is written in place; a status that is still unknown is looked up, and
+  // a failed lookup counts as in use.
+  const videoSlotInUse = async (row: VideoRowState): Promise<boolean> => {
+    const ref = row.keyRef
+    // A row that never named a slot has nothing in use to replace.
+    if (ref === undefined || !ref.startsWith('DSH_VIDEO_GEN_') || row.keyStatus === 'missing') return false
+    if (row.keyStatus === 'configured' || !credentialsAvailable()) return true
+    try {
+      const response = await props.credentials.describe([ref])
+      return !response.ok || response.value?.[ref]?.configured === true
+    } catch { return true }
+  }
+
   const copyVideoCredential = async (id: string): Promise<void> => {
     const row = videoRowsState[id]
     if (!row || row.saving || row.testing || !settingsWritable) return
     const source = imageCredentialRefForVideo(row, snapshot.value)
-    const replaceActive = row.keyStatus === 'configured' && row.keyRef?.startsWith('DSH_VIDEO_GEN_') === true
+    const replaceActive = await videoSlotInUse(row)
     const target = videoCredentialRefForWrite(row.provider, row.channel, row.keyRef, replaceActive)
     if (source === undefined || target === undefined || target === source) {
       updateVideoRow(id, { message: t('videoCredentialCopyUnavailable'), messageIsError: true })
@@ -1612,7 +1635,13 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       // A fresh target keeps the active row and credential untouched if the
       // settings writer fails after the copy succeeds.
       updateVideoRow(id, { keyInput: '' })
-      await writeVideoChannel(id, previous => ({ ...(previous ?? currentEntry), keyRef: target }))
+      try {
+        await writeVideoChannel(id, previous => ({ ...(previous ?? currentEntry), keyRef: target }))
+      } catch (cause) {
+        if (target !== row.keyRef) await releaseVideoSlot(target)
+        throw cause
+      }
+      if (target !== row.keyRef) await releaseVideoSlot(row.keyRef)
       updateVideoRow(id, { keyRef: target, keyStatus: 'configured', message: t('videoCredentialCopied'), messageIsError: false })
     } catch (cause) {
       updateVideoRow(id, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
@@ -1648,7 +1677,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       // key or explicitly uses the copy action. Saving an unrelated video
       // field must not silently point the row at an empty credential slot.
       const hasNewKey = row.keyInput.trim().length > 0
-      const replaceActive = hasNewKey && row.keyStatus === 'configured' && row.keyRef?.startsWith('DSH_VIDEO_GEN_') === true
+      const replaceActive = hasNewKey && await videoSlotInUse(row)
       const keyRef = hasNewKey
         ? videoCredentialRefForWrite(row.provider, row.channel, row.keyRef, replaceActive)
         : row.keyRef ?? independentKeyRef
@@ -1677,7 +1706,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         const response = await props.credentials.set(keyRef, row.keyInput.trim())
         if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
       }
-      await writeVideoChannel(id, () => entry)
+      try {
+        await writeVideoChannel(id, () => entry)
+      } catch (cause) {
+        // The settings were not saved, so nothing refers to a newly written slot.
+        if (hasNewKey && keyRef !== row.keyRef) await releaseVideoSlot(keyRef)
+        throw cause
+      }
+      // The replaced key must not stay readable after the user rotated it.
+      if (hasNewKey && keyRef !== row.keyRef) await releaseVideoSlot(row.keyRef)
       updateVideoRow(id, {
         keyRef, dirty: false, workflowIndex: undefined, draftOnly: false, message: t('saved'), messageIsError: false, testResult: undefined,
         ...(hasNewKey ? { keyInput: '', keyStatus: 'configured' as const } : {}),

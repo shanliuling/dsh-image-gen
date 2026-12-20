@@ -107,6 +107,15 @@ export function videoCredentialRefForWrite(provider: VideoProvider, channel: str
   return `${base}_${random.slice(0, 24)}`
 }
 
+/**
+ * Whether a credential slot can be cleared: it is owned by the video settings
+ * and no video row refers to it. Image-side and environment slots are never
+ * released from here.
+ */
+export function releasableVideoSlot(slot: string | undefined, rows: readonly Pick<VideoRow, 'provider' | 'channel' | 'keyRef'>[]): slot is string {
+  return slot !== undefined && slot.startsWith('DSH_VIDEO_GEN_') && !rows.some(row => videoKeyRef(row) === slot)
+}
+
 function legacyKeyRef(provider: VideoProvider, channel?: string): string | undefined {
   if (provider === 'comfyui') return undefined
   if (provider === 'kling') return KLING_API_KEY_ENV
