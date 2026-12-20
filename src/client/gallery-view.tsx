@@ -84,6 +84,14 @@ export interface LocaleService {
 export type TabKey = 'gallery' | 'studio' | 'inspiration' | 'favorites' | 'video-studio'
 export type SortKey = 'newest' | 'oldest'
 
+function storedGalleryTab(key: string, fallback: TabKey): TabKey {
+  try {
+    const value = localStorage.getItem(key)
+    if (value === 'gallery' || value === 'studio' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
+  } catch { /* optional */ }
+  return fallback
+}
+
 export interface GalleryViewTabProps {
   locale?: LocaleService | undefined
   sessionId?: string
@@ -113,11 +121,15 @@ export interface GalleryViewTabProps {
 
 export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const { locale, sessionId, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo } = props
-  const [activeTab, setActiveTab] = useState<TabKey>(defaultTab ?? 'gallery')
+  const tabStorageKey = `dsh-ig-active-tab-${inSidebar ? 'sidebar' : 'main'}`
+  const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
   const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
   const [videoSource, setVideoSource] = useState<{ asset: GalleryVideo; parentId?: string }>()
+  useEffect(() => {
+    try { localStorage.setItem(tabStorageKey, activeTab) } catch { /* optional */ }
+  }, [activeTab, tabStorageKey])
   // Consume once on mount, so changing workspaces cannot replay this handoff into another draft.
   useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined) } }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
