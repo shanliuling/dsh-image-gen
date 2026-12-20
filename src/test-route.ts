@@ -4,8 +4,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { withOpenAICompatChannel, type Config, type ImageProvider } from './config.js'
 import { redactSecrets } from './redact.js'
 import { googleModelsEndpoint } from './google.js'
-import { videoKeyRef, videoRows, type VideoRow } from './video-config.js'
+import { assertUniqueVideoCredentialRefs, videoKeyRef, videoRows, type VideoRow } from './video-config.js'
 import { omniEndpoint } from './video-omni.js'
+import { assertSecureVideoEndpoint } from './video-api.js'
 import type { SubscriptionManager } from './subscription.js'
 import {
   DEFAULT_COMFYUI_BASE_URL,
@@ -374,6 +375,8 @@ export interface TestRouteDeps {
 async function probeVideoConnection(row: VideoRow, config: Config, deps: TestRouteDeps): Promise<ProbeResult> {
   const { provider, baseURL } = row
   if (!baseURL) return { ok: false, reason: 'error', message: 'Base URL is not configured' }
+  assertUniqueVideoCredentialRefs(videoRows(config))
+  if (provider !== 'comfyui') assertSecureVideoEndpoint(baseURL)
   const ref = videoKeyRef(row)
   const key = ref ? await deps.resolveVideoKey(ref) : undefined
   if (provider !== 'comfyui' && !key) return { ok: false, reason: 'missing-key' }

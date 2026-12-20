@@ -105,6 +105,16 @@ function describe(plan: VideoPlan, task: VideoTask): VideoStudioTask {
     ...(task.clips?.length ? { clips: task.clips } : {}) }
 }
 
+async function restoreFilmClips(record: Awaited<ReturnType<typeof readVideo>>, owner: string): Promise<VideoAsset[]> {
+  if (!record?.clipIds?.length) return []
+  const clips: VideoAsset[] = []
+  for (const id of record.clipIds) {
+    const clip = await readVideo(id)
+    if (clip?.owner === owner) clips.push(clip.asset)
+  }
+  return clips
+}
+
 /** The UUID travels in the authenticated chat card. Only return versions owned by that card. */
 export function createVideoPlans(ctx: Context, current: () => Config) {
   const live = videoTasks(ctx)
@@ -160,7 +170,7 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
         if (!input || revision !== (existing?.plan.revision ?? 0) || existing?.plan.task) throw new Error('Draft changed. Reload before editing.')
         if (existing && existing.plan.input.workspaceId !== input.workspaceId) throw new Error('Workspace changed')
         const source = checked(current(), input, request.model)
-        const plan: VideoPlan = { id, cardId: existing?.plan.cardId ?? id, input, revision: revision + 1, model: source.model }
+        const plan: VideoPlan = { id, cardId: existing?.plan.cardId ?? id, input, revision: revision + 1, model: source.model, sourceEndpoint: source.baseURL, ...(source.keyRef ? { sourceKeyRef: source.keyRef } : {}) }
         const originals = existing?.plan.model === plan.model
           ? existing?.originals?.filter(c => sameShot(existing.plan.input, input, c.shotIndex! - 1)) : undefined
         if (originals?.length) plan.reuse = originals.map(c => c.shotIndex! - 1)
@@ -176,7 +186,9 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
       else if (plan.task && ['processing', 'submitting', 'downloading'].includes(plan.task.status)) {
         const record = await readVideo(plan.task.task_id)
         if (record?.owner === existing.owner) {
-          plan.task = { ...plan.task, status: 'completed', asset: record.asset, warnings: record.asset.warnings }
+          const clips = await restoreFilmClips(record, existing.owner)
+          plan.task = { ...plan.task, status: 'completed', asset: record.asset, warnings: record.asset.warnings,
+            ...(clips.length && record.clipIds ? { clips, shot_count: record.clipIds.length, finished_shots: clips.length } : {}), progress: 100 }
         } else {
           plan.task = { ...plan.task, status: 'failed', error: 'Tracking interrupted. Verify upstream status before starting a new generation.' }
         }
@@ -188,7 +200,9 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
         if (!plan.task || running && !running.finishedAt) throw new Error('Wait for the task to finish')
         // Opening the editor may be cancelled. Only a save or submission changes the card.
         const next: VideoPlan = { id: randomUUID(), cardId: plan.cardId ?? legacyCards.get(id) ?? id,
-          input: plan.input, revision: 1, model: plan.model }
+          input: plan.input, revision: 1, model: plan.model,
+          ...(plan.sourceEndpoint === undefined ? {} : { sourceEndpoint: plan.sourceEndpoint }),
+          ...(plan.sourceKeyRef === undefined ? {} : { sourceKeyRef: plan.sourceKeyRef }) }
         const originals = request.redo === undefined ? [] : (plan.task.clips ?? []).filter(c => c.shotIndex !== request.redo! + 1)
         if (originals.length) next.reuse = originals.map(c => c.shotIndex! - 1)
         await save({ owner: existing.owner, plan: next, originals })
@@ -196,7 +210,11 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
       }
       if (action !== 'generate') throw new Error('Unsupported draft operation')
       const config = current()
-      checked(config, plan.input, plan.model)
+      const source = checked(config, plan.input, plan.model)
+      if (plan.sourceEndpoint !== undefined && source.baseURL !== plan.sourceEndpoint
+        || plan.sourceKeyRef !== undefined && source.keyRef !== plan.sourceKeyRef) {
+        throw new Error('Video channel endpoint or credential changed. Review and save the plan again before submitting.')
+      }
       const workspaceId = plan.input.workspaceId
       const workspace = workspaceId ? (await getDshWorkspacesFull()).find(w => w.workspaceId === workspaceId) : undefined
       if (workspaceId && !workspace) throw new Error('Workspace unavailable')
@@ -206,7 +224,13 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
         if (record?.owner !== existing.owner) throw new Error('Original clip unavailable')
         reuse.set(clip.shotIndex! - 1, record.asset)
       }
-      const { task, run } = await prepareVideo(ctx, config, existing.owner, { ...plan.input, reuse })
+      const { task, run } = await prepareVideo(ctx, config, existing.owner, {
+        ...plan.input, reuse,
+        persist: async () => {
+          plan.task = describe(plan, task)
+          await save(existing)
+        },
+      })
       await selectVersion(existing)
       plan.revision++
       plan.task = describe(plan, task)

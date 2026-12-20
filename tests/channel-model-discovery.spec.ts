@@ -112,6 +112,7 @@ describe('workbench channel model discovery', () => {
       'my-custom-image-model',
       'flux-pro-1.1',
       'seedream-4.0',
+      'deepseek-chat',
     ])
     expect(result.pending).toEqual([])
   })

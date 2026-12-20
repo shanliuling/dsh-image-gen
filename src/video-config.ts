@@ -94,6 +94,19 @@ export function defaultVideoKeyRef(provider: VideoProvider, channel?: string): s
   return 'DSH_VIDEO_GEN_' + provider.toUpperCase() + '_KEY'
 }
 
+/**
+ * Allocate a new video-owned slot when replacing an already active video key.
+ * Keeping the old slot untouched until the settings row is committed prevents
+ * an interrupted save from changing the credential used by the old endpoint.
+ */
+export function videoCredentialRefForWrite(provider: VideoProvider, channel: string | undefined, current: string | undefined, replaceActive: boolean): string | undefined {
+  const base = defaultVideoKeyRef(provider, channel)
+  if (!base || !replaceActive || !current?.startsWith('DSH_VIDEO_GEN_')) return base
+  const random = globalThis.crypto?.randomUUID?.().replaceAll('-', '').toUpperCase()
+    ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`.toUpperCase()
+  return `${base}_${random.slice(0, 24)}`
+}
+
 function legacyKeyRef(provider: VideoProvider, channel?: string): string | undefined {
   if (provider === 'comfyui') return undefined
   if (provider === 'kling') return KLING_API_KEY_ENV
@@ -161,4 +174,18 @@ export function isLegacyVideoKeyRef(provider: VideoProvider, channel: string | u
   if (!value || provider === 'comfyui') return false
   if (provider === 'openai-compat') return /^DSH_IMAGE_GEN_OPENAI_COMPAT_KEY(?:_[A-Z0-9_]+)?$/.test(value)
   return value === legacyKeyRef(provider, channel)
+}
+
+/** Reject enabled video rows that would charge through one credential slot. */
+export function assertUniqueVideoCredentialRefs(rows: readonly Pick<VideoRow, 'id' | 'provider' | 'keyRef' | 'model' | 'baseURL'>[]): void {
+  const owners = new Map<string, string>()
+  for (const row of rows) {
+    if (row.provider === 'comfyui' || !row.model.trim() || !row.baseURL.trim() || !row.keyRef?.trim()) continue
+    const key = row.keyRef.trim()
+    const previous = owners.get(key)
+    if (previous !== undefined && previous !== row.id) {
+      throw new Error(`Video channel ${row.id} shares credential slot ${key} with ${previous}. Save a unique video credential before submitting.`)
+    }
+    owners.set(key, row.id)
+  }
 }

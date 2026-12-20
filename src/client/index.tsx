@@ -63,8 +63,8 @@ import {
   type SubscriptionProvider,
 } from '../shared.js'
 import {
-  DEFAULT_VIDEO_RELAY, VIDEO_ENDPOINTS, defaultVideoKeyRef, isLegacyVideoKeyRef,
-  videoDisplayLabels, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
+  DEFAULT_VIDEO_RELAY, VIDEO_ENDPOINTS, assertUniqueVideoCredentialRefs, defaultVideoKeyRef, isLegacyVideoKeyRef,
+  videoCredentialRefForWrite, videoDisplayLabels, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
 } from '../video-config.js'
 import { inspectVideoWorkflow, usableVideoWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../comfyui-workflow.js'
 import { saveGalleryItem } from './gallery-store.js'
@@ -721,7 +721,7 @@ interface VideoRowState extends ChannelDraft {
 
 /** A migrated row can still point at a credential owned by the image channel. */
 function canClearVideoKey(row: VideoRowState): boolean {
-  return row.keyRef !== undefined && row.keyRef === defaultVideoKeyRef(row.provider, row.channel)
+  return row.keyRef !== undefined && row.keyRef.startsWith('DSH_VIDEO_GEN_')
     && row.keyInfo?.writable !== false && row.keyStatus === 'configured'
 }
 
@@ -1578,29 +1578,37 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const row = videoRowsState[id]
     if (!row || row.saving || row.testing || !settingsWritable) return
     const source = imageCredentialRefForVideo(row, snapshot.value)
-    const target = defaultVideoKeyRef(row.provider, row.channel)
+    const replaceActive = row.keyStatus === 'configured' && row.keyRef?.startsWith('DSH_VIDEO_GEN_') === true
+    const target = videoCredentialRefForWrite(row.provider, row.channel, row.keyRef, replaceActive)
     if (source === undefined || target === undefined || target === source) {
       updateVideoRow(id, { message: t('videoCredentialCopyUnavailable'), messageIsError: true })
       return
     }
-    const replacing = row.keyInput ? 'copyOverwrite' : row.keyStatus === 'configured' && row.keyRef === target ? 'copyReplaceSaved' : undefined
+    const replacing = row.keyInput ? 'copyOverwrite' : replaceActive ? 'copyReplaceSaved' : undefined
     if (replacing && !window.confirm(t(replacing))) return
     updateVideoRow(id, { saving: true, message: '', messageIsError: false, testResult: undefined })
     try {
       // Copy only the credential. Unsaved endpoint/model edits still require Save.
       const initial = persistedVideoRows.current[id] ?? row
+      const config = (props.scope.getSnapshot().value ?? {}) as Config
+      const currentEntry: VideoChannelSettings = config.videoChannels?.[id] ?? {
+        label: initial.label, model: initial.model, baseURL: initial.baseURL,
+        keyRef: undefined,
+        extraBody: parseExtraFields(initial.extraText, t('editExtraInvalid')),
+      }
+      assertUniqueVideoCredentialRefs(videoRows({ ...config,
+        videoChannels: { ...(config.videoChannels ?? {}), [id]: { ...currentEntry, keyRef: target! } },
+      }))
       const response = await fetch(VIDEO_CREDENTIAL_COPY_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ from: source, to: target }),
       })
       const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string }
       if (!response.ok || result.ok !== true) throw new Error(t(result.error === 'source-credential-missing' ? 'copySourceMissing' : 'videoCredentialCopyFailed'))
-      // The target has already changed, even if saving the reference later fails.
+      // A fresh target keeps the active row and credential untouched if the
+      // settings writer fails after the copy succeeds.
       updateVideoRow(id, { keyInput: '' })
-      await writeVideoChannel(id, previous => ({ ...(previous ?? {
-        label: initial.label, model: initial.model, baseURL: initial.baseURL,
-        extraBody: parseExtraFields(initial.extraText, t('editExtraInvalid')),
-      }), keyRef: target }))
+      await writeVideoChannel(id, previous => ({ ...(previous ?? currentEntry), keyRef: target }))
       updateVideoRow(id, { keyRef: target, keyStatus: 'configured', message: t('videoCredentialCopied'), messageIsError: false })
     } catch (cause) {
       updateVideoRow(id, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
@@ -1632,21 +1640,29 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       // key or explicitly uses the copy action. Saving an unrelated video
       // field must not silently point the row at an empty credential slot.
       const hasNewKey = row.keyInput.trim().length > 0
+      const replaceActive = hasNewKey && row.keyStatus === 'configured' && row.keyRef?.startsWith('DSH_VIDEO_GEN_') === true
       const keyRef = hasNewKey
-        ? independentKeyRef
+        ? videoCredentialRefForWrite(row.provider, row.channel, row.keyRef, replaceActive)
         : row.keyRef ?? independentKeyRef
-      const entry = {
+      const entry: VideoChannelSettings = {
         model: row.model.trim(),
         label: row.label.trim(),
         baseURL: row.baseURL.trim(),
-        ...(keyRef === undefined ? {} : { keyRef }),
+        keyRef,
         extraBody,
         ...(row.provider === 'comfyui' ? {
           workflows: checkedWorkflows(row.workflows, row.model.trim()),
           timeoutMs: Math.min(3600, Math.max(600, Math.round(row.timeoutSeconds))) * 1000,
         } : {}),
       }
-      // Never publish a new reference before the credential service accepts it.
+      const config = (props.scope.getSnapshot().value ?? {}) as Config
+      const nextChannels = { ...(config.videoChannels ?? {}), [id]: entry }
+      // A credential slot must have one enabled video owner before either row
+      // can save or clear it.
+      assertUniqueVideoCredentialRefs(videoRows({ ...config, videoChannels: nextChannels }))
+      // Write a replacement credential into a fresh slot. The old active slot
+      // stays untouched if either the credential service or settings writer
+      // rejects the save.
       if (hasNewKey) {
         if (keyRef === undefined) throw new Error(t('comfyuiNoKey'))
         if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
@@ -1892,6 +1908,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
     updateVideoRow(id, { saving: true, message: '', messageIsError: false })
     try {
+      assertUniqueVideoCredentialRefs(videoRows((props.scope.getSnapshot().value ?? {}) as Config))
       const response = await props.credentials.unset(row.keyRef)
       if (!response.ok) throw new Error(response.error?.message ?? t('clearKeyFailed'))
       updateVideoRow(id, { keyStatus: 'missing', keyInput: '', testResult: undefined, message: t('keyCleared'), messageIsError: false })

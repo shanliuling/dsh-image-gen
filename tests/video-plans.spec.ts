@@ -237,4 +237,24 @@ describe('shared video plans', () => {
     expect(keep.reuse).toEqual([0])
     expect((await revise({ ...input, shotSeconds: [11,7] }, keep)).reuse).toBeUndefined()
   })
+
+  it('keeps checkpointed paid clips available after a restart', async () => {
+    const id = randomUUID()
+    const plans = createVideoPlans(ctx, current)
+    const saved = await plans.access(id, { action: 'save', revision: 0, input, model }, 'owner')
+    const clip = { model, prompt: 'first shot', width: 720, height: 1280, seconds: 8, bytes: 1,
+      id: randomUUID(), filmId: randomUUID(), shotIndex: 1, shotCount: 2, createdAt: 1, warnings: [] }
+    const task = { id: randomUUID(), owner: 'owner', model, createdAt: 1, status: 'processing', warnings: [],
+      shotCount: 2, clips: [clip] }
+    vi.mocked(prepareVideo).mockResolvedValueOnce({ task, run: () => ({ done: new Promise(() => {}) }) } as never)
+    await plans.access(id, { action: 'generate', revision: saved.revision })
+    const persist = vi.mocked(prepareVideo).mock.calls.at(-1)?.[3] as { persist?: () => Promise<void> } | undefined
+    await persist?.persist?.()
+
+    const restarted = createVideoPlans(ctx, current)
+    const replay = await restarted.access(id, { action: 'read' }, 'owner')
+    expect(replay.task).toMatchObject({ status: 'failed', clips: [clip], finished_shots: 1 })
+    const continuation = await restarted.access(id, { action: 'fork', revision: replay.revision, redo: -1 })
+    expect(continuation.reuse).toEqual([0])
+  })
 })

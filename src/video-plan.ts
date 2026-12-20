@@ -6,6 +6,9 @@ export interface VideoPlan {
   cardId?: string
   revision: number
   model: string
+  /** Endpoint and credential slot captured when the plan was saved. */
+  sourceEndpoint?: string
+  sourceKeyRef?: string
   input: VideoStudioInput
   task?: VideoStudioTask
   /** Indexes of unchanged, already rendered shots in a revision. */

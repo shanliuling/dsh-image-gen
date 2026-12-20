@@ -1,13 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { listen } from './fixtures/listen.js'
-import { connectFailure, openaiVideoApi, transientFailure, videoRatio, type VideoApi } from '../src/video-api.js'
+import { assertSecureVideoEndpoint, connectFailure, openaiVideoApi, transientFailure, videoHttp, videoRatio, type VideoApi } from '../src/video-api.js'
 import { comfyVideoApi, comfyVideoFrame } from '../src/video-comfyui.js'
 import { klingApi } from '../src/video-kling.js'
 import { omniApi } from '../src/video-omni.js'
 import { seedanceApi } from '../src/video-seedance.js'
 import { selectVideoSource, videoSources } from '../src/video-sources.js'
-import { videoRows } from '../src/video-config.js'
+import { videoCredentialRefForWrite, videoRows } from '../src/video-config.js'
 import { wanApi } from '../src/video-wan.js'
 
 interface Seen { method: string; path: string; headers: IncomingMessage['headers']; body: any }
@@ -268,6 +268,31 @@ describe('video retry classification', () => {
 })
 
 describe('video source selection', () => {
+  it('rejects credential-bearing remote HTTP endpoints while allowing loopback development services', () => {
+    expect(() => assertSecureVideoEndpoint('http://relay.example/v1')).toThrow(/HTTPS endpoint/i)
+    expect(() => openaiVideoApi({ base: 'http://relay.example/v1', key: 'secret' })).toThrow(/HTTPS endpoint/i)
+    expect(() => assertSecureVideoEndpoint('http://127.0.0.1:8188/v1')).not.toThrow()
+    expect(() => assertSecureVideoEndpoint('https://relay.example/v1')).not.toThrow()
+    expect(() => assertSecureVideoEndpoint('http://video.example/v1', false)).not.toThrow()
+  })
+
+  it('applies the strict result URL policy before using a same-origin HTTP link', async () => {
+    const http = videoHttp({ base: 'https://relay.example/v1', key: 'secret', strictDownloads: true })
+    await expect(http.fetchUrl('http://relay.example/v1/result', new AbortController().signal)).rejects.toThrow(/public HTTPS URL/i)
+  })
+
+  it('allocates a fresh video credential slot when replacing an active one', () => {
+    const next = videoCredentialRefForWrite('google', undefined, 'DSH_VIDEO_GEN_GOOGLE_KEY', true)
+    expect(next).toMatch(/^DSH_VIDEO_GEN_GOOGLE_KEY_[A-Z0-9]{24}$/)
+    expect(videoCredentialRefForWrite('google', undefined, 'GEMINI_API_KEY', true)).toBe('DSH_VIDEO_GEN_GOOGLE_KEY')
+  })
+
+  it('rejects enabled video channels that share a credential reference', () => {
+    expect(() => videoSources({ videoChannels: {
+      'openai-compat:a': { model: 'one', baseURL: 'https://a.example', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      'openai-compat:b': { model: 'two', baseURL: 'https://b.example', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+    } })).toThrow(/shares credential slot/i)
+  })
   const workflow = { name: 'wan-t2v', json: '{"1":{"inputs":{"text":"{{prompt}}"}},"2":{"class_type":"SaveVideo","inputs":{}}}', presetPrompt: 'film grain' }
 
   it('keeps a still-only graph out of video sources, including workflow overrides', () => {

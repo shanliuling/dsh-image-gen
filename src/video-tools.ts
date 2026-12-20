@@ -51,6 +51,9 @@ export interface VideoTask {
   id: string
   owner: string
   model: string
+  /** Captured source identity. It is never recomputed from mutable settings while a task runs. */
+  sourceEndpoint?: string
+  sourceKeyRef?: string
   createdAt: number
   finishedAt?: number
   status: VideoStudioTask['status']
@@ -74,7 +77,7 @@ export function snapshot(task: VideoTask) {
     ...(task.error ? { error: task.error } : {}),
     ...(task.savedTo ? { saved_to: task.savedTo } : {}),
     ...(task.shotCount ? { shot_count: task.shotCount, finished_shots: task.clips?.length ?? 0 } : {}),
-    ...((completed || task.finishedAt || task.error) && task.clips?.length ? { clips: task.clips } : {}),
+    ...(task.clips?.length ? { clips: task.clips } : {}),
     ...(completed && task.asset ? { asset: task.asset } : {}),
   }
 }
@@ -305,6 +308,8 @@ interface VideoInput {
   model?: string
   seconds?: string
   size?: string
+  /** Persist a paid shot before another shot can be submitted. */
+  persist?: () => Promise<void>
 }
 
 export async function prepareVideo(ctx: Context, config: Config, owner: string, args: VideoInput) {
@@ -331,7 +336,7 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     ...(args.reference ? { reference: args.reference } : {}),
     ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), provider: source.provider,
     ...(source.channel ? { channel: source.channel } : {}), ...(args.size ? { size: args.size.trim() } : {}),
-    id: randomUUID(), owner, model,
+    id: randomUUID(), owner, model, sourceEndpoint: source.baseURL, ...(source.keyRef ? { sourceKeyRef: source.keyRef } : {}),
     createdAt: Date.now(), status: 'submitting', controller: new AbortController(), warnings: [],
   })
   const task = makeTask()
@@ -347,6 +352,7 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     const cancel = task.controller.signal
     task.status = 'processing'
     const completed: VideoAsset[] = []
+    let checkpoint = Promise.resolve()
     for (const [index, asset] of args.reuse ?? []) completed[index] = asset
     task.clips = completed.filter(Boolean)
     let next = 0
@@ -370,6 +376,13 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
           completed[index] = clip.asset!
           task.clips = completed.filter(Boolean)
           task.progress = Math.floor(99 * task.clips.length / plan.length)
+          // A downloaded clip is already paid for. Persist it before the next
+          // submission so a restart can reuse it without charging again.
+          if (args.persist) {
+            const save = checkpoint.then(args.persist)
+            checkpoint = save.catch(() => {})
+            await save
+          }
           report()
         } catch (cause) {
           if (!failure) {

@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './config.js'
 import { providerTransport } from './provider-transport.js'
 import { VIDEO_PROVIDER_NAMES, mergeComfyUIPrompt, type VideoProvider } from './shared.js'
-import { videoDisplayLabels, videoKeyRef, videoRows } from './video-config.js'
+import { assertUniqueVideoCredentialRefs, videoDisplayLabels, videoKeyRef, videoRows } from './video-config.js'
 import { usableVideoWorkflow } from './comfyui-workflow.js'
 import { openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
 import { comfyVideoApi } from './video-comfyui.js'
@@ -21,6 +21,7 @@ export interface VideoSource {
   channel?: string
   label: string
   model: string
+  baseURL: string
   keyRef?: string
   ready: boolean
   timeoutMs: number
@@ -31,6 +32,7 @@ export interface VideoSource {
 
 export function videoSources(config: Config): VideoSource[] {
   const rows = videoRows(config)
+  assertUniqueVideoCredentialRefs(rows)
   const labels = videoDisplayLabels(rows)
   return rows.filter(row => {
     if (!row.model.trim() || !row.baseURL.trim()) return false
@@ -46,7 +48,7 @@ export function videoSources(config: Config): VideoSource[] {
       return found
     }
     return {
-      id, provider, label, model, ...(channel ? { channel } : {}), ...(keyRef ? { keyRef } : {}),
+      id, provider, label, model, baseURL, ...(channel ? { channel } : {}), ...(keyRef ? { keyRef } : {}),
       ready: Boolean(baseURL) && (provider !== 'comfyui' || workflows.some(w => w.name === model)),
       timeoutMs: Math.max(VIDEO_TIMEOUT_MS, row.timeoutMs ?? 0), extra: row.extraBody ?? {},
       prompt: (text, name) => provider === 'comfyui' ? mergeComfyUIPrompt(workflow(name).presetPrompt, text) : text,

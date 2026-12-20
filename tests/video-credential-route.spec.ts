@@ -30,6 +30,7 @@ describe('video credential copy route', () => {
     'DSH_VIDEO_GEN_KLING_KEY',
     'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY',
     'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_RELAY_B',
+    'DSH_VIDEO_GEN_GOOGLE_KEY_REPLACEMENT',
   ])('accepts the independent target %s', async target => {
     const result = await copy(target)
     expect(result.response.status).toBe(200)
