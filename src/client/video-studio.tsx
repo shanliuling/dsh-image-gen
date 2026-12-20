@@ -66,13 +66,19 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const [referenceBusy, setReferenceBusy] = useState(false)
   const [broken, setBroken] = useState('')
   const lock = useRef(false)
+  const draftRef = useRef<VideoStudioInput>(draft)
   const editor = useRef<HTMLTextAreaElement>(null)
   const referenceInput = useRef<HTMLInputElement>(null)
   const preferred = draft.provider ? draft.provider === 'openai-compat' ? 'openai-compat:' + draft.channel : draft.provider : defaultSource
   const current = preferred ? channels?.find(c => c.id === preferred) : channels?.length === 1 ? channels[0] : undefined
   const range = durationRange(current?.provider, current?.model)
   const { prompt, size, shots, shotSeconds } = draft
-  const input: VideoStudioInput = { ...draft, ...(current ? { provider: current.provider } : {}), ...(current?.channel ? { channel: current.channel } : {}) }
+  const input: VideoStudioInput = current
+    ? (() => {
+      const { channel: _channel, ...withoutChannel } = draftRef.current
+      return { ...withoutChannel, provider: current.provider, ...(current.provider === 'openai-compat' && current.channel ? { channel: current.channel } : {}) }
+    })()
+    : draft
   const total = totalSeconds(input)
   const invalid = inputError(input, range)
   const reused = plan?.model === current?.model ? (plan?.reuse ?? []).filter(i => sameShot(plan!.input, input, i)) : []
@@ -99,7 +105,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
     : channels && !supportsVideoReference(current?.provider, current?.model)
       ? zh ? '请切换到 Google 原生 Gemini Omni 1.2 Flash，或移除参考图。' : 'Choose native Google Gemini Omni 1.2 Flash or remove the reference.'
       : ''
-  const ready = !referenceIssue && current?.configured && !invalid && !pendingChange && !submitting && !duplicate && !error
+  const ready = !referenceIssue && current?.configured && !invalid && !pendingChange && !submitting && !referenceBusy && !duplicate && !error
   const clips = useMemo(() => studioEntries(items, latest ? [latest, ...tasks] : tasks), [items, latest, tasks])
   const { entry, partIndex } = studioSelection(clips, selected, partId)
   const showReference = !!reference && !selected
@@ -124,6 +130,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
     if (latest && !running(latest)) reload()
   }, [latest?.status])
   function change(value: VideoStudioInput) {
+    draftRef.current = value
     setPrevious(undefined)
     if (value.shots !== shots || value.shotSeconds !== shotSeconds || value.provider !== draft.provider) setCustom(undefined)
     update(value)
@@ -135,7 +142,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
     editor.current?.focus()
   }
   async function addReferenceFile(file: File | undefined) {
-    if (!file || referenceBusy) return
+    if (!file || referenceBusy || lock.current) return
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       setFailure(zh ? '请选择 PNG、JPEG 或 WebP 图片。' : 'Choose a PNG, JPEG, or WebP image.')
       return
@@ -144,8 +151,10 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
       setFailure(zh ? '参考图不能超过 10MB。' : 'The reference image must be 10 MB or smaller.')
       return
     }
+    lock.current = true
     setReferenceBusy(true)
     setFailure('')
+    const uploadStart = { provider: draft.provider, channel: draft.channel, size: draft.size }
     try {
       const form = new FormData()
       form.append('images', file, file.name || 'video-reference.' + file.type.slice('image/'.length))
@@ -155,14 +164,22 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
       const reference = payload.images?.[0]?.attachment
       if (!reference) throw new Error(zh ? '参考图上传失败，请重试。' : 'The reference image could not be uploaded. Try again.')
       const refChannel = channels?.find(channel => channel.configured && supportsVideoReference(channel.provider, channel.model))
-      const ratio = reference.width === reference.height ? '1:1' : reference.width > reference.height ? '16:9' : '9:16'
-      change({ ...draft, reference, size: ratio, ...(refChannel && !supportsVideoReference(current?.provider, current?.model)
-        ? { provider: refChannel.provider, ...(refChannel.channel ? { channel: refChannel.channel } : {}) } : {}) })
+      const ratio = reference.width === reference.height ? '16:9' : reference.width > reference.height ? '16:9' : '9:16'
+      const latest = draftRef.current
+      const next = { ...latest, reference, ...(latest.size === uploadStart.size ? { size: ratio } : {}) }
+      const latestChannel = channels?.find(channel => channel.id === (latest.provider === 'openai-compat' ? 'openai-compat:' + latest.channel : latest.provider))
+      if (refChannel && uploadStart.provider === latest.provider && uploadStart.channel === latest.channel
+        && !supportsVideoReference(latestChannel?.provider, latestChannel?.model)) {
+        delete next.channel
+        Object.assign(next, { provider: refChannel.provider, ...(refChannel.channel ? { channel: refChannel.channel } : {}) })
+      }
+      change(next)
       setSelected('')
     } catch (cause) {
       setFailure((cause as Error).message || (zh ? '参考图上传失败，请重试。' : 'Reference upload failed.'))
     } finally {
       setReferenceBusy(false)
+      lock.current = false
     }
   }
   useEffect(() => {
@@ -192,7 +209,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
     const next = channels?.find(c => c.id === id)
     if (!next) return
     const { channel: _channel, ...base } = draft
-    change({ ...base, provider: next.provider, ...(next.channel ? { channel: next.channel } : {}) })
+    change({ ...base, provider: next.provider, ...(next.provider === 'openai-compat' && next.channel ? { channel: next.channel } : {}) })
   }
   async function submit(generate = true) {
     if (!current || !ready || lock.current) return
