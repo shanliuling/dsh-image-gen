@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { videoInfo } from './video-mp4.js'
 import { MAX_VIDEO_BYTES } from './video-api.js'
 import { prepareWorkspaceImageDir } from './workspace-save.js'
-import { resolveDshHome } from './vault-store.js'
+import { resolveDshHome } from './dsh-home.js'
 import type { VideoAsset, VideoHistoryAsset } from './shared.js'
 
 type VideoSource =

@@ -10,7 +10,7 @@ import { videoReference } from './video-reference.js'
 import { selectVideoSource } from './video-sources.js'
 import { readVideo } from './video-store.js'
 import { prepareVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
-import { resolveDshHome } from './vault-store.js'
+import { resolveDshHome } from './dsh-home.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 
 export const STUDIO_OWNER = 'video-studio'

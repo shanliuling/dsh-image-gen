@@ -35,6 +35,7 @@ describe('inspiration HTTP route', () => {
   let tmpHome: string | undefined
   const savedUserProfile = process.env.USERPROFILE
   const savedHome = process.env.HOME
+  const savedDshHome = process.env.DSH_HOME
 
   afterEach(async () => {
     vi.restoreAllMocks()
@@ -42,6 +43,8 @@ describe('inspiration HTTP route', () => {
     // 恢复环境变量，清理临时缓存目录
     process.env.USERPROFILE = savedUserProfile
     process.env.HOME = savedHome
+    if (savedDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = savedDshHome
     if (tmpHome !== undefined) {
       try { rmSync(tmpHome, { recursive: true, force: true }) } catch {}
       tmpHome = undefined
@@ -56,6 +59,7 @@ describe('inspiration HTTP route', () => {
     tmpHome = mkdtempSync(join(tmpdir(), 'dsh-ig-test-'))
     process.env.USERPROFILE = tmpHome
     process.env.HOME = tmpHome
+    process.env.DSH_HOME = join(tmpHome, '.dsh')
     const route = createInspirationRoute(fetchMock === undefined ? {} : { fetch: fetchMock })
     server = createServer((req, res) => { void route(req, res) })
     await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))

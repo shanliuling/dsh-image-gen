@@ -421,8 +421,10 @@ describe('getDshWorkspaceRoots & dynamic deletion', () => {
     const fakeWs = await mkdtemp(join(tmpdir(), 'dsh-fake-ws-'))
     const savedUserProfile = process.env.USERPROFILE
     const savedHome = process.env.HOME
+    const savedDshHome = process.env.DSH_HOME
 
     try {
+      delete process.env.DSH_HOME
       process.env.USERPROFILE = fakeHome
       process.env.HOME = fakeHome
 
@@ -454,6 +456,7 @@ describe('getDshWorkspaceRoots & dynamic deletion', () => {
       expect(ok).toBe(true)
       await expect(stat(saved)).rejects.toThrow()
     } finally {
+      if (savedDshHome !== undefined) process.env.DSH_HOME = savedDshHome
       process.env.USERPROFILE = savedUserProfile
       process.env.HOME = savedHome
       await rm(fakeHome, { recursive: true, force: true }).catch(() => {})
@@ -479,8 +482,7 @@ describe('getDshWorkspaceRoots & dynamic deletion', () => {
       await mkdir(join(fakePlatformHome, '.dsh', 'storages'), { recursive: true })
       await writeFile(join(fakePlatformHome, '.dsh', 'storages', 'workspace.json'), JSON.stringify({ tables: { workspaces: {} } }), 'utf8')
 
-      const { getDshWorkspaceRoots, resolveDshHome } = await import('../src/workspace-save.js')
-      expect(resolveDshHome()).toBe(fakeDshHome)
+      const { getDshWorkspaceRoots } = await import('../src/workspace-save.js')
       expect(await getDshWorkspaceRoots()).toEqual([fakeWs])
     } finally {
       if (savedDshHome === undefined) delete process.env.DSH_HOME

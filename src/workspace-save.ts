@@ -1,9 +1,9 @@
 /** Persist one generated image as a file under the session workspace. */
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { StudioWorkspaceInfo } from './shared.js'
+import { resolveDshHome } from './dsh-home.js'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 
 /**
@@ -160,14 +160,6 @@ export async function saveImageToWorkspace(options: {
 
 /** Regex pattern strictly matching generated image file names (e.g. image-01234567.png). */
 const GENERATED_IMAGE_NAME_REGEX = /^image-[0-9a-f]{8,}\.(png|jpg|jpeg|webp|gif|svg)$/i
-
-/** Resolve the host data directory, honoring DSH_HOME before platform home. */
-export function resolveDshHome(): string {
-  const configured = process.env.DSH_HOME?.trim()
-  if (configured) return configured
-  const home = process.env.USERPROFILE?.trim() || process.env.HOME?.trim()
-  return join(home || homedir(), '.dsh')
-}
 
 function workspaceStoragePath(): string {
   return join(resolveDshHome(), 'storages', 'workspace.json')

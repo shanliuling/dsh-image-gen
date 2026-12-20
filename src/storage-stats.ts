@@ -1,8 +1,8 @@
 /** Read-only storage accounting for the gallery storage panel. */
 import { readdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { resolveDshHome } from './dsh-home.js'
 import { resolveRequestImageCacheDir } from './request-cache.js'
 
 /** Directory scans are cached for this long; the panel is read-only. */
@@ -19,10 +19,6 @@ interface TreeScan {
   count: number
   bytes: number
   files: { name: string; bytes: number }[]
-}
-
-function resolveDshHome(): string {
-  return process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
 }
 
 export function resolveAttachmentsRoot(home = resolveDshHome()): string {

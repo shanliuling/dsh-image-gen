@@ -450,6 +450,23 @@ describe('subscription workbench generation', () => {
     expect(ctx.attachments.saveImage).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the subscription original when the host normalizes the attachment', async () => {
+    const manager = stubSubscriptionManager({ 'grok-sub': { state: 'logged-in', email: 'user@example.com' } })
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-sub-vault-'))
+    try {
+      const result = await generateFromStudio(studioCtx(), { vaultDir: dir }, {
+        mode: 'generate', provider: 'grok-sub', model: DEFAULT_SUBSCRIPTION_MODELS['grok-sub'],
+        prompt: 'a lighthouse', ratio: 'auto', quality: '1k',
+      }, new AbortController().signal, undefined, manager)
+      const png = Buffer.from(TINY_PNG, 'base64')
+      const expected = { key: createHash('sha256').update(png).digest('hex'), bytes: png.byteLength, mediaType: 'image/png' }
+      expect(result.original).toEqual(expected)
+      expect(result.items[0]!.original).toEqual(expected)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('rejects subscription edits that arrive without any reference image', async () => {
     const manager = stubSubscriptionManager({ 'grok-sub': { state: 'logged-in', email: 'user@example.com' } })
     await expect(generateFromStudio(

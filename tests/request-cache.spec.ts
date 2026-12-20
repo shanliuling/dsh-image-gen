@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, symlink, writeFile, utimes, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { overlapsDurableAttachments, pruneRequestImageCache, resolveRequestImageCacheDir } from '../src/request-cache.js'
 
@@ -124,6 +124,6 @@ describe('request-image cache pruning', () => {
   })
 
   it('resolves the default directory below DSH_HOME', () => {
-    expect(resolveRequestImageCacheDir('/tmp/dsh-home')).toBe(join('/tmp/dsh-home', 'cache', 'attachments', 'request-images'))
+    expect(resolveRequestImageCacheDir('/tmp/dsh-home')).toBe(join(resolve('/tmp/dsh-home'), 'cache', 'attachments', 'request-images'))
   })
 })

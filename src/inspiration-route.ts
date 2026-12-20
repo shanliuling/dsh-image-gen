@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
-import { resolveDshHome } from './workspace-save.js'
+import { resolveDshHome } from './dsh-home.js'
 import {
   BUNDLED_INSPIRATION_CATALOG,
   HANDDRAW_SOURCE_ID,
