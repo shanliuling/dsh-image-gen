@@ -135,7 +135,7 @@ function clientHarness(options: {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('DSH client compatibility', () => {
-  it('renders every legacy batch image and suppresses duplicate tool cards after promotion', () => {
+  it('renders a legacy batch as one image collection and suppresses duplicate tool cards after promotion', () => {
     const meta = { kind: 'dsh-image-gen-batch', images: ['first', 'second'].map(name => ({
       kind: 'dsh-image-gen',
       attachment: { attachmentId: `sha256:${name}`, mediaType: 'image/png', bytes: 12, width: 32, height: 24 },
@@ -143,7 +143,10 @@ describe('DSH client compatibility', () => {
     })) }
     const block = { kind: 'tool-result', meta }
     const legacy = renderToStaticMarkup(createElement(plugin.GeneratedImagesCard, { block, promoted: false } as never))
-    expect(legacy.match(/<section class="dsh-ig-result"/g)).toHaveLength(2)
+    expect(legacy.match(/<section class="dsh-ig-result"/g)).toHaveLength(1)
+    expect(legacy).toContain('dsh-ig-image-collection')
+    expect(legacy).toContain('1 / 2')
+    expect(legacy).toContain('下载全部图片')
     const promoted = renderToStaticMarkup(createElement(plugin.GeneratedImagesCard, { block, promoted: true } as never))
     expect(promoted).not.toContain('<section')
   })

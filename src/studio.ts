@@ -24,6 +24,7 @@ import {
   DEFAULT_SUBSCRIPTION_MODELS,
   SUBSCRIPTION_PROVIDERS,
   isSubscriptionProvider,
+  isStudioProvider,
   resolveOpenAICompatChannel,
   resolveOpenAICompatChannels,
   resolveOpenAICompatModels,
@@ -270,8 +271,7 @@ export async function describeStudio(
 
 /** The persisted default provider is usable directly when the workbench can drive it. */
 function isStudioPreferred(preferred: string | undefined): preferred is NonNullable<StudioConfigResponse['activeProvider']> {
-  return preferred !== undefined && (CLOUD_IMAGE_PROVIDERS as readonly string[]).includes(preferred)
-    || preferred !== undefined && (SUBSCRIPTION_PROVIDERS as readonly string[]).includes(preferred)
+  return preferred !== undefined && isStudioProvider(preferred)
 }
 
 /** Subscription profiles come from the shared capability table (see capabilities.ts). */

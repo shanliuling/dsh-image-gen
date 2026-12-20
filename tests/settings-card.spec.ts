@@ -785,6 +785,17 @@ describe('settings card video sources', () => {
     expect(form.setSetting).not.toHaveBeenCalledWith('seedreamVideoModel', expect.anything())
   })
 
+  it('keeps a legacy video credential usable when only the model changes', async () => {
+    const form = formHarness('zh', { seedreamVideoModel: 'old-video' }, 'seedream')
+    form.videoTab()
+    form.videoExpand('seedream')
+    form.videoField('seedream', '视频模型', 'new-video')
+    form.videoSave('seedream')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({
+      seedream: expect.objectContaining({ keyRef: 'ARK_API_KEY' }),
+    })))
+  })
+
   it('rejects invalid video JSON before saving the video channel', async () => {
     const form = formHarness('zh', { dashscopeVideoModel: 'wan3.0-video' }, 'dashscope')
     form.videoTab()
@@ -850,5 +861,24 @@ describe('settings card video sources', () => {
     form.videoField('comfyui', '视频工作流', 'wan-t2v')
     form.videoSave('comfyui')
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ comfyui: expect.objectContaining({ model: 'wan-t2v' }) })))
+  })
+
+  it('keeps an explicitly saved video workflow separate from image workflows', async () => {
+    const imageWorkflows = [{ name: 'image-txt2img', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }]
+    const videoWorkflows = [{ name: 'video-wan', json: '{"2":{"inputs":{"text":"{{prompt}}"}}}' }]
+    const form = formHarness('zh', {
+      comfyuiWorkflows: imageWorkflows,
+      comfyuiVideoWorkflow: 'image-txt2img',
+      videoChannels: {
+        comfyui: { model: 'video-wan', baseURL: 'http://video.example', workflows: videoWorkflows },
+      },
+    }, 'comfyui')
+    form.videoTab()
+    form.videoExpand('comfyui')
+    expect(form.videoValue('comfyui', '视频工作流')).toBe('video-wan')
+    form.videoSave('comfyui')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({
+      comfyui: expect.objectContaining({ model: 'video-wan', workflows: videoWorkflows }),
+    })))
   })
 })

@@ -21,7 +21,7 @@ import {
   MAX_CACHE_COUNT,
 } from '../src/client/image-cache.js'
 import { formatRelativeTime, downloadBlobUrl } from '../src/client/browser-image-utils.js'
-import { conversationRegenerateRequest, gifOutputRequest } from '../src/client/conversation-regenerate.js'
+import { canRegenerateProvider, conversationRegenerateRequest, gifOutputRequest } from '../src/client/conversation-regenerate.js'
 import { gifBytes } from './gif-fixture.js'
 import {
   appendConversationImageRevision,
@@ -678,7 +678,25 @@ describe('conversation and gallery image regeneration', () => {
     })
   })
 
+  it('can regenerate subscription images through the studio defaults', () => {
+    expect(conversationRegenerateRequest({
+      provider: 'grok-sub', model: 'grok-imagine-image-2.0', output: 'subscription',
+    }, '  another version  ')).toEqual({
+      mode: 'generate', provider: 'grok-sub', model: 'grok-imagine-image-2.0',
+      prompt: 'another version', ratio: 'auto', quality: '1k',
+    })
+    expect(conversationRegenerateRequest({
+      provider: 'google-sub', model: 'gemini-3.1-flash-image', output: 'subscription',
+    }, 'another version', { ratio: '16:9', quality: 'hd' })).toMatchObject({
+      provider: 'google-sub', ratio: '16:9', quality: 'hd',
+    })
+  })
+
   it('rejects providers not supported by the API workbench', () => {
+    expect(canRegenerateProvider('google')).toBe(true)
+    expect(canRegenerateProvider('grok-sub')).toBe(true)
+    expect(canRegenerateProvider('comfyui')).toBe(false)
+    expect(canRegenerateProvider('future-provider')).toBe(false)
     expect(() => conversationRegenerateRequest({
       provider: 'comfyui', model: 'workflow', output: 'API workflow',
     }, 'another version')).toThrow('Provider')

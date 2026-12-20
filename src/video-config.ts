@@ -76,7 +76,7 @@ function legacyKeyRef(provider: VideoProvider, channel?: string): string | undef
   return ({ google: 'GEMINI_API_KEY', seedream: 'ARK_API_KEY', dashscope: 'DASHSCOPE_API_KEY' } as Record<string, string>)[provider]
 }
 
-/** Legacy rows contribute identifiers and video parameters only. Never inherit an image URL or key. */
+/** Legacy rows are read as a migration fallback until the video row is saved. */
 export function videoRows(config: Config): VideoRow[] {
   const saved = config.videoChannels ?? {}
   const rows: VideoRow[] = []
@@ -124,4 +124,12 @@ export function videoRows(config: Config): VideoRow[] {
     })
   }
   return rows
+}
+
+/** Whether a credential reference still points at the legacy image-side slot. */
+export function isLegacyVideoKeyRef(provider: VideoProvider, channel: string | undefined, keyRef: string | undefined): boolean {
+  const value = keyRef?.trim()
+  if (!value || provider === 'comfyui') return false
+  if (provider === 'openai-compat') return /^DSH_IMAGE_GEN_OPENAI_COMPAT_KEY(?:_[A-Z0-9_]+)?$/.test(value)
+  return value === legacyKeyRef(provider, channel)
 }

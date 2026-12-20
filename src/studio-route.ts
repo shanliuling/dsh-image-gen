@@ -4,11 +4,11 @@ import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { parseImageAttachmentRef } from './reference-image.js'
 import { UPSTREAM_TIMEOUT_HINT } from './generation-timeout.js'
 import {
-  STUDIO_PROVIDERS,
   cloudTimeoutFor,
   STUDIO_WATERMARK_VALUES,
   SUBSCRIPTION_TIMEOUT_MS,
   isSubscriptionProvider,
+  isStudioProvider,
   type GifOutputRequest,
   type StudioConfigResponse,
   type StudioGenerateRequest,
@@ -222,7 +222,7 @@ function requiredText(value: unknown, message: string, maxLength?: number): stri
 }
 
 function studioProvider(value: unknown): value is StudioProvider {
-  return typeof value === 'string' && (STUDIO_PROVIDERS as readonly string[]).includes(value)
+  return typeof value === 'string' && isStudioProvider(value)
 }
 
 function imageMediaType(value: unknown): value is ImageMediaType {

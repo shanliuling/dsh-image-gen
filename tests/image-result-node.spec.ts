@@ -79,7 +79,7 @@ describe('promoted image result conversation node', () => {
     })
   })
 
-  it('keeps two images in the same turn at their separate result positions', () => {
+  it('groups two image results from the same turn into one collection', () => {
     const definition = createImageResultDefinition()
     const secondAttachment = { ...attachment, attachmentId: 'sha256:second-image' }
     const secondResultEvent = {
@@ -95,21 +95,17 @@ describe('promoted image result conversation node', () => {
     const secondIdentity = definition.match(secondResultEvent)
     expect(firstIdentity).toMatchObject({ role: 'start' })
     expect(secondIdentity).toMatchObject({ role: 'start' })
-    expect(firstIdentity?.id).not.toBe(secondIdentity?.id)
+    expect(firstIdentity?.id).toBe('turn:1')
+    expect(secondIdentity?.id).toBe(firstIdentity?.id)
 
     const firstMatch = match(resultEvent, 'start', 13)
     const secondMatch = match(secondResultEvent, 'start', 13)
     const firstState = definition.start(context(undefined, [firstMatch], 13, firstIdentity!.id), firstMatch, reader)
-    const secondState = definition.start(context(undefined, [secondMatch], 13, secondIdentity!.id), secondMatch, reader)
-    expect(definition.buildViewNode(context(firstState, [firstMatch], 13, firstIdentity!.id))).toMatchObject({
+    const combinedState = definition.update({ ...context(firstState, [firstMatch], 13, firstIdentity!.id), state: firstState }, secondMatch)
+    expect(definition.buildViewNode(context(combinedState, [firstMatch, secondMatch], 13, firstIdentity!.id))).toMatchObject({
       anchorSeq: 4,
       location: { kind: 'session' },
-      data: { results: [{ attachment, prompt: 'a promoted image' }] },
-    })
-    expect(definition.buildViewNode(context(secondState, [secondMatch], 13, secondIdentity!.id))).toMatchObject({
-      anchorSeq: 10,
-      location: { kind: 'session' },
-      data: { results: [{ attachment: secondAttachment, prompt: 'second image' }] },
+      data: { results: [{ attachment, prompt: 'a promoted image' }, { attachment: secondAttachment, prompt: 'second image' }] },
     })
   })
 

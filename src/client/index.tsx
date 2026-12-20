@@ -61,7 +61,7 @@ import {
   type StudioGenerateResponse,
   type SubscriptionProvider,
 } from '../shared.js'
-import { defaultVideoKeyRef, videoKeyRef, videoRows } from '../video-config.js'
+import { defaultVideoKeyRef, isLegacyVideoKeyRef, videoKeyRef, videoRows } from '../video-config.js'
 import { validateComfyUIWorkflowJson } from '../comfyui-workflow.js'
 import { saveGalleryItem } from './gallery-store.js'
 import { GalleryViewTab, type GalleryViewTabProps, type LocaleService } from './gallery-view.js'
@@ -629,6 +629,7 @@ type SettingsChannelFilter = 'configured' | 'all'
 const SETTINGS_CHANNEL_FILTERS = ['configured', 'all'] as const satisfies readonly SettingsChannelFilter[]
 
 type KeyStatus = 'checking' | 'configured' | 'missing' | 'unknown' | 'unavailable'
+type ChannelReadiness = 'configured' | 'unconfigured' | 'unknown'
 
 /** Per-provider editable form state; every provider row saves independently. */
 interface ProviderRowState {
@@ -693,6 +694,19 @@ interface VideoRowState {
   messageIsError: boolean
   testing: boolean
   testResult: ProbeOutcome | undefined
+}
+
+function videoRowReadiness(row: VideoRowState): ChannelReadiness {
+  if (row.provider === 'comfyui' && !row.videoWorkflow.trim()) return 'unconfigured'
+  // Incomplete rows stay visible as unknown so users can configure them from
+  // the default "configured" view. They do not count as configured.
+  if (!row.model.trim() || !row.baseURL.trim()) return 'unknown'
+  if (row.provider === 'comfyui') {
+    return row.workflows.some(workflow => workflow.name === row.videoWorkflow.trim()) ? 'configured' : 'unknown'
+  }
+  if (row.keyStatus === 'configured') return 'configured'
+  if (row.keyStatus === 'checking' || row.keyStatus === 'unknown' || row.keyStatus === 'unavailable') return 'unknown'
+  return 'unconfigured'
 }
 
 function emptyProviderRow(): ProviderRowState {
@@ -885,12 +899,14 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
 function videoRowsFromSettings(value: ImageSettings | undefined): VideoRows {
   const rows = {} as VideoRows
   for (const source of videoRows((value ?? {}) as Config)) {
-    const workflows = source.provider === 'comfyui' ? resolveComfyUIWorkflows(value ?? {}) : source.workflows ?? []
+    const workflows = source.provider === 'comfyui'
+      ? source.legacy ? resolveComfyUIWorkflows(value ?? {}) : source.workflows ?? []
+      : source.workflows ?? []
     rows[source.id] = {
       id: source.id, provider: source.provider, ...(source.channel === undefined ? {} : { channel: source.channel }), label: source.label,
       model: source.model, baseURL: source.baseURL, keyRef: videoKeyRef(source), keyInput: '', keyStatus: 'checking', keyInfo: undefined,
       extraText: editExtraTextOf(source.extraBody), workflows, videoWorkflow: source.provider === 'comfyui' ? source.model : '',
-      timeoutSeconds: Math.max(1, Math.round((source.timeoutMs || DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)), expanded: false, advancedExpanded: false,
+      timeoutSeconds: Math.max(600, Math.round((source.timeoutMs || DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)), expanded: false, advancedExpanded: false,
       saving: false, message: '', messageIsError: false, testing: false, testResult: undefined,
     }
   }
@@ -1271,7 +1287,13 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     let active = true
     const targets = Object.values(videoRowsState).filter(row => row.keyRef !== undefined && row.keyRef.trim().length > 0)
     if (!credentialsAvailable()) {
-      setVideoRowsState(current => Object.fromEntries(Object.entries(current).map(([id, row]) => [id, { ...row, keyStatus: 'unavailable', keyInfo: undefined }])) as VideoRows)
+      setVideoRowsState(current => {
+        const next = { ...current }
+        for (const [id, row] of Object.entries(current)) {
+          if (row.provider !== 'comfyui') next[id] = { ...row, keyStatus: 'unavailable', keyInfo: undefined }
+        }
+        return next
+      })
       return () => { active = false }
     }
     for (const row of targets) {
@@ -1434,7 +1456,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       })
       const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string }
       if (!response.ok || result.ok !== true) throw new Error(result.error ?? t('videoCredentialCopyFailed'))
-      const current = snapshot.value?.videoChannels ?? {}
+      const current = props.scope.getSnapshot().value?.videoChannels ?? {}
       const old = current[id] ?? { model: row.model, baseURL: row.baseURL, extraBody: parseExtraFields(row.extraText, t('editExtraInvalid')) }
       await saveSetting('videoChannels', { ...current, [id]: { ...old, keyRef: target } })
       updateVideoRow(id, { keyRef: target, keyStatus: 'configured', message: t('videoCredentialCopied'), messageIsError: false })
@@ -1451,16 +1473,21 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     updateVideoRow(id, { saving: true, message: '', messageIsError: false })
     try {
       const extraBody = parseExtraFields(row.extraText, t('editExtraInvalid'))
-      const current = snapshot.value?.videoChannels ?? {}
+      const current = props.scope.getSnapshot().value?.videoChannels ?? {}
       const independentKeyRef = defaultVideoKeyRef(row.provider, row.channel)
-      const keyRef = row.keyInput.trim().length > 0 ? independentKeyRef : row.keyRef ?? independentKeyRef
+      // Keep a legacy image-side reference usable until the user enters a new
+      // key or explicitly uses the copy action. Saving an unrelated video
+      // field must not silently point the row at an empty credential slot.
+      const keyRef = row.keyInput.trim().length > 0
+        ? independentKeyRef
+        : row.keyRef ?? independentKeyRef
       const entry = {
         model: row.provider === 'comfyui' ? row.videoWorkflow.trim() : row.model.trim(),
         label: row.label.trim(),
         baseURL: row.baseURL.trim(),
         ...(keyRef === undefined ? {} : { keyRef }),
         extraBody,
-        ...(row.provider === 'comfyui' ? { workflows: row.workflows, timeoutMs: Math.max(1, Math.round(row.timeoutSeconds)) * 1000 } : {}),
+        ...(row.provider === 'comfyui' ? { workflows: row.workflows, timeoutMs: Math.max(600, Math.round(row.timeoutSeconds)) * 1000 } : {}),
       }
       await saveSetting('videoChannels', { ...current, [id]: entry })
       if (row.keyInput.trim().length > 0) {
@@ -1642,6 +1669,25 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       updateRow(target, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
     } finally {
       updateRow(target, { saving: false })
+    }
+  }
+
+  const clearVideoKey = async (id: string): Promise<void> => {
+    const row = videoRowsState[id]
+    if (row === undefined || row.keyRef === undefined) return
+    if (typeof props.credentials.unset !== 'function') {
+      updateVideoRow(id, { message: t('clearKeyUnsupported'), messageIsError: true })
+      return
+    }
+    updateVideoRow(id, { saving: true, message: '', messageIsError: false })
+    try {
+      const response = await props.credentials.unset(row.keyRef)
+      if (!response.ok) throw new Error(response.error?.message ?? t('clearKeyFailed'))
+      updateVideoRow(id, { keyStatus: 'missing', keyInput: '', testResult: undefined, message: t('keyCleared'), messageIsError: false })
+    } catch (cause) {
+      updateVideoRow(id, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
+    } finally {
+      updateVideoRow(id, { saving: false })
     }
   }
 
@@ -2358,8 +2404,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const renderVideoRow = (id: string) => {
     const row = videoRowsState[id]
     if (row === undefined) return null
-    const configured = row.keyStatus === 'configured' ? t('badgeConfigured') : row.keyStatus === 'missing' ? t('badgeMissing') : row.keyStatus === 'unavailable' ? t('badgeUnavailable') : t('badgeUnknown')
-    const keyReadOnly = row.keyInfo?.writable === false
+    const readiness = videoRowReadiness(row)
+    const configured = readiness === 'configured' ? t('badgeConfigured') : readiness === 'unconfigured' ? t('badgeMissing') : row.keyStatus === 'unavailable' ? t('badgeUnavailable') : t('badgeUnknown')
+    const keyReadOnly = row.keyInfo?.writable === false && !isLegacyVideoKeyRef(row.provider, row.channel, row.keyRef)
+    const keyCanClear = row.keyInfo?.writable !== false
     const targetKey = defaultVideoKeyRef(row.provider, row.channel)
     const imageKey = imageCredentialRefForVideo(row, snapshot.value)
     const canCopy = imageKey !== undefined && targetKey !== undefined && imageKey !== targetKey
@@ -2375,7 +2423,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               <span className="dsh-ig-provider-name">{row.label}</span>
               <span className="dsh-ig-provider-meta">{meta}</span>
             </span>
-            <span className={`dsh-ig-badge ${row.keyStatus === 'configured' ? 'dsh-ig-badge-ok' : 'dsh-ig-badge-missing'}`}><span className="dsh-ig-badge-dot" aria-hidden="true" />{configured}</span>
+            <span className={`dsh-ig-badge ${readiness === 'configured' ? 'dsh-ig-badge-ok' : readiness === 'unknown' ? 'dsh-ig-badge-neutral' : 'dsh-ig-badge-missing'}`}><span className="dsh-ig-badge-dot" aria-hidden="true" />{configured}</span>
             <span className={`dsh-ig-provider-chevron ${row.expanded ? 'dsh-ig-provider-chevron-open' : ''}`} aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg></span>
           </button>
         </div>
@@ -2388,6 +2436,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   <input className="dsh-ig-input" type="password" autoComplete="off" value={row.keyInput} onChange={event => updateVideoRow(id, { keyInput: event.target.value })} placeholder={row.keyStatus === 'configured' ? t('apiKeyPlaceholder') : ''} disabled={!settingsWritable || keyReadOnly || !credentialsAvailable()} />
                   <span className="dsh-ig-hint">{row.keyRef ? t('apiKeyHint', { key: row.keyRef }) : t('credentialsUnavailable')}</span>
                   {canCopy ? <button type="button" className="dsh-ig-btn-secondary" onClick={() => { void copyVideoCredential(id) }} disabled={!settingsWritable || row.saving}>{t('copyImageCredential')}</button> : null}
+                   {row.keyStatus === 'configured' && keyCanClear ? <button type="button" className="dsh-ig-btn-secondary dsh-ig-btn-danger" onClick={() => { void clearVideoKey(id) }} disabled={!settingsWritable || row.saving}>{t('clearKey')}</button> : null}
                 </div>
               ) : null}
               <label className="dsh-ig-field">
@@ -2431,7 +2480,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   {row.provider === 'comfyui' ? (
                     <label className="dsh-ig-field">
                       <span className="dsh-ig-label">{t('timeout')}</span>
-                      <input className="dsh-ig-input" type="number" min="1" max="3600" step="1" value={row.timeoutSeconds} onChange={event => updateVideoRow(id, { timeoutSeconds: Number(event.target.value) })} required disabled={!settingsWritable} />
+                      <input className="dsh-ig-input" type="number" min="600" max="3600" step="1" value={row.timeoutSeconds} onChange={event => updateVideoRow(id, { timeoutSeconds: Number(event.target.value) })} required disabled={!settingsWritable} />
                       <span className="dsh-ig-hint">{t('timeoutHint')}</span>
                     </label>
                   ) : null}
@@ -2453,7 +2502,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     )
   }
 
-  type ChannelReadiness = 'configured' | 'unconfigured' | 'unknown'
   interface SettingsChannelEntry {
     id: string
     readiness: ChannelReadiness
@@ -2480,15 +2528,18 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return readinessFromKeyStatus(row.keyStatus)
   }
   const videoReadiness = (row: VideoRowState): ChannelReadiness => {
-    if (row.provider === 'comfyui') return row.videoWorkflow.trim().length > 0 ? 'configured' : 'unconfigured'
-    return readinessFromKeyStatus(row.keyStatus)
+    return videoRowReadiness(row)
   }
   const videoSourceAvailable = (row: VideoRowState): boolean => {
     if (!row.model.trim() || !row.baseURL.trim()) return false
     if (row.provider === 'comfyui') return row.workflows.some(workflow => workflow.name === row.videoWorkflow.trim())
     return row.keyStatus === 'configured'
   }
-  const videoSourceRows = Object.values(videoRowsState).filter(row => videoSourceAvailable(row) || row.id === defaultVideoSource)
+  const persistedVideoIds = new Set(videoRows((snapshot.value ?? {}) as Config).filter(source => {
+    if (!source.model.trim() || !source.baseURL.trim()) return false
+    return source.provider !== 'comfyui' || source.workflows?.some(workflow => workflow.name === source.model) === true
+  }).map(source => source.id))
+  const videoSourceRows = Object.values(videoRowsState).filter(row => (persistedVideoIds.has(row.id) && videoSourceAvailable(row)) || row.id === defaultVideoSource)
   const imageGroupEntries = (providers: readonly Provider[]): SettingsChannelEntry[] => providers.map(provider => ({
     id: provider,
     readiness: imageReadiness(provider),

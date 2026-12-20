@@ -75,55 +75,41 @@ function timedResult(result: ImageResultPresentation, { time, seq }: EventLike) 
   return { ...result, seq, ...(time && time > 0 && Number.isFinite(time) ? { createdAt: time } : {}) }
 }
 
-/** Default definition for the successful images from each Tool invocation. */
+/** Default definition for successful images produced in one conversation turn. */
 export const imageResultDefinition: ConversationNodeDefinitionLike<ImageResultState> =
   createImageResultDefinition()
 
-/**
- * Give each image Tool result its own Chat row at the event that produced it.
- * PTC (run_code) sub-calls already have their own stable sub-call identity.
- */
+/** Group image results from one turn so repeated single-image calls still form one collection. */
 export function createImageResultDefinition(): ConversationNodeDefinitionLike<ImageResultState> {
   return {
     kind: IMAGE_RESULT_NODE_KIND,
     target: 'chat',
     match: (event) => {
-      // PTC (run_code) sub-calls carry neither a turn nor presentationMeta.
-      // A successful dispatch of our image tools becomes its own node keyed
-      // by the sub-call (#38).
       if (event.type === 'tool/ptc-dispatch') {
         const subCallId = event.data.subCallId
-        if (typeof subCallId !== 'string' || subCallId === '') return null
-        return imageResultsFromPtcDispatch(event).length === 0
-          ? null
-          : { id: `ptc:${subCallId}`, role: 'start' }
+        if (typeof subCallId !== 'string' || subCallId.length === 0) return null
       }
-      if (event.type === 'tool/result'
-        && eventTurn(event) !== undefined
-        && imageResultsFromMeta(event.data.meta).length > 0) {
-        return { id: `result:${event.seq}`, role: 'start' }
+      if (imageResultsForEvent(event).length === 0) return null
+      const turn = eventTurn(event)
+      if (turn !== undefined) return { id: `turn:${turn}`, role: 'start' }
+      // PTC (run_code) sub-calls carry no turn metadata. Keep their stable
+      // sub-call identity so a dispatch can still be replayed independently.
+      if (event.type === 'tool/ptc-dispatch') {
+        const subCallId = event.data.subCallId
+        if (typeof subCallId === 'string' && subCallId.length > 0) return { id: `ptc:${subCallId}`, role: 'start' }
       }
-      return null
+      return { id: `result:${event.seq}`, role: 'start' }
     },
     start: (_context, match) => {
-      if (match.event.type === 'tool/ptc-dispatch') {
-        const results = imageResultsFromPtcDispatch(match.event)
-        if (results.length === 0) throw new Error('dsh-image-result start requires a plugin image dispatch')
-        return { results: results.map(result => timedResult(result, match.event)) }
-      }
+      const results = imageResultsForEvent(match.event)
       const turn = eventTurn(match.event)
-      const results = match.event.type === 'tool/result'
-        ? imageResultsFromMeta(match.event.data.meta)
-        : []
-      if (turn === undefined || results.length === 0) {
+      if (results.length === 0) {
         throw new Error('dsh-image-result start requires an image Tool result')
       }
-      return { turn, results: results.map(result => timedResult(result, match.event)) }
+      return { ...(turn === undefined ? {} : { turn }), results: results.map(result => timedResult(result, match.event)) }
     },
     update: (context, match) => {
-      if (match.event.type !== 'tool/ptc-dispatch') return context.state
-      // Defensive merge: a re-dispatch of the same sub-call must not duplicate.
-      return imageResultsFromPtcDispatch(match.event).reduce(
+      return imageResultsForEvent(match.event).reduce(
         (state, result) => appendResult(state, result, match.event), context.state,
       )
     },
@@ -151,6 +137,12 @@ export function createImageResultDefinition(): ConversationNodeDefinitionLike<Im
       }
     },
   }
+}
+
+function imageResultsForEvent(event: EventLike): readonly ImageResultPresentation[] {
+  if (event.type === 'tool/ptc-dispatch') return imageResultsFromPtcDispatch(event)
+  if (event.type === 'tool/result') return imageResultsFromMeta(event.data.meta)
+  return []
 }
 
 /**

@@ -24,7 +24,7 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 
 ## Video generation
 
-Requires DSH 0.3 with Jobs and file attachments. Each video model lives on its own settings row and shares that row's API key, endpoint and proxy with the image model. Leave it blank to disable video. Separate charges may apply.
+Requires DSH 0.3 with Jobs and file attachments. Each video model lives in its own row on the Video generation settings tab, with a separate video API key and endpoint. Legacy video fields remain readable as migration fallbacks, and the Copy credential from image action is available for migration. Separate charges may apply.
 
 | Source | Where to set it | Example video model | API |
 | --- | --- | --- | --- |

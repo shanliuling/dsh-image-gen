@@ -221,7 +221,7 @@ export function pillModelOf(provider: ImageProvider, value: PillSettings | undef
     const workflow = activeComfyUIWorkflow(value ?? {})
     return workflow === undefined ? '' : workflow.name
   }
-  if ((SUBSCRIPTION_PROVIDERS as readonly string[]).includes(provider)) {
+  if (isSubscriptionProvider(provider)) {
     return DEFAULT_MODELS[provider]
   }
   if (provider === 'openai-compat') {
