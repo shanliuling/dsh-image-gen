@@ -157,6 +157,16 @@ describe('video generation from a configured source', () => {
     expect(task.warnings).toEqual([])
   })
 
+  it('refuses a strict-download CDN provider behind a proxy before any paid request', async () => {
+    await credential('ARK_API_KEY', 'ark-key-0123456789')
+    let requests = 0
+    const ark = await serve(() => { requests++; return { id: 'cgt-1' } })
+    const config = { seedreamBaseURL: ark + '/api/v3', seedreamVideoModel: 'doubao-seedance-2-0-260128', saveVideoToWorkspace: false,
+      strictImageDownloads: true, providerProxies: { seedream: { mode: 'proxy' as const, url: 'http://127.0.0.1:9' } } }
+    await expect(prepareVideo(ctx, config, 'session', { prompt: 'a cat' })).rejects.toThrow(/Strict downloads cannot fetch Seedance results through a provider proxy/)
+    expect(requests).toBe(0)
+  })
+
   it('resubmits only when the relay could not be reached', async () => {
     await credential('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'relay-key-0123456789')
     let posts = 0

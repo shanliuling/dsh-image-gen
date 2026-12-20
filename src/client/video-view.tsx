@@ -275,8 +275,10 @@ export function VideoResultNode({ node, locale, sessionId, input }: {
 
   // Save every result, including clips the user never selects.
   useEffect(() => {
+    let current = true
     void syncGalleryVideos(videoGalleryRecords(assets, film, sessionId, input))
-      .catch(() => setFailed(true))
+      .then(() => { if (current) setFailed(false) }, () => { if (current) setFailed(true) })
+    return () => { current = false }
   }, [assets, film, sessionId, input])
   return <>
     <VideoCard asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>

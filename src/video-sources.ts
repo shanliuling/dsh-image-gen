@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './config.js'
 import { providerTransport } from './provider-transport.js'
 import { VIDEO_PROVIDER_NAMES, mergeComfyUIPrompt, type VideoProvider } from './shared.js'
-import { assertUniqueVideoCredentialRefs, videoDisplayLabels, videoKeyRef, videoRows } from './video-config.js'
+import { videoCredentialConflictMessage, videoCredentialConflicts, videoDisplayLabels, videoKeyRef, videoRows } from './video-config.js'
 import { usableVideoWorkflow } from './comfyui-workflow.js'
 import { openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
 import { comfyVideoApi } from './video-comfyui.js'
@@ -23,6 +23,8 @@ export interface VideoSource {
   model: string
   baseURL: string
   keyRef?: string
+  /** Why this source cannot be submitted even though it is configured. */
+  blocked?: string
   ready: boolean
   timeoutMs: number
   extra: Record<string, unknown>
@@ -32,7 +34,9 @@ export interface VideoSource {
 
 export function videoSources(config: Config): VideoSource[] {
   const rows = videoRows(config)
-  assertUniqueVideoCredentialRefs(rows)
+  // A shared slot blocks only the rows involved. Listing, prompts and the
+  // other channels keep working so the conflict stays visible and fixable.
+  const conflicts = videoCredentialConflicts(rows)
   const labels = videoDisplayLabels(rows)
   return rows.filter(row => {
     if (!row.model.trim() || !row.baseURL.trim()) return false
@@ -47,9 +51,11 @@ export function videoSources(config: Config): VideoSource[] {
       if (!usableVideoWorkflow(found)) throw new Error('Choose a ComfyUI video workflow that saves an MP4 in plugin settings.')
       return found
     }
+    const conflict = conflicts.get(id)
     return {
       id, provider, label, model, baseURL, ...(channel ? { channel } : {}), ...(keyRef ? { keyRef } : {}),
-      ready: Boolean(baseURL) && (provider !== 'comfyui' || workflows.some(w => w.name === model)),
+      ...(conflict ? { blocked: videoCredentialConflictMessage(id, conflict) } : {}),
+      ready: !conflict && Boolean(baseURL) && (provider !== 'comfyui' || workflows.some(w => w.name === model)),
       timeoutMs: Math.max(VIDEO_TIMEOUT_MS, row.timeoutMs ?? 0), extra: row.extraBody ?? {},
       prompt: (text, name) => provider === 'comfyui' ? mergeComfyUIPrompt(workflow(name).presetPrompt, text) : text,
       api(key, name, signal) {
@@ -76,6 +82,12 @@ function describe(source: VideoSource): string {
 
 /** Explicit tool arguments win. A removed pinned source must never charge another provider. */
 export function selectVideoSource(config: Config, provider?: VideoProvider, channel?: string): VideoSource {
+  const source = selectConfiguredSource(config, provider, channel)
+  if (source.blocked) throw new Error(source.blocked)
+  return source
+}
+
+function selectConfiguredSource(config: Config, provider?: VideoProvider, channel?: string): VideoSource {
   const sources = videoSources(config)
   const pinned = config.videoSource?.trim()
   if (pinned && !channel && (!provider || (provider === 'openai-compat' && pinned.startsWith('openai-compat:')))) {

@@ -100,12 +100,12 @@ export async function downloadPublicImage(value: string, options: DownloadOption
   })
 }
 
-/** Stream a pinned public HTTPS result without imposing the image helper's 30s total timeout. */
-export async function* streamPublicImage(value: string, options: DownloadOptions, deps: DownloadDeps = {}): AsyncGenerator<Uint8Array> {
+/** Stream a pinned public HTTPS file, such as a video result, without imposing the image helper's 30s total timeout. */
+export async function* streamPublicFile(value: string, options: DownloadOptions, deps: DownloadDeps = {}): AsyncGenerator<Uint8Array> {
   const url = new URL(value)
-  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) throw new Error('Image download requires a public HTTPS URL on port 443')
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) throw new Error('Download requires a public HTTPS URL on port 443')
   const max = options.maxBytes
-  if (!Number.isSafeInteger(max) || max <= 0) throw new Error('Invalid image byte limit')
+  if (!Number.isSafeInteger(max) || max <= 0) throw new Error('Invalid download byte limit')
   const hostname = url.hostname.replace(/^\[|\]$/g, '')
   const timeout = options.timeoutMs === 0 ? undefined : AbortSignal.timeout(options.timeoutMs ?? 30_000)
   const signal = options.signal && timeout ? AbortSignal.any([options.signal, timeout]) : (options.signal ?? timeout)
@@ -114,7 +114,7 @@ export async function* streamPublicImage(value: string, options: DownloadOptions
   const request = deps.request ?? httpsRequest
   const answers = isIP(hostname) ? [{ address: hostname, family: isIP(hostname) }] : await resolve(hostname, { all: true, verbatim: true })
   signal?.throwIfAborted()
-  if (!answers.length || answers.some(a => !isPublicAddress(a.address) || isIP(a.address) !== a.family)) throw new Error('Image download target is not a public address')
+  if (!answers.length || answers.some(a => !isPublicAddress(a.address) || isIP(a.address) !== a.family)) throw new Error('Download target is not a public address')
   const pinnedLookup = ((_host, lookupOptions, callback) => {
     if (lookupOptions?.all) callback(null, answers)
     else {
@@ -131,15 +131,15 @@ export async function* streamPublicImage(value: string, options: DownloadOptions
     req.end()
   })
   const status = response.statusCode ?? 0
-  if (status < 200 || status >= 300) { response.destroy(); throw new Error(`Image download HTTP ${status}`) }
+  if (status < 200 || status >= 300) { response.destroy(); throw Object.assign(new Error(`Download HTTP ${status}`), { status }) }
   const length = response.headers['content-length']
-  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > max)) { response.destroy(); throw new Error('Image response exceeds the byte limit') }
+  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > max)) { response.destroy(); throw new Error('Download exceeds the byte limit') }
   let bytes = 0
   try {
     for await (const chunk of response) {
       const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       bytes += data.length
-      if (bytes > max) throw new Error('Image response exceeds the byte limit')
+      if (bytes > max) throw new Error('Download exceeds the byte limit')
       yield new Uint8Array(data)
     }
   } finally { response.destroy() }

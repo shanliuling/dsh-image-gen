@@ -1,7 +1,8 @@
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
-import { streamPublicImage } from './public-image-download.js'
+import { streamPublicFile } from './public-image-download.js'
 import { assertStrictDownloadTransport, type ProviderTransport } from './provider-transport.js'
 import { redactSecrets } from './redact.js'
+import { videoEndpointProblem } from './video-config.js'
 
 export interface VideoRequest {
   reference?: { data: string; mediaType: string }
@@ -38,11 +39,10 @@ export const MAX_VIDEO_BYTES = 256 * 1024 * 1024
 
 /** Credential-bearing video requests may use HTTP only for an explicit local loopback service. */
 export function assertSecureVideoEndpoint(value: string, credentialBearing = true): URL {
-  const root = new URL(value.trim())
-  if (!['http:', 'https:'].includes(root.protocol) || root.username || root.password || root.search || root.hash) throw new Error('Invalid video endpoint')
-  const loopback = root.hostname === 'localhost' || root.hostname === '127.0.0.1' || root.hostname === '::1' || root.hostname === '[::1]'
-  if (credentialBearing && root.protocol !== 'https:' && !loopback) throw new Error('Video API credentials require an HTTPS endpoint. HTTP is allowed only for localhost.')
-  return root
+  const problem = videoEndpointProblem(value, credentialBearing)
+  if (problem === 'invalid') throw new Error('Invalid video endpoint')
+  if (problem === 'insecure') throw new Error('Video API credentials require an HTTPS endpoint. HTTP is allowed only for localhost.')
+  return new URL(value.trim())
 }
 
 const STATUSES: Record<string, VideoState['status'] | 'failed'> = {
@@ -169,20 +169,23 @@ export function videoHttp({ base, key, transport, strictDownloads }: VideoApiOpt
       return { status, warnings: [], url }
     },
     // The key only travels to the API origin. Result links on a CDN are fetched without it.
+    // A link on the configured API origin reaches the destination the user chose
+    // and the API calls already use, with redirects refused. Strict downloads
+    // pin only provider-chosen hosts to a public HTTPS address, so a local
+    // ComfyUI server or a loopback relay keeps delivering its own results.
     async fetchUrl(value: string | undefined, signal: AbortSignal, headers?: Record<string, string>) {
       let url: URL | undefined
       try { url = new URL(value ?? '', root.href + '/') } catch { /* Reported below. */ }
       if (!value || !url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Video API returned an invalid video URL')
-      const own = url.origin === root.origin
+      if (url.origin === root.origin) return chunks(await send('Download video', url.href, signal, { headers }), MAX_VIDEO_BYTES)
       if (strictDownloads) {
         assertStrictDownloadTransport(transport)
-        if (url.protocol !== 'https:' || (url.port && url.port !== '443') || url.username || url.password) {
-          throw new Error('Image download requires a public HTTPS URL on port 443')
+        if (url.protocol !== 'https:' || (url.port && url.port !== '443')) {
+          throw new Error('Strict downloads require the video result link to use public HTTPS on port 443')
         }
-        return streamPublicImage(url.href, { maxBytes: MAX_VIDEO_BYTES, signal, timeoutMs: 0,
-          headers: { accept: 'video/mp4,*/*', ...(own ? headers : {}) } })
+        return streamPublicFile(url.href, { maxBytes: MAX_VIDEO_BYTES, signal, timeoutMs: 0, headers: { accept: 'video/mp4,*/*' } })
       }
-      return chunks(await send('Download video', url.href, signal, own ? { headers } : { redirect: 'follow' }), MAX_VIDEO_BYTES)
+      return chunks(await send('Download video', url.href, signal, { redirect: 'follow' }), MAX_VIDEO_BYTES)
     },
   }
 }

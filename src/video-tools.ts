@@ -11,6 +11,7 @@ import { mergeVideos } from './video-film.js'
 import { readVideoReference } from './video-reference.js'
 import { durationRange, validateTimings } from './video-plan.js'
 import { parameterWarnings } from './video-mp4.js'
+import { providerTransport } from './provider-transport.js'
 import { selectVideoSource, videoKey, VIDEO_TIMEOUT_MS } from './video-sources.js'
 import { checkVideoPath, saveVideoBytes, readVideo, storeVideo, type StoredVideo } from './video-store.js'
 
@@ -327,6 +328,13 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     }
   }
   if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in Settings > Plugins > Video generation first.`)
+  // Seedance and Wan deliver every result from a CDN link. Strict downloads
+  // cannot pin that link through a proxy, so refuse before paying for a video
+  // that could never be downloaded.
+  if (config.strictImageDownloads === true && (source.provider === 'seedream' || source.provider === 'dashscope')
+    && providerTransport(config.providerProxies, source.provider)?.proxied) {
+    throw new Error(`Strict downloads cannot fetch ${source.label} results through a provider proxy. Set this provider's proxy to Direct or Inherit, or turn off strict downloads.`)
+  }
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
   if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)

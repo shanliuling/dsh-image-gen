@@ -527,23 +527,30 @@ export function apply(ctx: Context, config: Config = {}): void {
       scope.effect(() => scope.systemPrompt.context({
         name: 'dsh-image-gen:video', order: 61,
         text: () => {
-          const config = current()
-          if (!videoSources(config).some(source => source.ready)) return ''
-          let limits = 'Clip limits unknown. Follow model defaults for unspecified durations.'
-          try {
-            const source = selectVideoSource(config)
-            const r = durationRange(source.provider, source.model)
-            if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
-          } catch { /* The tool will ask the user to choose the channel. */ }
-          return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
-            + (hasVideoPlanner
-              ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
-              : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')
-            + ' Never resubmit failed paid work or inspect files unless asked.'
+          // The host assembles this text for every model request. A broken
+          // video configuration must disable this hint, never the agent turn.
+          try { return videoToolContext(current()) } catch (error) {
+            ctx.logger.warn(`dsh-image-gen: video prompt context unavailable: ${error instanceof Error ? error.message : String(error)}`)
+            return ''
+          }
         },
       }), 'dsh-image-gen: video tool context')
     })
   })
+  function videoToolContext(config: Config): string {
+    if (!videoSources(config).some(source => source.ready)) return ''
+    let limits = 'Clip limits unknown. Follow model defaults for unspecified durations.'
+    try {
+      const source = selectVideoSource(config)
+      const r = durationRange(source.provider, source.model)
+      if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
+    } catch { /* The tool will ask the user to choose the channel. */ }
+    return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
+      + (hasVideoPlanner
+        ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
+        : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')
+      + ' Never resubmit failed paid work or inspect files unless asked.'
+  }
   registerCanvasTools(ctx, canvasMirror, {
     // Materialization hook: view_canvas persists a screenshot only when the
     // model actually views it. The content-addressed store dedupes repeat

@@ -48,7 +48,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const [previous, setPrevious] = useState<{ draft: VideoStudioInput; plan?: VideoPlan | undefined } | undefined>(() =>
     initialSource || initialImage ? { draft: localDraft(storageKey, empty) } : undefined)
   const [draft, update] = useState<VideoStudioInput>(() => initialPlan?.input ?? (initialImage
-    ? { ...empty, reference: initialImage, provider: 'google', size: initialImage.width === initialImage.height ? '1:1' : initialImage.width > initialImage.height ? '16:9' : '9:16' }
+    ? { ...empty, reference: initialImage, provider: 'google', size: initialImage.width >= initialImage.height ? '16:9' : '9:16' }
     : initialSource
     ? { ...videoInputFromAsset(initialSource.asset), ...destination }
     : initialPrompt || onReturn ? empty : localDraft(storageKey, empty)))
@@ -425,13 +425,14 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
             {prompt.length} / 8000</div>
           <fieldset>
             <legend>{zh ? '画面比例' : 'Aspect ratio'}</legend>
-            <div>{VIDEO_RATIOS.map(ratio => <button type="button" key={ratio} aria-pressed={size === ratio} onClick={() => change({ ...draft, size: ratio })}>
+            <div>{VIDEO_RATIOS.filter(ratio => current?.provider !== 'google' || ratio === '16:9' || ratio === '9:16').map(ratio => <button type="button" key={ratio} aria-pressed={size === ratio} onClick={() => change({ ...draft, size: ratio })}>
               <i style={{ aspectRatio: ratio.replace(':', '/'), width: ratio === '9:16' ? 9 : 15 }} />{ratio}
             </button>)}</div>
           </fieldset>
           <DurationPicker key={current?.id} {...props} custom={custom} setCustom={setCustom}/>
           {shots && !board && <button type="button" className="ig-edit-shots" onClick={() => edit(true)}>
             <PanelsTopLeft size={14}/>{zh ? '编辑分镜' : 'Edit shots'} · {shotSeconds?.join(' + ')}s</button>}
+          {invalid === 'ratio' && current?.provider === 'google' && <div role="alert">{zh ? 'Gemini Omni 只支持 16:9 或 9:16，请重新选择画面比例。' : 'Gemini Omni supports only 16:9 or 9:16. Choose one of them.'}</div>}
           {invalid === 'time' && <div role="alert">{zh ? '时长超出当前模型范围，请调整秒数或分镜数。' : 'Adjust the duration or number of shots for this model.'}</div>}
           {invalid === 'shot' && <div role="alert">{zh ? '请为每段填写 1–2000 字的描述。' : 'Provide 1–2000 characters per shot.'}</div>}
           {tracked.error && <button type="button" onClick={tracked.reload}>{zh ? '重新查询任务' : 'Check task again'}</button>}

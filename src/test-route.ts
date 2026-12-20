@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { withOpenAICompatChannel, type Config, type ImageProvider } from './config.js'
 import { redactSecrets } from './redact.js'
 import { googleModelsEndpoint } from './google.js'
-import { assertUniqueVideoCredentialRefs, videoKeyRef, videoRows, type VideoRow } from './video-config.js'
+import { videoCredentialConflictMessage, videoCredentialConflicts, videoKeyRef, videoRows, type VideoRow } from './video-config.js'
 import { omniEndpoint } from './video-omni.js'
 import { assertSecureVideoEndpoint } from './video-api.js'
 import type { SubscriptionManager } from './subscription.js'
@@ -375,8 +375,12 @@ export interface TestRouteDeps {
 async function probeVideoConnection(row: VideoRow, config: Config, deps: TestRouteDeps): Promise<ProbeResult> {
   const { provider, baseURL } = row
   if (!baseURL) return { ok: false, reason: 'error', message: 'Base URL is not configured' }
-  assertUniqueVideoCredentialRefs(videoRows(config))
-  if (provider !== 'comfyui') assertSecureVideoEndpoint(baseURL)
+  const conflict = videoCredentialConflicts(videoRows(config)).get(row.id)
+  if (conflict) return { ok: false, reason: 'error', message: videoCredentialConflictMessage(row.id, conflict) }
+  // Checked before the credential is read, so a plaintext endpoint never receives it.
+  if (provider !== 'comfyui') {
+    try { assertSecureVideoEndpoint(baseURL) } catch (error) { return { ok: false, reason: 'error', message: (error as Error).message } }
+  }
   const ref = videoKeyRef(row)
   const key = ref ? await deps.resolveVideoKey(ref) : undefined
   if (provider !== 'comfyui' && !key) return { ok: false, reason: 'missing-key' }

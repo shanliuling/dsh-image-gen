@@ -276,9 +276,19 @@ describe('video source selection', () => {
     expect(() => assertSecureVideoEndpoint('http://video.example/v1', false)).not.toThrow()
   })
 
-  it('applies the strict result URL policy before using a same-origin HTTP link', async () => {
+  it('pins provider-chosen links under strict downloads but keeps the configured origin reachable', async () => {
     const http = videoHttp({ base: 'https://relay.example/v1', key: 'secret', strictDownloads: true })
-    await expect(http.fetchUrl('http://relay.example/v1/result', new AbortController().signal)).rejects.toThrow(/public HTTPS URL/i)
+    await expect(http.fetchUrl('http://cdn.example/v.mp4', signal)).rejects.toThrow(/public HTTPS/i)
+    // A local ComfyUI server or loopback relay serves its own results on the configured origin.
+    const local = await serve(({ path }, res) => path === '/view?filename=out.mp4' ? sendFile(res) : undefined)
+    const comfy = comfyVideoApi({ base: local.url, strictDownloads: true, workflowJson: '{}' })
+    const parts: Buffer[] = []
+    for await (const part of await comfy.download('p1', signal, local.url + '/view?filename=out.mp4')) parts.push(Buffer.from(part))
+    expect(Buffer.concat(parts).equals(MP4)).toBe(true)
+    // The same-origin request refuses redirects, so it cannot be bounced to another host.
+    const bounce = await serve((_seen, res) => { res.writeHead(302, { location: 'http://169.254.169.254/' }); res.end() })
+    const relay = videoHttp({ base: bounce.url + '/v1', key: 'secret', strictDownloads: true })
+    await expect(relay.fetchUrl(bounce.url + '/v1/files/v.mp4', signal)).rejects.toThrow()
   })
 
   it('allocates a fresh video credential slot when replacing an active one', () => {
@@ -287,11 +297,17 @@ describe('video source selection', () => {
     expect(videoCredentialRefForWrite('google', undefined, 'GEMINI_API_KEY', true)).toBe('DSH_VIDEO_GEN_GOOGLE_KEY')
   })
 
-  it('rejects enabled video channels that share a credential reference', () => {
-    expect(() => videoSources({ videoChannels: {
+  it('blocks only the video channels that share a credential reference', () => {
+    const config = { videoChannels: {
       'openai-compat:a': { model: 'one', baseURL: 'https://a.example', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
       'openai-compat:b': { model: 'two', baseURL: 'https://b.example', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
-    } })).toThrow(/shares credential slot/i)
+      kling: { model: 'kling-4.0', baseURL: 'https://kling.example', keyRef: 'DSH_VIDEO_GEN_KLING_KEY' },
+    } }
+    expect(videoSources(config).map(source => [source.id, source.ready, Boolean(source.blocked)])).toEqual([
+      ['openai-compat:a', false, true], ['openai-compat:b', false, true], ['kling', true, false],
+    ])
+    expect(() => selectVideoSource(config, 'openai-compat', 'b')).toThrow(/shares credential slot/i)
+    expect(selectVideoSource(config, 'kling').id).toBe('kling')
   })
   const workflow = { name: 'wan-t2v', json: '{"1":{"inputs":{"text":"{{prompt}}"}},"2":{"class_type":"SaveVideo","inputs":{}}}', presetPrompt: 'film grain' }
 

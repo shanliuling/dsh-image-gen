@@ -176,16 +176,48 @@ export function isLegacyVideoKeyRef(provider: VideoProvider, channel: string | u
   return value === legacyKeyRef(provider, channel)
 }
 
-/** Reject enabled video rows that would charge through one credential slot. */
-export function assertUniqueVideoCredentialRefs(rows: readonly Pick<VideoRow, 'id' | 'provider' | 'keyRef' | 'model' | 'baseURL'>[]): void {
-  const owners = new Map<string, string>()
+/**
+ * Why a video endpoint cannot be used, checked by the settings form on save
+ * and by the host before any credential is sent. A credential-bearing
+ * endpoint must use HTTPS unless it is a loopback service.
+ * @returns `invalid` for an unparsable or non-HTTP URL, `insecure` for plaintext remote HTTP, otherwise undefined.
+ */
+export function videoEndpointProblem(value: string, credentialBearing: boolean): 'invalid' | 'insecure' | undefined {
+  let root: URL
+  try { root = new URL(value.trim()) } catch { return 'invalid' }
+  if (!['http:', 'https:'].includes(root.protocol) || root.username || root.password || root.search || root.hash) return 'invalid'
+  const loopback = root.hostname === 'localhost' || root.hostname === '127.0.0.1' || root.hostname === '[::1]'
+  return credentialBearing && root.protocol !== 'https:' && !loopback ? 'insecure' : undefined
+}
+
+type CredentialRow = Pick<VideoRow, 'id' | 'provider' | 'channel' | 'keyRef' | 'model' | 'baseURL'>
+
+/**
+ * Enabled video rows that would charge through one credential slot, keyed by
+ * row ID. Each value names the slot and the first other row that uses it.
+ */
+export function videoCredentialConflicts(rows: readonly CredentialRow[]): Map<string, { slot: string; other: string }> {
+  const owners = new Map<string, string[]>()
   for (const row of rows) {
-    if (row.provider === 'comfyui' || !row.model.trim() || !row.baseURL.trim() || !row.keyRef?.trim()) continue
-    const key = row.keyRef.trim()
-    const previous = owners.get(key)
-    if (previous !== undefined && previous !== row.id) {
-      throw new Error(`Video channel ${row.id} shares credential slot ${key} with ${previous}. Save a unique video credential before submitting.`)
-    }
-    owners.set(key, row.id)
+    const slot = videoKeyRef(row)
+    if (slot === undefined || !row.model.trim() || !row.baseURL.trim()) continue
+    owners.set(slot, [...owners.get(slot) ?? [], row.id])
   }
+  const conflicts = new Map<string, { slot: string; other: string }>()
+  for (const [slot, ids] of owners) {
+    if (ids.length < 2) continue
+    for (const id of ids) conflicts.set(id, { slot, other: ids.find(other => other !== id)! })
+  }
+  return conflicts
+}
+
+/** The actionable error for one row reported by {@link videoCredentialConflicts}. */
+export function videoCredentialConflictMessage(id: string, conflict: { slot: string; other: string }): string {
+  return `Video channel ${id} shares credential slot ${conflict.slot} with ${conflict.other}. Save a unique video credential before submitting.`
+}
+
+/** Reject enabled video rows that would charge through one credential slot. */
+export function assertUniqueVideoCredentialRefs(rows: readonly CredentialRow[]): void {
+  const [first] = videoCredentialConflicts(rows)
+  if (first) throw new Error(videoCredentialConflictMessage(...first))
 }

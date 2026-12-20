@@ -126,7 +126,7 @@ describe('probe classification', () => {
 })
 
 describe('test connection route', () => {
-  let server: Server
+  let server: Server | undefined
   let serverUrl: string
   let probeCalls: Array<{ provider: string; key: string | undefined; channel?: string }>
 
@@ -158,20 +158,24 @@ describe('test connection route', () => {
   })
 
   async function startServer(options: { key?: string; config?: TestRouteDeps['config'] }): Promise<void> {
-    server = createServer((req, res) => {
+    const started = createServer((req, res) => {
       void serveTestConnection(req, res, deps(options)).catch(() => { res.statusCode = 500; res.end() })
     })
+    server = started
     await new Promise<void>(resolve => {
-      server.listen(0, '127.0.0.1', () => {
-        serverUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      started.listen(0, '127.0.0.1', () => {
+        serverUrl = `http://127.0.0.1:${(started.address() as AddressInfo).port}`
         resolve()
       })
     })
   }
 
+  // Direct probe cases never start the route server.
   afterEach(async () => {
-    await new Promise<void>(resolve => server.close(() => resolve()))
     vi.unstubAllGlobals()
+    const running = server
+    server = undefined
+    if (running) await new Promise<void>(resolve => running.close(() => resolve()))
   })
 
   const checkVideo = async (sourceId: string) => fetch(serverUrl, {
@@ -226,6 +230,21 @@ describe('test connection route', () => {
     status = 405
     await expect((await checkVideo('kling')).json()).resolves.toEqual({ ok: true, reachableOnly: true })
     expect(request).toHaveBeenCalledWith(expect.stringContaining('/tasks'), expect.objectContaining({ method: 'HEAD' }))
+  })
+
+  it('names a plaintext endpoint or a shared credential slot before reading the key', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    await startServer({ key: 'video-test', config: () => ({ videoChannels: {
+      'openai-compat:plain': { baseURL: 'http://video.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_PLAIN' },
+      'openai-compat:a': { baseURL: 'https://a.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      'openai-compat:b': { baseURL: 'https://b.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      'openai-compat:solo': { baseURL: 'https://solo.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SOLO' },
+    } }) })
+    await expect((await checkVideo('openai-compat:plain')).json()).resolves.toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/HTTPS/) })
+    await expect((await checkVideo('openai-compat:b')).json()).resolves.toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/shares credential slot/) })
+    expect(probeCalls).toEqual([])
+    expect(request).toHaveBeenCalledTimes(2)
+    await expect((await checkVideo('openai-compat:solo')).json()).resolves.toEqual({ ok: true })
   })
 
   it('does not attempt an upstream video request without a stored key', async () => {

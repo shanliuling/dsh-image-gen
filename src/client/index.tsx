@@ -64,7 +64,7 @@ import {
 } from '../shared.js'
 import {
   DEFAULT_VIDEO_RELAY, VIDEO_ENDPOINTS, assertUniqueVideoCredentialRefs, defaultVideoKeyRef, isLegacyVideoKeyRef,
-  videoCredentialRefForWrite, videoDisplayLabels, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
+  videoCredentialRefForWrite, videoDisplayLabels, videoEndpointProblem, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
 } from '../video-config.js'
 import { inspectVideoWorkflow, usableVideoWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../comfyui-workflow.js'
 import { saveGalleryItem } from './gallery-store.js'
@@ -1635,6 +1635,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           throw new Error(t('videoChannelNameDuplicate'))
         }
       }
+      // The host refuses to send a key to a plaintext remote endpoint. Say so at
+      // save time instead of at the first test or paid submission.
+      const endpointProblem = row.baseURL.trim() ? videoEndpointProblem(row.baseURL, row.provider !== 'comfyui') : undefined
+      if (endpointProblem !== undefined) throw new Error(t(endpointProblem === 'insecure' ? 'videoEndpointInsecure' : 'videoEndpointInvalid'))
       const extraBody = parseExtraFields(row.extraText, t('editExtraInvalid'))
       const independentKeyRef = defaultVideoKeyRef(row.provider, row.channel)
       // Keep a legacy image-side reference usable until the user enters a new

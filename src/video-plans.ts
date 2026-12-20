@@ -102,6 +102,7 @@ function checked(config: Config, input: VideoStudioInput, model?: string) {
 function describe(plan: VideoPlan, task: VideoTask): VideoStudioTask {
   const { saved_to: _path, ...state } = snapshot(task)
   return { ...plan.input, ...state, planId: plan.id, createdAt: task.createdAt,
+    ...(task.status === 'downloading' && task.downloadedBytes ? { downloadedBytes: task.downloadedBytes } : {}),
     ...(task.clips?.length ? { clips: task.clips } : {}) }
 }
 

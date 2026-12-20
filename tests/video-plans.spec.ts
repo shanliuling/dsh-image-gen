@@ -238,6 +238,34 @@ describe('shared video plans', () => {
     expect((await revise({ ...input, shotSeconds: [11,7] }, keep)).reuse).toBeUndefined()
   })
 
+  it('rejects aspect ratios that Gemini Omni cannot render when the plan is saved', async () => {
+    const plans = createVideoPlans(ctx, current)
+    await expect(plans.access(randomUUID(), { action: 'save', input: { ...input, size: '1:1' }, revision: 0, model }, 'owner'))
+      .rejects.toThrow(/Invalid video draft: ratio/)
+  })
+
+  it('requires a new review when the saved endpoint or credential slot changes before submission', async () => {
+    let config: Record<string, unknown> = { googleVideoModel: model }
+    const plans = createVideoPlans(ctx, () => config)
+    const id = randomUUID()
+    const saved = await plans.access(id, { action: 'save', revision: 0, input, model }, 'owner')
+    config = { ...config, googleEndpoint: 'https://other.example/v1beta' }
+    await expect(plans.access(id, { action: 'generate', revision: saved.revision })).rejects.toThrow(/endpoint or credential changed/)
+    config = { googleVideoModel: model, videoChannels: { google: { model, baseURL: saved.sourceEndpoint!, keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY_ROTATED' } } }
+    await expect(plans.access(id, { action: 'generate', revision: saved.revision })).rejects.toThrow(/endpoint or credential changed/)
+    expect(prepareVideo).not.toHaveBeenCalled()
+  })
+
+  it('reports downloaded bytes for a plan task in the field the Studio reads', async () => {
+    const id = randomUUID()
+    const plans = createVideoPlans(ctx, current)
+    const saved = await plans.access(id, { action: 'save', revision: 0, input, model }, 'owner')
+    const task = { id: randomUUID(), owner: 'owner', model, createdAt: 1, status: 'downloading', downloadedBytes: 2048, warnings: [] }
+    vi.mocked(prepareVideo).mockResolvedValueOnce({ task, run: () => ({ done: new Promise(() => {}) }) } as never)
+    await plans.access(id, { action: 'generate', revision: saved.revision })
+    expect((await plans.access(id, { action: 'read' }, 'owner')).task).toMatchObject({ downloadedBytes: 2048 })
+  })
+
   it('keeps checkpointed paid clips available after a restart', async () => {
     const id = randomUUID()
     const plans = createVideoPlans(ctx, current)

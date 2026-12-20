@@ -246,3 +246,40 @@ describe('systemPrompt credential listeners', () => {
     expect(live(generations.at(-1))).toEqual([1, 1])
   })
 })
+
+describe('video prompt context', () => {
+  function videoContext(config: Config) {
+    const contexts: Array<{ name: string; text: () => string }> = []
+    const warn = vi.fn()
+    const scope = { effect: (setup: () => unknown) => setup(), systemPrompt: { context: (entry: { name: string; text: () => string }) => { contexts.push(entry); return () => {} } } }
+    const owner = {
+      get: (name: string) => name === 'jobs' ? { start: vi.fn() } : undefined,
+      tools: { register: () => {} }, effect: (setup: () => unknown) => setup(), on: () => () => {},
+      inject: (services: string[], callback: (value: unknown) => void) => { if (services.includes('systemPrompt')) callback(scope) },
+    }
+    const ctx = {
+      tools: { register: () => {} }, effect: (setup: () => unknown) => setup(),
+      credentials: { resolve: vi.fn(async () => undefined) },
+      inject: (services: string[], callback: (value: unknown) => void) => { if (services.includes('jobs')) callback(owner) },
+      attachments: { imageLimits: { maxImageBytes: 1024, mediaTypes: ['image/png'] }, readImage: vi.fn(), saveImage: vi.fn() },
+      logger: { warn }, get: () => undefined, on: () => () => {},
+    } as unknown as Context
+    apply(ctx, config)
+    return { text: contexts.find(entry => entry.name === 'dsh-image-gen:video')!.text, warn }
+  }
+
+  it('keeps the agent turn working when two video channels share a credential slot', () => {
+    const { text } = videoContext({ saveToWorkspace: false, videoChannels: {
+      'openai-compat:a': { model: 'one', baseURL: 'https://a.example/v1', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      'openai-compat:b': { model: 'two', baseURL: 'https://b.example/v1', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      kling: { model: 'kling-4.0', baseURL: 'https://kling.example', keyRef: 'DSH_VIDEO_GEN_KLING_KEY' },
+    } })
+    expect(text()).toContain('generate_video')
+  })
+
+  it('drops only the hint when the video configuration cannot be read', () => {
+    const { text, warn } = videoContext({ saveToWorkspace: false, videoChannels: { comfyui: { model: 'wan', baseURL: 'http://127.0.0.1:8188', keyRef: undefined, workflows: 'broken' as never } } })
+    expect(text()).toBe('')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('video prompt context unavailable'))
+  })
+})
