@@ -70,6 +70,7 @@ import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBl
 import { galleryRows, videoGroupId, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
 import { GalleryCard, GalleryClipGroup, GalleryVideoCard, type GalleryCardActions } from './gallery-card.js'
 import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPreview } from './gif-gallery.js'
+import { uiLanguage } from './locale-language.js'
 
 const GALLERY_RENDER_BATCH = 120
 /** Host-provided locale service; `active` may be missing before the locale loads. */
@@ -268,15 +269,13 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   }, [activeTab, mediaFilter, search, selectedProvider, selectedRatio, sortBy, onlyCurrentWorkspace, activeWorkspace?.workspaceId, currentSessionId])
 
   const [lang, setLang] = useState<'zh' | 'en'>(() => {
-    const active = locale?.getSnapshot?.()?.active
-    return active?.startsWith('en') ? 'en' : 'zh'
+    return uiLanguage(locale?.getSnapshot?.()?.active)
   })
 
   useEffect(() => {
     if (!locale?.subscribe) return
     return locale.subscribe(() => {
-      const active = locale.getSnapshot?.()?.active
-      setLang(active?.startsWith('en') ? 'en' : 'zh')
+      setLang(uiLanguage(locale.getSnapshot?.()?.active))
     })
   }, [locale])
 

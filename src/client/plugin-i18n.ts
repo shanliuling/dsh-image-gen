@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { LocaleService } from './gallery-view.js'
+import { uiLanguage } from './locale-language.js'
 
 export const DICT = {
   zh: {
@@ -603,9 +604,9 @@ export const DICT = {
 export type DictKey = keyof typeof DICT.zh
 
 export function usePluginLanguage(locale: LocaleService | undefined): 'en' | 'zh' {
-  const [lang, setLang] = useState<'en' | 'zh'>(() => locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+  const [lang, setLang] = useState<'en' | 'zh'>(() => uiLanguage(locale?.getSnapshot?.()?.active))
   useEffect(() => locale?.subscribe?.(() => {
-    setLang(locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+    setLang(uiLanguage(locale?.getSnapshot?.()?.active))
   }), [locale])
   return lang
 }

@@ -5,6 +5,7 @@ import { videoQuotaExhausted, videoUrl, type VideoAsset, type VideoStudioInput }
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
 import { syncGalleryVideos, type GalleryVideo } from './gallery-store.js'
+import { uiLanguage } from './locale-language.js'
 
 type Language = 'zh' | 'en'
 interface VideoState { film?: VideoAsset; assets: readonly VideoAsset[]; seq: number }
@@ -132,7 +133,7 @@ function LiveVideoProgress({ watch, id, zh }: { watch: NonNullable<VideoWatch>; 
 
 /** Tool rows stay compact. Full prompts and diagnostic output remain inspectable. */
 export function VideoToolRow(props: PropsRuntime<'tool.call.toolview'> & { locale?: LocaleService; watch?: VideoWatch }) {
-  const zh = !props.locale?.getSnapshot?.().active?.startsWith('en')
+  const zh = uiLanguage(props.locale?.getSnapshot?.().active) === 'zh'
   if (props.toolName === 'plan_video') {
     const failed = props.phase === 'result' && props.block.isError
     return <button type="button" onClick={props.inspect} style={{ font: 'inherit', color: 'inherit', opacity: .8 }}>
@@ -265,7 +266,7 @@ export function VideoResultNode({ node, locale, sessionId, input }: {
 }) {
   const { assets, film } = node.data
   const [showClips, setShowClips] = useState(false)
-  const zh = !locale?.getSnapshot?.().active?.startsWith('en')
+  const zh = uiLanguage(locale?.getSnapshot?.().active) === 'zh'
   const [selected, select] = useState(assets[0]?.id)
   const [failed, setFailed] = useState(false)
   const index = Math.max(0, assets.findIndex(item => item.id === selected))

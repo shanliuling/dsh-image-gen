@@ -74,6 +74,7 @@ export { GeneratedImageCard, GeneratedImagesCard, PromotedImageResultNode } from
 import { DICT, type DictKey } from './plugin-i18n.js'
 import { PLUGIN_STYLE } from './plugin-style.js'
 import { GIF_STYLE } from './gif-style.js'
+import { uiLanguage } from './locale-language.js'
 import { createCanvasSessionSelection, startConversationLandings, type CanvasSessions, type CanvasSessionSelection } from './tl/conversation-landings.js'
 import { STUDIO_STYLE } from './studio-style.js'
 import { TL_CSS } from './tl/tl-css.js'
@@ -510,7 +511,7 @@ export function apply(ctx: Context): void {
     order: 20,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Visual Studio' : '视觉创作'
+      return uiLanguage(active) === 'en' ? 'Visual Studio' : '视觉创作'
     },
     inject: () => ({ locale, credentialEvents, selection }),
   }, GalleryViewTab))
@@ -534,7 +535,7 @@ export function apply(ctx: Context): void {
     order: 15,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Visual Studio' : '视觉创作'
+      return uiLanguage(active) === 'en' ? 'Visual Studio' : '视觉创作'
     },
   }, ImageGenSidebarIcon))
 
@@ -552,7 +553,7 @@ export function apply(ctx: Context): void {
       const sidebarTabs = owner.get('sidebarRightTabs') as SidebarRightTabsFace
       const sidebarTitle = (): string => {
         const active = locale?.getSnapshot?.()?.active
-        return active?.startsWith('en') ? 'Image Studio' : '图像工作台'
+        return uiLanguage(active) === 'en' ? 'Image Studio' : '图像工作台'
       }
       // Stage one - the page type. The guide entry is the only one registered
       // (the shipped guide declares none), so `defaultSeed` lands every new
@@ -1005,7 +1006,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [health, setHealth] = useState<SettingsHealth>()
   const state = settingsState(snapshot, health)
   const settingsWritable = state === 'ready'
-  const [lang, setLang] = useState(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const [lang, setLang] = useState(() => uiLanguage(props.locale?.getSnapshot?.()?.active))
   const [defaultProvider, setDefaultProvider] = useState<Provider>(() => props.scope.getSnapshot().value?.provider ?? 'google')
   const [defaultVideoSource, setDefaultVideoSource] = useState(() => props.scope.getSnapshot().value?.videoSource ?? '')
   const [providerMessage, setProviderMessage] = useState('')
@@ -1088,7 +1089,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   }, [open, snapshot.status, snapshot.mode])
   useEffect(() => {
     return props.locale?.subscribe?.(() => {
-      setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+      setLang(uiLanguage(props.locale?.getSnapshot?.()?.active))
     })
   }, [props.locale])
   const credentialEvents = props.credentialEvents

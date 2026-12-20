@@ -1664,7 +1664,7 @@ describe('generated originals kept for the conversation card', () => {
     }
   })
 
-  it('keeps no original when the host returns the same GIF bytes, when a still image was normalized, or when the vault is off', async () => {
+  it('keeps originals for normalized stills while skipping unchanged and single-frame GIFs', async () => {
     const { ctx, tools } = harnessContext()
     const fetchMock = vi.fn(async () => gifResponse())
     vi.stubGlobal('fetch', fetchMock)
@@ -1673,8 +1673,10 @@ describe('generated originals kept for the conversation card', () => {
     vi.mocked(ctx.attachments.saveImage).mockResolvedValueOnce({ ...attachment('sha256:gif'), mediaType: 'image/gif', bytes: gif.byteLength })
     expect(await toolByName(tools, 'generate_image').execute({ prompt: 'wave', output_format: 'gif' }, exec())).not.toHaveProperty('original')
     vi.mocked(ctx.attachments.saveImage).mockResolvedValueOnce(webp())
-    fetchMock.mockResolvedValueOnce(jsonResponse('iVBORw0KGgo='))
-    expect(await toolByName(tools, 'generate_image').execute({ prompt: 'wave' }, exec())).not.toHaveProperty('original')
+    const png = Buffer.from('iVBORw0KGgo=', 'base64')
+    fetchMock.mockResolvedValueOnce(jsonResponse(png.toString('base64')))
+    const pngValue = await toolByName(tools, 'generate_image').execute({ prompt: 'wave' }, exec()) as Record<string, unknown>
+    expect(pngValue.original).toEqual({ key: createHash('sha256').update(png).digest('hex'), bytes: png.byteLength, mediaType: 'image/png' })
     // A single-frame GIF is a still image (as the animation notes say), so nothing animates to keep.
     vi.mocked(ctx.attachments.saveImage).mockResolvedValueOnce(webp())
     fetchMock.mockResolvedValueOnce(jsonResponse(Buffer.from(gifBytes(1)).toString('base64')))

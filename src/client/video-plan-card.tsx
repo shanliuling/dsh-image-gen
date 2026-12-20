@@ -4,6 +4,7 @@ import { thumbUrlFor } from '../shared.js'
 import { durationRange, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
+import { uiLanguage } from './locale-language.js'
 import { VideoStudio } from './video-studio.js'
 import { planRequest, running, usePlanStatus } from './video-studio-state.js'
 import { ShotTimeline } from './video-board.js'
@@ -61,7 +62,7 @@ export function StudioDialog({ zh, initialPlan, initialPrompt, close }: {
 export function VideoPlanCard({ node, locale, sessionId }: {
   node: { data: PlanNode }; locale?: LocaleService; sessionId?: string
 }) {
-  const zh = !locale?.getSnapshot?.().active?.startsWith('en')
+  const zh = uiLanguage(locale?.getSnapshot?.().active) === 'zh'
   const [editing, setEditing] = useState<VideoPlan>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

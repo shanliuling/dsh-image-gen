@@ -3,6 +3,7 @@
  * and its video source can share a key while keeping separate selections.
  */
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { uiLanguage } from './locale-language.js'
 import { Check, Image as ImageIcon, Video } from 'lucide-react'
 import {
   CLOUD_IMAGE_PROVIDERS,
@@ -299,7 +300,7 @@ export function pillButtonLabel(provider: ImageProvider, providerLabel: string, 
 /** One fixed-position provider menu anchored to the pill button. */
 export function ImageProviderPill(props: ProviderPillFace) {
   const [snapshot, setSnapshot] = useState(() => props.scope.getSnapshot())
-  const [lang, setLang] = useState<'zh' | 'en'>(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const [lang, setLang] = useState<'zh' | 'en'>(() => uiLanguage(props.locale?.getSnapshot?.()?.active))
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<'image' | 'video'>('image')
   const [video, setVideo] = useState<Pick<VideoStudioState, 'channels' | 'defaultSource'> | null>()
@@ -349,7 +350,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
 
   useEffect(() => props.scope.subscribe(() => { setSnapshot(props.scope.getSnapshot()) }), [props.scope])
   useEffect(() => props.locale?.subscribe?.(() => {
-    setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+    setLang(uiLanguage(props.locale?.getSnapshot?.()?.active))
   }), [props.locale])
   useEffect(() => props.credentialEvents?.listen(() => { setKeyTick(tick => tick + 1) }), [props.credentialEvents])
 
