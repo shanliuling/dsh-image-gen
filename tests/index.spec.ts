@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 import { apply } from '../src/index.js'
 import { gifBytes } from './gif-fixture.js'
-import { THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_ROUTE } from '../src/shared.js'
+import { GALLERY_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_ROUTE } from '../src/shared.js'
 import { createImageResultDefinition, imageResultsFromPtcDispatch } from '../src/client/image-result-node.js'
 
 function attachment(id: string): ImageAttachmentRef {
@@ -464,8 +464,9 @@ describe('image tool registration', () => {
     const { ctx } = harnessContext()
     apply(ctx, { provider: 'google', saveToWorkspace: false })
     const paths = vi.mocked((ctx as unknown as { webServer: { register: (route: { path: string }) => unknown } }).webServer.register).mock.calls.map(([route]) => route.path)
-    expect(paths).toHaveLength(24)
-    expect(new Set(paths).size).toBe(24)
+    expect(paths).toHaveLength(25)
+    expect(new Set(paths).size).toBe(25)
+    expect(paths).toContain(GALLERY_ROUTE)
     expect(paths).toContain(VIDEO_ROUTE)
     expect(paths).toContain(VIDEO_STUDIO_ROUTE)
     expect(paths).toContain(VIDEO_CREDENTIAL_COPY_ROUTE)
