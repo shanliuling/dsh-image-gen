@@ -2,7 +2,7 @@
 
 这份文档是本次大版本发版的当前状态记录和后续交接，取代 [`docs/agent-handoff-issue-fixes.md`](./agent-handoff-issue-fixes.md)。它区分：已解决并验证、已解决但缺少真实环境验证、部分解决、尚未实现。所有结论以代码、测试、CI 和可复现证据为准。
 
-最后更新：2026-12-21，分支 `codex/fix-209-211`，PR [#222](https://github.com/shanliuling/dsh-image-gen/pull/222)（目标分支 `feat/video-generation`）。
+最后更新：2026-12-21，分支 `codex/fix-209-211`，PR [#222](https://github.com/shanliuling/dsh-image-gen/pull/222)（目标分支 `feat/video-generation`）。本轮新增提交保留在本地，待用户检查后再推送。
 
 ## 一、结论速览
 
@@ -19,7 +19,7 @@
 | #218 图库记录只存在浏览器 | 已解决，真实宿主 ego-browser 验证通过 | 进程镜像记录在 `~/.dsh/image-gen/gallery/`，删除墓碑在对应目录 |
 | #208 灯箱缩放 / #207 / #189 / #128 / #69 | 本次不做 | 用户已确认 |
 
-## 二、已完成的修复（本地提交，尚未推送）
+## 二、已完成的修复（本轮新增提交已提交，待用户检查后推送）
 
 ### `6043251` 视频渠道冲突与严格下载回归
 
@@ -71,12 +71,18 @@
 
 - README 中补充 DSH 0.3 会话交付、当前 Studio 保存行为、Wan 2.7 和高级设置说明。
 
+### `778c5b4` 回归修复
+
+- 隐藏的图库重新生成卡片继续挂载，避免混合素材列表在重新生成后重复渲染。
+
 ## 三、验证证据
 
 ### 自动化
 
-- `pnpm test`：**1718 通过，4 跳过**（113 个文件），含新增 `tests/video-resume.spec.ts` 9 个恢复路径测试。
-- `pnpm run typecheck` 干净，`pnpm run build` 通过，`git diff --check` 干净。
+- `pnpm test`：**1723 通过，4 跳过**（115 个文件），含新增 `tests/video-resume.spec.ts` 9 个恢复路径测试。
+- `pnpm run typecheck` 干净，`pnpm run build` 通过，`pnpm run test:package` 通过，`git diff --check` 干净。
+- `test:package` 的独立安装检查覆盖 Provider 代理、编辑模型和 SiliconFlow 格式、独立视频中转、原生 Google 协议以及宿主重启后的设置持久化。
+- 用 ego-browser 在本地隔离宿主端口 2297 做了 #212 无生成回归：图片工作台 → 素材库 → 图片工作台往返后，活动页签仍为 `studio`，画布缩放从 `125%` 保持不变。整页刷新后重新打开视觉创作仍回到工作台，缩放按当前会话边界回到默认 `AUTO`。
 - 关键安全性质有对照测试：恢复路径全程不提交新请求、endpoint 变更后拒绝恢复、上游 404/410/失败后清除记录。
 
 ### 真实付费渠道实测（Gemini Omni，2026-12-21，用户授权）
