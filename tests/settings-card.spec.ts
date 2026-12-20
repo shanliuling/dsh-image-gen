@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement, ReactNode } from 'react'
 import { ImageGenerationSettingsCard } from '../src/client/index.js'
 
-// Exercise the actual rendered form handlers without a DOM dependency. Effects
-// (host subscriptions and status polling) are outside this form-action harness.
+// Exercise rendered handlers without a DOM. Run host effects only on demand.
 const hooks = vi.hoisted(() => ({
   values: [] as unknown[], cursor: 0, scopeEffects: [] as Array<() => unknown>,
   snapshotEffects: [] as Array<() => unknown>,
+  credentialEffects: [] as Array<() => unknown>,
   refs: [] as Array<{ current: unknown }>, refCursor: 0,
 }))
 vi.mock('react', async importOriginal => {
@@ -15,6 +15,7 @@ vi.mock('react', async importOriginal => {
     ...react,
     useId: () => 'test-proxy-panel',
     useEffect(setup: () => unknown, dependencies?: unknown[]) {
+      if (typeof (dependencies?.[0] as { describe?: unknown })?.describe === 'function') hooks.credentialEffects.push(setup)
       const dependency = dependencies?.[0] as { getSnapshot?: unknown; set?: unknown; subscribe?: unknown } | undefined
       if (typeof dependency?.getSnapshot === 'function' && typeof dependency.set === 'function'
         && typeof dependency.subscribe === 'function') {
@@ -56,6 +57,8 @@ function text(node: ReactNode): string {
 function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { openaiCompatBaseURL: 'https://relay.example/v1' }, provider = 'openai-compat', state: { writable?: boolean; status?: 'loading' | 'ready' | 'unavailable'; mode?: 'host' | 'memory' } = {}) {
   let stored = { ...initialValue }
   const setKey = vi.fn(async () => ({ ok: true }))
+  const unsetKey = vi.fn(async (_key: string) => ({ ok: true }))
+  const describeKeys = vi.fn()
   const setSetting = vi.fn(async (field: string, value: unknown): Promise<boolean | void> => {
     stored = { ...stored, [field]: value }
   })
@@ -66,7 +69,7 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       getSnapshot: () => ({ writable: true, value: stored, ...state }),
       subscribe: vi.fn(), set: setSetting,
     },
-    credentials: { describe: vi.fn(), set: setKey },
+    credentials: { describe: describeKeys, set: setKey, unset: unsetKey },
     credentialsAvailable: () => true,
     locale: { getSnapshot: () => ({ active: lang }) },
   } as unknown as Parameters<typeof ImageGenerationSettingsCard>[0]
@@ -86,7 +89,16 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined && element.props['data-advanced-disclosure'] === undefined)?.props.onClick()
   elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!.props.onClick()
   return {
-    setKey, setSetting, hostSet,
+    setKey, unsetKey, setSetting, hostSet,
+    probeKeys: async (...configured: string[]) => {
+      describeKeys.mockImplementation(async (keys: string[]) => ({
+        ok: true, value: Object.fromEntries(keys.map(key => [key, { configured: configured.includes(key), writable: true }])),
+      }))
+      hooks.credentialEffects = []
+      render()
+      for (const setup of hooks.credentialEffects.splice(0)) setup()
+      await Promise.resolve()
+    },
     expand: () => {
       find(element => element.props.className === 'dsh-ig-provider-head').props.onClick()
       elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined && element.props['data-advanced-disclosure'] === undefined)?.props.onClick()
@@ -175,6 +187,7 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
 
 beforeEach(() => {
   hooks.values = []; hooks.cursor = 0; hooks.scopeEffects = []
+  hooks.credentialEffects = []; hooks.snapshotEffects = []
   hooks.refs = []; hooks.refCursor = 0
 })
 afterEach(() => { vi.unstubAllGlobals() })
@@ -766,6 +779,22 @@ describe('settings card endpoint actions', () => {
 })
 
 describe('settings card video sources', () => {
+  it('protects the shared image key until a video-only key is saved', async () => {
+    const form = formHarness('zh', { seedreamVideoModel: 'old-video' }, 'seedream')
+    form.videoTab()
+    form.videoExpand('seedream')
+    await form.probeKeys('ARK_API_KEY')
+    const clear = () => elements(form.videoRow('seedream')).find(e => e.type === 'button' && text(e) === '清除 Key')
+    expect(form.videoText('seedream')).toContain('ARK_API_KEY')
+    expect(clear()).toBeUndefined()
+    form.videoTypeKey('seedream', 'video-only')
+    form.videoSave('seedream')
+    await vi.waitFor(() => expect(form.videoText('seedream')).toContain('已保存'))
+    clear()!.props.onClick()
+    await vi.waitFor(() => expect(form.unsetKey).toHaveBeenCalledWith('DSH_VIDEO_GEN_SEEDREAM_KEY'))
+    expect(form.unsetKey).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps video controls out of the image tab and exposes a separate video tab', () => {
     const form = formHarness('zh', { seedreamVideoModel: 'doubao-seedance-2-0-260128' }, 'seedream')
     expect(form.rowText()).not.toContain('视频模型')
@@ -794,6 +823,44 @@ describe('settings card video sources', () => {
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({
       seedream: expect.objectContaining({ keyRef: 'ARK_API_KEY' }),
     })))
+  })
+
+  it('leaves the previous video configuration intact if the host rejects the new key', async () => {
+    const form = formHarness('zh', { googleVideoModel: 'old-video' }, 'google')
+    form.videoTab()
+    form.videoExpand('google')
+    form.videoField('google', '视频模型', 'updated-video')
+    form.videoTypeKey('google', 'replacement')
+    form.setKey.mockResolvedValueOnce({ ok: false })
+    form.videoSave('google')
+    await vi.waitFor(() => expect(form.videoText('google')).toContain('保存 Key 失败'))
+    expect(form.setSetting).not.toHaveBeenCalled()
+    expect(form.videoText('google')).toContain('GEMINI_API_KEY')
+    form.videoSave('google')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', {
+      google: expect.objectContaining({ model: 'updated-video', keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY' }),
+    }))
+  })
+
+  it('preserves both video channels when the second save starts before the first resolves', async () => {
+    const form = formHarness('zh', { seedreamVideoModel: 'seedance', dashscopeVideoModel: 'wan' })
+    form.videoTab()
+    form.videoExpand('seedream')
+    form.videoExpand('dashscope')
+    const first = Promise.withResolvers<void>()
+    form.setSetting.mockImplementationOnce(async (field, value) => {
+      await first.promise
+      form.hostSet(field, value)
+    })
+    form.videoSave('seedream')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledTimes(1))
+    form.videoSave('dashscope')
+    first.resolve()
+    await vi.waitFor(() => expect(form.videoText('dashscope')).toContain('已保存'))
+    expect(form.setSetting).toHaveBeenLastCalledWith('videoChannels', {
+      seedream: expect.objectContaining({ model: 'seedance' }),
+      dashscope: expect.objectContaining({ model: 'wan' }),
+    })
   })
 
   it('rejects invalid video JSON before saving the video channel', async () => {
@@ -826,7 +893,7 @@ describe('settings card video sources', () => {
     form.videoField('kling', '视频模型', 'kling-4.0')
     form.videoSave('kling')
     await vi.waitFor(() => expect(form.setKey).toHaveBeenCalledWith('DSH_VIDEO_GEN_KLING_KEY', 'kling-key'))
-    expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ kling: expect.objectContaining({ keyRef: 'DSH_VIDEO_GEN_KLING_KEY' }) }))
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ kling: expect.objectContaining({ keyRef: 'DSH_VIDEO_GEN_KLING_KEY' }) })))
   })
 
   it('keeps an in-progress video draft when an unrelated setting changes', () => {

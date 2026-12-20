@@ -11,7 +11,7 @@ const KLING_API_KEY_ENV = 'KLING_API_KEY'
 export interface VideoChannelSettings {
   model: string
   baseURL: string
-  /** Independent video credential reference. Legacy rows may point to the old image ref until saved. */
+  /** A legacy reference stays in use until a video key is entered or explicitly copied. */
   keyRef: string | undefined
   label?: string
   extraBody?: Record<string, unknown>
