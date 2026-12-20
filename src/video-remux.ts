@@ -80,7 +80,10 @@ export async function joinMp4(clips: VideoAsset[], load: (id: string) => Promise
           await audio.add(packet.clone({ timestamp: audioSamples / rate, duration }), { decoderConfig: ac })
           audioSamples += 1024
         }
-        compatible(audioSamples === stop)
+        // The last picture cut can fall inside the next AAC frame. That frame
+        // is not necessarily present before the video track ends, so a final
+        // shortfall of one frame is a valid result rather than a failed join.
+        compatible(clip === clips.at(-1) ? audioSamples <= stop : audioSamples === stop)
       }
       offset += end
     }

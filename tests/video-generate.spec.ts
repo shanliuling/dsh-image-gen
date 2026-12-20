@@ -27,6 +27,9 @@ function mp4(width: number, height: number, seconds: number): Buffer {
   const mvhd = Buffer.alloc(32)
   mvhd.writeUInt32BE(1000, 12)
   mvhd.writeUInt32BE(seconds * 1000, 16)
+  const mdhd = Buffer.alloc(20)
+  mdhd.writeUInt32BE(1000, 12)
+  mdhd.writeUInt32BE(seconds * 1000, 16)
   const tkhd = Buffer.alloc(84)
   tkhd.writeUInt32BE(0x10000, 40)
   tkhd.writeUInt16BE(width, 76)
@@ -35,7 +38,7 @@ function mp4(width: number, height: number, seconds: number): Buffer {
   hdlr.write('vide', 8, 'ascii')
   return Buffer.concat([
     box('ftyp', Buffer.from('isom\0\0\0\0')),
-    box('moov', box('mvhd', mvhd), box('trak', box('tkhd', tkhd), box('mdia', box('hdlr', hdlr)))),
+    box('moov', box('mvhd', mvhd), box('trak', box('tkhd', tkhd), box('mdia', box('mdhd', mdhd), box('hdlr', hdlr)))),
     box('mdat', Buffer.from('frames')),
   ])
 }

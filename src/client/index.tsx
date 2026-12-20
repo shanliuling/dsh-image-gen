@@ -1052,6 +1052,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [rows, setRows] = useState<ProviderRows>(() => rowsFromSettings(props.scope.getSnapshot().value))
   const [videoRowsState, setVideoRowsState] = useState<VideoRows>(() => videoRowsFromSettings(props.scope.getSnapshot().value))
   const videoWrites = useRef(Promise.resolve())
+  // Model discovery can finish for two providers at the same time. Serialize
+  // the read/merge/write so each save starts from the latest accepted map.
+  const imageModelWrites = useRef(Promise.resolve())
   const defaultVideoEditor = useRef<HTMLDivElement>(null)
   // Last persisted derivation per row: a field is only re-adopted while the
   // draft still mirrors it, so unrelated snapshot changes (a proxy-only save)
@@ -1511,16 +1514,21 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         await saveSetting(modelFieldOf(provider), row.model)
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
         if (provider !== 'openai-compat' && !isSubscriptionProvider(provider)) {
-          const imageModels = { ...(snapshot.value?.imageModels ?? {}) }
-          const selected = [...new Set([
-            ...(imageModels[provider] ?? []),
-            ...row.models,
-            ...row.modelOptions,
-            row.model,
-          ].map(model => model.trim()).filter(Boolean))]
-          if (selected.length > 0) imageModels[provider] = selected
-          else delete imageModels[provider]
-          await saveSetting('imageModels', imageModels)
+          const operation = imageModelWrites.current.then(async () => {
+            const latest = props.scope.getSnapshot().value?.imageModels ?? {}
+            const imageModels = { ...latest }
+            const selected = [...new Set([
+              ...(imageModels[provider] ?? []),
+              ...row.models,
+              ...row.modelOptions,
+              row.model,
+            ].map(model => model.trim()).filter(Boolean))]
+            if (selected.length > 0) imageModels[provider] = selected
+            else delete imageModels[provider]
+            await saveSetting('imageModels', imageModels)
+          })
+          imageModelWrites.current = operation.catch(() => {})
+          await operation
         }
         if (provider === 'google') await saveSetting('googleNative', row.googleNative)
         if (provider === 'openai') await saveSetting('openaiSizes', sizeTable)

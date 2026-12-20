@@ -976,7 +976,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     armZipWatchdog()
     source.addEventListener('progress', event => {
       try {
-        const data = JSON.parse((event as MessageEvent).data) as { done?: number; total?: number; state?: string }
+        const data = JSON.parse((event as MessageEvent).data) as { done?: number; total?: number; written?: number; skipped?: number; state?: string }
+        armZipWatchdog()
         if (typeof data.done === 'number' && typeof data.total === 'number' && data.total > 0) {
           if (zipWatchdogRef.current !== null) {
             window.clearTimeout(zipWatchdogRef.current)
@@ -985,7 +986,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           setBatchDownloadStatus(String(data.done) + '/' + String(data.total))
         }
         if (data.state === 'done') {
-          showToast(t('batchDownloadComplete', { count: String(data.total ?? total) }))
+          const count = data.total ?? total
+          const skipped = typeof data.skipped === 'number' ? data.skipped : 0
+          const written = typeof data.written === 'number' ? data.written : count
+          showToast(skipped > 0
+            ? (lang === 'zh' ? `已下载 ${written}/${count} 项，跳过 ${skipped} 项` : `Downloaded ${written}/${count}; skipped ${skipped}`)
+            : t('batchDownloadComplete', { count: String(count) }))
           setIsDownloadingBatch(false)
           closeZipProgress()
         } else if (data.state === 'cancelled') {
