@@ -6,7 +6,7 @@
 
 <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-# 🎨 dsh-image-gen
+# <img src="assets/dsh-image-gen-icon.jpg" alt="dsh-image-gen" width="58" height="58" align="middle" /> dsh-image-gen
 
 ### Draw by talking, right inside DeepSeek Harness
 

@@ -12,6 +12,7 @@
     "url": "https://github.com/shanliuling/dsh-image-gen/issues"
   },
   "homepage": "https://github.com/shanliuling/dsh-image-gen#readme",
+  "icon": "./assets/dsh-image-gen-icon.jpg",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "exports": {
@@ -26,6 +27,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "assets/dsh-image-gen-icon.jpg",
     "lib/index.js",
     "lib/client.js",
     "lib/types/**/*.d.ts",
