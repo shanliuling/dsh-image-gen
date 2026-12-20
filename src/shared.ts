@@ -72,6 +72,8 @@ export const VAULT_ROUTE = pluginRoute('vault')
 export const VIDEO_ROUTE = pluginRoute('video')
 export const VIDEO_STUDIO_ROUTE = pluginRoute('video-studio')
 export const VIDEO_CREDENTIAL_COPY_ROUTE = pluginRoute('video-credential-copy')
+/** Browser route used to mirror image gallery metadata in the DSH process. */
+export const GALLERY_ROUTE = pluginRoute('gallery')
 
 export const VIDEO_RATIOS = ['16:9', '9:16', '1:1'] as const
 
