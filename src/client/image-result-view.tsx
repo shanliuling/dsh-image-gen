@@ -69,14 +69,15 @@ export function GeneratedImagesCard(props: ImageCardProps) {
 }
 
 /** Route one result to its card: vector markup has no attachment to render. */
-function ResultCard({ result, locale, sessionId, openFile }: {
+function ResultCard({ result, locale, sessionId, openFile, hidden = false }: {
   result: ImageResultPresentation
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   openFile?: ((path: string) => void) | undefined
+  hidden?: boolean
 }) {
-  if (!isRasterResult(result)) return <SvgResultCard result={result} locale={locale} openFile={openFile} />
-  return <ImageResultCard result={result} locale={locale} sessionId={sessionId} openFile={openFile} />
+  if (!isRasterResult(result)) return <SvgResultCard result={result} locale={locale} openFile={openFile} hidden={hidden} />
+  return <ImageResultCard result={result} locale={locale} sessionId={sessionId} openFile={openFile} hidden={hidden} />
 }
 
 /** Render modern image artifacts as final conversation output instead of Tool process content. */
@@ -288,9 +289,7 @@ function ImageCollectionCard({ results, locale, sessionId, openFile }: {
 
   if (selectedResult === undefined) return null
   return <div className="dsh-ig-image-collection">
-    {results.map((result, index) => <div key={resultIdentity(result)} hidden={index !== current}>
-      <ResultCard result={result} locale={locale} sessionId={sessionId} openFile={openFile} />
-    </div>)}
+    {results.map((result, index) => <ResultCard key={resultIdentity(result)} result={result} locale={locale} sessionId={sessionId} openFile={openFile} hidden={index !== current} />)}
     <div className="dsh-ig-image-strip" role="group" aria-label={zh ? '本轮生成的图片' : 'Images in this result'}>
       <div className="dsh-ig-image-strip-nav">
         <span>{zh ? '图片合集' : 'Image set'}</span>
@@ -363,11 +362,13 @@ function ImageResultCard({
   locale,
   sessionId,
   openFile,
+  hidden = false,
 }: {
   result?: RasterImageResult | undefined
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   openFile?: ((path: string) => void) | undefined
+  hidden?: boolean
 }) {
   const attachment = result?.attachment
   const originId = attachment?.attachmentId
@@ -727,6 +728,7 @@ function ImageResultCard({
   const versionCurrent = revisionChain.currentIndex + 1
 
   if (attachment === undefined) return <div className="dsh-ig-loading">{t('generating')}</div>
+  if (hidden) return null
   return <section className="dsh-ig-result" aria-label={t('generatedTitle')}>
     <div className="dsh-ig-result-title">{t('generatedTitle')}{gif.animated ? <span className="dsh-ig-tag dsh-ig-gif-badge" title={gif.t('gifBadge')}>GIF</span> : null}</div>
     {savedTo !== undefined ? <div className="dsh-ig-savedto">{t('savedToPath')}: {openFile === undefined ? savedTo : <button type="button" className="dsh-ig-savedto-open" title={savedTo} onClick={() => { openFile(savedTo) }}>{savedTo}</button>}</div> : null}
@@ -830,10 +832,11 @@ function ImageResultCard({
  * in the conversation exactly like a bitmap card, with vector-only actions
  * (copy markup, download .svg).
  */
-function SvgResultCard({ result, locale, openFile }: {
+function SvgResultCard({ result, locale, openFile, hidden = false }: {
   result: ImageResultPresentation
   locale?: LocaleService | undefined
   openFile?: ((path: string) => void) | undefined
+  hidden?: boolean
 }) {
   const lang = usePluginLanguage(locale)
   const t = (keyName: DictKey): string => DICT[lang][keyName] || DICT.zh[keyName] || keyName
@@ -864,6 +867,7 @@ function SvgResultCard({ result, locale, openFile }: {
     anchor.remove()
     setTimeout(() => { URL.revokeObjectURL(blobUrl) }, 10_000)
   }
+  if (hidden) return null
   return <section className="dsh-ig-result" aria-label={t('generatedTitle')}>
     <div className="dsh-ig-result-title">
       {t('generatedTitle')}
