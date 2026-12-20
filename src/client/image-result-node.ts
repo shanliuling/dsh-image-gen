@@ -85,20 +85,19 @@ export function createImageResultDefinition(): ConversationNodeDefinitionLike<Im
     kind: IMAGE_RESULT_NODE_KIND,
     target: 'chat',
     match: (event) => {
-      if (event.type === 'tool/ptc-dispatch') {
-        const subCallId = event.data.subCallId
-        if (typeof subCallId !== 'string' || subCallId.length === 0) return null
-      }
       if (imageResultsForEvent(event).length === 0) return null
       const turn = eventTurn(event)
-      if (turn !== undefined) return { id: `turn:${turn}`, role: 'start' }
-      // PTC (run_code) sub-calls carry no turn metadata. Keep their stable
-      // sub-call identity so a dispatch can still be replayed independently.
+      let id = `result:${event.seq}`
       if (event.type === 'tool/ptc-dispatch') {
-        const subCallId = event.data.subCallId
-        if (typeof subCallId === 'string' && subCallId.length > 0) return { id: `ptc:${subCallId}`, role: 'start' }
+        const { rootCallId, parentCallId, subCallId } = event.data
+        if (typeof subCallId !== 'string' || !subCallId.trim()) return null
+        // Turn-less run_code events share a root, even for nested sub-calls.
+        // Old logs may provide only a parent or a single dispatch identity.
+        if (typeof rootCallId === 'string' && rootCallId.trim()) id = `ptc:root:${rootCallId}`
+        else if (typeof parentCallId === 'string' && parentCallId.trim()) id = `ptc:parent:${parentCallId}`
+        else id = `ptc:${subCallId}`
       }
-      return { id: `result:${event.seq}`, role: 'start' }
+      return { id: turn === undefined ? id : `turn:${turn}`, role: 'start' }
     },
     start: (_context, match) => {
       const results = imageResultsForEvent(match.event)

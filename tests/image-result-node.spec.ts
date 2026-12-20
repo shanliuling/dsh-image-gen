@@ -161,9 +161,9 @@ describe('ptc dispatch image results (#38)', () => {
 
   function ptcContext(state: unknown, matches: readonly ReturnType<typeof ptcMatch>[]) {
     return {
-      key: 'dsh-image-result:ptc:sub-1',
+      key: 'dsh-image-result:ptc:root:run-1',
       kind: 'dsh-image-result',
-      id: 'ptc:sub-1',
+      id: 'ptc:root:run-1',
       matches,
       start: matches[0],
       state,
@@ -174,8 +174,33 @@ describe('ptc dispatch image results (#38)', () => {
 
   const reader = { previous: () => undefined }
 
-  it('matches a successful plugin image dispatch and keys the node by sub-call', () => {
-    expect(createImageResultDefinition().match(dispatchEvent)).toEqual({ id: 'ptc:sub-1', role: 'start' })
+  it('collects five sibling image dispatches from one run_code into one ordered card', () => {
+    const definition = createImageResultDefinition()
+    const events = Array.from({ length: 5 }, (_, i) => ({
+      ...dispatchEvent, seq: 19 + i,
+      data: {
+        ...dispatchEvent.data, subCallId: 'sub-' + i, parentCallId: 'nested-' + i,
+        content: [{ type: 'image', attachment: { ...attachment, attachmentId: 'sha256:image-' + i, width: 512 + i * 64 } }],
+      },
+    }))
+    const ids = events.map(event => definition.match(event)?.id)
+    expect(ids).toEqual(Array(5).fill('ptc:root:run-1'))
+    const matches = events.map(event => ptcMatch(event))
+    let state = definition.start(ptcContext(undefined, matches), matches[0]!, reader)
+    for (const match of matches.slice(1)) state = definition.update(ptcContext(state, matches), match)
+    const node = definition.buildViewNode(ptcContext(state, matches))
+    expect(node).toMatchObject({ anchorSeq: 19, data: {
+      results: events.map(event => ({ attachment: event.data.content[0]!.attachment })),
+    } })
+  })
+
+  it('keeps independent roots separate, prefers a known turn and handles old dispatches', () => {
+    const definition = createImageResultDefinition()
+    const id = (patch: Record<string, unknown>) => definition.match({ ...dispatchEvent, data: { ...dispatchEvent.data, ...patch } })?.id
+    expect(id({ rootCallId: 'run-2' })).not.toBe(id({}))
+    expect(id({ turn: 4 })).toBe('turn:4')
+    expect(id({ rootCallId: undefined })).toBe('ptc:parent:run-1')
+    expect(id({ rootCallId: '', parentCallId: undefined })).toBe('ptc:sub-1')
   })
 
   it('ignores dispatches from other tools, failed dispatches, and dispatches without a valid image', () => {
