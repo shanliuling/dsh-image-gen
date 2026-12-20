@@ -28,6 +28,8 @@ const REMOTE_RAW = 'https://raw.githubusercontent.com/freestylefly/awesome-gpt-i
 
 export interface InspirationRouteDeps {
   fetch?: typeof fetch
+  /** Resolve the transport for each request so settings changes take effect without a restart. */
+  getFetch?: () => typeof fetch
 }
 
 /**
@@ -37,7 +39,7 @@ export interface InspirationRouteDeps {
 let diskCacheEpoch = 0
 
 export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
-  const request = deps.fetch ?? fetch
+  const getRequest = () => deps.getFetch?.() ?? deps.fetch ?? fetch
   let activeCatalog = BUNDLED_INSPIRATION_CATALOG
   let triedRefreshForUnknownCase = false
 
@@ -49,7 +51,7 @@ export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
     }
     if (req.method === 'POST' && url.pathname === '/refresh') {
       try {
-        const refreshed = await fetchSnapshot(request)
+        const refreshed = await fetchSnapshot(getRequest())
         // Only the awesome-gpt-image-2 source is refreshable at runtime; the
         // handraw-style source is pinned to the bundled snapshot.
         const handdraw = BUNDLED_INSPIRATION_CATALOG.sources.find(source => source.id === HANDDRAW_SOURCE_ID)
@@ -75,7 +77,7 @@ export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
     if (item === undefined && sourceId === INSPIRATION_SOURCE_ID && !triedRefreshForUnknownCase) {
       triedRefreshForUnknownCase = true
       try {
-        activeCatalog = await fetchSnapshot(request)
+        activeCatalog = await fetchSnapshot(getRequest())
         item = findInspirationCase(activeCatalog, sourceId, caseId)
       } catch { /* best effort */ }
     }
@@ -90,9 +92,10 @@ export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
       return
     }
     // 2. 磁盘未命中，走三源瀑布降级拉取
+    let lastFailure: string | undefined
     for (const imageUrl of imageUrls(source, item.imagePath)) {
       try {
-        const upstream = await request(imageUrl, {
+        const upstream = await getRequest()(imageUrl, {
           signal: AbortSignal.timeout(12_000),
           redirect: 'error',
           headers: { accept: 'image/avif,image/webp,image/png,image/jpeg' },
@@ -111,9 +114,11 @@ export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
         }
         sendImage(req, res, 200, body, type)
         return
-      } catch { /* best effort */ }
+      } catch (error) {
+        lastFailure = upstreamFailure(error, imageUrl)
+      }
     }
-    jsonError(res, 502, 'source-image-unavailable')
+    jsonError(res, 502, lastFailure === undefined ? 'source-image-unavailable' : `source-image-unavailable: ${lastFailure}`)
   }
 }
 
@@ -185,12 +190,13 @@ async function readLimitedStream(upstream: Response, maxBytes: number): Promise<
 }
 
 async function fetchSnapshot(request: typeof fetch): Promise<ResolvedInspirationCatalog> {
-  const commitResponse = await request(REMOTE_API, { cache: 'no-store', signal: AbortSignal.timeout(10_000), headers: { accept: 'application/vnd.github+json' } })
+  const commitResponse = await requestUpstream(request, REMOTE_API, { cache: 'no-store', signal: AbortSignal.timeout(10_000), headers: { accept: 'application/vnd.github+json' } })
   if (!commitResponse.ok) throw new Error(`素材源不可用 (${String(commitResponse.status)})`)
   const commit = await commitResponse.json() as { sha?: unknown; commit?: { author?: { date?: unknown } } }
   const sha = typeof commit.sha === 'string' && /^[a-f0-9]{40}$/i.test(commit.sha) ? commit.sha : undefined
   if (sha === undefined) throw new Error('素材源版本无效')
-  const response = await request(`${REMOTE_RAW}/${sha}/data/cases.json`, { cache: 'no-store', signal: AbortSignal.timeout(15_000), redirect: 'error' })
+  const rawUrl = `${REMOTE_RAW}/${sha}/data/cases.json`
+  const response = await requestUpstream(request, rawUrl, { cache: 'no-store', signal: AbortSignal.timeout(15_000), redirect: 'error' })
   if (!response.ok) throw new Error(`素材索引不可用 (${String(response.status)})`)
   const bytes = new Uint8Array(await response.arrayBuffer())
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_INDEX_BYTES) throw new Error('素材索引体积无效')
@@ -204,6 +210,22 @@ async function fetchSnapshot(request: typeof fetch): Promise<ResolvedInspiration
   const updatedAt = commit.commit?.author?.date
   if (typeof updatedAt === 'string' && Number.isFinite(Date.parse(updatedAt))) catalog.sources[0]!.updatedAt = updatedAt
   return catalog
+}
+
+async function requestUpstream(request: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await request(url, init)
+  } catch (error) {
+    throw new Error(upstreamFailure(error, url), { cause: error })
+  }
+}
+
+function upstreamFailure(error: unknown, url: string): string {
+  let host = url
+  try { host = new URL(url).host } catch { /* keep the safe input */ }
+  const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : undefined
+  const detail = error instanceof Error && error.message.trim() ? error.message.trim() : 'request failed'
+  return `${host}${code === undefined ? '' : ` (${code})`}: ${detail.slice(0, 160)}`
 }
 
 function imageUrls(source: ResolvedSource | undefined, imagePath: string): string[] {

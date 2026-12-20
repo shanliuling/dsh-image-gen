@@ -588,7 +588,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       channelPollsTask: input => channelPollsTask(current(), input),
       }),
     }), 'dsh-image-gen: studio route')
-    const serveInspiration = createInspirationRoute()
+    const serveInspiration = createInspirationRoute({
+      // Inspiration assets are public web resources. Reuse the configured
+      // OpenAI-compatible relay proxy as the general outbound web route so a
+      // blocked raw/CDN host can be reached without adding another credential.
+      getFetch: () => providerTransport(current().providerProxies, 'openai-compat')?.fetch ?? fetch,
+    })
     webCtx.effect(() => register({
       kind: 'prefix', path: INSPIRATION_ROUTE,
       handler: (req, res) => {
