@@ -51,7 +51,7 @@ import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
 import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
 import { registerVideoTools } from './video-tools.js'
-import { selectVideoSource, videoSources } from './video-sources.js'
+import { selectVideoSource, videoKey, videoSources } from './video-sources.js'
 import { durationRange } from './video-plan.js'
 import { createVideoPlans, registerPlanTool } from './video-plans.js'
 import { videoStudioHandler } from './video-studio-route.js'
@@ -475,6 +475,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     webCtx.effect(() => register({
       kind: 'exact', path: TEST_CONNECTION_ROUTE,
       handler: (req, res) => serveTestConnection(req, res, {
+        resolveVideoKey: keyRef => videoKey(ctx, { keyRef }),
         resolveKey: (provider, channel) => resolveApiKey(ctx, provider, provider === 'openai-compat' ? resolveOpenAICompatChannel(current(), channel).keyRef : undefined),
         config: () => current(),
         subscriptionManager,

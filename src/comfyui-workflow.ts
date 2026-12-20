@@ -1,5 +1,5 @@
 /** Pure ComfyUI API-workflow validation and placeholder injection. */
-import { MAX_COMFYUI_WORKFLOW_BYTES } from './shared.js'
+import { MAX_COMFYUI_WORKFLOW_BYTES, type ComfyUIWorkflowEntry } from './shared.js'
 
 export const COMFYUI_PROMPT_PLACEHOLDER = '{{prompt}}'
 export const COMFYUI_SEED_PLACEHOLDER = '{{seed}}'
@@ -61,6 +61,51 @@ export interface ComfyUIWorkflowSlots {
 export function comfyUIWorkflowSlots(workflowJson: string): ComfyUIWorkflowSlots {
   const workflow = parseWorkflow(workflowJson)
   return { images: countImagePlaceholders(workflow), size: containsSizePlaceholder(workflow) }
+}
+
+export type VideoWorkflowStatus = 'video' | 'custom' | 'image-input' | 'no-video' | 'invalid'
+
+/** Inspect API nodes, never prompt text, metadata or file names. A custom saver
+ * cannot be verified offline, so the settings editor asks before importing it. */
+export function inspectVideoWorkflow(json: string): Exclude<VideoWorkflowStatus, 'invalid'> {
+  const workflow = parseWorkflow(json)
+  if (countImagePlaceholders(workflow)) return 'image-input'
+  let knownOutput = false
+  let customOutput = false
+  for (const value of Object.values(workflow)) {
+    const node = record(value)
+    const inputs = record(node?.inputs)
+    if (typeof node?.class_type !== 'string' || !inputs) continue
+    const type = node.class_type.toLowerCase().replace(/[ _-]/g, '')
+    if (type === 'savevideo' || type === 'vhsvideocombine' || type === 'videocombine') {
+      knownOutput = true
+      const format = typeof inputs.format === 'string' ? inputs.format.toLowerCase().trim() : ''
+      if (inputs.save_output !== false && (!format || format === 'auto' || /(?:^|[-/])mp4$/.test(format))) return 'video'
+    } else if (['saveimage', 'previewimage', 'saveanimatedwebp', 'saveanimatedpng', 'savegif'].includes(type)) {
+      knownOutput = true
+    } else if (type && type !== 'cliptextencode') {
+      customOutput = true
+    }
+  }
+  return knownOutput || !customOutput ? 'no-video' : 'custom'
+}
+
+// Settings re-render on each keystroke. Parse a saved workflow (up to 5 MB)
+// only when its JSON changes, and never retain a deleted workflow.
+const videoChecks = new WeakMap<ComfyUIWorkflowEntry, { json: string; status: VideoWorkflowStatus }>()
+
+export function videoWorkflowStatus(entry: ComfyUIWorkflowEntry): VideoWorkflowStatus {
+  const cached = videoChecks.get(entry)
+  if (cached && cached.json === entry.json) return cached.status
+  let status: VideoWorkflowStatus
+  try { status = inspectVideoWorkflow(entry.json) } catch { status = 'invalid' }
+  videoChecks.set(entry, { json: entry.json, status })
+  return status
+}
+
+export function usableVideoWorkflow(entry: ComfyUIWorkflowEntry): boolean {
+  const status = videoWorkflowStatus(entry)
+  return status === 'video' || status === 'custom'
 }
 
 /** Legacy single-percent placeholders from early releases, still accepted. */

@@ -268,7 +268,23 @@ describe('video retry classification', () => {
 })
 
 describe('video source selection', () => {
-  const workflow = { name: 'wan-t2v', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}', presetPrompt: 'film grain' }
+  const workflow = { name: 'wan-t2v', json: '{"1":{"inputs":{"text":"{{prompt}}"}},"2":{"class_type":"SaveVideo","inputs":{}}}', presetPrompt: 'film grain' }
+
+  it('keeps a still-only graph out of video sources, including workflow overrides', () => {
+    const still = { name: 'still', json: workflow.json.replace('SaveVideo', 'SaveImage') }
+    const saved = { baseURL: 'http://localhost:8188', model: 'still', workflows: [still, workflow] }
+    expect(videoSources({ videoChannels: { comfyui: saved } })).toEqual([])
+    expect(videoSources({ comfyuiWorkflows: [still], comfyuiVideoWorkflow: 'still' })).toEqual([])
+    const [source] = videoSources({ videoChannels: { comfyui: { ...saved, model: workflow.name } } })
+    expect(() => source!.api('', 'still', signal)).toThrow(/MP4/)
+  })
+
+  it('distinguishes legacy video labels without changing ids or stored labels', () => {
+    const settings = { label: 'Same', baseURL: 'https://relay.example', model: 'same-model' }
+    const config = { videoChannels: { 'openai-compat:default': settings, 'openai-compat:b': { ...settings } } }
+    expect(videoSources(config).map(s => [s.id, s.label])).toEqual([['openai-compat:default', '#1 · Same'], ['openai-compat:b', '#2 · Same']])
+    expect(settings.label).toBe('Same')
+  })
   const relay = { id: 'muse', label: 'Muse', keyRef: 'K', baseURL: 'https://relay.example/v1', model: '', videoModel: 'muse/muse-video', videoExtraBody: { metadata: {} } }
 
   it('reduces exact pixels to a ratio and leaves other values to the provider', () => {
@@ -364,7 +380,7 @@ describe('video source selection', () => {
     expect(sources.find(source => source.id === 'openai-compat:default')).toMatchObject({ model: 'relay/video', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY' })
     expect(sources.find(source => source.id === 'google')?.ready).toBe(true)
     expect(videoSources({
-      videoChannels: { comfyui: { model: 'wan-t2v', baseURL: 'http://localhost:8188', workflows: [{ name: 'wan-t2v', json: '{}' }] } },
+      videoChannels: { comfyui: { model: 'wan-t2v', baseURL: 'http://localhost:8188', workflows: [workflow] } },
       comfyuiBaseURL: 'http://image.example/comfy',
     }).find(source => source.id === 'comfyui')).toMatchObject({ ready: true })
     expect(videoRows({ comfyuiVideoWorkflow: 'legacy', comfyuiBaseURL: 'http://legacy.example/comfy' }).find(row => row.id === 'comfyui')).toMatchObject({ baseURL: 'http://legacy.example/comfy' })

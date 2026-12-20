@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './config.js'
 import { providerTransport } from './provider-transport.js'
 import { VIDEO_PROVIDER_NAMES, mergeComfyUIPrompt, type VideoProvider } from './shared.js'
-import { videoKeyRef, videoRows } from './video-config.js'
+import { videoDisplayLabels, videoKeyRef, videoRows } from './video-config.js'
+import { usableVideoWorkflow } from './comfyui-workflow.js'
 import { openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
 import { comfyVideoApi } from './video-comfyui.js'
 import { klingApi } from './video-kling.js'
@@ -29,15 +30,19 @@ export interface VideoSource {
 }
 
 export function videoSources(config: Config): VideoSource[] {
-  return videoRows(config).filter(row => {
+  const rows = videoRows(config)
+  const labels = videoDisplayLabels(rows)
+  return rows.filter(row => {
     if (!row.model.trim() || !row.baseURL.trim()) return false
-    return row.provider !== 'comfyui' || row.workflows?.some(workflow => workflow.name === row.model) === true
+    return row.provider !== 'comfyui' || row.workflows?.some(workflow => workflow.name === row.model && usableVideoWorkflow(workflow)) === true
   }).map(row => {
-    const { provider, id, channel, label, model, baseURL, workflows = [] } = row
+    const { provider, id, channel, model, baseURL, workflows = [] } = row
+    const label = labels.get(id) ?? row.label
     const keyRef = videoKeyRef(row)
     const workflow = (name: string) => {
       const found = workflows.find(entry => entry.name === name)
       if (!found) throw new Error(`No ComfyUI workflow named "${name}" is configured. Available workflows: ${workflows.map(entry => entry.name).join(', ')}.`)
+      if (!usableVideoWorkflow(found)) throw new Error('Choose a ComfyUI video workflow that saves an MP4 in plugin settings.')
       return found
     }
     return {
@@ -97,7 +102,7 @@ export function selectVideoSource(config: Config, provider?: VideoProvider, chan
   throw new Error('Several video sources are configured. Select one: ' + candidates.map(describe).join(', '))
 }
 
-export async function videoKey(ctx: Context, source: VideoSource): Promise<string | undefined> {
+export async function videoKey(ctx: Context, source: Pick<VideoSource, 'keyRef'>): Promise<string | undefined> {
   if (!source.keyRef) return ''
   const credential = await ctx.credentials.resolve(credentialRef(source.keyRef))
   return credential?.value.trim() || undefined

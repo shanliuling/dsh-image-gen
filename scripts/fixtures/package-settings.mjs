@@ -162,7 +162,13 @@ async function card(ctx, provider = 'openai-compat') {
   const selectProxyFilter = async filter => { await act(async () => { proxyFilter(filter).props.onChange() }) }
   const proxyProviders = () => renderer.root.findAll(node => node.type === 'form' && node.props['data-provider-proxy'] !== undefined).map(node => node.props['data-provider-proxy'])
   const saveProxy = async provider => { await act(async () => { proxyRow(provider).props.onSubmit({ preventDefault() {} }) }) }
-  return { render: () => renderer.toJSON(), row, input, field, save, type, close, writes: () => writes, proxyMode, proxyUrl, changeProxyMode, changeProxyUrl, saveProxy, proxySaved, proxyDisclosure, toggleProxy, proxyFilter, selectProxyFilter, proxyProviders }
+  const showVideo = async () => {
+    await act(async () => { renderer.root.findAllByProps({ role: 'tab' }).find(node => text(node) === 'Video generation').props.onClick() })
+    const all = renderer.root.findByProps({ className: 'dsh-ig-channel-filter' }).findAllByType('button').find(node => /^All \d+$/.test(text(node)))
+    await act(async () => { all.props.onClick() })
+    return group => renderer.root.findByProps({ 'data-channel-group': group }).findAllByProps({ className: 'dsh-ig-provider-row' })
+  }
+  return { render: () => renderer.toJSON(), row, input, field, save, type, close, showVideo, writes: () => writes, proxyMode, proxyUrl, changeProxyMode, changeProxyUrl, saveProxy, proxySaved, proxyDisclosure, toggleProxy, proxyFilter, selectProxyFilter, proxyProviders }
 }
 
 let ctx
@@ -226,6 +232,28 @@ try {
     assert.equal(refreshed.input('url').props.value, 'https://saved.example/v1')
     assert.equal(refreshed.field('Default model').props.value, 'test-image-model')
     assert.equal(refreshed.field('Editing model').props.value, 'Qwen/Qwen-Image-Edit-2509')
+    const videoRows = await refreshed.showVideo()
+    const relay = () => videoRows('compat')[1]
+    const local = () => videoRows('local')[0]
+    await act(async () => { videoRows('compat')[0].findByProps({ 'aria-label': 'Add OpenAI-compatible channel' }).props.onClick() })
+    const videoField = label => relay().findAllByType('label').find(node => text(node).startsWith(label)).findByType('input')
+    await act(async () => {
+      videoField('Channel name').props.onChange({ target: { value: 'Video relay' } })
+      relay().findByProps({ type: 'url' }).props.onChange({ target: { value: 'https://video.example/v1' } })
+      videoField('Video model').props.onChange({ target: { value: 'test-video' } })
+    })
+    await act(async () => { relay().findByType('form').props.onSubmit({ preventDefault() {} }) })
+    await waitFor(() => text(relay()).includes('Saved'))
+    await act(async () => { local().findByProps({ className: 'dsh-ig-provider-head' }).props.onClick() })
+    const json = '{"1":{"class_type":"CLIPTextEncode","inputs":{"text":"{{prompt}}"}},"2":{"class_type":"SaveVideo","inputs":{}}}'
+    await act(async () => {
+      local().findByProps({ type: 'file' }).props.onChange({ target: { files: [{ name: 'clip.json', size: json.length, text: async () => json }] } })
+    })
+    const workflowSelect = local().findByType('select')
+    const selected = workflowSelect.findAllByType('option').find(option => option.props.value === workflowSelect.props.value)
+    assert.equal(text(selected), 'clip.json')
+    await act(async () => { local().findByType('form').props.onSubmit({ preventDefault() {} }) })
+    await waitFor(() => text(local()).includes('Saved'))
     await refreshed.close()
     const google = await card(ctx, 'google')
     await act(async () => { google.row().findByType('select').props.onChange({ target: { value: 'native' } }) })
@@ -250,6 +278,18 @@ try {
     assert.equal(restarted.field('Editing model').props.value, 'Qwen/Qwen-Image-Edit-2509')
     assert.equal(ctx.settings.describe().find(row => row.ns === 'image-gen').value.openaiCompatEditFormat, 'siliconflowJson')
     console.log('PASS: separate editing model and SiliconFlow format persist through installed UI, real DSH settings, a fresh form, and host restart')
+    const persistedRows = await restarted.showVideo()
+    const persistedRelay = persistedRows('compat')[1]
+    assert.ok(text(persistedRelay).includes('Video relay'))
+    await act(async () => { persistedRelay.findByProps({ className: 'dsh-ig-provider-head' }).props.onClick() })
+    assert.equal(persistedRelay.findByProps({ type: 'url' }).props.value, 'https://video.example/v1')
+    const settings = ctx.settings.describe().find(row => row.ns === 'image-gen').value
+    assert.ok(Object.values(settings.videoChannels).some(entry => entry.model === 'test-video'))
+    assert.equal(settings.videoChannels.comfyui.model, 'clip.json')
+    assert.equal(settings.videoChannels.comfyui.workflows[0].json, json)
+    assert.equal(settings.comfyuiWorkflows?.length ?? 0, 0)
+    assert.equal(settings.openaiCompatChannels?.length ?? 0, 0)
+    console.log('PASS: independent video relay and ComfyUI workflow persist across host restart')
     await restarted.close()
     const nativeRestarted = await card(ctx, 'google')
     assert.equal(nativeRestarted.row().findByType('select').props.value, 'native')

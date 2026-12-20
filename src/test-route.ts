@@ -4,6 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { withOpenAICompatChannel, type Config, type ImageProvider } from './config.js'
 import { redactSecrets } from './redact.js'
 import { googleModelsEndpoint } from './google.js'
+import { videoKeyRef, videoRows, type VideoRow } from './video-config.js'
+import { omniEndpoint } from './video-omni.js'
 import type { SubscriptionManager } from './subscription.js'
 import {
   DEFAULT_COMFYUI_BASE_URL,
@@ -88,8 +90,8 @@ function joinUrl(base: string, path: string): string {
 
 /** Structured probe outcome the settings card maps onto localized text. */
 export type ProbeResult =
-  | { ok: true }
-  | { ok: false; reason: 'missing-key' | 'unauthorized' | 'error'; message?: string }
+  | { ok: true; reachableOnly?: boolean }
+  | { ok: false; reason: 'missing-key' | 'unauthorized' | 'invalid-response' | 'error'; message?: string }
 
 /** Model-pull outcome: a filtered list of image-capable model ids on success. */
 export type ModelsResult =
@@ -285,6 +287,15 @@ export async function fetchDashScopeImageModels(
   return { ok: true, models: parseDashScopeImageModelIds(result.payload) }
 }
 
+/** A 2xx landing page or error envelope does not establish an API connection. */
+function classifyProbePayload(payload: unknown, comfy: boolean): ProbeResult {
+  const data = record(payload)
+  const recognized = comfy ? !!record(data?.system)
+    : Array.isArray(data?.data) || Array.isArray(data?.models) || Array.isArray(record(data?.output)?.models)
+  if (!recognized || data?.error) return { ok: false, reason: 'invalid-response' }
+  return { ok: true }
+}
+
 /** Run one provider probe and classify the outcome; secrets never leave redacted. */
 export async function probeProviderConnection(
   provider: CloudImageProvider,
@@ -300,7 +311,7 @@ export async function probeProviderConnection(
   }
   const target = probeTarget(provider, config, apiKey)
   const result = await fetchClassifiedJson(providerTransport(config.providerProxies, provider)?.fetch ?? fetch, target.url, target.headers, apiKey, signal)
-  return result.ok ? { ok: true } : result
+  return result.ok ? classifyProbePayload(result.payload, false) : result
 }
 
 /** Probe the local ComfyUI service without any credential. */
@@ -316,7 +327,7 @@ export async function probeComfyUIConnection(
   }).catch((error: unknown) => {
     throw new Error(error instanceof Error ? error.message : String(error))
   })
-  if (response.ok) return { ok: true }
+  if (response.ok) return classifyProbePayload(await response.json().catch(() => null), true)
   return { ok: false, reason: 'error', message: `HTTP ${String(response.status)}` }
 }
 
@@ -345,12 +356,38 @@ export async function probeSubscriptionConnection(
 
 /** Dependencies the test route needs from the plugin entry. */
 export interface TestRouteDeps {
+  resolveVideoKey(keyRef: string): Promise<string | undefined>
   /** The credential each cloud provider or named relay channel probes with, when one is stored. */
   resolveKey(provider: CloudImageProvider, channel?: string): Promise<string | undefined>
   /** The currently authoritative config, including unsaved defaults. */
   config(): Config
   /** The internal subscription account manager for the login-state probes. */
   subscriptionManager: SubscriptionManager
+}
+
+/** Only read the saved channel's catalog or health endpoint. Never submit a generation. */
+async function probeVideoConnection(row: VideoRow, config: Config, deps: TestRouteDeps): Promise<ProbeResult> {
+  const { provider, baseURL } = row
+  if (!baseURL) return { ok: false, reason: 'error', message: 'Base URL is not configured' }
+  const ref = videoKeyRef(row)
+  const key = ref ? await deps.resolveVideoKey(ref) : undefined
+  if (provider !== 'comfyui' && !key) return { ok: false, reason: 'missing-key' }
+  const headers: Record<string, string> = {}
+  if (key && provider === 'google') headers['x-goog-api-key'] = key
+  else if (key) headers.authorization = 'Bearer ' + key
+  const url = provider === 'google' ? googleModelsEndpoint(omniEndpoint(baseURL).href, false)
+    : joinUrl(baseURL, provider === 'comfyui' ? 'system_stats' : provider === 'kling' ? 'tasks' : 'models')
+  const request = provider === 'kling' ? fetch : providerTransport(config.providerProxies, provider)?.fetch ?? fetch
+  const response = await request(url, {
+    method: provider === 'kling' ? 'HEAD' : 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  })
+  if (!response.ok || provider === 'kling') {
+    await response.body?.cancel()
+    if (response.status === 401 || response.status === 403) return { ok: false, reason: 'unauthorized' }
+    if (provider === 'kling' && (response.ok || response.status === 405)) return { ok: true, reachableOnly: true }
+    return { ok: false, reason: 'error', message: 'HTTP ' + response.status }
+  }
+  return classifyProbePayload(await response.json().catch(() => null), provider === 'comfyui')
 }
 
 /** Serve the settings card's per-provider connectivity probe. */
@@ -365,6 +402,16 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
     body = JSON.parse(await readBody(req))
   } catch {
     return jsonError(res, 400, 'invalid-request')
+  }
+  if (record(body)?.action === 'video') {
+    const config = deps.config()
+    const row = videoRows(config).find(entry => entry.id === record(body)?.sourceId)
+    if (!row) return jsonError(res, 400, 'invalid-video-channel')
+    try {
+      return json(res, 200, await probeVideoConnection(row, config, deps))
+    } catch {
+      return json(res, 200, { ok: false, reason: 'error' })
+    }
   }
   const provider = record(body)?.provider
   if (typeof provider !== 'string' || !(IMAGE_PROVIDERS as readonly string[]).includes(provider)) {

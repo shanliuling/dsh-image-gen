@@ -34,11 +34,13 @@ import {
 import type { SettingsScope } from './index.js'
 import type { LocaleService } from './gallery-view.js'
 import { writeSetting } from './settings-write.js'
+import type { VideoChannelSettings } from '../video-config.js'
 
 /** Settings fields the pill reads; a structural subset of the full settings shape. */
 export interface PillSettings {
   provider?: ImageProvider
   videoSource?: string
+  videoChannels?: Record<string, Partial<VideoChannelSettings>>
   googleModel?: string
   openaiModel?: string
   openaiCompatLabel?: string
@@ -84,6 +86,9 @@ const PILL_DICT = {
     videoLoad: '正在读取视频渠道…',
     videoError: '无法读取视频渠道，请重新打开菜单。',
     videoMissing: '原视频渠道已移除，请重新选择。',
+    videoDisabled: '默认视频渠道已停用，请在插件设置中重新启用工作流或选择其他渠道。',
+    videoIncomplete: '默认视频渠道配置不完整，请检查地址和模型或工作流。',
+    videoKeyMissing: '默认视频渠道缺少 Key，请在插件设置中补充或选择其他渠道。',
     videoUnavailable: '渠道未配置完整',
     selectVideo: '选择视频',
     keyConfigured: 'Key 已配置',
@@ -108,6 +113,9 @@ const PILL_DICT = {
     videoLoad: 'Loading video channels…',
     videoError: 'Could not load video channels. Reopen the menu to retry.',
     videoMissing: 'The previous video channel was removed. Choose another.',
+    videoDisabled: 'The default video channel is disabled. Enable its workflow in plugin settings or choose another.',
+    videoIncomplete: 'Check the endpoint and model or workflow in plugin settings.',
+    videoKeyMissing: 'Add a key for the default video channel in plugin settings or choose another.',
     videoUnavailable: 'Setup incomplete',
     selectVideo: 'Choose video',
     keyConfigured: 'Key configured',
@@ -402,7 +410,12 @@ export function ImageProviderPill(props: ProviderPillFace) {
   const currentChannel = current === 'openai-compat' ? resolveOpenAICompatChannel(snapshot.value ?? {}) : undefined
   const writable = snapshot.writable
   const videoId = snapshot.value?.videoSource?.trim() || video?.defaultSource
-  const activeVideo = video?.channels.find(item => item.id === videoId)
+  const pinnedVideo = video?.channels.find(item => item.id === videoId)
+  const activeVideo = pinnedVideo?.configured ? pinnedVideo : undefined
+  const savedVideo = videoId ? snapshot.value?.videoChannels?.[videoId] : undefined
+  const videoIssue = pinnedVideo ? 'videoKeyMissing'
+    : videoId === 'comfyui' && !savedVideo?.model?.trim() ? 'videoDisabled'
+    : savedVideo && !savedVideo.removed ? 'videoIncomplete' : 'videoMissing'
   const videoLabel = activeVideo ? localizeChannelLabel(activeVideo.label, lang) : t('selectVideo')
 
   // Anchor the fixed-position menu next to the pill each time it opens, and
@@ -595,9 +608,9 @@ export function ImageProviderPill(props: ProviderPillFace) {
           </div>
           <div className="dsh-ig-pill-list" key={tab} role="menu" aria-label={t(tab)}>
           {tab === 'video' && <>
-            {videoId && video && !activeVideo && <div className="dsh-ig-pill-empty" role="alert">{t('videoMissing')}</div>}
+            {videoId && video && !activeVideo && <div className="dsh-ig-pill-empty" role="alert">{t(videoIssue)}</div>}
             {video?.channels.map(item => {
-              const active = videoId === item.id
+              const active = activeVideo?.id === item.id
               return <button type="button" key={item.id} role="menuitemradio" aria-checked={active}
                 className={`dsh-ig-pill-option${active ? ' dsh-ig-pill-option-active' : ''}`}
                 disabled={!item.configured || pending !== undefined} onClick={() => selectVideo(item.id)}>

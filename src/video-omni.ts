@@ -1,14 +1,18 @@
 import { MAX_VIDEO_BYTES, record, videoHttp, videoRatio, videoStatus, type VideoApi, type VideoApiOptions } from './video-api.js'
 
+export function omniEndpoint(base: string): URL {
+  const endpoint = new URL(base.trim())
+  if (!/\/interactions\/?$/.test(endpoint.pathname)) endpoint.pathname = '/v1beta/interactions'
+  endpoint.search = ''
+  return endpoint
+}
+
 /**
  * Gemini Omni on the Interactions API. The documented call is synchronous and
  * returns the MP4 inline, so one request spans the whole task.
  */
 export function omniApi(options: VideoApiOptions & { signal: AbortSignal }): VideoApi {
-  const endpoint = new URL(options.base.trim())
-  if (!/\/interactions\/?$/.test(endpoint.pathname)) endpoint.pathname = '/v1beta/interactions'
-  endpoint.search = ''
-  const http = videoHttp({ ...options, base: endpoint.href })
+  const http = videoHttp({ ...options, base: omniEndpoint(options.base).href })
   let run: Promise<Buffer> | undefined
   let settled: { error?: unknown } | undefined
   return {

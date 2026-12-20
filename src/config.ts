@@ -282,6 +282,7 @@ export const Config = z.object({
   openaiCompatSupportsGif: volatile(z.boolean().default(false)),
   openaiCompatEditModel: volatile(z.string().default('')),
   videoChannels: volatile(z.dict(z.object({
+    removed: z.boolean().default(false),
     model: z.string().default(''),
     label: z.string().default(''),
     baseURL: z.string().default(''),

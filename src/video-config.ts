@@ -3,7 +3,7 @@ import type { Config } from './config.js'
 import {
   DEFAULT_COMFYUI_BASE_URL, DEFAULT_DASHSCOPE_ENDPOINT, DEFAULT_GOOGLE_ENDPOINT, DEFAULT_KLING_BASE_URL,
   DEFAULT_SEEDREAM_BASE_URL, VIDEO_PROVIDER_NAMES, resolveComfyUIWorkflows,
-  openAICompatKeyRef, type VideoProvider, type ComfyUIWorkflowEntry,
+  localizeChannelLabel, openAICompatKeyRef, type VideoProvider, type ComfyUIWorkflowEntry,
 } from './shared.js'
 
 const KLING_API_KEY_ENV = 'KLING_API_KEY'
@@ -13,6 +13,8 @@ export interface VideoChannelSettings {
   baseURL: string
   /** A legacy reference stays in use until a video key is entered or explicitly copied. */
   keyRef: string | undefined
+  /** Hide a deleted legacy relay without changing its image channel. */
+  removed?: boolean
   label?: string
   extraBody?: Record<string, unknown>
   workflows?: ComfyUIWorkflowEntry[]
@@ -42,6 +44,30 @@ export const VIDEO_ENDPOINTS: Record<VideoProvider, string> = {
 
 export const DEFAULT_VIDEO_RELAY = 'openai-compat:default'
 
+/** Compare the labels users see, including the built-in translated relay names. */
+export function videoLabelKey(label: string): string {
+  const name = label.normalize('NFKC').trim().replace(/\s+/g, ' ') || 'OpenAI 兼容'
+  return localizeChannelLabel(name, 'en').toLowerCase()
+}
+
+/** Legacy configurations can have identical labels, even identical models.
+ * Number collisions in saved order, without changing the stored label or ID. */
+export function videoDisplayLabels(rows: readonly Pick<VideoRow, 'id' | 'label'>[]): Map<string, string> {
+  const groups = new Map<string, string[]>()
+  const labels = new Map<string, string>()
+  for (const { id, label } of rows) {
+    const key = videoLabelKey(label)
+    const group = groups.get(key) ?? []
+    group.push(id)
+    groups.set(key, group)
+    labels.set(id, label)
+  }
+  for (const ids of groups.values()) {
+    if (ids.length > 1) ids.forEach((id, i) => labels.set(id, `#${i + 1} · ${labels.get(id)}`))
+  }
+  return labels
+}
+
 export interface VideoRow extends VideoChannelSettings {
   id: string
   provider: VideoProvider
@@ -53,6 +79,7 @@ export interface VideoRow extends VideoChannelSettings {
 }
 
 export function videoKeyRef(row: Pick<VideoRow, 'provider' | 'channel' | 'keyRef'>): string | undefined {
+  if (row.provider === 'comfyui') return undefined
   if (row.keyRef !== undefined && row.keyRef.trim().length > 0) return row.keyRef.trim()
   return defaultVideoKeyRef(row.provider, row.channel)
 }
@@ -103,18 +130,20 @@ export function videoRows(config: Config): VideoRow[] {
   }
   for (const id of Object.keys(saved)) {
     const channel = /^openai-compat:([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/.exec(id)?.[1]
-    if (channel && channel !== 'default') relay(channel, channel)
+    if (channel && channel !== 'default' && !saved[id]?.removed) relay(channel, channel)
   }
   const legacy = { seedream: config.seedreamVideoModel, dashscope: config.dashscopeVideoModel,
     kling: config.klingVideoModel, google: config.googleVideoModel, comfyui: config.comfyuiVideoWorkflow }
+  const legacyEndpoints = { seedream: config.seedreamBaseURL, dashscope: config.dashscopeEndpoint,
+    kling: config.klingBaseURL, google: config.googleEndpoint, comfyui: config.comfyuiBaseURL }
   for (const provider of Object.keys(legacy) as Array<keyof typeof legacy>) {
     const entry = saved[provider]
     const model = (entry ? entry.model : legacy[provider])?.trim() ?? ''
     const needsSetup = !entry && provider !== 'kling' && Boolean(model)
-    const fallback = provider === 'kling' ? config.klingBaseURL : undefined
+    const legacyEndpoint = model ? legacyEndpoints[provider]?.trim() : undefined
     rows.push({
       id: provider, provider, label: VIDEO_PROVIDER_NAMES[provider], model, needsSetup, legacy: entry === undefined,
-      baseURL: entry?.baseURL?.trim() ?? (model ? fallback?.trim() ?? (provider === 'google' ? config.googleEndpoint : provider === 'seedream' ? config.seedreamBaseURL : provider === 'dashscope' ? config.dashscopeEndpoint : provider === 'comfyui' ? config.comfyuiBaseURL : undefined)?.trim() : '') ?? VIDEO_ENDPOINTS[provider],
+      baseURL: entry?.baseURL?.trim() ?? legacyEndpoint ?? VIDEO_ENDPOINTS[provider],
       extraBody: entry ? entry.extraBody ?? {} : config.videoExtraBody?.[provider] ?? {},
       keyRef: entry?.keyRef ?? (model ? legacyKeyRef(provider) : defaultVideoKeyRef(provider)),
       ...(provider === 'comfyui' ? {

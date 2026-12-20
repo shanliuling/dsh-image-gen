@@ -89,7 +89,13 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined && element.props['data-advanced-disclosure'] === undefined)?.props.onClick()
   elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!.props.onClick()
   return {
-    setKey, unsetKey, setSetting, hostSet,
+    setKey, unsetKey, setSetting, hostSet, stored: () => stored,
+    videoAction: (id: string, title: string) => {
+      const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))
+      elements(item).find(element => element.type === 'button' && (element.props['aria-label'] === title || text(element) === title))!.props.onClick()
+    },
+    videoRelayIds: () => elements(render()).filter(element => element.props.className?.startsWith('dsh-ig-provider-row')
+      && String(element.key).startsWith('openai-compat:')).map(element => String(element.key)),
     probeKeys: async (...configured: string[]) => {
       describeKeys.mockImplementation(async (keys: string[]) => ({
         ok: true, value: Object.fromEntries(keys.map(key => [key, { configured: configured.includes(key), writable: true }])),
@@ -139,15 +145,24 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined)?.props.onClick()
     },
     videoText: (id: string) => text(elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!),
+    importWorkflow: (name: string, json: string, size = json.length) => {
+      const input = elements(render()).find(element => element.props.type === 'file')!
+      input.props.onChange({ target: { files: [{ name, size, text: async () => json }] } })
+    },
+    workflowFields: (field: 'name' | 'preset') => elements(render()).filter(element => element.props.className?.includes('dsh-ig-workflow-' + field)),
     videoField: (id: string, label: string, value: string) => {
       const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
       const field = elements(item).find(element => element.type === 'label' && text(element).startsWith(label))!
-      elements(field).find(element => ['input', 'textarea', 'select'].includes(String(element.type)))!.props.onChange({ target: { value } })
+      const control = elements(field).find(element => ['input', 'textarea', 'select'].includes(String(element.type)))!
+      const option = elements(control).find(element => element.type === 'option' && text(element) === value)
+      control.props.onChange({ target: { value: option?.props.value ?? value } })
     },
     videoValue: (id: string, label: string) => {
       const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
       const field = elements(item).find(element => element.type === 'label' && text(element).startsWith(label))!
-      return elements(field).find(element => ['input', 'textarea', 'select'].includes(String(element.type)))!.props.value
+      const control = elements(field).find(element => ['input', 'textarea', 'select'].includes(String(element.type)))!
+      const option = elements(control).find(element => element.type === 'option' && element.props.value === control.props.value)
+      return option && control.props.value !== '' ? text(option) : control.props.value
     },
     videoTypeKey: (id: string, value: string) => {
       const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))!
@@ -193,6 +208,24 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('settings card credential actions', () => {
+  it('still accepts image workflows with image inputs and keeps the video selection untouched', async () => {
+    const json = '{"1":{"inputs":{"text":"{{prompt}}"}}}'
+    const imageJson = '{"1":{"inputs":{"text":"{{prompt}}","image":"{{image}}"}}}'
+    const videoChannels = { comfyui: { baseURL: 'http://video.example', model: 'clip', workflows: [{ name: 'clip', json }] } }
+    const form = formHarness('zh', { comfyuiWorkflows: [{ name: 'first', json }], videoChannels }, 'comfyui')
+    form.importWorkflow('edit.json', imageJson)
+    await vi.waitFor(() => expect(form.workflowFields('name')).toHaveLength(2))
+    form.click('删除')
+    form.workflowFields('name')[0]!.props.onChange({ target: { value: 'edit' } })
+    form.workflowFields('preset')[0]!.props.onChange({ target: { value: 'photo' } })
+    form.save()
+    await vi.waitFor(() => expect(form.stored()).toMatchObject({
+      comfyuiActiveWorkflow: 'edit', comfyuiWorkflowJson: imageJson,
+      comfyuiWorkflows: [{ name: 'edit', json: imageJson, presetPrompt: 'photo' }],
+      videoChannels,
+    }))
+  })
+
   it('shows grouped configured channels first and reveals local channels with All', () => {
     const form = formHarness('zh')
     expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription'])
@@ -358,6 +391,15 @@ describe('settings card credential actions', () => {
     expect(form.urlValue()).toBe('https://draft.example/v1')
   })
 
+  it('shows the first compatible model before blur so Save stays in place during a click', () => {
+    const form = formHarness()
+    form.field('默认模型', 'first-model')
+    const before = form.fetchedModelOptions()
+    expect(before).toHaveLength(1)
+    form.settingInput('默认模型').props.onBlur()
+    expect(form.fetchedModelOptions()).toEqual(before)
+  })
+
   it('adopts host model-list updates after an unchanged blur rebuilds the models array', async () => {
     const form = formHarness('zh', { openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'generation-model' })
     form.syncScope()
@@ -501,7 +543,24 @@ describe('settings card credential actions', () => {
     fetch.mockResolvedValue({ ok: true, json: async () => ({ ok: true, models: ['gpt-image-1'] }) })
     form.click('拉取模型')
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
-    expect(JSON.parse(fetch.mock.calls[2]![1].body as string)).toEqual({ provider: 'openai-compat', action: 'models' })
+    expect(JSON.parse(fetch.mock.calls[2]![1].body as string)).toEqual({ provider: 'openai-compat', channel: 'default', action: 'models' })
+  })
+
+  it('probes and lists models for the primary image row even when chat uses the second relay', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true, models: ['image-a'] }))
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://primary.example/v1', openaiCompatActiveChannel: 'other',
+      openaiCompatChannels: [{ id: 'other', keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY_OTHER', label: 'Other', baseURL: 'https://other.example/v1', model: 'other' }],
+    })
+    form.click('测试连接')
+    await vi.waitFor(() => expect(form.rowText()).toContain('连接成功'))
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+      { provider: 'openai-compat', channel: 'default' },
+      { provider: 'openai-compat', channel: 'default', action: 'models' },
+    ])
   })
 
   it('shows fetched official models as clickable default choices', async () => {
@@ -778,7 +837,286 @@ describe('settings card endpoint actions', () => {
   })
 })
 
+const videoGraph = '{"1":{"class_type":"CLIPTextEncode","inputs":{"text":"{{prompt}}"}},"2":{"class_type":"SaveVideo","inputs":{}}}'
+
 describe('settings card video sources', () => {
+  it('blocks duplicate names before writing keys and accepts an independent image label', async () => {
+    const form = formHarness('zh', { openaiCompatLabel: 'City', videoChannels: {
+      'openai-compat:default': { label: 'Video A', model: 'one', baseURL: 'https://first.example' },
+    } })
+    form.videoTab()
+    form.videoAction('openai-compat:default', '新增 OpenAI 兼容渠道')
+    const id = form.videoRelayIds()[1]!
+    form.videoTypeKey(id, 'new-key')
+    for (const name of ['Video A', '  video  Ａ ', 'ComfyUI']) {
+      form.videoField(id, '渠道名称', name)
+      form.videoSave(id)
+      expect(form.videoText(id)).toContain('视频渠道名称已被使用')
+    }
+    expect(form.setSetting).not.toHaveBeenCalled()
+    expect(form.setKey).not.toHaveBeenCalled()
+    form.videoField(id, '渠道名称', 'City')
+    form.videoSave(id)
+    await vi.waitFor(() => expect(form.videoText(id)).toContain('已保存'))
+    expect(form.setKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('distinguishes two legacy defaults and offers an unused name after a deletion', async () => {
+    const channel = { model: 'm', baseURL: 'https://example.test', label: 'OpenAI 兼容 3' }
+    const form = formHarness('zh', { videoChannels: {
+      'openai-compat:default': channel, 'openai-compat:b': channel,
+    } })
+    form.videoTab()
+    await form.probeKeys('DSH_VIDEO_GEN_OPENAI_COMPAT_KEY', 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_B')
+    expect(text(form.defaultSelect())).toContain('#1 · OpenAI 兼容 3')
+    expect(text(form.defaultSelect())).toContain('#2 · OpenAI 兼容 3')
+    form.videoAction('openai-compat:default', '新增 OpenAI 兼容渠道')
+    const id = form.videoRelayIds()[2]!
+    expect(form.videoValue(id, '渠道名称')).toBe('OpenAI 兼容 2')
+  })
+
+  it('leaves the current workflow intact on a still import or cancelled custom import', async () => {
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+    vi.stubGlobal('window', { confirm })
+    const form = formHarness()
+    form.videoTab()
+    form.channelFilter('全部 6')
+    form.videoExpand('comfyui')
+    form.importWorkflow('clip', videoGraph)
+    await vi.waitFor(() => expect(form.videoValue('comfyui', '视频工作流')).toBe('clip'))
+    form.importWorkflow('still', videoGraph.replace('SaveVideo', 'SaveImage'))
+    await vi.waitFor(() => expect(form.videoText('comfyui')).toContain('未找到可保存 MP4'))
+    expect(form.videoText('comfyui')).toContain('有未保存的修改')
+    expect(confirm).not.toHaveBeenCalled()
+    const custom = videoGraph.replace('SaveVideo', 'CustomWriter')
+    form.importWorkflow('custom', custom)
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(form.workflowFields('name')).toHaveLength(1)
+    form.importWorkflow('custom', custom)
+    await vi.waitFor(() => expect(form.workflowFields('name')).toHaveLength(2))
+    expect(form.videoValue('comfyui', '视频工作流')).toBe('clip')
+  })
+
+  it('does not mark a saved workflow dirty when the next import fails before host refresh', async () => {
+    const form = formHarness()
+    form.videoTab()
+    form.channelFilter('全部 6')
+    form.videoExpand('comfyui')
+    form.importWorkflow('clip', videoGraph)
+    await vi.waitFor(() => expect(form.videoValue('comfyui', '视频工作流')).toBe('clip'))
+    form.videoSave('comfyui')
+    await vi.waitFor(() => expect(form.videoText('comfyui')).toContain('已保存'))
+    form.importWorkflow('still', videoGraph.replace('SaveVideo', 'SaveImage'))
+    await vi.waitFor(() => expect(form.videoText('comfyui')).toContain('未找到可保存 MP4'))
+    expect(form.videoText('comfyui')).not.toContain('有未保存的修改')
+    expect(form.videoValue('comfyui', '视频工作流')).toBe('clip')
+  })
+
+  it('rejects reactivation of a legacy image graph but allows disabling without erasing it', async () => {
+    const workflows = [{ name: 'still', json: videoGraph.replace('SaveVideo', 'SaveImage') }]
+    const form = formHarness('zh', { videoSource: 'comfyui', videoChannels: {
+      comfyui: { model: 'still', workflows, baseURL: 'http://localhost:8188' },
+    } })
+    form.videoTab()
+    form.videoExpand('comfyui')
+    expect(form.cardText()).toContain('默认视频渠道配置不完整')
+    expect(form.videoText('comfyui')).toContain('工作流不可用')
+    form.videoSave('comfyui')
+    expect(form.videoText('comfyui')).toContain('未找到可保存 MP4')
+    expect(form.setSetting).not.toHaveBeenCalled()
+    form.videoField('comfyui', '视频工作流', '')
+    form.videoSave('comfyui')
+    await vi.waitFor(() => expect(form.stored().videoChannels).toMatchObject({ comfyui: { model: '', workflows } }))
+  })
+
+  it.each(['image', 'video'])('keeps the selected %s workflow through a duplicate name and correction', async kind => {
+    const json = videoGraph
+    const workflows = [{ name: 'first', json }, { name: 'second', json, presetPrompt: 'chosen' }]
+    const form = formHarness('zh', {
+      comfyuiWorkflows: workflows, comfyuiActiveWorkflow: 'second',
+      videoChannels: { comfyui: { model: 'second', baseURL: 'http://local.test', workflows } },
+    }, 'comfyui')
+    const video = kind === 'video'
+    if (video) { form.videoTab(); form.videoExpand('comfyui') }
+    const save = () => video ? form.videoSave('comfyui') : form.save()
+    const rename = (value: string) => form.workflowFields('name')[0]!.props.onChange({ target: { value } })
+    rename('second')
+    save()
+    expect(form.cardText()).toContain('名称不能重复')
+    expect(form.setSetting).not.toHaveBeenCalled()
+    rename('third')
+    save()
+    await vi.waitFor(() => expect(form.cardText()).toContain('已保存'))
+    if (video) expect(form.stored().videoChannels).toMatchObject({ comfyui: { model: 'second' } })
+    else expect(form.stored().comfyuiActiveWorkflow).toBe('second')
+    expect(form.workflowFields('preset')[1]!.props.value).toBe('chosen')
+  })
+
+  it('retires saved messages on both tabs and clears the draft warning on undo', async () => {
+    const form = formHarness()
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
+    form.syncScope()
+    form.typeURL('https://unsaved.test')
+    expect(form.rowText()).not.toContain('已保存')
+    expect(form.rowText()).toContain('有未保存的修改')
+    form.typeURL('https://relay.example/v1')
+    expect(form.rowText()).not.toContain('有未保存的修改')
+    form.videoTab()
+    form.videoExpand('google')
+    form.videoField('google', '视频模型', 'one')
+    form.videoSave('google')
+    await vi.waitFor(() => expect(form.videoText('google')).toContain('已保存'))
+    form.syncScope()
+    form.videoField('google', '视频模型', 'two')
+    expect(form.videoText('google')).not.toContain('已保存')
+    expect(form.videoText('google')).toContain('有未保存的修改')
+  })
+
+  it('copies only the credential after confirmation and discards the conflicting key only on success', async () => {
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+    vi.stubGlobal('window', { confirm })
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ok: false, error: 'source-credential-missing' }, { status: 404 }))
+      .mockResolvedValue(Response.json({ ok: true }))
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness()
+    form.videoTab()
+    form.videoExpand('google')
+    form.videoTypeKey('google', 'draft')
+    form.videoField('google', '视频模型', 'unsaved-model')
+    form.videoCopy('google')
+    expect(fetch).not.toHaveBeenCalled()
+    form.videoCopy('google')
+    await vi.waitFor(() => expect(form.videoText('google')).toContain('图片渠道尚未保存 Key'))
+    form.videoCopy('google')
+    await vi.waitFor(() => expect(form.videoText('google')).toContain('凭据已复制'))
+    expect(confirm).toHaveBeenCalledTimes(3)
+    expect(form.stored().videoChannels).toMatchObject({ google: { model: '' } })
+    form.syncScope()
+    expect(form.videoValue('google', '视频模型')).toBe('unsaved-model')
+    expect(form.videoText('google')).toContain('有未保存的修改')
+    form.videoSave('google')
+    await vi.waitFor(() => expect(form.stored().videoChannels).toMatchObject({ google: { model: 'unsaved-model' } }))
+    expect(form.setKey).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['openai-compat:gone', '已删除'],
+    ['comfyui', '已停用'],
+    ['google', '缺少 Key'],
+  ])('explains an unavailable default %s without selecting a fallback', async (videoSource, reason) => {
+    const form = formHarness('zh', { videoSource, videoChannels: {
+      google: { baseURL: 'https://example.test', model: 'one' }, comfyui: { model: '', workflows: [] },
+    } })
+    form.videoTab()
+    await form.probeKeys()
+    expect(form.cardText()).toContain(reason)
+    expect(text(form.defaultSelect())).not.toContain(videoSource)
+    expect(form.defaultSelect().props.value).toBe(videoSource)
+    expect(form.setSetting).not.toHaveBeenCalled()
+  })
+
+  it('hides channels without a key after lookup, keeping an open video form visible while editing', async () => {
+    const form = formHarness()
+    form.videoTab()
+    form.videoExpand('seedream')
+    await form.probeKeys()
+    expect(form.videoRelayIds()).toEqual([])
+    form.videoField('seedream', '视频模型', 'test-model')
+    expect(form.videoText('seedream')).toContain('Key 未配置')
+    form.videoExpand('seedream')
+    expect(form.channelGroupIds()).toEqual([])
+    form.channelFilter('全部 6')
+    expect(form.videoRelayIds()).toEqual(['openai-compat:default'])
+    expect(form.videoText('comfyui')).not.toContain('Key 未配置')
+  })
+
+  it('discards unsaved video relays without writing settings or using credentials', () => {
+    vi.stubGlobal('window', { confirm: () => true })
+    const form = formHarness()
+    form.videoTab()
+    form.videoAction('openai-compat:default', '新增 OpenAI 兼容渠道')
+    const id = form.videoRelayIds()[1]!
+    form.videoTypeKey(id, 'unused')
+    form.videoAction(id, '删除渠道')
+    expect(form.videoRelayIds()).toEqual(['openai-compat:default'])
+    expect(form.setSetting).not.toHaveBeenCalled()
+    expect(form.setKey).not.toHaveBeenCalled()
+    expect(form.unsetKey).not.toHaveBeenCalled()
+  })
+
+  it('tests only saved video endpoints and credentials, and explains reachability-only results', async () => {
+    const request = vi.fn(async () => Response.json({ ok: true, reachableOnly: true }))
+    vi.stubGlobal('fetch', request)
+    const form = formHarness('zh', { videoChannels: { kling: { baseURL: 'https://video.example', model: 'kling' } } })
+    form.videoTab()
+    form.videoExpand('kling')
+    form.videoField('kling', '接口地址', 'https://other.example')
+    form.videoAction('kling', '测试连接')
+    expect(form.videoText('kling')).toContain('接口地址尚未保存')
+    form.videoTypeKey('kling', 'draft-key')
+    form.videoAction('kling', '测试连接')
+    expect(form.videoText('kling')).toContain('请先保存 API Key')
+    expect(request).not.toHaveBeenCalled()
+    form.videoSave('kling')
+    await vi.waitFor(() => expect(form.videoText('kling')).toContain('已保存'))
+    form.videoAction('kling', '测试连接')
+    expect(elements(form.videoRow('kling')).find(e => e.props.type === 'submit')?.props.disabled).toBe(true)
+    await vi.waitFor(() => expect(form.videoText('kling')).toContain('仅确认服务可达'))
+    expect(request).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      body: JSON.stringify({ action: 'video', sourceId: 'kling' }),
+    }))
+    form.videoAction('kling', '重置')
+    expect(form.videoText('kling')).not.toContain('仅确认服务可达')
+    expect(form.videoValue('kling', '接口地址')).not.toBe('https://other.example')
+  })
+
+  it('keeps deleted legacy video relays hidden without changing the image channel or silently replacing the default', async () => {
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+    vi.stubGlobal('window', { confirm })
+    const id = 'openai-compat:old'
+    const channels = [{ id: 'old', label: 'old', baseURL: 'https://relay.example', model: 'picture', videoModel: 'clip' }]
+    const form = formHarness('zh', { openaiCompatChannels: channels, videoSource: id })
+    form.videoTab()
+    form.videoAction(id, '删除渠道')
+    expect(form.videoRelayIds()).toContain(id)
+    form.videoAction(id, '删除渠道')
+    await vi.waitFor(() => expect(form.videoRelayIds()).not.toContain(id))
+    form.syncScope()
+    expect(form.videoRelayIds()).not.toContain(id)
+    expect(form.stored()).toMatchObject({ openaiCompatChannels: channels, videoSource: id, videoChannels: { [id]: { removed: true } } })
+    expect(form.unsetKey).not.toHaveBeenCalled()
+  })
+
+  it('adds an independent video relay, keeps its draft through a refresh, and removes only that relay', async () => {
+    vi.stubGlobal('window', { confirm: vi.fn(() => true) })
+    const form = formHarness()
+    form.videoTab()
+    form.videoAction('openai-compat:default', '新增 OpenAI 兼容渠道')
+    expect(form.activeChannelFilter()).toMatch(/^全部 /)
+    const id = form.videoRelayIds()[1]!
+    expect(id).toMatch(/^openai-compat:channel-/)
+    form.videoField(id, '渠道名称', 'Video B')
+    form.videoField(id, '接口地址', 'https://videos.example/v1')
+    form.videoField(id, '视频模型', 'clip-v2')
+    form.videoTypeKey(id, 'example')
+    form.hostSet('saveVideoToWorkspace', false)
+    form.syncScope()
+    expect(form.videoValue(id, '渠道名称')).toBe('Video B')
+    form.videoSave(id)
+    await vi.waitFor(() => expect(form.videoText(id)).toContain('已保存'))
+    const ref = 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_' + id.split(':')[1]!.replaceAll('-', '_').toUpperCase()
+    expect(form.setKey).toHaveBeenCalledWith(ref, 'example')
+    expect(form.stored().videoChannels).toMatchObject({ [id]: { label: 'Video B', model: 'clip-v2', baseURL: 'https://videos.example/v1', keyRef: ref } })
+    form.syncScope()
+    form.videoAction(id, '删除渠道')
+    await vi.waitFor(() => expect(form.videoRelayIds()).toEqual(['openai-compat:default']))
+    expect(form.stored().videoChannels).toEqual({})
+    expect(form.stored().openaiCompatBaseURL).toBe('https://relay.example/v1')
+    expect(form.stored().openaiCompatChannels).toBeUndefined()
+    expect(form.unsetKey).not.toHaveBeenCalled()
+  })
+
   it('protects the shared image key until a video-only key is saved', async () => {
     const form = formHarness('zh', { seedreamVideoModel: 'old-video' }, 'seedream')
     form.videoTab()
@@ -920,8 +1258,63 @@ describe('settings card video sources', () => {
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('videoChannels', expect.objectContaining({ google: expect.objectContaining({ keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY' }) })))
   })
 
+  it('imports, renames, disables and removes video workflows without touching image workflows', async () => {
+    const json = videoGraph
+    const images = [{ name: 'image', json }]
+    const form = formHarness('zh', { comfyuiWorkflows: images }, 'comfyui')
+    form.videoTab()
+    form.channelFilter('全部 6')
+    form.videoExpand('comfyui')
+    expect(form.workflowFields('name')).toHaveLength(0)
+    form.importWorkflow('wan.json', json)
+    form.importWorkflow('wan.json', json)
+    await vi.waitFor(() => expect(form.workflowFields('name').map(e => e.props.value)).toEqual(['wan.json', 'wan.json (2)']))
+    expect(form.videoValue('comfyui', '视频工作流')).toBe('wan.json')
+    form.workflowFields('name')[0]!.props.onChange({ target: { value: 'wan' } })
+    form.workflowFields('preset')[0]!.props.onChange({ target: { value: ' cinematic ' } })
+    form.hostSet('saveToWorkspace', false)
+    form.syncScope()
+    expect(form.videoValue('comfyui', '视频工作流')).toBe('wan')
+    form.videoSave('comfyui')
+    await vi.waitFor(() => expect(form.stored().videoChannels).toMatchObject({
+      comfyui: { model: 'wan', workflows: [{ name: 'wan', json, presetPrompt: 'cinematic' }, { name: 'wan.json (2)', json }] },
+    }))
+    form.syncScope()
+    form.videoAction('comfyui', '删除')
+    expect(form.videoValue('comfyui', '视频工作流')).toBe('wan.json (2)')
+    form.channelFilter('已配置')
+    form.videoField('comfyui', '视频工作流', '')
+    form.videoSave('comfyui')
+    await vi.waitFor(() => expect(form.stored().videoChannels).toMatchObject({
+      comfyui: { model: '', workflows: [{ name: 'wan.json (2)', json }] },
+    }))
+    expect(form.stored().comfyuiWorkflows).toEqual(images)
+  })
+
+  it('rejects invalid or unsupported video workflows and duplicate names before saving', async () => {
+    const form = formHarness()
+    form.videoTab()
+    form.channelFilter('全部 6')
+    form.videoExpand('comfyui')
+    const json = videoGraph
+    form.importWorkflow('too-large.json', json, 6 * 1024 * 1024)
+    expect(form.videoText('comfyui')).toContain('5 MB')
+    form.importWorkflow('invalid.json', 'invalid')
+    await vi.waitFor(() => expect(form.videoText('comfyui')).toContain('not valid JSON'))
+    form.importWorkflow('edit.json', '{"1":{"inputs":{"text":"{{prompt}}","image":"{{image}}"}}}')
+    await vi.waitFor(() => expect(form.videoText('comfyui')).toContain('不支持 {{image}}'))
+    expect(form.workflowFields('name')).toHaveLength(0)
+    form.importWorkflow('a', json)
+    form.importWorkflow('b', json)
+    await vi.waitFor(() => expect(form.workflowFields('name')).toHaveLength(2))
+    form.workflowFields('name')[1]!.props.onChange({ target: { value: ' a  ' } })
+    form.videoSave('comfyui')
+    expect(form.videoText('comfyui')).toContain('名称不能重复')
+    expect(form.setSetting).not.toHaveBeenCalled()
+  })
+
   it('stores the selected ComfyUI video workflow in videoChannels', async () => {
-    const workflows = [{ name: 'flux', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }, { name: 'wan-t2v', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }]
+    const workflows = [{ name: 'flux', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }, { name: 'wan-t2v', json: videoGraph }]
     const form = formHarness('zh', { comfyuiWorkflows: workflows, comfyuiVideoWorkflow: 'deleted' }, 'comfyui')
     form.videoTab()
     form.videoExpand('comfyui')
@@ -932,7 +1325,7 @@ describe('settings card video sources', () => {
 
   it('keeps an explicitly saved video workflow separate from image workflows', async () => {
     const imageWorkflows = [{ name: 'image-txt2img', json: '{"1":{"inputs":{"text":"{{prompt}}"}}}' }]
-    const videoWorkflows = [{ name: 'video-wan', json: '{"2":{"inputs":{"text":"{{prompt}}"}}}' }]
+    const videoWorkflows = [{ name: 'video-wan', json: videoGraph }]
     const form = formHarness('zh', {
       comfyuiWorkflows: imageWorkflows,
       comfyuiVideoWorkflow: 'image-txt2img',

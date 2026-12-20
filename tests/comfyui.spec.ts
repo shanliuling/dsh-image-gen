@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editComfyUIImage, generateComfyUIImage } from '../src/comfyui.js'
-import { comfyUIRequestedSize, comfyUIWorkflowSlots, prepareComfyUIWorkflow, validateComfyUIWorkflowJson } from '../src/comfyui-workflow.js'
+import { comfyUIRequestedSize, comfyUIWorkflowSlots, inspectVideoWorkflow, prepareComfyUIWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../src/comfyui-workflow.js'
 
 const WORKFLOW = JSON.stringify({
   6: {
@@ -45,6 +45,31 @@ function editOptions(overrides: Partial<Parameters<typeof editComfyUIImage>[0]> 
     ...overrides,
   }
 }
+
+describe('ComfyUI video outputs', () => {
+  it.each([
+    ['SaveVideo', { format: 'auto' }, 'video'],
+    ['SaveVideo', { format: 'mp4' }, 'video'],
+    ['VHS_VideoCombine', { format: 'video/h264-mp4', save_output: true }, 'video'],
+    ['VideoCombine', { format: 'video/h264-mp4', save_output: false }, 'no-video'],
+    ['VHS_VideoCombine', { format: 'image/gif' }, 'no-video'],
+    ['SaveVideo', { format: 'webm' }, 'no-video'],
+    ['SaveImage', { filename_prefix: 'SaveVideo' }, 'no-video'],
+    ['PreviewImage', {}, 'no-video'],
+    ['MyMovieWriter', {}, 'custom'],
+  ] as const)('classifies %s with %j', (class_type, inputs, result) => {
+    expect(inspectVideoWorkflow(JSON.stringify({ ...JSON.parse(WORKFLOW), 7: { class_type, inputs } }))).toBe(result)
+  })
+
+  it('requires an output node and permits a preview alongside an MP4', () => {
+    expect(inspectVideoWorkflow(WORKFLOW)).toBe('no-video')
+    expect(inspectVideoWorkflow(EDIT_WORKFLOW)).toBe('image-input')
+    const entry = { name: 'x', json: 'invalid' }
+    expect(videoWorkflowStatus(entry)).toBe('invalid')
+    entry.json = JSON.stringify({ ...JSON.parse(WORKFLOW), 7: { class_type: 'PreviewImage', inputs: {} }, 8: { class_type: 'SaveVideo', inputs: {} } })
+    expect(videoWorkflowStatus(entry)).toBe('video')
+  })
+})
 
 describe('ComfyUI workflow preparation', () => {
   it('injects prompt text and a numeric seed without mutating the imported JSON', () => {
