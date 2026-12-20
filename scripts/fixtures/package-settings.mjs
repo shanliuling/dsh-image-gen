@@ -131,6 +131,15 @@ async function card(ctx, provider = 'openai-compat') {
   const rows = () => renderer.root.findAll(node => node.type === 'div' && node.props.className?.startsWith('dsh-ig-provider-row'))
   const providerLabels = { 'openai-compat': 'OpenAI 兼容', google: 'Google Gemini' }
   const row = () => rows().find(node => text(node.findByProps({ className: 'dsh-ig-provider-name' })) === providerLabels[provider])
+  // Only the relay has a credential in this profile. Use the real filter to
+  // reach an unconfigured Google row without changing the credential fixture.
+  if (provider === 'google') {
+    assert.equal(row(), undefined, 'Configured should hide Google without a key')
+    const all = renderer.root.findByProps({ className: 'dsh-ig-channel-filter' })
+      .findAllByType('button').find(node => /^All \d+$/.test(text(node)))
+    assert.ok(all, 'The image channel filter must offer All')
+    await act(async () => { all.props.onClick() })
+  }
   const targetRow = row()
   assert.ok(targetRow, `Missing ${provider}; rendered rows: ${JSON.stringify(rows().map(node => text(node.findByProps({ className: 'dsh-ig-provider-name' }))))}`)
   await act(async () => { targetRow.findByProps({ className: 'dsh-ig-provider-head' }).props.onClick() })
