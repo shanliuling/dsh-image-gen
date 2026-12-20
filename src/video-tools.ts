@@ -446,7 +446,7 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       prompt: { type: 'string', required: true, description: 'Single video prompt, or a short film title followed by shared characters and style for all shots.' },
       shots: { type: 'array', items: { type: 'string' }, description: 'For ONE story only, 2–32 ordered scene prompts. Use the fewest shots needed. Do not combine independent alternatives.' },
       provider: { type: 'string', enum: [...VIDEO_PROVIDERS], description: 'OMIT unless the user names a video provider. Omission uses the saved video selection, independent of the image provider.' },
-      channel: { type: 'string', description: 'Configured OpenAI-compatible channel ID. Only meaningful with provider=openai-compat. Omit to choose the active or only video channel.' },
+      channel: { type: 'string', description: 'Configured OpenAI-compatible channel ID. Only meaningful with provider=openai-compat. Omit to use the saved video selection or the only matching video channel.' },
       model: { type: 'string', description: 'Optional video model override. With provider=comfyui, the name of an imported workflow.' },
       size: { type: 'string', description: 'Aspect ratio or dimensions, e.g. 9:16. Use the same value for clips that will be joined.' },
       seconds: { type: 'string', description: 'Duration per clip in seconds, e.g. 8. For shots this applies to EACH clip, not the total.' },

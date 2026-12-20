@@ -315,7 +315,21 @@ describe('video source selection', () => {
     expect(() => selectVideoSource({ ...config, googleVideoModel: '' })).toThrow(/selected video source/i)
   })
 
-  it('prefers an explicit choice, then the active relay, then the only source', () => {
+  it('never lets an image selection resolve an ambiguous video request', () => {
+    const videoChannels = {
+      'openai-compat:alpha': { model: 'one', baseURL: 'https://alpha.example', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_ALPHA' },
+      'openai-compat:beta': { model: 'two', baseURL: 'https://beta.example', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_BETA' },
+    }
+    for (const openaiCompatActiveChannel of ['alpha', 'beta']) {
+      const config = { videoChannels, openaiCompatActiveChannel }
+      expect(() => selectVideoSource(config)).toThrow(/Several video sources/)
+      expect(() => selectVideoSource(config, 'openai-compat')).toThrow(/Several video sources/)
+      expect(selectVideoSource({ ...config, videoSource: 'openai-compat:beta' }).model).toBe('two')
+      expect(selectVideoSource(config, 'openai-compat', 'alpha').model).toBe('one')
+    }
+  })
+
+  it('prefers an explicit choice and otherwise requires a unique video source', () => {
     const one = { seedreamVideoModel: 'seedance' }
     expect(selectVideoSource(one).id).toBe('seedream')
     expect(() => selectVideoSource({})).toThrow(/Set a video model/)
@@ -329,8 +343,8 @@ describe('video source selection', () => {
     expect(selectVideoSource(many, 'kling').id).toBe('kling')
     expect(() => selectVideoSource(many, undefined, 'default')).toThrow(/OpenAI-compatible channel settings/)
     expect(() => selectVideoSource(many, undefined, 'nope')).toThrow(/Unknown OpenAI-compatible channel/)
-    expect(selectVideoSource({ ...many, openaiCompatActiveChannel: 'muse' }).id).toBe('openai-compat:muse')
-    expect(selectVideoSource({ ...many, openaiCompatVideoModel: 'default-video', openaiCompatBaseURL: 'https://a.example/v1' }).id).toBe('openai-compat:default')
+    expect(() => selectVideoSource({ ...many, openaiCompatActiveChannel: 'muse' })).toThrow(/Several video sources/)
+    expect(() => selectVideoSource({ ...many, openaiCompatVideoModel: 'default-video', openaiCompatBaseURL: 'https://a.example/v1' })).toThrow(/Several video sources/)
   })
 
   it('uses independent credentials and endpoints for new video channels', () => {

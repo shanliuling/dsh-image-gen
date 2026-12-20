@@ -91,8 +91,7 @@ export function selectVideoSource(config: Config, provider?: VideoProvider, chan
     throw new Error('Unknown OpenAI-compatible channel "' + channel + '" in video settings.')
   }
   const candidates = provider ? relays : sources
-  const active = relays.find(entry => entry.channel === (config.openaiCompatActiveChannel?.trim() || (config.openaiCompatVideoModel?.trim() ? 'default' : '')))
-  if (active) return active
+  // An image relay selection must never determine which video account pays.
   if (candidates.length === 1) return candidates[0]!
   if (!candidates.length) throw new Error(provider ? 'Set the video model and base URL in the OpenAI-compatible channel settings first.' : missing)
   throw new Error('Several video sources are configured. Select one: ' + candidates.map(describe).join(', '))

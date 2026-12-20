@@ -69,7 +69,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const editor = useRef<HTMLTextAreaElement>(null)
   const referenceInput = useRef<HTMLInputElement>(null)
   const preferred = draft.provider ? draft.provider === 'openai-compat' ? 'openai-compat:' + draft.channel : draft.provider : defaultSource
-  const current = preferred ? channels?.find(c => c.id === preferred) : channels?.find(c => c.configured) ?? channels?.[0]
+  const current = preferred ? channels?.find(c => c.id === preferred) : channels?.length === 1 ? channels[0] : undefined
   const range = durationRange(current?.provider, current?.model)
   const { prompt, size, shots, shotSeconds } = draft
   const input: VideoStudioInput = { ...draft, ...(current ? { provider: current.provider } : {}), ...(current?.channel ? { channel: current.channel } : {}) }
@@ -365,6 +365,8 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
           </label>
           {channels && !current?.configured && <div role="note">{preferred && !current
             ? zh ? '原生成渠道已不可用，请重新选择。' : 'The original channel is unavailable. Choose another.'
+            : !current && channels.length > 1
+            ? zh ? '请为本次生成选择视频渠道，或在设置中指定默认渠道。' : 'Choose a video channel for this request or set a default in settings.'
             : zh ? '请在插件设置中为一个渠道或厂商填写视频模型、地址和 API Key。' : 'Set a video model, address and API key for a channel or provider in the plugin settings.'}</div>}
           {reference && <>
             <div className="ig-vs-reference">
