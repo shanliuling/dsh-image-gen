@@ -26,11 +26,13 @@ describe('character reference catalog', () => {
     expect(hidden.every(item => item.sensitive !== true)).toBe(true)
   })
 
-  it('keeps image resolution behind a kind and id route with a CDN fallback', () => {
+  it('keeps image resolution behind a kind and id route with multiple fallbacks', () => {
     const portrait = findCharacterReference('portrait', 'f71f980dde3')
     expect(portrait?.thumbnailUrl).toContain('/thumbs/portrait/f71f980dde3.webp')
     expect(characterReferenceImageCandidates('portrait', 'f71f980dde3', 'original')).toEqual([
       expect.stringContaining('/img/portrait/f71f980dde3.webp'),
+      expect.stringContaining('ai-pose-gallery.anhao.app/img/portrait/f71f980dde3.webp'),
+      expect.stringContaining('ai-pose-gallery.pages.dev/img/portrait/f71f980dde3.webp'),
       expect.stringContaining('raw.githubusercontent.com/anhao/ai-pose-gallery-zh/'),
     ])
   })

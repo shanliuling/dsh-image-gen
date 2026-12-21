@@ -55,6 +55,8 @@ export interface CharacterRecipeSelection {
 
 const CDN_ROOT = `https://cdn.jsdelivr.net/gh/anhao/ai-pose-gallery-zh@${CHARACTER_REFERENCE_SOURCE_VERSION}/`
 const RAW_ROOT = `https://raw.githubusercontent.com/anhao/ai-pose-gallery-zh/${CHARACTER_REFERENCE_SOURCE_VERSION}/`
+const SITE_ROOT = 'https://ai-pose-gallery.anhao.app/'
+const PAGES_ROOT = 'https://ai-pose-gallery.pages.dev/'
 
 type RawRecord = Record<string, unknown>
 
@@ -250,5 +252,5 @@ export function characterReferenceImageCandidates(kind: CharacterReferenceKind, 
   if (primary === undefined) return []
   if (!primary.startsWith(CDN_ROOT)) return [primary]
   const path = primary.slice(CDN_ROOT.length)
-  return [primary, `${RAW_ROOT}${path}`]
+  return [primary, `${SITE_ROOT}${path}`, `${PAGES_ROOT}${path}`, `${RAW_ROOT}${path}`]
 }

@@ -492,8 +492,8 @@ export const InspirationView: FC<{
               key={item.id}
               type="button"
               role="tab"
-              aria-selected={!composerActive && item.id === source?.id}
-              className={`dsh-ig-inspiration-source-chip ${!composerActive && item.id === source?.id ? 'is-active' : ''}`}
+              aria-selected={!composerActive && !characterActive && item.id === source?.id}
+              className={`dsh-ig-inspiration-source-chip ${!composerActive && !characterActive && item.id === source?.id ? 'is-active' : ''}`}
               onClick={() => switchSource(item.id)}
             >
               {item.label}
