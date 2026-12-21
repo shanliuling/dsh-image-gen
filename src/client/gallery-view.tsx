@@ -98,6 +98,14 @@ function storedGalleryTab(key: string, fallback: TabKey): TabKey {
 export interface GalleryViewTabProps {
   locale?: LocaleService | undefined
   sessionId?: string
+  /** Standard session input actions supplied by DSH's conversation.view seat. */
+  inputActions?: {
+    setDraft(text: string): void
+    addAttachments(ids: readonly string[]): boolean
+    removeAttachment?(id: string): void
+  } | undefined
+  /** Switch the current conversation view back to the native chat view. */
+  openView?: ((view: string, focus?: string) => void) | undefined
   selection?: CanvasSessionSelection
   useSession?: (selector: (state: any) => any) => any
   useSessions?: (selector: (state: any) => any) => any
@@ -120,12 +128,12 @@ export interface GalleryViewTabProps {
    * conversation tab, where the hook is optional).
    */
   useTabInfo?: (() => { tab?: { visible?: boolean } }) | undefined
-  /** Deliver a character recipe to the currently selected Conversation. */
-  onUseCharacterRecipeToSession?: ((sessionId: string, files: File[], prompt: string) => Promise<void>) | undefined
+  /** Stage a character recipe in the current Conversation composer. */
+  onUseCharacterRecipeToSession?: ((sessionId: string, files: File[], prompt: string, inputActions?: GalleryViewTabProps['inputActions'], openView?: GalleryViewTabProps['openView']) => Promise<void>) | undefined
 }
 
 export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
-  const { locale, sessionId, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo, onUseCharacterRecipeToSession } = props
+  const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo, onUseCharacterRecipeToSession } = props
   const tabStorageKey = `dsh-ig-active-tab-${inSidebar ? 'sidebar' : 'main'}`
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
@@ -448,8 +456,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     if (currentSessionId === undefined) throw new Error('请先打开一个会话')
     const files = await loadCharacterRecipeFiles(selection)
     if (files.length === 0) return
-    await onUseCharacterRecipeToSession(currentSessionId, files, prompt.trim() || buildCharacterReferencePrompt(selection))
-  }, [currentSessionId, loadCharacterRecipeFiles, onUseCharacterRecipeToSession])
+    await onUseCharacterRecipeToSession(currentSessionId, files, prompt.trim() || buildCharacterReferencePrompt(selection), inputActions, openView)
+  }, [currentSessionId, inputActions, loadCharacterRecipeFiles, onUseCharacterRecipeToSession, openView])
 
   const clearStudioDraft = useCallback(() => setStudioDraft(undefined), [])
   const clearStudioReference = useCallback(() => setStudioReference(undefined), [])
