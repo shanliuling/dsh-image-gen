@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import * as plugin from '../src/client/index.js'
-import { imageRef } from '../src/client/image-ref.js'
+import { imageRef, toolResultError } from '../src/client/image-ref.js'
 import { IMAGE_RESULT_NODE_KIND } from '../src/client/image-result-node.js'
 
 function snapshotStore<T>(initial: T) {
@@ -547,6 +547,22 @@ describe('DSH client compatibility', () => {
         subCalls: [],
       }
       expect(imageRef(textOnlyResult as never)).toBeUndefined()
+    })
+
+    it('exposes a failed image tool result so the card cannot stay in a loading state', () => {
+      const failedResult = {
+        kind: 'tool-result' as const,
+        seq: 5,
+        time: 5000,
+        callId: 'call-5',
+        call: { name: 'generate_image', argsRaw: '{}' },
+        callTime: 4900,
+        content: [{ type: 'text' as const, text: 'provider failed' }],
+        isError: true,
+        error: { name: 'Error', code: 'upstream-failed', reason: 'provider failed' },
+        subCalls: [],
+      }
+      expect(toolResultError(failedResult as never)).toBe('provider failed')
     })
   })
 })

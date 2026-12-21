@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { imageRef, type ToolCallBlock } from './image-ref.js'
+import { imageRef, toolResultError, type ToolCallBlock } from './image-ref.js'
 import { imageResultsFromMeta, imageVersionKey, isRasterResult, originalFromMeta, resultIdentity, type ImageResultPresentation, type RasterImageResult } from './image-result-node.js'
 import {
   appendConversationImageRevision,
@@ -35,8 +35,9 @@ export interface ImageResultNodeProps {
 
 export function GeneratedImageCard(props: ImageCardProps) {
   const result = imageResultFromBlock(props.block)
+  const failure = toolResultError(props.block)
   if (props.promoted && result !== undefined) return <PromotedResultNotice locale={props.locale} />
-  if (result === undefined) return <ImageResultCard locale={props.locale} />
+  if (result === undefined) return <ImageResultCard locale={props.locale} error={failure} />
   return <ResultCard result={result} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />
 }
 
@@ -58,8 +59,7 @@ export function GeneratedImagesCard(props: ImageCardProps) {
   if (props.promoted && results.length > 0) return <PromotedResultNotice locale={props.locale} />
   if (results.length === 0) {
     if (!('kind' in block)) return <ImageResultCard locale={props.locale} />
-    const content = block.content ?? block.resultView?.content ?? []
-    return <div>{content.filter(item => item.type === 'text').map((item, index) => <p key={index}>{item.text}</p>)}</div>
+    return <ImageResultCard locale={props.locale} error={toolResultError(block as never)} />
   }
   return <div className="dsh-ig-promoted-results">
     {results.length === 1
@@ -362,12 +362,14 @@ function ImageResultCard({
   locale,
   sessionId,
   openFile,
+  error: terminalError,
   hidden = false,
 }: {
   result?: RasterImageResult | undefined
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   openFile?: ((path: string) => void) | undefined
+  error?: string | undefined
   hidden?: boolean
 }) {
   const attachment = result?.attachment
@@ -727,7 +729,9 @@ function ImageResultCard({
   const versionTotal = revisionChain.revisions.length + 1
   const versionCurrent = revisionChain.currentIndex + 1
 
-  if (attachment === undefined) return <div className="dsh-ig-loading">{t('generating')}</div>
+  if (attachment === undefined) return terminalError === undefined
+    ? <div className="dsh-ig-loading">{t('generating')}</div>
+    : <div className="dsh-ig-error">{terminalError}</div>
   if (hidden) return null
   return <section className="dsh-ig-result" aria-label={t('generatedTitle')}>
     <div className="dsh-ig-result-title">{t('generatedTitle')}{gif.animated ? <span className="dsh-ig-tag dsh-ig-gif-badge" title={gif.t('gifBadge')}>GIF</span> : null}</div>
