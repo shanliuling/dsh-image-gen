@@ -390,8 +390,29 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 > 订阅通道通过账号登录使用（免 API Key），图生图走各订阅渠道的编辑接口（最多 5 张参考图），比例与清晰度可在 Studio 中直接选择。
 > OpenAI 与兼容渠道的对话生图和图生图都可以直接要求输出 GIF 动图，例如把参考图里的角色做成动图（需模型与中转支持；图生图还要求中转支持改图接口），帧数、帧时长等参数见 [Provider 配置参考](docs/providers.md)。ChatGPT 订阅使用的接口暂不支持 GIF 输出。
 > DashScope 渠道同时支持 `wan2.7-image` 和 `wan2.7-image-pro`；Wan 2.7 的最小尺寸为 768×768，工作台提供 1K / 2K 档位。
+> OpenAI 兼容渠道内置 **OpenDesign Router** 快捷预设，可一键填充 `https://amr-link.open-design.ai/v1` 及常用多模态生图模型，详见 [Provider 配置参考](docs/providers.md#opendesign-routeropenai-兼容快捷预设)。
 
 📖 **默认模型与 Endpoint、各 Provider 的比例 / 清晰度、尺寸表、水印、中转站编辑格式等高级配置，见 [Provider 配置参考](docs/providers.md)。**
+
+---
+
+## 赞助商与合作伙伴
+
+本项目会展示已明确披露的赞助商与合作链接。点击这些链接可能为项目维护提供支持，使用完全自愿，也不会影响插件功能或 Provider 选择。优惠、奖励和服务条款以赞助商当前页面为准。
+
+### OpenDesign Router
+
+[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef) 是 OpenAI 兼容的多模态模型网关。插件设置中提供快捷预设，可以填入它的接口地址和推荐模型。这个链接属于项目推广链接，通过该链接使用服务可能支持本项目持续维护。
+
+### ModelGo
+
+[ModelGo](https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme) 是一站式 AI 模型聚合平台，一个 API Key 即可调用 Claude、GPT、Gemini、DeepSeek 等热门模型和图片、语音、视频多模态模型。赞助商当前宣传注册即享 5 折 DeepSeek V4.1 Flash 1214，首次充值最高可享 25 美元奖励，具体活动以 ModelGo 页面为准。
+
+<div align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
+    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo 赞助商宣传图" width="100%" />
+  </a>
+</div>
 
 ---
 
