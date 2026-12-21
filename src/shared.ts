@@ -968,22 +968,25 @@ export const OPENAI_COMPAT_PRESETS: readonly OpenAICompatPreset[] = [
   },
 ] as const
 
-/** Return the matching OpenAI-compatible relay preset for a base URL, if any. */
-export function matchOpenAICompatPreset(baseURL: string | undefined): OpenAICompatPreset | undefined {
+/** Normalize an HTTPS OpenAI-compatible endpoint for stable comparisons. */
+export function openAICompatEndpointIdentity(baseURL: string | undefined): string | undefined {
   const trimmed = baseURL?.trim()
   if (!trimmed) return undefined
   try {
-    const host = new URL(trimmed).host.toLowerCase()
-    return OPENAI_COMPAT_PRESETS.find(preset => {
-      try {
-        return new URL(preset.baseURL).host.toLowerCase() === host
-      } catch {
-        return false
-      }
-    })
+    const url = new URL(trimmed)
+    if (url.protocol.toLowerCase() !== 'https:') return undefined
+    const path = url.pathname.replace(/\/+$/u, '') || '/'
+    return `${url.origin.toLowerCase()}${path}`
   } catch {
     return undefined
   }
+}
+
+/** Return the matching OpenAI-compatible relay preset for a base URL, if any. */
+export function matchOpenAICompatPreset(baseURL: string | undefined): OpenAICompatPreset | undefined {
+  const identity = openAICompatEndpointIdentity(baseURL)
+  if (identity === undefined) return undefined
+  return OPENAI_COMPAT_PRESETS.find(preset => openAICompatEndpointIdentity(preset.baseURL) === identity)
 }
 
 export const DEFAULT_BASE_URLS: Record<ImageProvider, string> = {

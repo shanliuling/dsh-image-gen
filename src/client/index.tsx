@@ -30,6 +30,7 @@ import {
   CLOUD_IMAGE_PROVIDERS,
   API_KEY_CONSOLE_URLS,
   OPENAI_COMPAT_PRESETS,
+  openAICompatEndpointIdentity,
   matchOpenAICompatPreset,
   DEFAULT_BASE_URLS,
   DEFAULT_CLOUD_TIMEOUT_MS,
@@ -1057,6 +1058,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   // Model discovery can finish for two providers at the same time. Serialize
   // the read/merge/write so each save starts from the latest accepted map.
   const imageModelWrites = useRef(Promise.resolve())
+  // A model discovery response is accepted only for the endpoint generation
+  // that started the request. Changing an endpoint invalidates older results.
+  const modelFetchGenerations = useRef<Record<string, number>>({})
   const defaultVideoEditor = useRef<HTMLDivElement>(null)
   // Last persisted derivation per row: a field is only re-adopted while the
   // draft still mirrors it, so unrelated snapshot changes (a proxy-only save)
@@ -1414,6 +1418,19 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
+  const updateCompatEndpoint = (target: ProviderRowTarget, baseURL: string): void => {
+    modelFetchGenerations.current[target] = (modelFetchGenerations.current[target] ?? 0) + 1
+    updateRow(target, {
+      baseURL,
+      fetchingModels: false,
+      models: [],
+      modelOptions: [],
+      otherModelOptions: [],
+      modelFetchMessage: '',
+      modelFetchIsError: false,
+    })
+  }
+
   const updateVideoRow = (target: VideoRowTarget, patch: Partial<VideoRowState>): void => {
     setVideoRowsState(current => {
       const existing = current[target]
@@ -1465,8 +1482,52 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const saveProviderRow = async (provider: Provider, channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const row = rows[target]!
+    const persistedBaseURL = persistedRows.current[target]?.baseURL ?? channel?.baseURL ?? ''
+    const endpointChanged = provider === 'openai-compat'
+      && (openAICompatEndpointIdentity(row.baseURL) ?? row.baseURL.trim()) !== (openAICompatEndpointIdentity(persistedBaseURL) ?? persistedBaseURL.trim())
+    const keyInput = row.keyInput.trim()
+    const keyRef = channel === undefined ? cloudCredentialRef(provider) : channel.keyRef
+    let storedCredentialConfigured = row.keyStatus === 'configured'
     updateRow(target, { saving: true, message: '', messageIsError: false })
+    if (endpointChanged && keyInput.length > 0 && !credentialsAvailable()) {
+      updateRow(target, { saving: false, message: t('credentialsUnavailable'), messageIsError: true })
+      return
+    }
+    if (endpointChanged && !storedCredentialConfigured && keyRef !== undefined && row.keyStatus !== 'missing') {
+      if (!credentialsAvailable()) {
+        updateRow(target, { saving: false, message: t('credentialsUnavailable'), messageIsError: true })
+        return
+      }
+      try {
+        const response = await props.credentials.describe([keyRef])
+        if (response?.ok !== true) throw new Error(t('credentialsUnavailable'))
+        storedCredentialConfigured = response.value?.[keyRef]?.configured === true
+      } catch (cause) {
+        updateRow(target, {
+          saving: false,
+          message: cause instanceof Error ? cause.message : t('credentialsUnavailable'),
+          messageIsError: true,
+        })
+        return
+      }
+    }
+    if (endpointChanged && keyInput.length === 0 && storedCredentialConfigured) {
+      updateRow(target, { saving: false, message: t('apiKeyRequiredForEndpointChange'), messageIsError: false })
+      return
+    }
+    let clearedKeyRef: string | undefined
     try {
+      // Clear an old credential before changing the endpoint. This prevents it
+      // from being sent to the new endpoint if a later key write fails.
+      if (endpointChanged && keyInput.length > 0 && storedCredentialConfigured) {
+        if (keyRef === undefined) throw new Error(t('comfyuiNoKey'))
+        if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
+        if (typeof props.credentials.unset !== 'function') throw new Error(t('apiKeyRequiredForEndpointChange'))
+        const response = await props.credentials.unset(keyRef)
+        if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
+        clearedKeyRef = keyRef
+        updateRow(target, { keyStatus: 'missing' })
+      }
       if (channel !== undefined) {
         const label = row.label.trim()
         if (label.length === 0) throw new Error(t('channelNameRequired'))
@@ -1491,9 +1552,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           : [...compatChannels, updated]
         await saveSetting('openaiCompatChannels', nextChannels)
         setCompatChannels(nextChannels)
-        if (row.keyInput.trim().length > 0) {
+        if (keyInput.length > 0) {
           if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
-          const response = await props.credentials.set(channel.keyRef, row.keyInput.trim())
+          const response = await props.credentials.set(channel.keyRef, keyInput)
           if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
           updateRow(target, { keyInput: '', keyStatus: 'configured' })
         }
@@ -1552,11 +1613,11 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('seedreamWatermark', row.watermark)
           await saveSetting('seedreamBackground', row.background)
         }
-        if (row.keyInput.trim().length > 0) {
+        if (keyInput.length > 0) {
           const keyRef = cloudCredentialRef(provider)
           if (keyRef === undefined) throw new Error(t('comfyuiNoKey'))
           if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
-          const response = await props.credentials.set(keyRef, row.keyInput.trim())
+          const response = await props.credentials.set(keyRef, keyInput)
           if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
           updateRow(target, { keyInput: '', keyStatus: 'configured' })
         }
@@ -1566,6 +1627,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         testResult: undefined, modelFetchMessage: '', modelFetchIsError: false,
       })
     } catch (cause) {
+      if (clearedKeyRef !== undefined) updateRow(target, { keyStatus: 'missing' })
       updateRow(target, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
     } finally {
       updateRow(target, { saving: false })
@@ -1899,6 +1961,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   /** Pull the provider's image-capable model ids through the host route (Google and the OpenAI family). */
   const fetchProviderModels = async (provider: CloudImageProvider, channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
+    const generation = (modelFetchGenerations.current[target] ?? 0) + 1
+    modelFetchGenerations.current[target] = generation
+    const isCurrentRequest = (): boolean => modelFetchGenerations.current[target] === generation
     const blocked = providerActionBlockMessage(provider, channel)
     if (blocked !== undefined) {
       updateRow(target, { modelFetchMessage: blocked, modelFetchIsError: false })
@@ -1914,6 +1979,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
       const payload = await response.json() as { ok: boolean; models?: unknown; otherModels?: unknown; reason?: string; message?: string }
       if (payload.ok && Array.isArray(payload.models)) {
+        if (!isCurrentRequest()) return
         const models = payload.models.filter((id): id is string => typeof id === 'string')
         const otherModels = Array.isArray(payload.otherModels) ? payload.otherModels.filter((id): id is string => typeof id === 'string') : []
         const found = models.length > 0 ? t('modelsFound', { n: String(models.length) }) : t('modelsNone')
@@ -1924,16 +1990,20 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           modelFetchIsError: models.length === 0 && otherModels.length === 0,
         })
       } else if (payload.reason === 'missing-key') {
+        if (!isCurrentRequest()) return
         updateRow(target, { modelFetchMessage: t('badgeMissing'), modelFetchIsError: true })
       } else if (payload.reason === 'unauthorized') {
+        if (!isCurrentRequest()) return
         updateRow(target, { modelFetchMessage: t('testUnauthorized'), modelFetchIsError: true })
       } else {
+        if (!isCurrentRequest()) return
         updateRow(target, { modelFetchMessage: providerErrorMessage(payload.message), modelFetchIsError: true })
       }
     } catch (cause) {
+      if (!isCurrentRequest()) return
       updateRow(target, { modelFetchMessage: cause instanceof Error ? cause.message : String(cause), modelFetchIsError: true })
     } finally {
-      updateRow(target, { fetchingModels: false })
+      if (isCurrentRequest()) updateRow(target, { fetchingModels: false })
     }
   }
 
@@ -2270,9 +2340,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                     data-compat-preset={preset.id}
                     disabled={row.saving || row.testing || !settingsWritable}
                     onClick={() => {
+                      updateCompatEndpoint(target, preset.baseURL)
                       update({
                         label: preset.label,
-                        baseURL: preset.baseURL,
                         model: preset.defaultModel,
                         models: [...preset.models],
                       })
@@ -2315,7 +2385,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           <label className="dsh-ig-field">
             <span className="dsh-ig-label">{t('endpoint')}</span>
             <div className="dsh-ig-input-group">
-              <input className="dsh-ig-input" type="url" value={row.baseURL} onChange={event => { update({ baseURL: event.target.value }) }} required disabled={row.saving || row.testing || !settingsWritable} />
+              <input className="dsh-ig-input" type="url" value={row.baseURL} onChange={event => { updateCompatEndpoint(target, event.target.value) }} required disabled={row.saving || row.testing || !settingsWritable} />
               {provider !== 'openai-compat' ? (
                 <button type="button" className="dsh-ig-btn-reset" title={t('resetTitle')} onClick={() => { update({ baseURL: DEFAULT_BASE_URLS[provider] }) }} disabled={row.saving || row.testing || !settingsWritable}>{t('reset')}</button>
               ) : null}

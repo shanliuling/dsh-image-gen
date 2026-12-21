@@ -58,7 +58,10 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   let stored = { ...initialValue }
   const setKey = vi.fn(async () => ({ ok: true }))
   const unsetKey = vi.fn(async (_key: string) => ({ ok: true }))
-  const describeKeys = vi.fn()
+  const describeKeys = vi.fn(async (keys: string[]) => ({
+    ok: true,
+    value: Object.fromEntries(keys.map(key => [key, { configured: false, writable: true }])),
+  }))
   const setSetting = vi.fn(async (field: string, value: unknown): Promise<boolean | void> => {
     stored = { ...stored, [field]: value }
   })
@@ -89,7 +92,7 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   elements(render()).find(element => element.props['data-provider-advanced-disclosure'] !== undefined && element.props['data-advanced-disclosure'] === undefined)?.props.onClick()
   elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!.props.onClick()
   return {
-    setKey, unsetKey, setSetting, hostSet, stored: () => stored,
+    setKey, unsetKey, describeKeys, setSetting, hostSet, stored: () => stored,
     videoAction: (id: string, title: string) => {
       const item = elements(render()).find(element => element.key === id && element.props.className?.startsWith('dsh-ig-provider-row'))
       elements(item).find(element => element.type === 'button' && (element.props['aria-label'] === title || text(element) === title))!.props.onClick()
@@ -768,6 +771,54 @@ describe('settings card host state', () => {
 })
 
 describe('settings card endpoint actions', () => {
+  it('requires a fresh API key when a configured relay endpoint changes', async () => {
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'relay-image',
+    })
+    await form.probeKeys('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY')
+    form.typeURL('https://replacement.example/v1')
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('接口地址已变化，请重新填写 API Key 后再保存'))
+    expect(form.setSetting).not.toHaveBeenCalled()
+    expect(form.unsetKey).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when the existing relay credential cannot be checked', async () => {
+    const form = formHarness('zh')
+    form.describeKeys.mockRejectedValueOnce(new Error('credential probe failed'))
+    form.typeURL('https://replacement.example/v1')
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('credential probe failed'))
+    expect(form.setSetting).not.toHaveBeenCalled()
+  })
+
+  it('clears discovered model choices when the relay endpoint changes', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, models: ['old-image-a', 'old-image-b'] }),
+    })))
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'old-image-a',
+      openaiCompatModels: ['old-image-a', 'old-image-b'],
+    })
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(2))
+    form.typeURL('https://replacement.example/v1')
+    expect(form.fetchedModelOptions().map(option => option.value)).toEqual(['old-image-a'])
+  })
+
+  it('ignores an in-flight model response from the previous relay endpoint', async () => {
+    let finish!: (response: Response) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve })))
+    const form = formHarness('zh', { openaiCompatBaseURL: 'https://relay.example/v1' })
+    form.click('拉取模型')
+    form.typeURL('https://replacement.example/v1')
+    finish(new Response(JSON.stringify({ ok: true, models: ['stale-image'] })))
+    await vi.waitFor(() => expect(form.fetchedModelOptions()).toEqual([]))
+  })
+
   it.each(['拉取模型', '测试连接'])('asks to save a newly entered relay address before %s', async action => {
     const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ ok: false, reason: 'error', message: 'Base URL is not configured' }) }))
     vi.stubGlobal('fetch', fetch)
