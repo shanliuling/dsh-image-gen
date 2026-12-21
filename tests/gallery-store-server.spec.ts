@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { deleteGalleryRecords, readGalleryRecords, storeGalleryRecords } from '../src/gallery-store.js'
+import { deleteGalleryRecords, readGalleryRecords, readGalleryTombstones, storeGalleryRecords } from '../src/gallery-store.js'
 import type { GalleryItem } from '../src/client/gallery-store.js'
 
 const item = (id: string, createdAt: number): GalleryItem => ({
@@ -27,6 +27,7 @@ describe('process gallery store', () => {
       await deleteGalleryRecords([special.id])
       await storeGalleryRecords([special])
       expect((await readGalleryRecords()).map(entry => entry.id)).toEqual(['import-1'])
+      expect(await readGalleryTombstones()).toEqual([special.id])
       expect(await readdir(join(home, 'image-gen', 'gallery-tombstones'))).toHaveLength(1)
     } finally {
       vi.unstubAllEnvs()

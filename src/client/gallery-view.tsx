@@ -37,6 +37,7 @@ import {
   subscribeGallery,
   saveGalleryItem,
   getGalleryTombstoneIds,
+  applyGalleryTombstones,
   deleteGalleryItem,
   bulkDeleteGalleryItems,
   getGalleryItemsStrict,
@@ -444,7 +445,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           try {
             await pushGalleryMirror(local, await getGalleryTombstoneIds())
             const remote = await readGalleryMirror()
-            await Promise.all(remote.map(item => saveGalleryItem(item, { mirror: false })))
+            await applyGalleryTombstones(remote.deletedIds)
+            await Promise.all(remote.records.map(item => saveGalleryItem(item, { mirror: false })))
           } catch (err) {
             console.warn('[dsh-image-gen] Failed to sync gallery metadata:', err)
           }

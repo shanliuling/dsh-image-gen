@@ -73,6 +73,25 @@ export async function readGalleryRecords(): Promise<GalleryItem[]> {
   return records.sort((a, b) => b.createdAt - a.createdAt)
 }
 
+/** Read deleted IDs so another browser can apply the same gallery tombstones. */
+export async function readGalleryTombstones(): Promise<string[]> {
+  const names = await readdir(tombstoneDir()).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  const ids: string[] = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    try {
+      const value = JSON.parse(await readFile(join(tombstoneDir(), name), 'utf8')) as { id?: unknown }
+      if (typeof value.id === 'string' && value.id.length > 0) ids.push(value.id)
+    } catch {
+      // Ignore a partial tombstone and keep the remaining deletion history readable.
+    }
+  }
+  return ids
+}
+
 export async function deleteGalleryRecords(ids: readonly string[]): Promise<void> {
   for (const id of ids) {
     if (typeof id !== 'string' || id.length === 0) continue

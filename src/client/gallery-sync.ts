@@ -13,9 +13,17 @@ export async function pushGalleryMirror(records: readonly GalleryItem[], deleted
   if (!response.ok) throw new Error('Gallery mirror unavailable (HTTP ' + String(response.status) + ')')
 }
 
-export async function readGalleryMirror(): Promise<GalleryItem[]> {
+export interface GalleryMirrorSnapshot {
+  records: GalleryItem[]
+  deletedIds: string[]
+}
+
+export async function readGalleryMirror(): Promise<GalleryMirrorSnapshot> {
   const response = await fetch(GALLERY_ROUTE, { credentials: 'same-origin' })
   if (!response.ok) throw new Error('Gallery mirror unavailable (HTTP ' + String(response.status) + ')')
-  const payload = await response.json() as { records?: unknown }
-  return Array.isArray(payload.records) ? payload.records as GalleryItem[] : []
+  const payload = await response.json() as { records?: unknown; deletedIds?: unknown }
+  return {
+    records: Array.isArray(payload.records) ? payload.records as GalleryItem[] : [],
+    deletedIds: Array.isArray(payload.deletedIds) ? payload.deletedIds.filter((id): id is string => typeof id === 'string') : [],
+  }
 }

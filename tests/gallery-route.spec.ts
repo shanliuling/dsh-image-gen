@@ -27,7 +27,7 @@ describe('gallery metadata route', () => {
       expect((await (await fetch(url)).json()).records).toEqual([record])
       const remove = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deletedIds: [record.id] }) })
       expect(remove.status).toBe(200)
-      expect((await (await fetch(url)).json()).records).toEqual([])
+      expect(await (await fetch(url)).json()).toMatchObject({ records: [], deletedIds: [record.id] })
       expect((await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' })).status).toBe(415)
       expect((await fetch(url, { headers: { origin: 'https://other.example' } })).status).toBe(403)
     } finally {

@@ -30,7 +30,15 @@ function createFakeIndexedDB() {
       return request
     },
     put: (record: Record<string, unknown>) => {
-      records.set(String(record.id), record)
+      if (name === 'gallery_tombstones') tombstoneIds.add(String(record.id))
+      else records.set(String(record.id), record)
+      const request: FakeRequest = { onsuccess: null, onerror: null, result: undefined, error: undefined }
+      schedule(request)
+      return request
+    },
+    delete: (id: string) => {
+      if (name === 'gallery_tombstones') tombstoneIds.delete(id)
+      else records.delete(id)
       const request: FakeRequest = { onsuccess: null, onerror: null, result: undefined, error: undefined }
       schedule(request)
       return request
@@ -114,6 +122,17 @@ describe('saveGalleryItem failure signalling', () => {
     fake.tombstoneIds.add('deleted-elsewhere')
     await store.saveGalleryItem(item('deleted-elsewhere'))
     expect(fake.records.has('deleted-elsewhere')).toBe(false)
+  })
+  it('applies a process-side deletion tombstone to the local record store', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const store = await loadStore()
+    await store.saveGalleryItem(item('remote-delete'))
+
+    await store.applyGalleryTombstones(['remote-delete'])
+
+    expect(fake.records.has('remote-delete')).toBe(false)
+    expect(fake.tombstoneIds.has('remote-delete')).toBe(true)
   })
   it('resolves to false when IndexedDB cannot open, instead of swallowing the failure', async () => {
     const fake = createFakeIndexedDB()

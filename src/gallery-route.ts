@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { parseImageAttachmentRef } from './reference-image.js'
 import { GALLERY_ROUTE, IMAGE_PROVIDERS, VAULT_KEY_PATTERN, type ImageProvider, type StudioWatermark } from './shared.js'
-import { deleteGalleryRecords, readGalleryRecords, storeGalleryRecords } from './gallery-store.js'
+import { deleteGalleryRecords, readGalleryRecords, readGalleryTombstones, storeGalleryRecords } from './gallery-store.js'
 import { json, jsonError, readBody, sameOrigin } from './studio-route.js'
 import type { GalleryItem } from './client/gallery-store.js'
 
@@ -118,7 +118,7 @@ export function galleryRoute(): (req: IncomingMessage, res: ServerResponse) => P
   return async (req, res) => {
     if (!sameOrigin(req) || req.headers['sec-fetch-site'] === 'cross-site') return jsonError(res, 403, 'origin-rejected')
     if (req.method === 'GET') {
-      try { return json(res, 200, { records: await readGalleryRecords() }) }
+      try { return json(res, 200, { records: await readGalleryRecords(), deletedIds: await readGalleryTombstones() }) }
       catch { return jsonError(res, 500, 'gallery-unavailable') }
     }
     if (req.method !== 'POST') return jsonError(res, 405, 'method-not-allowed')

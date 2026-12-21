@@ -424,6 +424,31 @@ export async function getGalleryTombstoneIds(): Promise<string[]> {
   })
 }
 
+/** Apply deletion history received from the process mirror without re-posting it. */
+export async function applyGalleryTombstones(ids: readonly string[]): Promise<void> {
+  const uniqueIds = [...new Set(ids.filter(id => typeof id === 'string' && id.length > 0))]
+  if (uniqueIds.length === 0) return
+  const db = await getDB()
+  const tombstones = await loadTombstones(db)
+  const attachmentIds = await attachmentIdsFor(db, uniqueIds)
+  const deletedAt = Date.now()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME, TOMBSTONE_STORE], 'readwrite')
+    const store = tx.objectStore(STORE_NAME)
+    const tombstoneStore = tx.objectStore(TOMBSTONE_STORE)
+    for (const id of uniqueIds) {
+      store.delete(id)
+      tombstoneStore.put({ id, deletedAt })
+      tombstones.add(id)
+    }
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
+  })
+  void deleteGalleryThumbs([...uniqueIds, ...attachmentIds])
+  notifyListeners()
+}
+
 /**
  * Toggle favorite status of a gallery item.
  * Returns the new favorite status (true if favorited, false if unfavorited).
