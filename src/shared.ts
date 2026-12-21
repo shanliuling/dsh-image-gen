@@ -121,6 +121,8 @@ export interface VideoStudioState {
   channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean }[]
   tasks: VideoStudioTask[]
   history: VideoHistoryAsset[]
+  /** All process-persisted video metadata used to restore the browser gallery. */
+  gallery?: VideoHistoryAsset[]
 }
 
 /** Persist the final cut's order independently of each shot's original generation task. */

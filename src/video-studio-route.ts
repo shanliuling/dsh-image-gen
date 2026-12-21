@@ -6,7 +6,7 @@ import { VIDEO_PROVIDERS, VIDEO_RATIOS, type VideoProvider, type VideoStudioInpu
 import { json, jsonError, readBody, sameOrigin } from './studio-route.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 import { selectVideoSource, videoSources, videoKey } from './video-sources.js'
-import { videoHistory } from './video-store.js'
+import { videoGalleryHistory, videoHistory } from './video-store.js'
 import { listPending, type PendingClip } from './video-pending.js'
 import { prepareVideo, resumeVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
 import { STUDIO_OWNER as OWNER, type VideoPlans, type PlanAction } from './video-plans.js'
@@ -110,7 +110,7 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
           try { defaultSource = selectVideoSource(config).id } catch { /* No unambiguous default. */ }
         }
         if (query.has('channels')) return json(res, 200, { channels, defaultSource })
-        return json(res, 200, { channels, defaultSource, tasks, history: await videoHistory(OWNER) })
+        return json(res, 200, { channels, defaultSource, tasks, history: await videoHistory(OWNER), gallery: await videoGalleryHistory() })
       } catch {
         return jsonError(res, 500, 'Video studio unavailable')
       }

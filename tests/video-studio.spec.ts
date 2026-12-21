@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { parseVideoStudioRequest, videoStudioHandler } from '../src/video-studio-route.js'
-import { storeVideo, videoHistory, type StoredVideo } from '../src/video-store.js'
+import { storeVideo, videoGalleryHistory, videoHistory, type StoredVideo } from '../src/video-store.js'
 import { running } from '../src/client/video-studio-state.js'
 import type { VideoStudioTask } from '../src/shared.js'
 
@@ -76,14 +76,18 @@ describe('video studio', () => {
     try {
       expect(await videoHistory('video-studio')).toEqual([])
       const asset = { id: randomUUID(), createdAt: 10, prompt: 'test' }
+      const chatAsset = { ...asset, id: randomUUID() }
       await storeVideo({ owner: 'video-studio', asset, savedTo: 'private.mp4' } as StoredVideo)
-      await storeVideo({ owner: 'session', asset: { ...asset, id: randomUUID() } } as StoredVideo)
+      await storeVideo({ owner: 'session', asset: chatAsset } as StoredVideo)
       await writeFile(join(home, 'image-gen', 'videos', randomUUID() + '.json'), '{')
       expect(await videoHistory('video-studio')).toEqual([asset])
       const clipIds = [randomUUID(), randomUUID()]
       const storyboard = { prompt: 'Full prompt', shots: ['Wide', 'Close'], shotSeconds: [7, 5] }
       await storeVideo({ owner: 'video-studio', asset, clipIds, storyboard, savedTo: 'private.mp4' } as StoredVideo)
       expect(await videoHistory('video-studio')).toEqual([{ ...asset, clipIds, storyboard }])
+      const galleryIds = (await videoGalleryHistory()).map(item => item.id)
+      expect(galleryIds).toHaveLength(2)
+      expect(galleryIds).toEqual(expect.arrayContaining([asset.id, chatAsset.id]))
     } finally {
       vi.unstubAllEnvs()
       await rm(home, { recursive: true, force: true })

@@ -48,7 +48,10 @@ export function running(task: VideoStudioTask): boolean {
  * session. Conversation result cards carry sessionId and remain browser-local.
  */
 export function visibleStudioVideos(items: readonly GalleryVideo[], studioIds: ReadonlySet<string>): GalleryVideo[] {
-  return items.filter(item => typeof item.sessionId === 'string' || studioIds.has(item.id))
+  return items.filter(item => typeof item.sessionId === 'string'
+    || studioIds.has(item.id)
+    || (item.filmId !== undefined && studioIds.has(item.filmId))
+    || (item.clipGroup !== undefined && studioIds.has(item.clipGroup)))
 }
 
 export interface StudioEntry {
@@ -160,12 +163,16 @@ export function useStudioVideos(zh: boolean, enabled = true) {
           setDefaultSource(state.defaultSource)
         }
         const assets = new Map<string, GalleryVideo>()
+        const serverHistory = [...(state.history ?? []), ...(state.gallery ?? [])]
         if (!poll) {
           studioIds.clear()
-          for (const asset of state.history ?? []) studioIds.add(asset.id)
+          for (const asset of serverHistory) {
+            studioIds.add(asset.id)
+            for (const clipId of asset.clipIds ?? []) studioIds.add(clipId)
+          }
           hasAuthoritativeHistory = true
         }
-        for (const asset of state.history ?? []) assets.set(asset.id, asset)
+        for (const asset of serverHistory) assets.set(asset.id, asset)
         for (const task of state.tasks) {
           const { asset, clips, reference } = task
           for (const clip of clips ?? []) {
@@ -173,7 +180,10 @@ export function useStudioVideos(zh: boolean, enabled = true) {
           }
           if (asset && !studioIds.has(asset.id) && !assets.has(asset.id)) assets.set(asset.id, taskMovie(task, asset))
         }
-        for (const id of assets.keys()) studioIds.add(id)
+        for (const asset of assets.values()) {
+          studioIds.add(asset.id)
+          for (const clipId of asset.clipIds ?? []) studioIds.add(clipId)
+        }
         await syncGalleryVideos([...assets.values()])
         load()
         if (!active) return

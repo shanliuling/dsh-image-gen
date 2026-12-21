@@ -100,9 +100,10 @@ describe('gallery video groups', () => {
   it('drops stale workbench records while keeping conversation videos', () => {
     const conversation = { id: 'conversation', sessionId: 'session', createdAt: 3, model: 'muse', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
     const current = { id: 'current', createdAt: 2, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
+    const currentClip = { id: 'current-clip', filmId: 'current', createdAt: 2, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
     const stale = { id: 'stale', createdAt: 1, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
 
-    expect(visibleStudioVideos([conversation, current, stale], new Set(['current']))).toEqual([conversation, current])
+    expect(visibleStudioVideos([conversation, current, currentClip, stale], new Set(['current']))).toEqual([conversation, current, currentClip])
   })
 })
 
