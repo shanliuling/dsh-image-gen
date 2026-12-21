@@ -76,6 +76,13 @@ describe('gallery original reference sync', () => {
     expect(blob.type).toBe('image/jpeg')
     expect(galleryDownloadName(item, blob)).toBe('dsh-import-jpeg-fallback.jpg')
   })
+  it('names generated versions with short portable digests instead of the full record id', () => {
+    const attachment = { attachmentId: 'sha256:' + '0827a0838a4c'.padEnd(64, 'f'), mediaType: 'image/jpeg' as const, bytes: 3 }
+    const still: GalleryItem = { id: attachment.attachmentId, provider: 'openai-compat', model: '', prompt: '', createdAt: 0, attachment }
+    const kept: GalleryItem = { ...still, id: attachment.attachmentId + '#gif:' + '20b143cc'.padEnd(64, 'e'), original: { key: '20b143cc'.padEnd(64, 'e'), mediaType: 'image/png', bytes: 9 } }
+    expect(galleryDownloadName(still, new Blob([], { type: 'image/jpeg' }))).toBe('dsh-openai-compat-0827a0838a4c.jpg')
+    expect(galleryDownloadName(kept, new Blob([], { type: 'image/png' }))).toBe('dsh-openai-compat-0827a0838a4c-20b143cc.png')
+  })
   it('surfaces rejected references rather than reporting successful import', async () => {
     vi.stubGlobal('localStorage', { getItem: () => 'profile-browser-b' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"registry-unavailable"}', { status: 409 })))
@@ -102,7 +109,8 @@ describe('gallery record persistence with an animated original', () => {
     original: { key, bytes: 500, mediaType: 'image/gif' },
   }
   const load = async () => { vi.resetModules(); return import('../src/client/gallery-media.js') }
-  const bodyOf = (fetch: ReturnType<typeof vi.fn>) => JSON.parse(String((fetch.mock.calls[0] as [unknown, RequestInit])[1].body)) as unknown
+  const vaultCalls = (fetch: ReturnType<typeof vi.fn>) => fetch.mock.calls.filter(call => String(call[0]).endsWith('/vault-refs'))
+  const bodyOf = (fetch: ReturnType<typeof vi.fn>) => JSON.parse(String((vaultCalls(fetch)[0] as [unknown, RequestInit])[1].body)) as unknown
   beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => 'profile-browser-b', setItem() {} }) })
 
   it('claims the original for this profile right after writing the record', async () => {
@@ -112,7 +120,7 @@ describe('gallery record persistence with an animated original', () => {
     const media = await load()
     expect(await media.persistGalleryRecord(record)).toBe(true)
     expect(stores.get('gallery_history')?.get(record.id)).toMatchObject({ original: record.original })
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vaultCalls(fetch)).toHaveLength(1)
     expect(bodyOf(fetch)).toEqual({ profileId: 'profile-browser-b', keys: [key] })
   })
 
@@ -155,10 +163,10 @@ describe('gallery record persistence with an animated original', () => {
       const media = await load()
       const saving = media.persistGalleryRecord(record)
       await vi.advanceTimersByTimeAsync(20)
-      expect(fetch).toHaveBeenCalledOnce()
+      expect(vaultCalls(fetch)).toHaveLength(1)
       await vi.advanceTimersByTimeAsync(3_000)
       expect(await saving).toBe(true)
-      expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+      expect((vaultCalls(fetch)[0]?.[1] as RequestInit | undefined)?.signal?.aborted).toBe(true)
       expect(stores.get('gallery_history')?.get(record.id)).toMatchObject({ original: record.original })
     } finally {
       vi.useRealTimers()

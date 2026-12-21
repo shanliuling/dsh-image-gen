@@ -27,6 +27,9 @@ function mp4(width: number, height: number, seconds: number): Buffer {
   const mvhd = Buffer.alloc(32)
   mvhd.writeUInt32BE(1000, 12)
   mvhd.writeUInt32BE(seconds * 1000, 16)
+  const mdhd = Buffer.alloc(20)
+  mdhd.writeUInt32BE(1000, 12)
+  mdhd.writeUInt32BE(seconds * 1000, 16)
   const tkhd = Buffer.alloc(84)
   tkhd.writeUInt32BE(0x10000, 40)
   tkhd.writeUInt16BE(width, 76)
@@ -35,7 +38,7 @@ function mp4(width: number, height: number, seconds: number): Buffer {
   hdlr.write('vide', 8, 'ascii')
   return Buffer.concat([
     box('ftyp', Buffer.from('isom\0\0\0\0')),
-    box('moov', box('mvhd', mvhd), box('trak', box('tkhd', tkhd), box('mdia', box('hdlr', hdlr)))),
+    box('moov', box('mvhd', mvhd), box('trak', box('tkhd', tkhd), box('mdia', box('mdhd', mdhd), box('hdlr', hdlr)))),
     box('mdat', Buffer.from('frames')),
   ])
 }
@@ -155,6 +158,16 @@ describe('video generation from a configured source', () => {
     expect(await run(() => {}).done).toMatchObject({ status: 'completed' })
     expect(task.asset).toMatchObject({ width: 1280, height: 720, model: 'sora-2' })
     expect(task.warnings).toEqual([])
+  })
+
+  it('refuses a strict-download CDN provider behind a proxy before any paid request', async () => {
+    await credential('ARK_API_KEY', 'ark-key-0123456789')
+    let requests = 0
+    const ark = await serve(() => { requests++; return { id: 'cgt-1' } })
+    const config = { seedreamBaseURL: ark + '/api/v3', seedreamVideoModel: 'doubao-seedance-2-0-260128', saveVideoToWorkspace: false,
+      strictImageDownloads: true, providerProxies: { seedream: { mode: 'proxy' as const, url: 'http://127.0.0.1:9' } } }
+    await expect(prepareVideo(ctx, config, 'session', { prompt: 'a cat' })).rejects.toThrow(/Strict downloads cannot fetch Seedance results through a provider proxy/)
+    expect(requests).toBe(0)
   })
 
   it('resubmits only when the relay could not be reached', async () => {

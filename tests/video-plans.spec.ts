@@ -12,11 +12,12 @@ import { createVideoPlans, registerPlanTool } from '../src/video-plans.js'
 import { videoPlanDefinition } from '../src/client/video-plan-card.js'
 import { repartition } from '../src/client/video-board.js'
 import { storeVideo } from '../src/video-store.js'
-import { prepareVideo } from '../src/video-tools.js'
+import { savePending } from '../src/video-pending.js'
+import { prepareVideo, resumeVideo } from '../src/video-tools.js'
 import type { VideoStudioInput } from '../src/shared.js'
 
 vi.mock('../src/workspace-save.js', () => ({ getDshWorkspacesFull: async () => [] }))
-vi.mock('../src/video-tools.js', async original => ({ ...await original<typeof import('../src/video-tools.js')>(), prepareVideo: vi.fn() }))
+vi.mock('../src/video-tools.js', async original => ({ ...await original<typeof import('../src/video-tools.js')>(), prepareVideo: vi.fn(), resumeVideo: vi.fn() }))
 
 const model = 'gemini-omni-1.2-flash'
 const input: VideoStudioInput = { provider: 'google', prompt: 'Coastal train', size: '9:16', shots: ['Establish', 'Pull back'], shotSeconds: [10, 8] }
@@ -236,5 +237,106 @@ describe('shared video plans', () => {
     const keep = await revise({ ...input, shots: ['Establish','Move'] }, fork)
     expect(keep.reuse).toEqual([0])
     expect((await revise({ ...input, shotSeconds: [11,7] }, keep)).reuse).toBeUndefined()
+  })
+
+  it('rejects aspect ratios that Gemini Omni cannot render when the plan is saved', async () => {
+    const plans = createVideoPlans(ctx, current)
+    await expect(plans.access(randomUUID(), { action: 'save', input: { ...input, size: '1:1' }, revision: 0, model }, 'owner'))
+      .rejects.toThrow(/Invalid video draft: ratio/)
+  })
+
+  it('requires a new review when the saved endpoint or credential slot changes before submission', async () => {
+    let config: Record<string, unknown> = { googleVideoModel: model }
+    const plans = createVideoPlans(ctx, () => config)
+    const id = randomUUID()
+    const saved = await plans.access(id, { action: 'save', revision: 0, input, model }, 'owner')
+    config = { ...config, googleEndpoint: 'https://other.example/v1beta' }
+    await expect(plans.access(id, { action: 'generate', revision: saved.revision })).rejects.toThrow(/endpoint or credential changed/)
+    config = { googleVideoModel: model, videoChannels: { google: { model, baseURL: saved.sourceEndpoint!, keyRef: 'DSH_VIDEO_GEN_GOOGLE_KEY_ROTATED' } } }
+    await expect(plans.access(id, { action: 'generate', revision: saved.revision })).rejects.toThrow(/endpoint or credential changed/)
+    expect(prepareVideo).not.toHaveBeenCalled()
+  })
+
+  it('reports downloaded bytes for a plan task in the field the Studio reads', async () => {
+    const id = randomUUID()
+    const plans = createVideoPlans(ctx, current)
+    const saved = await plans.access(id, { action: 'save', revision: 0, input, model }, 'owner')
+    const task = { id: randomUUID(), owner: 'owner', model, createdAt: 1, status: 'downloading', downloadedBytes: 2048, warnings: [] }
+    vi.mocked(prepareVideo).mockResolvedValueOnce({ task, run: () => ({ done: new Promise(() => {}) }) } as never)
+    await plans.access(id, { action: 'generate', revision: saved.revision })
+    expect((await plans.access(id, { action: 'read' }, 'owner')).task).toMatchObject({ downloadedBytes: 2048 })
+  })
+
+  /** A plan whose task was running when DSH stopped. */
+  async function interruptedPlan() {
+    const id = randomUUID()
+    const plans = createVideoPlans(ctx, current)
+    const saved = await plans.access(id, { action: 'save', revision: 0, input, model }, 'owner')
+    const task = { id: randomUUID(), owner: 'owner', model, createdAt: 1, status: 'processing', warnings: [], shotCount: 2 }
+    vi.mocked(prepareVideo).mockResolvedValueOnce({ task, run: () => ({ done: new Promise(() => {}) }) } as never)
+    await plans.access(id, { action: 'generate', revision: saved.revision })
+    expect(vi.mocked(prepareVideo).mock.calls.at(-1)?.[3]).toMatchObject({ planId: id })
+    return { id, task }
+  }
+  const tracking = (id: string) => ({ task: { id, owner: 'owner', model, createdAt: 1, status: 'processing', warnings: [], shotCount: 2 },
+    run: () => ({ done: new Promise(() => {}) }) }) as never
+
+  it('tracks accepted upstream work again when the plan is read after a restart', async () => {
+    const { id, task } = await interruptedPlan()
+    vi.mocked(resumeVideo).mockResolvedValueOnce(tracking(task.id))
+    const restarted = createVideoPlans(ctx, current)
+    const plan = await restarted.access(id, { action: 'read' }, 'owner')
+    expect(plan.task).toMatchObject({ task_id: task.id, status: 'processing' })
+    expect(plan.task?.error).toBeUndefined()
+    expect(resumeVideo).toHaveBeenCalledWith(ctx, expect.anything(), 'owner', task.id, expect.any(Function))
+    // The task is live again, so a second read does not start another tracker.
+    await restarted.access(id, { action: 'read' }, 'owner')
+    expect(resumeVideo).toHaveBeenCalledTimes(1)
+    expect(prepareVideo).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks a failed plan whose accepted work can still be finished and finishes it on request', async () => {
+    const { id, task } = await interruptedPlan()
+    // Both clips are stored and only the join is missing.
+    await savePending({ kind: 'film', id: task.id, owner: 'owner', provider: 'google', model, endpoint: 'https://example.invalid',
+      prompt: input.prompt, shots: input.shots!, done: { 0: randomUUID(), 1: randomUUID() }, createdAt: Date.now() })
+    const restarted = createVideoPlans(ctx, current)
+    // Tracking cannot start yet, for example because the key is missing.
+    vi.mocked(resumeVideo).mockRejectedValue(new Error('requires the API key'))
+    const plan = await restarted.access(id, { action: 'read' }, 'owner')
+    expect(plan.task).toMatchObject({ status: 'failed', resumable: true })
+    await expect(restarted.access(id, { action: 'resume' })).rejects.toThrow('requires the API key')
+    vi.mocked(resumeVideo).mockReset().mockResolvedValueOnce(tracking(task.id))
+    expect((await restarted.access(id, { action: 'resume' })).task).toMatchObject({ status: 'processing' })
+    expect(prepareVideo).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a free finish when nothing was accepted upstream', async () => {
+    const { id } = await interruptedPlan()
+    const restarted = createVideoPlans(ctx, current)
+    const plan = await restarted.access(id, { action: 'read' }, 'owner')
+    expect(plan.task).toMatchObject({ status: 'failed', error: expect.stringContaining('Tracking interrupted') })
+    expect(plan.task?.resumable).toBeUndefined()
+    await expect(restarted.access(id, { action: 'resume' })).rejects.toThrow(/Nothing is left to finish/)
+  })
+
+  it('keeps checkpointed paid clips available after a restart', async () => {
+    const id = randomUUID()
+    const plans = createVideoPlans(ctx, current)
+    const saved = await plans.access(id, { action: 'save', revision: 0, input, model }, 'owner')
+    const clip = { model, prompt: 'first shot', width: 720, height: 1280, seconds: 8, bytes: 1,
+      id: randomUUID(), filmId: randomUUID(), shotIndex: 1, shotCount: 2, createdAt: 1, warnings: [] }
+    const task = { id: randomUUID(), owner: 'owner', model, createdAt: 1, status: 'processing', warnings: [],
+      shotCount: 2, clips: [clip] }
+    vi.mocked(prepareVideo).mockResolvedValueOnce({ task, run: () => ({ done: new Promise(() => {}) }) } as never)
+    await plans.access(id, { action: 'generate', revision: saved.revision })
+    const persist = vi.mocked(prepareVideo).mock.calls.at(-1)?.[3] as { persist?: () => Promise<void> } | undefined
+    await persist?.persist?.()
+
+    const restarted = createVideoPlans(ctx, current)
+    const replay = await restarted.access(id, { action: 'read' }, 'owner')
+    expect(replay.task).toMatchObject({ status: 'failed', clips: [clip], finished_shots: 1 })
+    const continuation = await restarted.access(id, { action: 'fork', revision: replay.revision, redo: -1 })
+    expect(continuation.reuse).toEqual([0])
   })
 })

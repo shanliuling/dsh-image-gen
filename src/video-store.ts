@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { videoInfo } from './video-mp4.js'
 import { MAX_VIDEO_BYTES } from './video-api.js'
 import { prepareWorkspaceImageDir } from './workspace-save.js'
-import { resolveDshHome } from './vault-store.js'
+import { resolveDshHome } from './dsh-home.js'
 import type { VideoAsset, VideoHistoryAsset } from './shared.js'
 
 type VideoSource =
@@ -57,7 +57,7 @@ export async function readVideo(id: string): Promise<StoredVideo | undefined> {
 }
 
 /** Only surface workbench outputs here. Chat results are scoped to their session. */
-export async function videoHistory(owner: string): Promise<VideoHistoryAsset[]> {
+async function readVideoHistory(owner?: string): Promise<VideoHistoryAsset[]> {
   const dir = videoDir()
   const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return []
@@ -67,13 +67,22 @@ export async function videoHistory(owner: string): Promise<VideoHistoryAsset[]> 
   for (const name of names) {
     if (!name.endsWith('.json')) continue
     const record = await readVideo(name.slice(0, -5)).catch(() => undefined)
-    if (record?.owner === owner && record.asset?.id + '.json' === name) {
+    if (record && (owner === undefined || record.owner === owner) && record.asset?.id + '.json' === name) {
         assets.push({ ...record.asset, ...(record.clipIds?.length ? { clipIds: record.clipIds } : {}),
           ...(record.reference ? { reference: record.reference } : {}),
           ...(record.storyboard ? { storyboard: record.storyboard } : {}) })
     }
   }
   return assets.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+export async function videoHistory(owner: string): Promise<VideoHistoryAsset[]> {
+  return readVideoHistory(owner)
+}
+
+/** Gallery metadata shared by browser profiles on this DSH process. */
+export async function videoGalleryHistory(): Promise<VideoHistoryAsset[]> {
+  return readVideoHistory()
 }
 
 /** Spool once so an unwritable workspace never requires a second upstream download. */

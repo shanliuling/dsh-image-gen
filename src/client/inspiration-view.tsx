@@ -4,6 +4,7 @@ import { INSPIRATION_ROUTE } from '../shared.js'
 import type { InspirationCase, InspirationCatalog, InspirationSource } from '../inspiration.js'
 import { clearInspirationImageCache, evictInspirationImage, fetchInspirationImage } from './inspiration-image-cache.js'
 import { loadCachedInspirationCatalog, saveCachedInspirationCatalog } from './inspiration-catalog-cache.js'
+import { uiLanguage } from './locale-language.js'
 import {
   BAOYU_COMPOSER_SOURCE_ID,
   BAOYU_DEFAULT_SELECTION,
@@ -144,7 +145,7 @@ const COPY = {
 type CopyKey = keyof typeof COPY.zh
 
 export const InspirationView: FC<{ locale?: LocaleService | undefined; onUsePrompt(prompt: string): void; onUseReference?: ((file: File, prompt: string) => void) | undefined }> = ({ locale, onUsePrompt, onUseReference }) => {
-  const [language, setLanguage] = useState<Language>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
+  const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
   const [activeSourceId, setActiveSourceId] = useState('')
   const [baoyuSelection, setBaoyuSelection] = useState<BaoyuSelection>(BAOYU_DEFAULT_SELECTION)
@@ -172,7 +173,7 @@ export const InspirationView: FC<{ locale?: LocaleService | undefined; onUseProm
 
   useEffect(() => {
     if (!locale?.subscribe) return
-    return locale.subscribe(() => setLanguage(locale.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh'))
+    return locale.subscribe(() => setLanguage(uiLanguage(locale.getSnapshot?.().active)))
   }, [locale])
 
   const t = (key: CopyKey, values?: Record<string, string>) => {

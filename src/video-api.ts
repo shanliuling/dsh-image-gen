@@ -1,7 +1,8 @@
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
-import { downloadPublicImage } from './public-image-download.js'
+import { streamPublicFile } from './public-image-download.js'
 import { assertStrictDownloadTransport, type ProviderTransport } from './provider-transport.js'
 import { redactSecrets } from './redact.js'
+import { videoEndpointProblem } from './video-config.js'
 
 export interface VideoRequest {
   reference?: { data: string; mediaType: string }
@@ -19,8 +20,18 @@ export interface VideoState {
   url?: string
 }
 
+/**
+ * The provider reported that the task itself failed or was cancelled. Polling
+ * it again cannot succeed, unlike a transport error or a tracking timeout.
+ */
+export class VideoTaskFailed extends Error {}
+
 export interface VideoApi {
-  submit(input: VideoRequest, signal: AbortSignal): Promise<VideoState & { id: string }>
+  /**
+   * Start one paid task. `ephemeral` marks an ID that only this process can
+   * follow, so the task cannot be tracked again after tracking stops.
+   */
+  submit(input: VideoRequest, signal: AbortSignal): Promise<VideoState & { id: string; ephemeral?: boolean }>
   poll(id: string, signal: AbortSignal): Promise<VideoState>
   download(id: string, signal: AbortSignal, url?: string): Promise<AsyncIterable<Uint8Array>>
 }
@@ -35,6 +46,14 @@ export interface VideoApiOptions {
 export type Json = Record<string, unknown>
 
 export const MAX_VIDEO_BYTES = 256 * 1024 * 1024
+
+/** Credential-bearing video requests may use HTTP only for an explicit local loopback service. */
+export function assertSecureVideoEndpoint(value: string, credentialBearing = true): URL {
+  const problem = videoEndpointProblem(value, credentialBearing)
+  if (problem === 'invalid') throw new Error('Invalid video endpoint')
+  if (problem === 'insecure') throw new Error('Video API credentials require an HTTPS endpoint. HTTP is allowed only for localhost.')
+  return new URL(value.trim())
+}
 
 const STATUSES: Record<string, VideoState['status'] | 'failed'> = {
   queued: 'queued', pending: 'queued', submitted: 'queued',
@@ -114,8 +133,7 @@ function detail(value: Json): string {
 }
 
 export function videoHttp({ base, key, transport, strictDownloads }: VideoApiOptions) {
-  const root = new URL(base.trim())
-  if (!['http:', 'https:'].includes(root.protocol) || root.username || root.password || root.search || root.hash) throw new Error('Invalid video endpoint')
+  const root = assertSecureVideoEndpoint(base, key.trim().length > 0)
   root.pathname = root.pathname.replace(/\/+$/, '')
   const clean = (text: unknown) => redactSecrets(String(text), key).slice(0, 600)
 
@@ -154,24 +172,30 @@ export function videoHttp({ base, key, transport, strictDownloads }: VideoApiOpt
     },
     state(raw: unknown, error: unknown, url: unknown): VideoState {
       const status = videoStatus(raw)
-      if (status === 'failed') throw new Error('Video generation failed: ' + clean(typeof error === 'string' ? error : detail({ error })))
+      if (status === 'failed') throw new VideoTaskFailed('Video generation failed: ' + clean(typeof error === 'string' ? error : detail({ error })))
       if (!status) throw new Error('Unexpected video status: ' + clean(String(raw)))
       if (status !== 'completed') return { status, warnings: [] }
       if (typeof url !== 'string' || !url) throw new Error('Video API reported completion without a video URL')
       return { status, warnings: [], url }
     },
     // The key only travels to the API origin. Result links on a CDN are fetched without it.
+    // A link on the configured API origin reaches the destination the user chose
+    // and the API calls already use, with redirects refused. Strict downloads
+    // pin only provider-chosen hosts to a public HTTPS address, so a local
+    // ComfyUI server or a loopback relay keeps delivering its own results.
     async fetchUrl(value: string | undefined, signal: AbortSignal, headers?: Record<string, string>) {
       let url: URL | undefined
       try { url = new URL(value ?? '', root.href + '/') } catch { /* Reported below. */ }
       if (!value || !url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Video API returned an invalid video URL')
-      const own = url.origin === root.origin
-      if (strictDownloads && !own) {
+      if (url.origin === root.origin) return chunks(await send('Download video', url.href, signal, { headers }), MAX_VIDEO_BYTES)
+      if (strictDownloads) {
         assertStrictDownloadTransport(transport)
-        const { data } = await downloadPublicImage(url.href, { maxBytes: MAX_VIDEO_BYTES, signal, headers: { accept: 'video/mp4,*/*' } })
-        return (async function* () { yield data })()
+        if (url.protocol !== 'https:' || (url.port && url.port !== '443')) {
+          throw new Error('Strict downloads require the video result link to use public HTTPS on port 443')
+        }
+        return streamPublicFile(url.href, { maxBytes: MAX_VIDEO_BYTES, signal, timeoutMs: 0, headers: { accept: 'video/mp4,*/*' } })
       }
-      return chunks(await send('Download video', url.href, signal, own ? { headers } : { redirect: 'follow' }), MAX_VIDEO_BYTES)
+      return chunks(await send('Download video', url.href, signal, { redirect: 'follow' }), MAX_VIDEO_BYTES)
     },
   }
 }
@@ -188,7 +212,7 @@ export function openaiVideoApi(options: VideoApiOptions): VideoApi {
   const headers = { authorization: 'Bearer ' + options.key }
   const check = (data: Json) => {
     const status = videoStatus(data.status)
-    if (status === 'failed' || data.error) throw new Error('Video generation failed: ' + http.clean(http.detail(data)))
+    if (status === 'failed' || data.error) throw new VideoTaskFailed('Video generation failed: ' + http.clean(http.detail(data)))
     if (!status) throw new Error('Unexpected video status: ' + http.clean(String(data.status)))
     const warnings = Array.isArray(data.warnings) ? data.warnings.slice(0, 10).map(http.clean) : []
     // Relays report the finished file under different names. /content stays the first choice.

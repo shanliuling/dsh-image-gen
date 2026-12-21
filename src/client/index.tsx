@@ -63,8 +63,8 @@ import {
   type SubscriptionProvider,
 } from '../shared.js'
 import {
-  DEFAULT_VIDEO_RELAY, VIDEO_ENDPOINTS, defaultVideoKeyRef, isLegacyVideoKeyRef,
-  videoDisplayLabels, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
+  DEFAULT_VIDEO_RELAY, VIDEO_ENDPOINTS, assertUniqueVideoCredentialRefs, defaultVideoKeyRef, isLegacyVideoKeyRef,
+  releasableVideoSlot, videoCredentialRefForWrite, videoDisplayLabels, videoEndpointProblem, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
 } from '../video-config.js'
 import { inspectVideoWorkflow, usableVideoWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../comfyui-workflow.js'
 import { saveGalleryItem } from './gallery-store.js'
@@ -74,6 +74,7 @@ export { GeneratedImageCard, GeneratedImagesCard, PromotedImageResultNode } from
 import { DICT, type DictKey } from './plugin-i18n.js'
 import { PLUGIN_STYLE } from './plugin-style.js'
 import { GIF_STYLE } from './gif-style.js'
+import { uiLanguage } from './locale-language.js'
 import { createCanvasSessionSelection, startConversationLandings, type CanvasSessions, type CanvasSessionSelection } from './tl/conversation-landings.js'
 import { STUDIO_STYLE } from './studio-style.js'
 import { TL_CSS } from './tl/tl-css.js'
@@ -510,7 +511,7 @@ export function apply(ctx: Context): void {
     order: 20,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Visual Studio' : '视觉创作'
+      return uiLanguage(active) === 'en' ? 'Visual Studio' : '视觉创作'
     },
     inject: () => ({ locale, credentialEvents, selection }),
   }, GalleryViewTab))
@@ -534,7 +535,7 @@ export function apply(ctx: Context): void {
     order: 15,
     label: () => {
       const active = locale?.getSnapshot?.()?.active
-      return active?.startsWith('en') ? 'Visual Studio' : '视觉创作'
+      return uiLanguage(active) === 'en' ? 'Visual Studio' : '视觉创作'
     },
   }, ImageGenSidebarIcon))
 
@@ -552,7 +553,7 @@ export function apply(ctx: Context): void {
       const sidebarTabs = owner.get('sidebarRightTabs') as SidebarRightTabsFace
       const sidebarTitle = (): string => {
         const active = locale?.getSnapshot?.()?.active
-        return active?.startsWith('en') ? 'Image Studio' : '图像工作台'
+        return uiLanguage(active) === 'en' ? 'Image Studio' : '图像工作台'
       }
       // Stage one - the page type. The guide entry is the only one registered
       // (the shipped guide declares none), so `defaultSeed` lands every new
@@ -672,6 +673,8 @@ interface ProviderRowState extends ChannelDraft {
   testResult: ProbeOutcome | undefined
   fetchingModels: boolean
   modelOptions: string[]
+  /** Relay ids the image-model classifier does not recognize. Shown for explicit selection, never saved in bulk. */
+  otherModelOptions: string[]
   modelFetchMessage: string
   modelFetchIsError: boolean
   saving: boolean
@@ -721,7 +724,7 @@ interface VideoRowState extends ChannelDraft {
 
 /** A migrated row can still point at a credential owned by the image channel. */
 function canClearVideoKey(row: VideoRowState): boolean {
-  return row.keyRef !== undefined && row.keyRef === defaultVideoKeyRef(row.provider, row.channel)
+  return row.keyRef !== undefined && row.keyRef.startsWith('DSH_VIDEO_GEN_')
     && row.keyInfo?.writable !== false && row.keyStatus === 'configured'
 }
 
@@ -753,6 +756,7 @@ function emptyProviderRow(): ProviderRowState {
     testResult: undefined,
     fetchingModels: false,
     modelOptions: [],
+    otherModelOptions: [],
     modelFetchMessage: '',
     modelFetchIsError: false,
     saving: false,
@@ -1005,7 +1009,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [health, setHealth] = useState<SettingsHealth>()
   const state = settingsState(snapshot, health)
   const settingsWritable = state === 'ready'
-  const [lang, setLang] = useState(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const [lang, setLang] = useState(() => uiLanguage(props.locale?.getSnapshot?.()?.active))
   const [defaultProvider, setDefaultProvider] = useState<Provider>(() => props.scope.getSnapshot().value?.provider ?? 'google')
   const [defaultVideoSource, setDefaultVideoSource] = useState(() => props.scope.getSnapshot().value?.videoSource ?? '')
   const [providerMessage, setProviderMessage] = useState('')
@@ -1048,6 +1052,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [rows, setRows] = useState<ProviderRows>(() => rowsFromSettings(props.scope.getSnapshot().value))
   const [videoRowsState, setVideoRowsState] = useState<VideoRows>(() => videoRowsFromSettings(props.scope.getSnapshot().value))
   const videoWrites = useRef(Promise.resolve())
+  // Model discovery can finish for two providers at the same time. Serialize
+  // the read/merge/write so each save starts from the latest accepted map.
+  const imageModelWrites = useRef(Promise.resolve())
   const defaultVideoEditor = useRef<HTMLDivElement>(null)
   // Last persisted derivation per row: a field is only re-adopted while the
   // draft still mirrors it, so unrelated snapshot changes (a proxy-only save)
@@ -1088,7 +1095,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   }, [open, snapshot.status, snapshot.mode])
   useEffect(() => {
     return props.locale?.subscribe?.(() => {
-      setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+      setLang(uiLanguage(props.locale?.getSnapshot?.()?.active))
     })
   }, [props.locale])
   const credentialEvents = props.credentialEvents
@@ -1507,16 +1514,21 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         await saveSetting(modelFieldOf(provider), row.model)
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
         if (provider !== 'openai-compat' && !isSubscriptionProvider(provider)) {
-          const imageModels = { ...(snapshot.value?.imageModels ?? {}) }
-          const selected = [...new Set([
-            ...(imageModels[provider] ?? []),
-            ...row.models,
-            ...row.modelOptions,
-            row.model,
-          ].map(model => model.trim()).filter(Boolean))]
-          if (selected.length > 0) imageModels[provider] = selected
-          else delete imageModels[provider]
-          await saveSetting('imageModels', imageModels)
+          const operation = imageModelWrites.current.then(async () => {
+            const latest = props.scope.getSnapshot().value?.imageModels ?? {}
+            const imageModels = { ...latest }
+            const selected = [...new Set([
+              ...(imageModels[provider] ?? []),
+              ...row.models,
+              ...row.modelOptions,
+              row.model,
+            ].map(model => model.trim()).filter(Boolean))]
+            if (selected.length > 0) imageModels[provider] = selected
+            else delete imageModels[provider]
+            await saveSetting('imageModels', imageModels)
+          })
+          imageModelWrites.current = operation.catch(() => {})
+          await operation
         }
         if (provider === 'google') await saveSetting('googleNative', row.googleNative)
         if (provider === 'openai') await saveSetting('openaiSizes', sizeTable)
@@ -1574,33 +1586,70 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return write
   }
 
+  // Clear a video-owned slot that no saved row refers to: the key a save
+  // replaced, or a new slot whose settings write failed. Best effort, because a
+  // leftover slot is never read.
+  const releaseVideoSlot = async (slot: string | undefined): Promise<void> => {
+    const unset = props.credentials.unset
+    if (!unset || !releasableVideoSlot(slot, videoRows((props.scope.getSnapshot().value ?? {}) as Config)) || !credentialsAvailable()) return
+    try { await unset(slot) } catch { /* The slot stays until the user clears it. */ }
+  }
+
+  // Whether the row's video-owned slot may hold a key. Only a slot known to be
+  // empty is written in place; a status that is still unknown is looked up, and
+  // a failed lookup counts as in use.
+  const videoSlotInUse = async (row: VideoRowState): Promise<boolean> => {
+    const ref = row.keyRef
+    // A row that never named a slot has nothing in use to replace.
+    if (ref === undefined || !ref.startsWith('DSH_VIDEO_GEN_') || row.keyStatus === 'missing') return false
+    if (row.keyStatus === 'configured' || !credentialsAvailable()) return true
+    try {
+      const response = await props.credentials.describe([ref])
+      return !response.ok || response.value?.[ref]?.configured === true
+    } catch { return true }
+  }
+
   const copyVideoCredential = async (id: string): Promise<void> => {
     const row = videoRowsState[id]
     if (!row || row.saving || row.testing || !settingsWritable) return
     const source = imageCredentialRefForVideo(row, snapshot.value)
-    const target = defaultVideoKeyRef(row.provider, row.channel)
+    const replaceActive = await videoSlotInUse(row)
+    const target = videoCredentialRefForWrite(row.provider, row.channel, row.keyRef, replaceActive)
     if (source === undefined || target === undefined || target === source) {
       updateVideoRow(id, { message: t('videoCredentialCopyUnavailable'), messageIsError: true })
       return
     }
-    const replacing = row.keyInput ? 'copyOverwrite' : row.keyStatus === 'configured' && row.keyRef === target ? 'copyReplaceSaved' : undefined
+    const replacing = row.keyInput ? 'copyOverwrite' : replaceActive ? 'copyReplaceSaved' : undefined
     if (replacing && !window.confirm(t(replacing))) return
     updateVideoRow(id, { saving: true, message: '', messageIsError: false, testResult: undefined })
     try {
       // Copy only the credential. Unsaved endpoint/model edits still require Save.
       const initial = persistedVideoRows.current[id] ?? row
+      const config = (props.scope.getSnapshot().value ?? {}) as Config
+      const currentEntry: VideoChannelSettings = config.videoChannels?.[id] ?? {
+        label: initial.label, model: initial.model, baseURL: initial.baseURL,
+        keyRef: undefined,
+        extraBody: parseExtraFields(initial.extraText, t('editExtraInvalid')),
+      }
+      assertUniqueVideoCredentialRefs(videoRows({ ...config,
+        videoChannels: { ...(config.videoChannels ?? {}), [id]: { ...currentEntry, keyRef: target! } },
+      }))
       const response = await fetch(VIDEO_CREDENTIAL_COPY_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ from: source, to: target }),
       })
       const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string }
       if (!response.ok || result.ok !== true) throw new Error(t(result.error === 'source-credential-missing' ? 'copySourceMissing' : 'videoCredentialCopyFailed'))
-      // The target has already changed, even if saving the reference later fails.
+      // A fresh target keeps the active row and credential untouched if the
+      // settings writer fails after the copy succeeds.
       updateVideoRow(id, { keyInput: '' })
-      await writeVideoChannel(id, previous => ({ ...(previous ?? {
-        label: initial.label, model: initial.model, baseURL: initial.baseURL,
-        extraBody: parseExtraFields(initial.extraText, t('editExtraInvalid')),
-      }), keyRef: target }))
+      try {
+        await writeVideoChannel(id, previous => ({ ...(previous ?? currentEntry), keyRef: target }))
+      } catch (cause) {
+        if (target !== row.keyRef) await releaseVideoSlot(target)
+        throw cause
+      }
+      if (target !== row.keyRef) await releaseVideoSlot(row.keyRef)
       updateVideoRow(id, { keyRef: target, keyStatus: 'configured', message: t('videoCredentialCopied'), messageIsError: false })
     } catch (cause) {
       updateVideoRow(id, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
@@ -1626,34 +1675,54 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           throw new Error(t('videoChannelNameDuplicate'))
         }
       }
+      // The host refuses to send a key to a plaintext remote endpoint. Say so at
+      // save time instead of at the first test or paid submission.
+      const endpointProblem = row.baseURL.trim() ? videoEndpointProblem(row.baseURL, row.provider !== 'comfyui') : undefined
+      if (endpointProblem !== undefined) throw new Error(t(endpointProblem === 'insecure' ? 'videoEndpointInsecure' : 'videoEndpointInvalid'))
       const extraBody = parseExtraFields(row.extraText, t('editExtraInvalid'))
       const independentKeyRef = defaultVideoKeyRef(row.provider, row.channel)
       // Keep a legacy image-side reference usable until the user enters a new
       // key or explicitly uses the copy action. Saving an unrelated video
       // field must not silently point the row at an empty credential slot.
       const hasNewKey = row.keyInput.trim().length > 0
+      const replaceActive = hasNewKey && await videoSlotInUse(row)
       const keyRef = hasNewKey
-        ? independentKeyRef
+        ? videoCredentialRefForWrite(row.provider, row.channel, row.keyRef, replaceActive)
         : row.keyRef ?? independentKeyRef
-      const entry = {
+      const entry: VideoChannelSettings = {
         model: row.model.trim(),
         label: row.label.trim(),
         baseURL: row.baseURL.trim(),
-        ...(keyRef === undefined ? {} : { keyRef }),
+        keyRef,
         extraBody,
         ...(row.provider === 'comfyui' ? {
           workflows: checkedWorkflows(row.workflows, row.model.trim()),
           timeoutMs: Math.min(3600, Math.max(600, Math.round(row.timeoutSeconds))) * 1000,
         } : {}),
       }
-      // Never publish a new reference before the credential service accepts it.
+      const config = (props.scope.getSnapshot().value ?? {}) as Config
+      const nextChannels = { ...(config.videoChannels ?? {}), [id]: entry }
+      // A credential slot must have one enabled video owner before either row
+      // can save or clear it.
+      assertUniqueVideoCredentialRefs(videoRows({ ...config, videoChannels: nextChannels }))
+      // Write a replacement credential into a fresh slot. The old active slot
+      // stays untouched if either the credential service or settings writer
+      // rejects the save.
       if (hasNewKey) {
         if (keyRef === undefined) throw new Error(t('comfyuiNoKey'))
         if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
         const response = await props.credentials.set(keyRef, row.keyInput.trim())
         if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
       }
-      await writeVideoChannel(id, () => entry)
+      try {
+        await writeVideoChannel(id, () => entry)
+      } catch (cause) {
+        // The settings were not saved, so nothing refers to a newly written slot.
+        if (hasNewKey && keyRef !== row.keyRef) await releaseVideoSlot(keyRef)
+        throw cause
+      }
+      // The replaced key must not stay readable after the user rotated it.
+      if (hasNewKey && keyRef !== row.keyRef) await releaseVideoSlot(row.keyRef)
       updateVideoRow(id, {
         keyRef, dirty: false, workflowIndex: undefined, draftOnly: false, message: t('saved'), messageIsError: false, testResult: undefined,
         ...(hasNewKey ? { keyInput: '', keyStatus: 'configured' as const } : {}),
@@ -1841,13 +1910,16 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         body: JSON.stringify({ ...imageProbeTarget(provider, channel), action: 'models' }),
       })
       if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
-      const payload = await response.json() as { ok: boolean; models?: unknown; reason?: string; message?: string }
+      const payload = await response.json() as { ok: boolean; models?: unknown; otherModels?: unknown; reason?: string; message?: string }
       if (payload.ok && Array.isArray(payload.models)) {
         const models = payload.models.filter((id): id is string => typeof id === 'string')
+        const otherModels = Array.isArray(payload.otherModels) ? payload.otherModels.filter((id): id is string => typeof id === 'string') : []
+        const found = models.length > 0 ? t('modelsFound', { n: String(models.length) }) : t('modelsNone')
         updateRow(target, {
           modelOptions: models,
-          modelFetchMessage: models.length > 0 ? t('modelsFound', { n: String(models.length) }) : t('modelsNone'),
-          modelFetchIsError: models.length === 0,
+          otherModelOptions: otherModels,
+          modelFetchMessage: otherModels.length > 0 ? found + t('otherModelsFound', { n: String(otherModels.length) }) : found,
+          modelFetchIsError: models.length === 0 && otherModels.length === 0,
         })
       } else if (payload.reason === 'missing-key') {
         updateRow(target, { modelFetchMessage: t('badgeMissing'), modelFetchIsError: true })
@@ -1892,6 +1964,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
     updateVideoRow(id, { saving: true, message: '', messageIsError: false })
     try {
+      assertUniqueVideoCredentialRefs(videoRows((props.scope.getSnapshot().value ?? {}) as Config))
       const response = await props.credentials.unset(row.keyRef)
       if (!response.ok) throw new Error(response.error?.message ?? t('clearKeyFailed'))
       updateVideoRow(id, { keyStatus: 'missing', keyInput: '', testResult: undefined, message: t('keyCleared'), messageIsError: false })
@@ -2276,6 +2349,23 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               </div>
               <span className="dsh-ig-hint">{t('fetchedModelsHint')}</span>
             </div>
+          ) : null}
+          {row.otherModelOptions.length > 0 ? (
+            <details className="dsh-ig-field">
+              <summary className="dsh-ig-label">{t('otherModels', { n: String(row.otherModelOptions.length) })}</summary>
+              <div className="dsh-ig-fetched-model-picker" role="list">
+                {row.otherModelOptions.map(id => {
+                  const isDefault = row.model.trim() === id
+                  return (
+                    <button type="button" className={`dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id} aria-pressed={isDefault} disabled={row.saving || row.testing || !settingsWritable} onClick={() => { update({ model: id }) }}>
+                      <span>{id}</span>
+                      {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
+                    </button>
+                  )
+                })}
+              </div>
+              <span className="dsh-ig-hint">{t('otherModelsHint')}</span>
+            </details>
           ) : null}
           <div className="dsh-ig-provider-advanced">
             <button

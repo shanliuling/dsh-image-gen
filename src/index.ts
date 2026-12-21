@@ -34,7 +34,7 @@ import { type ResolvedReferenceImage, resolveReferenceImages } from './reference
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, registerSubscriptionRoutes, subscriptionToolParameters, SubscriptionManager } from './subscription.js'
-import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
+import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
@@ -57,6 +57,7 @@ import { createVideoPlans, registerPlanTool } from './video-plans.js'
 import { videoStudioHandler } from './video-studio-route.js'
 import { videoCredentialCopyHandler } from './video-credential-route.js'
 import { readVideoForZip, serveVideo } from './video-store.js'
+import { galleryRoute } from './gallery-route.js'
 
 export { Config } from './config.js'
 export { IMAGE_ROUTE, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, imageAttachmentFromMeta } from './image-route.js'
@@ -378,6 +379,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       handler: (req, res) => serveImage(req, res, { readImage: ref => ctx.attachments.readImage(ref) }),
     }), 'dsh-image-gen: image route')
     webCtx.effect(() => register({
+      kind: 'exact', path: GALLERY_ROUTE,
+      handler: galleryRoute(),
+    }), 'dsh-image-gen: gallery route')
+    webCtx.effect(() => register({
       kind: 'exact', path: THUMB_ROUTE,
       handler: (req, res) => serveThumb(req, res, {
         readImageRequest: (ref, target, signal) => ctx.attachments.readImageRequest(ref, target, signal),
@@ -452,6 +457,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       kind: 'exact', path: SAVE_WORKSPACE_ROUTE,
       handler: (req, res) => serveSaveWorkspace(req, res, {
         readImage: ref => ctx.attachments.readImage(ref),
+        readOriginal: (key, mediaType) => readOriginal(vaultConfig(), key, mediaType),
         saveToWorkspace: options => {
           if (options.workspaceRoot) {
             knownWorkspaceRoots.add(options.workspaceRoot)
@@ -527,23 +533,30 @@ export function apply(ctx: Context, config: Config = {}): void {
       scope.effect(() => scope.systemPrompt.context({
         name: 'dsh-image-gen:video', order: 61,
         text: () => {
-          const config = current()
-          if (!videoSources(config).some(source => source.ready)) return ''
-          let limits = 'Clip limits unknown. Follow model defaults for unspecified durations.'
-          try {
-            const source = selectVideoSource(config)
-            const r = durationRange(source.provider, source.model)
-            if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
-          } catch { /* The tool will ask the user to choose the channel. */ }
-          return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
-            + (hasVideoPlanner
-              ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
-              : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')
-            + ' Never resubmit failed paid work or inspect files unless asked.'
+          // The host assembles this text for every model request. A broken
+          // video configuration must disable this hint, never the agent turn.
+          try { return videoToolContext(current()) } catch (error) {
+            ctx.logger.warn(`dsh-image-gen: video prompt context unavailable: ${error instanceof Error ? error.message : String(error)}`)
+            return ''
+          }
         },
       }), 'dsh-image-gen: video tool context')
     })
   })
+  function videoToolContext(config: Config): string {
+    if (!videoSources(config).some(source => source.ready)) return ''
+    let limits = 'Clip limits unknown. Follow model defaults for unspecified durations.'
+    try {
+      const source = selectVideoSource(config)
+      const r = durationRange(source.provider, source.model)
+      if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
+    } catch { /* The tool will ask the user to choose the channel. */ }
+    return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
+      + (hasVideoPlanner
+        ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
+        : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')
+      + ' Never resubmit failed paid work or inspect files unless asked.'
+  }
   registerCanvasTools(ctx, canvasMirror, {
     // Materialization hook: view_canvas persists a screenshot only when the
     // model actually views it. The content-addressed store dedupes repeat
@@ -575,7 +588,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       channelPollsTask: input => channelPollsTask(current(), input),
       }),
     }), 'dsh-image-gen: studio route')
-    const serveInspiration = createInspirationRoute()
+    const serveInspiration = createInspirationRoute({
+      // Inspiration assets are public web resources. Reuse the configured
+      // OpenAI-compatible relay proxy as the general outbound web route so a
+      // blocked raw/CDN host can be reached without adding another credential.
+      getFetch: () => providerTransport(current().providerProxies, 'openai-compat')?.fetch ?? fetch,
+    })
     webCtx.effect(() => register({
       kind: 'prefix', path: INSPIRATION_ROUTE,
       handler: (req, res) => {

@@ -37,6 +37,7 @@ import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gall
 import { imageVersionKey } from './image-result-node.js'
 import { autoSaveStudioResult, canvasToolbarCenteredGridFitWidth, confirmedProviderSelection, keepSelection, keepStudioComparison, readStudioProviderParams, recreateStudioReferencePreview, rememberStudioProviderParams, resolveStudioProviderPicker, restoreStudioProviderParams, revokeStudioReferencePreviews, saveStudioGalleryEntry, studioDeleteNeedsTombstone, studioDeleteStillOwns, studioFormActionAfterConfigLoad, studioFormReference, studioProviderOutputParamsEqual, studioSession, studioUnmountView, writeStudioProviderParams, type StudioFormState, type StudioProviderOutputParams, type StudioProviderOutputParamsMap, type StudioViewState } from './studio-session.js'
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
+import { uiLanguage } from './locale-language.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
 import { clearStudioTlCanvases, StudioTlCanvas } from './tl/studio-tl-canvas.js'
@@ -217,7 +218,7 @@ export const StudioView: FC<{
   onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
 }> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
-  const [lang, setLang] = useState<'zh' | 'en'>(() => locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh')
+  const [lang, setLang] = useState<'zh' | 'en'>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
   const [configError, setConfigError] = useState<string | null>(null)
@@ -335,9 +336,9 @@ export const StudioView: FC<{
   const [notice, setNotice] = useState<string | null>(null)
 
   // Interactive Pan-Zoom Viewport State
-  const [zoom, setZoom] = useState(100)
-  const [fit, setFit] = useState(true)
-  const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [zoom, setZoom] = useState(() => restoredView?.zoom ?? 100)
+  const [fit, setFit] = useState(() => restoredView?.fit ?? true)
+  const [offset, setOffset] = useState<{ x: number; y: number }>(() => restoredView?.offset ?? { x: 0, y: 0 })
   const [isDragging, setIsDragging] = useState(false)
   const dragStartRef = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null)
   const hasDraggedRef = useRef(false)
@@ -346,7 +347,7 @@ export const StudioView: FC<{
   // 'infinite' mounts the tldraw editor. Defaults to 'preview' so existing
   // behaviour is untouched until the toggle is clicked; a caller may open the
   // infinite canvas directly (the right-sidebar studio variant does).
-  const [canvasSurface, setCanvasSurface] = useState<'preview' | 'infinite'>(initialCanvasSurface ?? 'preview')
+  const [canvasSurface, setCanvasSurface] = useState<'preview' | 'infinite'>(() => restoredView?.canvasSurface ?? initialCanvasSurface ?? 'preview')
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -508,7 +509,7 @@ export const StudioView: FC<{
     }
   }
 
-  useEffect(() => locale?.subscribe?.(() => setLang(locale.getSnapshot().active?.startsWith('en') ? 'en' : 'zh')), [locale])
+  useEffect(() => locale?.subscribe?.(() => setLang(uiLanguage(locale.getSnapshot().active))), [locale])
 
   // Latest form state for the config load, kept in refs so loadConfig's
   // identity stays stable and a refresh never re-runs the initial load.
@@ -636,8 +637,8 @@ export const StudioView: FC<{
 
   // Leaving the workbench no longer aborts the generation (#99): the session
   // keeps the request, and the view on screen is kept for the next mount.
-  const viewRef = useRef<StudioViewState>({ selected, currentBatch, selectedBatchIds, batchKind })
-  viewRef.current = { selected, currentBatch, selectedBatchIds, batchKind }
+  const viewRef = useRef<StudioViewState>({ selected, currentBatch, selectedBatchIds, batchKind, canvasSurface, zoom, fit, offset })
+  viewRef.current = { selected, currentBatch, selectedBatchIds, batchKind, canvasSurface, zoom, fit, offset }
   const formRef = useRef<StudioFormState | null>(null)
   formRef.current = {
     mode,
@@ -896,8 +897,9 @@ export const StudioView: FC<{
   }
 
   const showView = (next: StudioViewState) => {
-    viewRef.current = next
-    session.keepView(next)
+    const withViewport = { ...next, canvasSurface: canvasSurfaceRef.current, zoom, fit, offset }
+    viewRef.current = withViewport
+    session.keepView(withViewport)
     setCurrentBatch(next.currentBatch)
     setSelectedBatchIds(next.selectedBatchIds)
     setBatchKind(next.batchKind)
@@ -1218,11 +1220,14 @@ export const StudioView: FC<{
           model: entry.model,
         })))
       }
-      const view: StudioViewState | undefined = galleryEntries.length > 1
+      const baseView: StudioViewState | undefined = galleryEntries.length > 1
         ? { currentBatch: galleryEntries, selectedBatchIds: [galleryEntries[0]!.id], batchKind: manyKind, selected: galleryEntries[0]! }
         : galleryEntries.length === 1
           ? { currentBatch: null, selectedBatchIds: [], batchKind: null, selected: galleryEntries[0]! }
           : undefined
+      const view: StudioViewState | undefined = baseView === undefined ? undefined : {
+        ...baseView, canvasSurface: canvasSurfaceRef.current, zoom, fit, offset,
+      }
       const resultId = view?.selected?.id
       // Show the result before the gallery write. Cancel during that write
       // must not drop the image, and a failed write leaves it unsaved.
@@ -1461,6 +1466,7 @@ export const StudioView: FC<{
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               attachment: entry.attachment,
+              ...(entry.original ? { original: entry.original } : {}),
               ...(root ? { workspaceRoot: root } : {}),
             }),
           })
@@ -1524,14 +1530,17 @@ export const StudioView: FC<{
     session.dropResult(idToDelete)
     const tombstone = studioDeleteNeedsTombstone(isSelectedInGallery, session.saveStored(idToDelete))
     const remaining = currentBatch?.filter(item => item.id !== idToDelete) ?? null
-    const previousView: StudioViewState = { selected, currentBatch, selectedBatchIds, batchKind }
-    const nextView: StudioViewState = currentBatch === null
+    const previousView: StudioViewState = { selected, currentBatch, selectedBatchIds, batchKind, canvasSurface, zoom, fit, offset }
+    const nextView: StudioViewState = {
+      ...(currentBatch === null
       ? { currentBatch: null, selected: null, selectedBatchIds: selectedBatchIds.filter(id => id !== idToDelete), batchKind }
       : remaining !== null && remaining.length > 1
         ? { currentBatch: remaining, selected: remaining[0]!, selectedBatchIds: selectedBatchIds.filter(id => id !== idToDelete), batchKind }
         : remaining !== null && remaining.length === 1
           ? { currentBatch: null, selected: remaining[0]!, selectedBatchIds: selectedBatchIds.filter(id => id !== idToDelete), batchKind }
-          : { currentBatch: null, selected: null, selectedBatchIds: [], batchKind }
+          : { currentBatch: null, selected: null, selectedBatchIds: [], batchKind }),
+      canvasSurface, zoom, fit, offset,
+    }
     // Block an in-flight save from putting this image back. The prepared view
     // stays in the session if the workbench unmounts before this finishes.
     session.prepareDelete(nextView)

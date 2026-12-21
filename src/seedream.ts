@@ -6,7 +6,7 @@ import type { GeneratedCompatibleImage } from './openai-compatible.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
-import { arkOutputBody, seedreamGeneratesTransparent, type ArkOutputOptions } from './shared.js'
+import { arkOutputBody, seedreamGeneratesTransparent, seedreamRejectsOutputFormat, seedreamSupportsOutputFormat, type ArkOutputOptions } from './shared.js'
 
 const ERROR_LIMIT = 4096
 
@@ -39,7 +39,7 @@ export async function editSeedreamImage(input: WithProviderTransport & {
     prompt: input.prompt,
     image: input.sourceImages.map(toDataUrl),
     ...(input.size === undefined || input.size.length === 0 ? {} : { size: input.size }),
-    ...arkOutputBody(input.arkOptions, { explicitOpaque: seedreamGeneratesTransparent(input.model) }),
+    ...arkOutputBody(input.arkOptions, { explicitOpaque: seedreamGeneratesTransparent(input.model), outputFormat: seedreamSupportsOutputFormat(input.model) }),
     response_format: 'b64_json',
   }
   const post = (requestBody: Record<string, unknown>) => guardedFetch('seedream image editing', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL), {
@@ -47,13 +47,22 @@ export async function editSeedreamImage(input: WithProviderTransport & {
     headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify(requestBody),
   }), input.apiKey)
-  let response = await post(body)
+  let requestBody = body
+  let response = await post(requestBody)
   let text = await readBoundedText(response, Math.ceil(input.maxBytes * 1.4) + ERROR_LIMIT)
-  if (!response.ok && body.background === 'transparent' && response.status === 400 && /transparent background/i.test(text)) {
+  if (!response.ok && requestBody.background === 'transparent' && response.status === 400 && /transparent background/i.test(text)) {
     input.onTransparentBackgroundDropped?.()
-    const retryBody = { ...body }
-    delete retryBody.background
-    response = await post(retryBody)
+    requestBody = { ...requestBody }
+    delete requestBody.background
+    response = await post(requestBody)
+    text = await readBoundedText(response, Math.ceil(input.maxBytes * 1.4) + ERROR_LIMIT)
+  }
+  // A 400 that refuses only `output_format` was not processed, so one retry
+  // without the field cannot charge twice.
+  if ('output_format' in requestBody && seedreamRejectsOutputFormat(response.status, text)) {
+    requestBody = { ...requestBody }
+    delete requestBody.output_format
+    response = await post(requestBody)
     text = await readBoundedText(response, Math.ceil(input.maxBytes * 1.4) + ERROR_LIMIT)
   }
   if (!response.ok) throw new Error(`seedream image editing failed (${response.status}): ${redactSecrets(text, input.apiKey).slice(0, ERROR_LIMIT)}`)

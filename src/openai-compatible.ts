@@ -6,7 +6,7 @@ import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
-import { arkOutputBody, seedreamGeneratesTransparent, type ArkOutputOptions } from './shared.js'
+import { arkOutputBody, seedreamGeneratesTransparent, seedreamRejectsOutputFormat, seedreamSupportsOutputFormat, type ArkOutputOptions } from './shared.js'
 
 const ERROR_LIMIT = 4096
 
@@ -96,21 +96,34 @@ export async function generateOpenAICompatibleImage(input: WithProviderTransport
       },
     })
   }
-  const response = await guardedFetch(`${input.provider} image request`, input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'generations'), {
+  const body: Record<string, unknown> = {
+    // A compatible relay with a server-side default model works with no
+    // `model` here; omit the field rather than sending an empty string.
+    ...(input.model ? { model: input.model } : {}),
+    prompt: input.prompt,
+    ...(input.size === undefined ? {} : { size: input.size }),
+    ...(input.quality === undefined ? {} : { quality: input.quality }),
+    // Only Seedream 5.5 accepts `transparent` on text-to-image.
+    ...(input.provider === 'seedream' ? { response_format: 'url', ...arkOutputBody(input.arkOptions, { background: seedreamGeneratesTransparent(input.model), explicitOpaque: true, outputFormat: seedreamSupportsOutputFormat(input.model) }) } : {}),
+    ...(input.extraBody ?? {}),
+  }
+  const send = (requestBody: Record<string, unknown>) => guardedFetch(`${input.provider} image request`, input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'generations'), {
     method: 'POST', redirect: 'error', signal: input.signal,
     headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      // A compatible relay with a server-side default model works with no
-      // `model` here; omit the field rather than sending an empty string.
-      ...(input.model ? { model: input.model } : {}),
-      prompt: input.prompt,
-      ...(input.size === undefined ? {} : { size: input.size }),
-      ...(input.quality === undefined ? {} : { quality: input.quality }),
-      // Only Seedream 5.5 accepts `transparent` on text-to-image.
-      ...(input.provider === 'seedream' ? { response_format: 'url', ...arkOutputBody(input.arkOptions, { background: seedreamGeneratesTransparent(input.model), explicitOpaque: true }) } : {}),
-      ...(input.extraBody ?? {}),
-    }),
+    body: JSON.stringify(requestBody),
   }), input.apiKey)
+  let response = await send(body)
+  // An Ark model or inference endpoint without `output_format` support refuses
+  // the whole request. Only that refusal is retried, once, without the field.
+  if (input.provider === 'seedream' && 'output_format' in body && response.status === 400) {
+    const text = await readBoundedText(response, ERROR_LIMIT)
+    if (seedreamRejectsOutputFormat(response.status, text)) {
+      const { output_format: _, ...retry } = body
+      response = await send(retry)
+    } else {
+      response = new Response(text, { status: response.status, statusText: response.statusText })
+    }
+  }
   return parseImageResponse(response, input.provider, { ...input, acceptSvg: input.extraBody?.output_format === 'svg' })
 }
 

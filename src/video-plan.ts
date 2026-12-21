@@ -6,6 +6,9 @@ export interface VideoPlan {
   cardId?: string
   revision: number
   model: string
+  /** Endpoint and credential slot captured when the plan was saved. */
+  sourceEndpoint?: string
+  sourceKeyRef?: string
   input: VideoStudioInput
   task?: VideoStudioTask
   /** Indexes of unchanged, already rendered shots in a revision. */
@@ -84,6 +87,8 @@ export function validateTimings(range: DurationRange, shots?: string[], times?: 
 export function inputError(input: VideoStudioInput, range: DurationRange) {
   if (typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 8000) return 'prompt'
   if (!VIDEO_RATIOS.some(size => size === input.size)) return 'ratio'
+  // Gemini Omni accepts only these two aspect ratios.
+  if (input.provider === 'google' && input.size !== '16:9' && input.size !== '9:16') return 'ratio'
   if (input.shots && (!Array.isArray(input.shots) || input.shots.some(s => typeof s !== 'string' || !s.trim() || s.length > 2000))) return 'shot'
   if (input.seconds !== undefined && (typeof input.seconds !== 'string' || !/^[1-9]\d?$/.test(input.seconds))) return 'time'
   try { validateTimings(range, input.shots, input.shotSeconds, input.seconds) } catch { return 'time' }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatCardMeta, galleryRows, toggleGalleryRow, getItemRatio } from '../src/client/gallery-format.js'
-import { studioEntries, studioSelection, videoInputFromAsset } from '../src/client/video-studio-state.js'
+import { studioEntries, studioSelection, videoInputFromAsset, visibleStudioVideos } from '../src/client/video-studio-state.js'
 import { videoGalleryRecords } from '../src/client/video-view.js'
 import type { GalleryItem } from '../src/client/gallery-store.js'
 
@@ -95,6 +95,15 @@ describe('gallery video groups', () => {
   it('shows only matching clips and exposes each item inside a group', () => {
     expect(galleryRows(items.slice(1), false).rows.every(row => !row.clips)).toBe(true)
     expect(galleryRows(items, true).rows.map(row => row.item)).toEqual(items)
+  })
+
+  it('drops stale workbench records while keeping conversation videos', () => {
+    const conversation = { id: 'conversation', sessionId: 'session', createdAt: 3, model: 'muse', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
+    const current = { id: 'current', createdAt: 2, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
+    const currentClip = { id: 'current-clip', filmId: 'current', createdAt: 2, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
+    const stale = { id: 'stale', createdAt: 1, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
+
+    expect(visibleStudioVideos([conversation, current, currentClip, stale], new Set(['conversation', 'current']))).toEqual([conversation, current, currentClip])
   })
 })
 

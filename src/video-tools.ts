@@ -6,12 +6,14 @@ import { mediaFolder, type Config } from './config.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 import { redactSecrets } from './redact.js'
 import { type VideoStudioInput, VIDEO_PROVIDERS, videoQuotaExhausted, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
-import { connectFailure, transientFailure, videoRatio, type VideoApi, type VideoRequest } from './video-api.js'
+import { connectFailure, transientFailure, videoRatio, VideoTaskFailed, type VideoApi, type VideoRequest } from './video-api.js'
 import { mergeVideos } from './video-film.js'
 import { readVideoReference } from './video-reference.js'
 import { durationRange, validateTimings } from './video-plan.js'
 import { parameterWarnings } from './video-mp4.js'
-import { selectVideoSource, videoKey, VIDEO_TIMEOUT_MS } from './video-sources.js'
+import { providerTransport } from './provider-transport.js'
+import { pendingWork, removePending, savePending, type PendingFilm, type PendingWork } from './video-pending.js'
+import { selectVideoSource, videoKey, VIDEO_TIMEOUT_MS, type VideoSource } from './video-sources.js'
 import { checkVideoPath, saveVideoBytes, readVideo, storeVideo, type StoredVideo } from './video-store.js'
 
 const SUBMIT_ATTEMPTS = 3
@@ -51,6 +53,13 @@ export interface VideoTask {
   id: string
   owner: string
   model: string
+  /** Captured source identity. It is never recomputed from mutable settings while a task runs. */
+  sourceEndpoint?: string
+  sourceKeyRef?: string
+  /** Video plan that owns this task. */
+  planId?: string
+  /** The provider accepted work that can still be finished without a new paid request. */
+  resumable?: boolean
   createdAt: number
   finishedAt?: number
   status: VideoStudioTask['status']
@@ -72,9 +81,10 @@ export function snapshot(task: VideoTask) {
     ...(task.progress === undefined ? {} : { progress: task.progress }),
     ...(task.status === 'downloading' && task.downloadedBytes ? { downloaded_bytes: task.downloadedBytes } : {}),
     ...(task.error ? { error: task.error } : {}),
+    ...(task.resumable && task.finishedAt ? { resumable: true } : {}),
     ...(task.savedTo ? { saved_to: task.savedTo } : {}),
     ...(task.shotCount ? { shot_count: task.shotCount, finished_shots: task.clips?.length ?? 0 } : {}),
-    ...((completed || task.finishedAt || task.error) && task.clips?.length ? { clips: task.clips } : {}),
+    ...(task.clips?.length ? { clips: task.clips } : {}),
     ...(completed && task.asset ? { asset: task.asset } : {}),
   }
 }
@@ -94,7 +104,7 @@ const videoSchema = { type: 'object', additionalProperties: false, properties: {
 const statusSchema = { type: 'object', additionalProperties: false, properties: {
   task_id: { type: 'string', required: true }, status: { type: 'string', required: true },
   elapsed_seconds: { type: 'integer', required: true }, model: { type: 'string', required: true },
-  progress: { type: 'number' }, downloaded_bytes: { type: 'integer' }, error: { type: 'string' }, saved_to: { type: 'string' },
+  progress: { type: 'number' }, downloaded_bytes: { type: 'integer' }, error: { type: 'string' }, resumable: { type: 'boolean' }, saved_to: { type: 'string' },
   warnings: warningsSchema, asset: videoSchema,
   shot_count: { type: 'integer' }, finished_shots: { type: 'integer' }, clips: { type: 'array', items: videoSchema },
 } } as const
@@ -139,7 +149,8 @@ function deliveryOutput() {
 function deliveryMessage(videos: Result[]): string {
   const count = (status: string[]) => videos.filter(video => status.includes(video.status)).length
   const running = count(['submitting', 'processing', 'downloading'])
-  const failed = count(['failed', 'timeout'])
+  const resumable = videos.filter(video => video.resumable).length
+  const failed = count(['failed', 'timeout']) - resumable
   const done = count(['completed'])
   const parts: string[] = []
   if (videos.length === 1 && videos[0]?.asset && videos[0].clips?.length) {
@@ -147,6 +158,7 @@ function deliveryMessage(videos: Result[]): string {
   }
   if (done) parts.push(done === 1 ? 'One video delivered in the chat player and Gallery.' : `${done} videos delivered together in one chat card and Gallery.`)
   if (running) parts.push(`${running} still generating. Call video_result again with only those task_ids and wait_seconds=600. Do not resubmit them.`)
+  if (resumable) parts.push(`${resumable} stopped being tracked, but the provider accepted the request and may still finish it. Ask the user whether to keep waiting. If yes, call video_result again with the same task_ids. That only tracks the accepted task. It never resubmits or charges again.`)
   if (failed) parts.push(`${failed} failed. Report the error and stop. Finished clips are preserved. Do not resubmit a paid task without the user asking, or try shell commands or other tools.`)
   if (done > 1 && !running && !failed && !videos.some(video => video.clips)) parts.push('If these clips tell one story, call merge_videos once with every clip task_id in story order.')
   parts.push('Report warnings. ' + NO_EDITING)
@@ -224,46 +236,87 @@ async function download(ctx: Context, api: VideoApi, task: VideoTask, id: string
   }
 }
 
-// The generation timeout ends polling. Downloading and merging follow their own limits and only stop on cancel.
+/** What a stored clip records about its request. */
+interface ClipRequest { prompt: string; size?: string; seconds?: string }
+
+// Submit one paid task and record its upstream ID before tracking it, so a
+// restart or a tracking failure can follow the same task instead of paying again.
 async function generate(ctx: Context, config: Config, api: VideoApi, task: VideoTask, request: VideoRequest,
   signal: AbortSignal, cancel: AbortSignal, progress: (line: string) => void, root?: string, path?: string): Promise<void> {
+  const target = videoTarget(config, task.id, root, path)
   const submitted = await submit(api, request, signal, progress)
-  let state: Awaited<ReturnType<typeof api.poll>> = submitted
-  let interval = 5000
-  let retries = 0
-  while (true) {
-    signal.throwIfAborted()
-    for (const warning of state.warnings) if (!task.warnings.includes(warning)) task.warnings.push(warning)
-    if (state.status === 'completed') break
-    task.status = 'processing'
-    if (typeof state.progress === 'number' && state.progress >= 0 && state.progress <= 100) task.progress = state.progress
-    progress(task.progress === undefined ? state.status : state.status + ' ' + task.progress + '%')
-    await delay(interval, undefined, { signal })
-    interval = Math.min(10000, interval * 1.5)
-    try {
-      state = await api.poll(submitted.id, AbortSignal.any([signal, AbortSignal.timeout(30_000)]))
-      retries = 0
-    } catch (cause) {
-      if (++retries > 3 || !transientFailure(cause) || videoQuotaExhausted((cause as Error).message)) throw cause
-    }
+  if (!submitted.ephemeral) {
+    await savePending({
+      kind: 'clip', id: task.id, owner: task.owner, remoteId: submitted.id, provider: task.provider!, model: task.model,
+      endpoint: task.sourceEndpoint ?? '', prompt: request.prompt, createdAt: task.createdAt,
+      ...(task.channel ? { channel: task.channel } : {}), ...(task.sourceKeyRef ? { keyRef: task.sourceKeyRef } : {}),
+      ...(request.size ? { size: request.size } : {}), ...(request.seconds ? { seconds: request.seconds } : {}),
+      ...(task.reference ? { reference: task.reference } : {}), ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}),
+      ...(task.shot ? { shot: task.shot } : {}), ...(target ? { target } : {}), ...(task.planId ? { planId: task.planId } : {}),
+    }).catch(() => {
+      // The paid task is already running upstream. Keep tracking it in this process.
+      task.warnings.push('Could not save the recovery record. This task cannot be tracked again after DSH restarts.')
+    })
   }
-  task.status = 'downloading'
-  delete task.progress
-  progress('Downloading MP4')
-  const { source, info, warning } = await download(ctx, api, task, submitted.id, state.url, cancel, progress, videoTarget(config, task.id, root, path))
-  if (warning) task.warnings.push(warning)
-  if (!root && config.saveVideoToWorkspace !== false) task.warnings.push('No active workspace. The video was saved in DSH attachments.')
-  if (source.savedTo) task.savedTo = source.savedTo
-  task.warnings.push(...parameterWarnings(info, request.size, request.seconds))
-  const asset = { ...task.shot, ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}),
-    ...(task.provider ? { provider: task.provider } : {}), ...(task.channel ? { channel: task.channel } : {}),
-    ...(task.size ? { size: task.size } : {}), ...(request.seconds ? { requestedSeconds: request.seconds } : {}),
-    id: task.id, model: task.model, prompt: request.prompt,
-    createdAt: task.createdAt, ...info, warnings: task.warnings }
-  await storeVideo({ owner: task.owner, ...(task.reference ? { reference: task.reference } : {}), asset, ...source, elapsed: snapshot(task).elapsed_seconds })
-  task.asset = asset
-  task.status = 'completed'
-  task.progress = 100
+  await track(ctx, config, api, task, submitted.id, submitted, request, signal, cancel, progress, target)
+}
+
+// Follow an accepted upstream task to a stored video. It never submits. The
+// generation timeout ends polling. Downloading follows its own limits and only stops on cancel.
+async function track(ctx: Context, config: Config, api: VideoApi, task: VideoTask, remoteId: string,
+  first: Awaited<ReturnType<typeof api.poll>> | undefined, request: ClipRequest,
+  signal: AbortSignal, cancel: AbortSignal, progress: (line: string) => void, target?: { root: string; path: string }): Promise<void> {
+  try {
+    let state = first
+    let url: string | undefined
+    let interval = 5000
+    let retries = 0
+    while (true) {
+      signal.throwIfAborted()
+      if (state) {
+        for (const warning of state.warnings) if (!task.warnings.includes(warning)) task.warnings.push(warning)
+        if (state.status === 'completed') {
+          url = state.url
+          break
+        }
+        task.status = 'processing'
+        if (typeof state.progress === 'number' && state.progress >= 0 && state.progress <= 100) task.progress = state.progress
+        progress(task.progress === undefined ? state.status : state.status + ' ' + task.progress + '%')
+        await delay(interval, undefined, { signal })
+        interval = Math.min(10000, interval * 1.5)
+      }
+      try {
+        state = await api.poll(remoteId, AbortSignal.any([signal, AbortSignal.timeout(30_000)]))
+        retries = 0
+      } catch (cause) {
+        if (++retries > 3 || !transientFailure(cause) || videoQuotaExhausted((cause as Error).message)) throw cause
+        if (!state) await delay(interval, undefined, { signal })
+      }
+    }
+    task.status = 'downloading'
+    delete task.progress
+    progress('Downloading MP4')
+    const { source, info, warning } = await download(ctx, api, task, remoteId, url, cancel, progress, target)
+    if (warning) task.warnings.push(warning)
+    if (!target && config.saveVideoToWorkspace !== false) task.warnings.push('No active workspace. The video was saved in DSH attachments.')
+    if (source.savedTo) task.savedTo = source.savedTo
+    task.warnings.push(...parameterWarnings(info, request.size, request.seconds))
+    const asset = { ...task.shot, ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}),
+      ...(task.provider ? { provider: task.provider } : {}), ...(task.channel ? { channel: task.channel } : {}),
+      ...(task.size ? { size: task.size } : {}), ...(request.seconds ? { requestedSeconds: request.seconds } : {}),
+      id: task.id, model: task.model, prompt: request.prompt,
+      createdAt: task.createdAt, ...info, warnings: task.warnings }
+    await storeVideo({ owner: task.owner, ...(task.reference ? { reference: task.reference } : {}), asset, ...source, elapsed: snapshot(task).elapsed_seconds })
+    task.asset = asset
+    task.status = 'completed'
+    task.progress = 100
+  } catch (cause) {
+    // A task the provider failed or no longer knows cannot be tracked again.
+    const status = (cause as { status?: number }).status
+    if (cause instanceof VideoTaskFailed || status === 404 || status === 410) await removePending(task.id).catch(() => {})
+    throw cause
+  }
+  await removePending(task.id).catch(() => {})
 }
 
 async function restored(record: StoredVideo): Promise<Result> {
@@ -305,16 +358,19 @@ interface VideoInput {
   model?: string
   seconds?: string
   size?: string
+  /** Video plan that owns this work. */
+  planId?: string
+  /** Persist a paid shot before another shot can be submitted. */
+  persist?: () => Promise<void>
 }
 
 export async function prepareVideo(ctx: Context, config: Config, owner: string, args: VideoInput) {
   if (!args.prompt.trim()) throw new Error('Video prompt cannot be blank')
   if (args.seconds !== undefined && !/^[1-9]\d*$/.test(args.seconds)) throw new Error('seconds must be a positive integer string')
   if (args.size !== undefined && !args.size.trim()) throw new Error('size cannot be blank')
-  const shots = args.shots
   const source = selectVideoSource(config, args.provider, args.channel)
   const model = (args.model ?? source.model).trim()
-  validateTimings(durationRange(source.provider, model), shots, args.shotSeconds, args.seconds)
+  validateTimings(durationRange(source.provider, model), args.shots, args.shotSeconds, args.seconds)
   if (source.provider === 'google') {
     const ratio = videoRatio(args.size)
     if (ratio !== undefined && ratio !== '16:9' && ratio !== '9:16') {
@@ -322,24 +378,70 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     }
   }
   if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in Settings > Plugins > Video generation first.`)
+  // Seedance and Wan deliver every result from a CDN link. Strict downloads
+  // cannot pin that link through a proxy, so refuse before paying for a video
+  // that could never be downloaded.
+  if (config.strictImageDownloads === true && (source.provider === 'seedream' || source.provider === 'dashscope')
+    && providerTransport(config.providerProxies, source.provider)?.proxied) {
+    throw new Error(`Strict downloads cannot fetch ${source.label} results through a provider proxy. Set this provider's proxy to Direct or Inherit, or turn off strict downloads.`)
+  }
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
   if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)
   const reference = args.reference !== undefined ? await readVideoReference(ctx, args.reference, source.provider, model) : undefined
-  const key: string = stored
-  const makeTask = (): VideoTask => ({
+  return videoRunner(ctx, config, owner, source, stored, model, args, reference)
+}
+
+/**
+ * Finish a task the provider already accepted: poll and download its upstream
+ * tasks, and join a film once every clip is stored. Nothing is submitted, so
+ * this cannot charge again. The channel must still use the endpoint captured
+ * at submission, so the key is never sent anywhere else. The channel's current
+ * key is used, so a rotated key keeps working.
+ * @param persist - called after each recovered shot, like {@link VideoInput.persist}.
+ * @returns undefined when the task has nothing left that can be finished this way.
+ */
+export async function resumeVideo(ctx: Context, config: Config, owner: string, id: string, persist?: () => Promise<void>) {
+  const work = await pendingWork(owner, id)
+  if (!work) return undefined
+  const head = work.film ?? work.clips[0]!
+  const source = selectVideoSource(config, head.provider, head.channel)
+  if (source.baseURL !== head.endpoint) {
+    throw new Error(`The ${source.label} video channel changed after this task was submitted. Restore its endpoint to finish the upstream task without paying again.`)
+  }
+  if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
+  const key = await videoKey(ctx, source)
+  if (key === undefined) throw new Error(`Tracking this video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)
+  return videoRunner(ctx, config, owner, source, key, head.model, {
+    prompt: head.prompt, provider: head.provider, model: head.model,
+    ...(head.channel ? { channel: head.channel } : {}), ...(head.size ? { size: head.size } : {}),
+    ...(head.seconds ? { seconds: head.seconds } : {}), ...(head.reference ? { reference: head.reference } : {}),
+    ...(head.workspaceId ? { workspaceId: head.workspaceId } : {}), ...(head.planId ? { planId: head.planId } : {}),
+    ...(work.film ? { shots: work.film.shots, ...(work.film.shotSeconds ? { shotSeconds: work.film.shotSeconds } : {}) } : {}),
+    ...(persist ? { persist } : {}),
+  }, undefined, work)
+}
+
+// One runner serves a fresh submission and a resumed task. With `resume`, every
+// step tracks recorded upstream tasks and no request is submitted.
+function videoRunner(ctx: Context, config: Config, owner: string, source: VideoSource, key: string, model: string,
+  args: VideoInput, reference: VideoRequest['reference'], resume?: PendingWork) {
+  const shots = args.shots
+  const makeTask = (known?: { id: string; createdAt: number }): VideoTask => ({
     ...(args.reference ? { reference: args.reference } : {}),
     ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), provider: source.provider,
     ...(source.channel ? { channel: source.channel } : {}), ...(args.size ? { size: args.size.trim() } : {}),
-    id: randomUUID(), owner, model,
-    createdAt: Date.now(), status: 'submitting', controller: new AbortController(), warnings: [],
+    ...(args.planId ? { planId: args.planId } : {}),
+    id: known?.id ?? randomUUID(), owner, model, sourceEndpoint: source.baseURL, ...(source.keyRef ? { sourceKeyRef: source.keyRef } : {}),
+    createdAt: known?.createdAt ?? Date.now(), status: resume ? 'processing' : 'submitting', controller: new AbortController(), warnings: [],
   })
-  const task = makeTask()
+  const task = makeTask(resume?.film ?? resume?.clips[0])
   if (shots) {
     task.shotCount = shots.length
     task.quotaFailure = Promise.withResolvers<void>()
   }
-  const request = { ...(reference ? { reference } : {}), prompt: source.prompt(args.prompt, model), model, extra: source.extra, ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}) }
+  const request: VideoRequest | undefined = resume ? undefined
+    : { ...(reference ? { reference } : {}), prompt: source.prompt(args.prompt, model), model, extra: source.extra, ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}) }
   return { task, run }
 
   // One DSH job owns the whole story. Only the provider sees a request per shot.
@@ -347,29 +449,69 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     const cancel = task.controller.signal
     task.status = 'processing'
     const completed: VideoAsset[] = []
+    let checkpoint = Promise.resolve()
     for (const [index, asset] of args.reuse ?? []) completed[index] = asset
+    for (const [index, id] of Object.entries(resume?.film?.done ?? {})) {
+      const record = await readVideo(id)
+      if (record?.owner === owner) completed[Number(index)] = record.asset
+    }
     task.clips = completed.filter(Boolean)
+    const tracked = new Map(resume?.clips.map(clip => [clip.shot!.shotIndex - 1, clip]))
+    const filmTarget = resume?.film ? resume.film.target : videoTarget(config, task.id, root, path)
+    // The film record names every stored clip, so an interrupted film can be
+    // tracked or joined later without regenerating a shot.
+    const film: PendingFilm = resume?.film ?? {
+      kind: 'film', id: task.id, owner, provider: source.provider, model, endpoint: source.baseURL, prompt: args.prompt,
+      shots: plan, done: {}, createdAt: task.createdAt,
+      ...(source.channel ? { channel: source.channel } : {}), ...(source.keyRef ? { keyRef: source.keyRef } : {}),
+      ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}),
+      ...(args.shotSeconds ? { shotSeconds: args.shotSeconds } : {}), ...(args.reference ? { reference: args.reference } : {}),
+      ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), ...(filmTarget ? { target: filmTarget } : {}),
+      ...(args.planId ? { planId: args.planId } : {}),
+    }
+    completed.forEach((asset, index) => { film.done[String(index)] = asset.id })
+    if (!resume) {
+      await savePending(film).catch(() => {
+        task.warnings.push('Could not save the recovery record. This film cannot be tracked again after DSH restarts.')
+      })
+    }
     let next = 0
     let failure: Error | undefined
     let timeoutFailure = false
     let quotaTimer: ReturnType<typeof setTimeout> | undefined
+    const missing: number[] = []
     const report = () => progress((task.error ? 'Quota exhausted · ' : '') + `Video clips: ${task.clips?.length ?? 0}/${plan.length}`)
     async function worker() {
       while (!failure && next < plan.length && !cancel.aborted) {
         const index = next++
         if (completed[index]) continue
-        const clip = makeTask()
+        const known = tracked.get(index)
+        if (resume && !known) {
+          missing.push(index + 1)
+          continue
+        }
+        const clip = makeTask(known)
         clip.shot = { filmId: task.id, shotIndex: index + 1, shotCount: plan.length }
         const timeout = AbortSignal.timeout(source.timeoutMs)
         const signal = AbortSignal.any([timeout, cancel])
         try {
-          const prompt = source.prompt(args.prompt.trim() + '\n' + plan[index]!.trim(), model)
-          const seconds = args.shotSeconds?.[index]
-          await generate(ctx, config, source.api(key, model, signal), clip, { ...request, prompt, ...(seconds ? { seconds: String(seconds) } : {}) }, signal, cancel,
-            () => {}, root)
+          if (known) {
+            await track(ctx, config, source.api(key, model, signal), clip, known.remoteId, undefined, known, signal, cancel, () => {}, known.target)
+          } else {
+            const prompt = source.prompt(args.prompt.trim() + '\n' + plan[index]!.trim(), model)
+            const seconds = args.shotSeconds?.[index]
+            await generate(ctx, config, source.api(key, model, signal), clip, { ...request!, prompt, ...(seconds ? { seconds: String(seconds) } : {}) }, signal, cancel,
+              () => {}, root)
+          }
           completed[index] = clip.asset!
           task.clips = completed.filter(Boolean)
           task.progress = Math.floor(99 * task.clips.length / plan.length)
+          // A stored clip is already paid for. Record it before the next
+          // submission so a restart can reuse it without charging again. The
+          // clip itself is safe on disk, so a failed record never fails the shot.
+          film.done[String(index)] = clip.asset!.id
+          checkpoint = checkpoint.then(() => savePending(film)).then(() => args.persist?.()).catch(() => {})
+          await checkpoint
           report()
         } catch (cause) {
           if (!failure) {
@@ -397,6 +539,9 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     for (const [index, clip] of completed.entries()) {
       for (const warning of clip?.warnings ?? []) task.warnings.push(`Shot ${index + 1}: ${warning}`)
     }
+    if (!failure && missing.length) {
+      failure = new Error(`Shots ${missing.sort((a, b) => a - b).join(', ')} of ${plan.length} were never submitted. Generate only the missing shots to finish the film.`)
+    }
     if (failure) {
       if (timeoutFailure) task.status = 'timeout'
       throw failure
@@ -405,10 +550,11 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
     const title = args.prompt.trim().split('\n')[0]!.slice(0, 150)
     const cut = { id: task.id, title, ...(args.reference ? { reference: args.reference } : {}), ...(args.shotSeconds
       ? { storyboard: { prompt: args.prompt, shots: plan, shotSeconds: args.shotSeconds } } : {}) }
-    const film = await mergeVideos(ctx, cut, owner, completed, cancel, videoTarget(config, task.id, root, path))
-    task.asset = film.asset
-    if (film.savedTo) task.savedTo = film.savedTo
-    task.warnings.push(...film.asset.warnings)
+    const merged = await mergeVideos(ctx, cut, owner, completed, cancel, filmTarget)
+    await removePending(task.id).catch(() => {})
+    task.asset = merged.asset
+    if (merged.savedTo) task.savedTo = merged.savedTo
+    task.warnings.push(...merged.asset.warnings)
     task.status = 'completed'
     task.progress = 100
   }
@@ -416,25 +562,31 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   function run(progress: (line: string) => void, root?: string, path?: string) {
     const timeout = AbortSignal.timeout(source.timeoutMs)
     const signal = AbortSignal.any([timeout, task.controller.signal])
+    const single = resume?.clips[0]
     const done = Promise.resolve().then(() => shots ? story(shots, progress, root, path)
-      : generate(ctx, config, source.api(key, model, signal), task, request, signal, task.controller.signal, progress, root, path))
+      : single ? track(ctx, config, source.api(key, model, signal), task, single.remoteId, undefined, single, signal, task.controller.signal, progress, single.target)
+      : generate(ctx, config, source.api(key, model, signal), task, request!, signal, task.controller.signal, progress, root, path))
       .then(() => ({ status: 'completed' as const, result: `If not yet delivered, call video_result once with task_ids ["${task.id}"].` }))
-      .catch((cause: unknown) => {
+      .catch(async (cause: unknown) => {
         const timedOut = !shots && timeout.aborted && task.status !== 'downloading'
         delete task.progress
         task.status = timedOut || task.status === 'timeout' ? 'timeout' : 'failed'
         task.error = timedOut ? `Video task timed out after ${Math.round(source.timeoutMs / 60_000)} minutes` : task.controller.signal.aborted
           ? 'Local tracking stopped. The upstream task may still run.' : redactSecrets((cause as Error).message ?? String(cause), key).slice(0, 800)
-        if ((request.seconds && /\bseconds\b/i.test(task.error)) || (request.size && /\bsize\b/i.test(task.error))) {
+        if ((args.seconds && /\bseconds\b/i.test(task.error)) || (args.size && /\bsize\b/i.test(task.error))) {
           task.warnings.push('The provider reported a problem with the requested video parameters. No automatic resubmission was made.')
         }
+        // Say whether the accepted upstream work can still be finished for free.
+        // A film record with nothing left to track or join is no longer needed.
+        const work = await pendingWork(owner, task.id).catch(() => undefined)
+        if (work) task.resumable = true
+        else if (shots) await removePending(task.id).catch(() => {})
         return { status: task.controller.signal.aborted ? 'killed' as const : 'failed' as const, detail: task.error }
       }).finally(() => { task.finishedAt = Date.now() })
     task.done = done
     return { cancel: () => task.controller.abort(), done }
   }
 }
-
 export function registerVideoTools(ctx: Context, current: () => Config, hasPlanner = () => false): void {
   const jobs = ctx.get('jobs') as Jobs
   const tasks = videoTasks(ctx)
@@ -497,11 +649,33 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       const live: VideoTask[] = []
       const stored = new Map<string, StoredVideo>()
       for (const id of ids) {
-        const task = tasks.get(id)
-        if (task?.owner === owner) { live.push(task); continue }
-        const record = await readVideo(id)
-        if (record?.owner !== owner) throw new Error(`Unknown video task in this session: ${id}`)
-        stored.set(id, record)
+        const known = tasks.get(id)
+        const task = known?.owner === owner ? known : undefined
+        if (task && !(task.finishedAt && task.resumable)) { live.push(task); continue }
+        const record = task ? undefined : await readVideo(id)
+        if (record?.owner === owner) { stored.set(id, record); continue }
+        // A task that stopped being tracked, here or before a restart, is
+        // followed again. This only polls and downloads the accepted task.
+        let resumed: Awaited<ReturnType<typeof resumeVideo>>
+        try {
+          resumed = await resumeVideo(ctx, current(), owner, id)
+        } catch (cause) {
+          if (!task) throw cause
+          const reason = 'Tracking was not resumed: ' + redactSecrets((cause as Error).message).slice(0, 300)
+          if (!task.warnings.includes(reason)) task.warnings.push(reason)
+        }
+        if (!resumed) {
+          if (!task) throw new Error(`Unknown video task in this session: ${id}`)
+          live.push(task)
+          continue
+        }
+        const { run } = resumed
+        resumed.task.jobId = jobs.start({
+          owner, kind: 'video', label: 'Video ' + id, toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
+          run: job => run(line => job.updateProgress(line)),
+        })
+        tasks.set(id, resumed.task)
+        live.push(resumed.task)
       }
       const pending = live.filter(task => !task.finishedAt)
       if (wait && pending.length) {

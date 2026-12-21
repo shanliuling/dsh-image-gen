@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { LocaleService } from './gallery-view.js'
+import { uiLanguage } from './locale-language.js'
 
 export const DICT = {
   zh: {
@@ -48,6 +49,8 @@ export const DICT = {
     defaultVideoSource: '默认视频渠道',
     defaultVideoSourceHint: '视频默认使用；不会改变图片默认渠道。',
     videoEndpointHint: '视频专用接口地址。不会自动使用图片接口地址，旧配置会作为兼容值显示。',
+    videoEndpointInvalid: '请填写有效的 http(s) 视频接口地址，不要包含账号密码、查询参数或锚点。',
+    videoEndpointInsecure: '需要发送 API Key 的视频接口必须使用 HTTPS；只有 localhost 或 127.0.0.1 可以使用 HTTP。',
     copyImageCredential: '从图片配置复制凭据',
     legacyVideoCredential: '正在使用旧版凭据。保存新 Key 可切换到视频专用凭据。清空视频模型并保存可停用此渠道。',
     videoCredentialCopied: '凭据已复制到视频配置',
@@ -262,6 +265,9 @@ export const DICT = {
     fetchingModels: '拉取中…',
     fetchModelsHint: '点击「拉取模型」查询接口返回的生图模型。下面可直接点击模型设为默认，保存后都可在工作台切换。',
     modelsFound: '找到 {n} 个生图模型',
+    otherModelsFound: '，另有 {n} 个未识别模型',
+    otherModels: '其他模型（{n} 个未识别为生图模型）',
+    otherModelsHint: '这些模型没有被识别为生图模型，可能是文本或其他类型。点击可设为默认并强制使用，参数适配可能不完整。',
     modelsNone: '未筛出生图模型，可手动输入模型名',
     fetchedModels: '已发现模型',
     fetchedModelsHint: '点击模型可设为默认，保存后已发现模型都可以在工作台切换。',
@@ -346,6 +352,8 @@ export const DICT = {
     defaultVideoSource: 'Default video channel',
     defaultVideoSourceHint: 'Used for video by default. It does not change the image default provider.',
     videoEndpointHint: 'Video-only endpoint. It is not filled from the image endpoint automatically. Legacy values are shown for compatibility.',
+    videoEndpointInvalid: 'Enter a valid http(s) video endpoint without credentials, query or fragment.',
+    videoEndpointInsecure: 'Video endpoints that send an API key need HTTPS. HTTP is allowed only for localhost or 127.0.0.1.',
     copyImageCredential: 'Copy credential from image',
     legacyVideoCredential: 'Using a legacy credential. Save a new key to switch to a video-only credential. Clear the video model and save to disable this channel.',
     videoCredentialCopied: 'Credential copied to video settings',
@@ -560,6 +568,9 @@ export const DICT = {
     fetchingModels: 'Fetching…',
     fetchModelsHint: 'Click "Fetch models" to query image-capable models from the endpoint. Click a model below to make it the default, then save.',
     modelsFound: '{n} image models found',
+    otherModelsFound: ', plus {n} unrecognized models',
+    otherModels: 'Other models ({n} not recognized as image models)',
+    otherModelsHint: 'These models are not recognized as image models and may be text or other types. Click one to make it the default and use it anyway; parameter support may be incomplete.',
     modelsNone: 'No image models found; type the model name manually',
     fetchedModels: 'Discovered models',
     fetchedModelsHint: 'Click a model to make it the default. After saving, all discovered models can be switched in Studio.',
@@ -603,9 +614,9 @@ export const DICT = {
 export type DictKey = keyof typeof DICT.zh
 
 export function usePluginLanguage(locale: LocaleService | undefined): 'en' | 'zh' {
-  const [lang, setLang] = useState<'en' | 'zh'>(() => locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+  const [lang, setLang] = useState<'en' | 'zh'>(() => uiLanguage(locale?.getSnapshot?.()?.active))
   useEffect(() => locale?.subscribe?.(() => {
-    setLang(locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+    setLang(uiLanguage(locale?.getSnapshot?.()?.active))
   }), [locale])
   return lang
 }

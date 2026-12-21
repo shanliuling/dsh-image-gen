@@ -43,6 +43,13 @@ export function running(task: VideoStudioTask): boolean {
   return ['submitting', 'processing', 'downloading'].includes(task.status)
 }
 
+/** Keep only process-persisted videos and clips referenced by a persisted film. */
+export function visibleStudioVideos(items: readonly GalleryVideo[], studioIds: ReadonlySet<string>): GalleryVideo[] {
+  return items.filter(item => studioIds.has(item.id)
+    || (item.filmId !== undefined && studioIds.has(item.filmId))
+    || (item.clipGroup !== undefined && studioIds.has(item.clipGroup)))
+}
+
 export interface StudioEntry {
   id: string
   prompt: string
@@ -136,12 +143,13 @@ export function useStudioVideos(zh: boolean, enabled = true) {
     if (!enabled) return
     let active = true
     let timer: ReturnType<typeof setTimeout>
+    const studioIds = new Set<string>()
+    let hasAuthoritativeHistory = false
     const load = () => void galleryVideos().then(list => {
-      if (active) setItems(list)
+      if (active) setItems(hasAuthoritativeHistory ? visibleStudioVideos(list, studioIds) : list)
     }, () => { if (active) setError(zh ? '无法读取视频素材' : 'Could not read video library') })
     load()
     const stop = subscribeGallery(load)
-    const synced = new Set<string>()
     async function check(poll = false) {
       try {
         const state = await videoRequest<Pick<VideoStudioState, 'tasks'> & Partial<VideoStudioState>>(poll ? '?poll' : '')
@@ -151,17 +159,30 @@ export function useStudioVideos(zh: boolean, enabled = true) {
           setDefaultSource(state.defaultSource)
         }
         const assets = new Map<string, GalleryVideo>()
-        for (const asset of state.history ?? []) assets.set(asset.id, asset)
+        const serverHistory = [...(state.history ?? []), ...(state.gallery ?? [])]
+        if (!poll) {
+          studioIds.clear()
+          for (const asset of serverHistory) {
+            studioIds.add(asset.id)
+            for (const clipId of asset.clipIds ?? []) studioIds.add(clipId)
+          }
+          hasAuthoritativeHistory = true
+        }
+        for (const asset of serverHistory) assets.set(asset.id, asset)
         for (const task of state.tasks) {
           const { asset, clips, reference } = task
           for (const clip of clips ?? []) {
-            if (!synced.has(clip.id) && !assets.has(clip.id)) assets.set(clip.id, reference ? { ...clip, reference } : clip)
+            if (!studioIds.has(clip.id) && !assets.has(clip.id)) assets.set(clip.id, reference ? { ...clip, reference } : clip)
           }
-          if (asset && !synced.has(asset.id) && !assets.has(asset.id)) assets.set(asset.id, taskMovie(task, asset))
+          if (asset && !studioIds.has(asset.id) && !assets.has(asset.id)) assets.set(asset.id, taskMovie(task, asset))
+        }
+        for (const asset of assets.values()) {
+          studioIds.add(asset.id)
+          for (const clipId of asset.clipIds ?? []) studioIds.add(clipId)
         }
         await syncGalleryVideos([...assets.values()])
+        load()
         if (!active) return
-        for (const id of assets.keys()) synced.add(id)
         setTasks(state.tasks)
         setError('')
         if (state.tasks.some(running)) timer = setTimeout(() => void check(true), 2500)

@@ -47,7 +47,7 @@ import { ratioLabel } from './ratio-labels.js'
 import { readGifInfo } from './gif-info.js'
 import { compatGenerationExtraBody, compatQualityOptions, compatRequestQuality, gifRequestFields, officialQualityOptions, officialSizeTable, validateGifFrameSize, validateOfficialSize, PROVIDER_DEFAULT_QUALITY } from './openai-output.js'
 import { keepGeneratedOriginal } from './vault-registry.js'
-import { vaultConfigOf } from './vault-store.js'
+import { vaultConfigOf, type VaultConfig } from './vault-store.js'
 import { refreshProfileModels, widenProfileModels, withCachedChannelModels } from './channel-model-discovery.js'
 import { compatEditExtraBody, compatEditFormat, selectedWatermark, watermarkProfile } from './watermark.js'
 
@@ -325,7 +325,7 @@ export async function generateFromStudio(
     if (subscriptions === undefined) throw new Error('订阅生图不可用：订阅管理器未初始化')
     const subProfile = subscriptionStudioProfile(input.provider, true)
     assertAllowed(subProfile, input, input.output?.format === 'gif')
-    return generateSubscriptionFromStudio(ctx, subscriptions, input, signal)
+    return generateSubscriptionFromStudio(ctx, subscriptions, input, signal, vaultConfigOf(config))
   }
   const channel = input.provider === 'openai-compat' ? resolveOpenAICompatChannel(config, input.channel) : undefined
   const requestConfig = input.provider === 'openai-compat' ? withOpenAICompatChannel(config, input.channel) : config
@@ -553,6 +553,7 @@ async function generateSubscriptionFromStudio(
   subscriptions: SubscriptionManager,
   input: StudioGenerateRequest,
   signal: AbortSignal,
+  vault: VaultConfig,
 ): Promise<StudioGenerateResponse> {
   // Narrow once for the closure: the entry branch already guaranteed this.
   const provider = input.provider as SubscriptionProvider
@@ -597,8 +598,12 @@ async function generateSubscriptionFromStudio(
       mediaType: generated.mediaType,
       name: count > 1 ? `studio-image-${index + 1}` : 'studio-image',
     })
+    // A subscription result is paid for the same way, so the host's normalized
+    // copy must not replace the delivered original either.
+    const original = await keepGeneratedOriginal(vault, generated, attachment, undefined, message => { ctx.logger.warn(message) })
     return {
       attachment,
+      ...(original === undefined ? {} : { original }),
       output: subscriptionOutput(input.ratio, input.quality, requestedOutput, attachment.width, attachment.height, generated.reportedQuality),
     }
   }
@@ -656,6 +661,7 @@ function subscriptionResponse(
     failedCount,
     items,
     ...(primary.savedTo ? { savedTo: primary.savedTo } : {}),
+    ...(primary.original === undefined ? {} : { original: primary.original }),
     ...(errors !== undefined && errors.length > 0 ? { errors } : {}),
   }
 }

@@ -72,6 +72,8 @@ export const VAULT_ROUTE = pluginRoute('vault')
 export const VIDEO_ROUTE = pluginRoute('video')
 export const VIDEO_STUDIO_ROUTE = pluginRoute('video-studio')
 export const VIDEO_CREDENTIAL_COPY_ROUTE = pluginRoute('video-credential-copy')
+/** Browser route used to mirror image gallery metadata in the DSH process. */
+export const GALLERY_ROUTE = pluginRoute('gallery')
 
 export const VIDEO_RATIOS = ['16:9', '9:16', '1:1'] as const
 
@@ -109,6 +111,8 @@ export interface VideoStudioTask extends VideoStudioInput {
   downloadedBytes?: number
   asset?: VideoAsset
   error?: string
+  /** The provider accepted work that can be finished without a new paid request. */
+  resumable?: boolean
   warnings: string[]
 }
 
@@ -117,6 +121,8 @@ export interface VideoStudioState {
   channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean }[]
   tasks: VideoStudioTask[]
   history: VideoHistoryAsset[]
+  /** All process-persisted video metadata used to restore the browser gallery. */
+  gallery?: VideoHistoryAsset[]
 }
 
 /** Persist the final cut's order independently of each shot's original generation task. */
@@ -762,11 +768,11 @@ export interface ArkOutputOptions {
  */
 export function arkOutputBody(
   options: ArkOutputOptions | undefined,
-  { background = true, explicitOpaque = false }: { background?: boolean; explicitOpaque?: boolean } = {},
+  { background = true, explicitOpaque = false, outputFormat = true }: { background?: boolean; explicitOpaque?: boolean; outputFormat?: boolean } = {},
 ): Record<string, unknown> {
   if (options === undefined) return {}
   const body: Record<string, unknown> = {}
-  if (options.outputFormat !== undefined) body.output_format = options.outputFormat
+  if (outputFormat && options.outputFormat !== undefined) body.output_format = options.outputFormat
   if (options.watermark !== undefined) body.watermark = options.watermark
   if (background && (options.background === 'transparent' || (explicitOpaque && options.background === 'opaque'))) body.background = options.background
   return body
@@ -775,6 +781,24 @@ export function arkOutputBody(
 /** Whether text-to-image accepts `background: transparent`: Seedream 5.5 only. */
 export function seedreamGeneratesTransparent(model: string): boolean {
   return /seedream-5-5(?:-\d+)?$/.test(model)
+}
+
+/**
+ * Ark documents `output_format` for Seedream 5.x only; Seedream 4.x, 3.x and
+ * SeedEdit reject the field. Other names, such as `ep-` inference endpoint
+ * IDs, still send it and rely on {@link seedreamRejectsOutputFormat} to retry.
+ */
+export function seedreamSupportsOutputFormat(model: string): boolean {
+  return !/seed(?:ream-[34](?:[-.]\d+)?(?:-|$)|edit)/i.test(model)
+}
+
+/**
+ * Whether an Ark HTTP 400 body rejects only the `output_format` field. Such a
+ * request was refused before generation, so sending it once more without the
+ * field cannot charge twice.
+ */
+export function seedreamRejectsOutputFormat(status: number, text: string): boolean {
+  return status === 400 && /output_format/i.test(text) && /not\s+(?:supported|valid)|unsupported|invalid|不支持|无效/i.test(text)
 }
 
 /** Default model names. */

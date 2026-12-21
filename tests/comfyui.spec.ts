@@ -69,6 +69,15 @@ describe('ComfyUI video outputs', () => {
     entry.json = JSON.stringify({ ...JSON.parse(WORKFLOW), 7: { class_type: 'PreviewImage', inputs: {} }, 8: { class_type: 'SaveVideo', inputs: {} } })
     expect(videoWorkflowStatus(entry)).toBe('video')
   })
+
+  it('keeps an unknown saver eligible when a preview node is also present', () => {
+    const workflow = {
+      ...JSON.parse(WORKFLOW),
+      7: { class_type: 'PreviewImage', inputs: {} },
+      8: { class_type: 'MyMovieWriter', inputs: {} },
+    }
+    expect(inspectVideoWorkflow(JSON.stringify(workflow))).toBe('custom')
+  })
 })
 
 describe('ComfyUI workflow preparation', () => {

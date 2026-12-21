@@ -35,6 +35,7 @@ describe('inspiration HTTP route', () => {
   let tmpHome: string | undefined
   const savedUserProfile = process.env.USERPROFILE
   const savedHome = process.env.HOME
+  const savedDshHome = process.env.DSH_HOME
 
   afterEach(async () => {
     vi.restoreAllMocks()
@@ -42,6 +43,8 @@ describe('inspiration HTTP route', () => {
     // 恢复环境变量，清理临时缓存目录
     process.env.USERPROFILE = savedUserProfile
     process.env.HOME = savedHome
+    if (savedDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = savedDshHome
     if (tmpHome !== undefined) {
       try { rmSync(tmpHome, { recursive: true, force: true }) } catch {}
       tmpHome = undefined
@@ -56,6 +59,7 @@ describe('inspiration HTTP route', () => {
     tmpHome = mkdtempSync(join(tmpdir(), 'dsh-ig-test-'))
     process.env.USERPROFILE = tmpHome
     process.env.HOME = tmpHome
+    process.env.DSH_HOME = join(tmpHome, '.dsh')
     const route = createInspirationRoute(fetchMock === undefined ? {} : { fetch: fetchMock })
     server = createServer((req, res) => { void route(req, res) })
     await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
@@ -116,6 +120,31 @@ describe('inspiration HTTP route', () => {
     expect(response.status).toBe(200)
     expect(upstream).toHaveBeenCalledTimes(3)
     expect(upstream.mock.calls[2]?.[0]).toBe('https://raw.githubusercontent.com/freestylefly/awesome-gpt-image-2/c7d293963b21c60bf338003915438cc5c39dd3ca/data/images/case544.jpg')
+  })
+
+  it('resolves the outbound fetch transport for each request', async () => {
+    const upstream = vi.fn<typeof fetch>(async () => new Response(new Uint8Array([1]), {
+      status: 200, headers: { 'content-type': 'image/jpeg' },
+    }))
+    const alternate = vi.fn<typeof fetch>(async () => new Response(new Uint8Array([2]), {
+      status: 200, headers: { 'content-type': 'image/jpeg' },
+    }))
+    const getFetch = vi.fn(() => alternate)
+    const tmp = mkdtempSync(join(tmpdir(), 'dsh-ig-test-'))
+    tmpHome = tmp
+    process.env.USERPROFILE = tmp
+    process.env.HOME = tmp
+    process.env.DSH_HOME = join(tmp, '.dsh')
+    const route = createInspirationRoute({ fetch: upstream, getFetch })
+    server = createServer((req, res) => { void route(req, res) })
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+    const address = server.address() as AddressInfo
+    const item = BUNDLED_INSPIRATION_CATALOG.sources[0]!.cases[0]!
+    const response = await fetch(`http://127.0.0.1:${String(address.port)}/image/awesome-gpt-image-2/${item.id}`)
+    expect(response.status).toBe(200)
+    expect(getFetch).toHaveBeenCalled()
+    expect(alternate).toHaveBeenCalled()
+    expect(upstream).not.toHaveBeenCalled()
   })
 
   it('accepts a schema-valid manual refresh and publishes its immutable version', async () => {

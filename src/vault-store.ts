@@ -1,11 +1,11 @@
 /** Content-addressed store for original image bytes the attachment layer normalized. */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { Config } from './config.js'
 import { VAULT_KEY_PATTERN } from './shared.js'
+import { resolveDshHome } from './dsh-home.js'
 
 const EXTENSION: Record<string, string> = {
   'image/png': 'png',
@@ -30,10 +30,6 @@ export interface SavedOriginal {
   key: string
   bytes: number
   mediaType: ImageMediaType
-}
-
-export function resolveDshHome(home?: string): string {
-  return home?.trim() || process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
 }
 
 export function resolveVaultDir(home?: string): string {

@@ -26,7 +26,7 @@ function allowedSource(value: string): boolean {
 }
 
 function allowedTarget(value: string): boolean {
-  return /^DSH_VIDEO_GEN_(?:(?:GOOGLE|SEEDREAM|DASHSCOPE|KLING)_KEY|OPENAI_COMPAT_KEY(?:_[A-Z0-9_]+)?)$/.test(value)
+  return /^DSH_VIDEO_GEN_(?:(?:GOOGLE|SEEDREAM|DASHSCOPE|KLING)_KEY(?:_[A-Z0-9_]+)?|OPENAI_COMPAT_KEY(?:_[A-Z0-9_]+)?)$/.test(value)
 }
 
 export function videoCredentialCopyHandler(ctx: Context) {

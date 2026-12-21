@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { arkOutputBody, seedreamGeneratesTransparent } from '../src/shared.js'
+import { arkOutputBody, seedreamGeneratesTransparent, seedreamSupportsOutputFormat } from '../src/shared.js'
 import { generateOpenAICompatibleImage } from '../src/openai-compatible.js'
 import { editSeedreamImage } from '../src/seedream.js'
 
@@ -161,5 +161,72 @@ describe('Ark transparent background on text-to-image', () => {
     expect(arkOutputBody({ background: 'transparent' }, { background: false })).toEqual({})
     expect(arkOutputBody({ outputFormat: 'png', background: 'transparent' }, { background: false }))
       .toEqual({ output_format: 'png' })
+  })
+
+  it('sends output_format only to model families Ark documents it for', () => {
+    for (const model of ['doubao-seedream-4-0-250828', 'doubao-seedream-4-0-260415', 'seedream-4.0', 'doubao-seedream-4-5-251128', 'doubao-seedream-3-0-t2i-250415', 'doubao-seededit-3-0-i2i-250628']) {
+      expect(seedreamSupportsOutputFormat(model), model).toBe(false)
+    }
+    for (const model of ['doubao-seedream-5-5-261028', 'doubao-seedream-5-0-pro-260628', 'doubao-seedream-5-0-flash-260915', 'ep-20261201123456-abcde']) {
+      expect(seedreamSupportsOutputFormat(model), model).toBe(true)
+    }
+    expect(arkOutputBody({ outputFormat: 'png', watermark: false }, { outputFormat: false }))
+      .toEqual({ watermark: false })
+  })
+
+  const rejection = JSON.stringify({ error: { code: 'InvalidParameter', param: 'output_format', message: 'The parameter `output_format` specified in the request is not valid: the parameter `output_format` is not supported by the current model.' } })
+
+  it('retries an inference endpoint once without output_format when Ark refuses only that field', async () => {
+    const image = Buffer.from('image bytes').toString('base64')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(rejection, { status: 400, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: image }] }), { headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    await generateOpenAICompatibleImage({
+      provider: 'seedream', apiKey: 'ark-key', ...SEEDREAM, model: 'ep-20261201123456-abcde',
+      prompt: 'a sword', size: '2K', maxBytes: 1024, signal, arkOptions: { outputFormat: 'jpeg', watermark: true },
+    })
+    const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0].output_format).toBe('jpeg')
+    expect(bodies[1].output_format).toBeUndefined()
+    expect(bodies[1].watermark).toBe(true)
+  })
+
+  it('reports any other 400 without a second paid request', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"error":{"message":"The parameter `size` is invalid"}}', { status: 400 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(generateOpenAICompatibleImage({
+      provider: 'seedream', apiKey: 'ark-key', ...SEEDREAM, model: 'ep-20261201123456-abcde',
+      prompt: 'a sword', size: '9K', maxBytes: 1024, signal, arkOptions: { outputFormat: 'jpeg' },
+    })).rejects.toThrow(/\(400\).*size/)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a Seedream edit once without output_format when Ark refuses only that field', async () => {
+    const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(rejection, { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: image }] }), { headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    await editSeedreamImage({
+      apiKey: 'ark-key', ...SEEDREAM, model: 'ep-20261201123456-abcde', prompt: 'cut it out',
+      sourceImages: [{ data: new Uint8Array([1]), mediaType: 'image/png' }], maxBytes: 1024, signal,
+      arkOptions: { outputFormat: 'png', watermark: false },
+    })
+    const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))
+    expect(bodies.map(body => body.output_format)).toEqual(['png', undefined])
+  })
+
+  it('does not send output_format on a Seedream 4.0 generation request', async () => {
+    const fetchMock = stubImageFetch()
+    await generateOpenAICompatibleImage({
+      provider: 'seedream', apiKey: 'ark-key', ...SEEDREAM, model: 'doubao-seedream-4-0-250828',
+      prompt: 'a sword', size: '2K', maxBytes: 1024, signal,
+      arkOptions: { outputFormat: 'png', watermark: false, background: 'opaque' },
+    })
+    const body = bodyOf(fetchMock)
+    expect(body.output_format).toBeUndefined()
+    expect(body.watermark).toBe(false)
   })
 })

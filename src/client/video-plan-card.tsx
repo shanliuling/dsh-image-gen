@@ -4,6 +4,7 @@ import { thumbUrlFor } from '../shared.js'
 import { durationRange, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
+import { uiLanguage } from './locale-language.js'
 import { VideoStudio } from './video-studio.js'
 import { planRequest, running, usePlanStatus } from './video-studio-state.js'
 import { ShotTimeline } from './video-board.js'
@@ -61,7 +62,7 @@ export function StudioDialog({ zh, initialPlan, initialPrompt, close }: {
 export function VideoPlanCard({ node, locale, sessionId }: {
   node: { data: PlanNode }; locale?: LocaleService; sessionId?: string
 }) {
-  const zh = !locale?.getSnapshot?.().active?.startsWith('en')
+  const zh = uiLanguage(locale?.getSnapshot?.().active) === 'zh'
   const [editing, setEditing] = useState<VideoPlan>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -94,10 +95,19 @@ export function VideoPlanCard({ node, locale, sessionId }: {
     } catch (cause) { setError((cause as Error).message) }
     finally { setBusy(false); reload() }
   }
+  // Finishing accepted upstream work is free, so it is offered before any paid retry.
+  async function resume() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try { await planRequest(id, { action: 'resume' }) } catch (cause) { setError((cause as Error).message) }
+    finally { setBusy(false); reload() }
+  }
   const done = task?.asset
   const active = task && running(task)
   const clips = task?.clips ?? []
-  const missing = task?.error && clips.length > 0 && clips.length < count
+  const resumable = !!task?.resumable && !active
+  const missing = task?.error && !resumable && clips.length > 0 && clips.length < count
   const details = <>
     <div className="ig-plan-summary">{input.prompt}</div>
     {input.shots?.map((text,i) => <div className="ig-summary-shot" key={i}>
@@ -128,6 +138,7 @@ export function VideoPlanCard({ node, locale, sessionId }: {
     {active && <div role="status">{zh ? '正在生成' : 'Generating'} · {task.finished_shots ?? 0}/{count}</div>}
     {missing && <div role="status">{zh ? '仅完成部分分镜' : 'Partial result'} · {clips.length}/{count}
       {zh ? '，下方为已完成的片段' : ' · Showing completed clips'}</div>}
+    {resumable && <div role="status">{zh ? '上游已受理的任务还可以继续完成，不会再次扣费。' : 'The provider accepted this work. It can be finished without paying again.'}</div>}
     {task && !active && (done || clips.length > 0) && <VideoResultNode key={task.task_id} input={input}
       {...(locale ? { locale } : {})} {...(sessionId ? { sessionId } : {})}
       node={{ data: { assets: clips.length ? clips : [done!], ...(done && clips.length ? { film: done } : {}), seq: node.data.seq } }}/>}
@@ -139,6 +150,7 @@ export function VideoPlanCard({ node, locale, sessionId }: {
         {clips.map(c => <button type="button" disabled={busy} key={c.id} onClick={() => void run(c.shotIndex! - 1)}>
           <RotateCw size={13}/>{zh ? '重做第 ' + c.shotIndex + ' 段' : 'Redo ' + c.shotIndex}</button>)}
         <button type="button" disabled={busy} onClick={() => void run()}>{zh ? '另存为草稿' : 'New version'}</button>
+        {resumable && <button type="button" className="ig-primary" disabled={busy} onClick={() => void resume()}>{zh ? '继续完成（不重新生成）' : 'Finish without regenerating'}</button>}
         {missing && <button type="button" className="ig-primary" disabled={busy} onClick={() => void run(-1)}>{zh ? '补齐缺失片段' : 'Fill gaps'}</button>}
       </> : <>
         <button type="button" disabled={busy} onClick={() => setEditing(version)}><PanelsTopLeft size={15}/>{zh ? '去工作台微调' : 'Open in Studio'}</button>

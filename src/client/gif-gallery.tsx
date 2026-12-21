@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { imageUrlFor, vaultUrlFor } from '../shared.js'
 import type { GalleryItem } from './gallery-store.js'
-import { fetchGalleryItemBlob } from './gallery-media.js'
+import { fetchGalleryItemBlob, galleryFileStem } from './gallery-media.js'
 import { downloadGif } from './gif-card.js'
 import { GifPlayerBar } from './gif-controls.js'
 import { gifT, type GifT } from './gif-i18n.js'
@@ -80,5 +80,5 @@ export function GalleryGifBar({ preview }: { preview: GalleryGifPreview }) {
 /** The bottom bar's download, as a menu of the GIF at its speed, its original timing and the frame on display. */
 export function GalleryGifDownload({ preview }: { preview: GalleryGifPreview }) {
   const { player, item } = preview
-  return <GifDownloadMenu player={player} t={preview.t} variant="gallery" onDownload={kind => { downloadGif(player, kind, player.getSnapshot().speed, `dsh-${item.provider}-${item.id}`) }} />
+  return <GifDownloadMenu player={player} t={preview.t} variant="gallery" onDownload={kind => { downloadGif(player, kind, player.getSnapshot().speed, galleryFileStem(item)) }} />
 }

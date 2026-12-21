@@ -42,19 +42,28 @@ export async function videoInfo(path: string): Promise<VideoInfo> {
     const header = movie.find(box => box.type === 'mvhd')
     if (!header || header.end - header.start < 32) throw new Error('Missing MP4 movie header')
     const data = await read(file, header.start, 32)
-    const duration = data[0] === 1 ? Number(data.readBigUInt64BE(24)) / data.readUInt32BE(20) : data.readUInt32BE(16) / data.readUInt32BE(12)
+    const movieDuration = data[0] === 1 ? Number(data.readBigUInt64BE(24)) / data.readUInt32BE(20) : data.readUInt32BE(16) / data.readUInt32BE(12)
     for (const track of movie.filter(box => box.type === 'trak').slice(0, 32)) {
       const children = await boxes(file, track)
       const tkhd = children.find(box => box.type === 'tkhd')
       const mdia = children.find(box => box.type === 'mdia')
       if (!tkhd || !mdia || tkhd.end - tkhd.start < 84) continue
-      const handler = (await boxes(file, mdia)).find(box => box.type === 'hdlr')
+      const mdiaChildren = await boxes(file, mdia)
+      const handler = mdiaChildren.find(box => box.type === 'hdlr')
       if (!handler || handler.end - handler.start < 12 || (await read(file, handler.start + 8, 4)).toString() !== 'vide') continue
+      const mediaHeader = mdiaChildren.find(box => box.type === 'mdhd')
+      let trackDuration = movieDuration
+      if (mediaHeader !== undefined) {
+        const media = await read(file, mediaHeader.start, mediaHeader.end - mediaHeader.start)
+        const timescale = media[0] === 1 ? media.readUInt32BE(20) : media.readUInt32BE(12)
+        const durationTicks = media[0] === 1 ? Number(media.readBigUInt64BE(24)) : media.readUInt32BE(16)
+        if (timescale > 0 && Number.isFinite(durationTicks)) trackDuration = durationTicks / timescale
+      }
       const tail = await read(file, tkhd.end - 44, 44)
       const rotated = tail.readInt32BE(0) === 0 && tail.readInt32BE(4) !== 0
       const width = tail.readUInt16BE(rotated ? 40 : 36)
       const height = tail.readUInt16BE(rotated ? 36 : 40)
-      if (width && height) return { width, height, seconds: Number.isFinite(duration) ? Math.round(duration * 1000) / 1000 : 0 }
+      if (width && height) return { width, height, seconds: Number.isFinite(trackDuration) ? Math.round(trackDuration * 1000) / 1000 : 0 }
     }
     throw new Error('Missing MP4 video track')
   } finally {

@@ -94,6 +94,28 @@ export function defaultVideoKeyRef(provider: VideoProvider, channel?: string): s
   return 'DSH_VIDEO_GEN_' + provider.toUpperCase() + '_KEY'
 }
 
+/**
+ * Allocate a new video-owned slot when replacing an already active video key.
+ * Keeping the old slot untouched until the settings row is committed prevents
+ * an interrupted save from changing the credential used by the old endpoint.
+ */
+export function videoCredentialRefForWrite(provider: VideoProvider, channel: string | undefined, current: string | undefined, replaceActive: boolean): string | undefined {
+  const base = defaultVideoKeyRef(provider, channel)
+  if (!base || !replaceActive || !current?.startsWith('DSH_VIDEO_GEN_')) return base
+  const random = globalThis.crypto?.randomUUID?.().replaceAll('-', '').toUpperCase()
+    ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`.toUpperCase()
+  return `${base}_${random.slice(0, 24)}`
+}
+
+/**
+ * Whether a credential slot can be cleared: it is owned by the video settings
+ * and no video row refers to it. Image-side and environment slots are never
+ * released from here.
+ */
+export function releasableVideoSlot(slot: string | undefined, rows: readonly Pick<VideoRow, 'provider' | 'channel' | 'keyRef'>[]): slot is string {
+  return slot !== undefined && slot.startsWith('DSH_VIDEO_GEN_') && !rows.some(row => videoKeyRef(row) === slot)
+}
+
 function legacyKeyRef(provider: VideoProvider, channel?: string): string | undefined {
   if (provider === 'comfyui') return undefined
   if (provider === 'kling') return KLING_API_KEY_ENV
@@ -161,4 +183,50 @@ export function isLegacyVideoKeyRef(provider: VideoProvider, channel: string | u
   if (!value || provider === 'comfyui') return false
   if (provider === 'openai-compat') return /^DSH_IMAGE_GEN_OPENAI_COMPAT_KEY(?:_[A-Z0-9_]+)?$/.test(value)
   return value === legacyKeyRef(provider, channel)
+}
+
+/**
+ * Why a video endpoint cannot be used, checked by the settings form on save
+ * and by the host before any credential is sent. A credential-bearing
+ * endpoint must use HTTPS unless it is a loopback service.
+ * @returns `invalid` for an unparsable or non-HTTP URL, `insecure` for plaintext remote HTTP, otherwise undefined.
+ */
+export function videoEndpointProblem(value: string, credentialBearing: boolean): 'invalid' | 'insecure' | undefined {
+  let root: URL
+  try { root = new URL(value.trim()) } catch { return 'invalid' }
+  if (!['http:', 'https:'].includes(root.protocol) || root.username || root.password || root.search || root.hash) return 'invalid'
+  const loopback = root.hostname === 'localhost' || root.hostname === '127.0.0.1' || root.hostname === '[::1]'
+  return credentialBearing && root.protocol !== 'https:' && !loopback ? 'insecure' : undefined
+}
+
+type CredentialRow = Pick<VideoRow, 'id' | 'provider' | 'channel' | 'keyRef' | 'model' | 'baseURL'>
+
+/**
+ * Enabled video rows that would charge through one credential slot, keyed by
+ * row ID. Each value names the slot and the first other row that uses it.
+ */
+export function videoCredentialConflicts(rows: readonly CredentialRow[]): Map<string, { slot: string; other: string }> {
+  const owners = new Map<string, string[]>()
+  for (const row of rows) {
+    const slot = videoKeyRef(row)
+    if (slot === undefined || !row.model.trim() || !row.baseURL.trim()) continue
+    owners.set(slot, [...owners.get(slot) ?? [], row.id])
+  }
+  const conflicts = new Map<string, { slot: string; other: string }>()
+  for (const [slot, ids] of owners) {
+    if (ids.length < 2) continue
+    for (const id of ids) conflicts.set(id, { slot, other: ids.find(other => other !== id)! })
+  }
+  return conflicts
+}
+
+/** The actionable error for one row reported by {@link videoCredentialConflicts}. */
+export function videoCredentialConflictMessage(id: string, conflict: { slot: string; other: string }): string {
+  return `Video channel ${id} shares credential slot ${conflict.slot} with ${conflict.other}. Save a unique video credential before submitting.`
+}
+
+/** Reject enabled video rows that would charge through one credential slot. */
+export function assertUniqueVideoCredentialRefs(rows: readonly CredentialRow[]): void {
+  const [first] = videoCredentialConflicts(rows)
+  if (first) throw new Error(videoCredentialConflictMessage(...first))
 }

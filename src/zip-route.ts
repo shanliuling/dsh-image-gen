@@ -120,6 +120,8 @@ export async function serveZip(req: IncomingMessage, res: ServerResponse, deps: 
 
   const zip = new ZipStreamWriter(res, { maxBytes: maxArchiveBytes })
   const skipped: string[] = []
+  let written = 0
+  let skippedCount = 0
   const onClose = (): void => {
     // Request close fires when the POST body is consumed, not when the download
     // socket goes away; response close is the disconnect signal here.
@@ -148,12 +150,14 @@ export async function serveZip(req: IncomingMessage, res: ServerResponse, deps: 
           const data = await deps.readVideo!(item.videoId)
           if (stopped()) return
           await zip.add('video-' + item.videoId + '.mp4', data)
+          written++
         } catch (err) {
           if (isClosed(zip, err)) return
           if (err instanceof ZipTooLargeError) throw err
           skipped.push(item.videoId + '\tvideo unavailable')
+          skippedCount++
         }
-        if (jobToken !== '') updateZipJob(jobToken, index + 1)
+        if (jobToken !== '') updateZipJob(jobToken, index + 1, written, skippedCount)
         continue
       }
       let original: { data: Uint8Array; mediaType: ImageMediaType } | undefined
@@ -177,12 +181,14 @@ export async function serveZip(req: IncomingMessage, res: ServerResponse, deps: 
           if (stopped()) return
           await zip.add(entryName, Buffer.from(stored.data))
         }
+        written++
       } catch (err) {
         if (isClosed(zip, err)) return
         if (err instanceof ZipTooLargeError) throw err
         skipped.push(String(item.attachment.attachmentId) + '\t' + (err instanceof Error ? err.message : 'unavailable'))
+        skippedCount++
       }
-      if (jobToken !== '') updateZipJob(jobToken, index + 1)
+      if (jobToken !== '') updateZipJob(jobToken, index + 1, written, skippedCount)
     }
     if (skipped.length > 0) {
       if (stopped()) return

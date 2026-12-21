@@ -6,6 +6,7 @@
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { clearGalleryThumbs, deleteGalleryThumbs } from './gallery-thumbs.js'
 import type { ImageProvider, StudioWatermark, VideoAsset, VideoHistoryAsset } from '../shared.js'
+import { pushGalleryMirror } from './gallery-sync.js'
 
 export {
   GALLERY_THUMB_MAX_AGE_MS,
@@ -268,6 +269,7 @@ export async function syncGalleryVideos(assets: readonly GalleryVideo[], remove 
       }
     }
   })
+  if (remove) mirrorGallery([], assets.map(asset => asset.id))
   notifyListeners()
 }
 
@@ -279,6 +281,12 @@ function notifyListeners(): void {
       console.error('[dsh-image-gen] Gallery listener error:', err)
     }
   }
+}
+
+function mirrorGallery(records: readonly GalleryItem[] = [], deletedIds: readonly string[] = []): void {
+  void pushGalleryMirror(records, deletedIds).catch(error => {
+    console.warn('[dsh-image-gen] Failed to mirror gallery metadata:', error)
+  })
 }
 
 /**
@@ -299,8 +307,10 @@ export function subscribeGallery(listener: GalleryListener): () => void {
  * so callers can surface the failure and let the user retry.
  */
 export async function saveGalleryItem(
-  item: Omit<GalleryItem, 'createdAt'> & { createdAt?: number }
+  item: Omit<GalleryItem, 'createdAt'> & { createdAt?: number },
+  options: { mirror?: boolean } = {},
 ): Promise<boolean> {
+  let savedRecord: GalleryItem | undefined
   try {
     const db = await getDB()
     const tombstones = await loadTombstones(db)
@@ -337,6 +347,7 @@ export async function saveGalleryItem(
             ...(userTags !== undefined ? { tags: userTags } : {}),
             ...(savedPath !== undefined ? { savedTo: savedPath } : {}),
           }
+          savedRecord = record
           const putReq = store.put(record)
           putReq.onerror = () => reject(putReq.error)
         }
@@ -344,6 +355,7 @@ export async function saveGalleryItem(
       }
     })
     notifyListeners()
+    if (savedRecord !== undefined && options.mirror !== false) mirrorGallery([savedRecord])
     return true
   } catch (err) {
     console.warn('[dsh-image-gen] Failed to save gallery item to IndexedDB:', err)
@@ -403,6 +415,43 @@ export async function getGalleryItemsStrict(): Promise<GalleryItem[]> {
   return readGalleryItems()
 }
 
+/** Read local deletion IDs so a stale browser cannot resurrect them remotely. */
+export async function getGalleryTombstoneIds(): Promise<string[]> {
+  const db = await getDB()
+  return await new Promise<string[]>((resolve, reject) => {
+    const request = db.transaction(TOMBSTONE_STORE, 'readonly').objectStore(TOMBSTONE_STORE).getAllKeys()
+    request.onsuccess = () => resolve(request.result.map(String))
+    request.onerror = () => reject(request.error)
+  })
+}
+
+/** Apply deletion history received from the process mirror without re-posting it. */
+export async function applyGalleryTombstones(ids: readonly string[]): Promise<void> {
+  const uniqueIds = [...new Set(ids.filter(id => typeof id === 'string' && id.length > 0))]
+  if (uniqueIds.length === 0) return
+  const db = await getDB()
+  const tombstones = await loadTombstones(db)
+  const attachmentIds = await attachmentIdsFor(db, uniqueIds)
+  const deletedAt = Date.now()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME, VIDEO_STORE, TOMBSTONE_STORE], 'readwrite')
+    const store = tx.objectStore(STORE_NAME)
+    const videos = tx.objectStore(VIDEO_STORE)
+    const tombstoneStore = tx.objectStore(TOMBSTONE_STORE)
+    for (const id of uniqueIds) {
+      store.delete(id)
+      videos.delete(id)
+      tombstoneStore.put({ id, deletedAt })
+      tombstones.add(id)
+    }
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
+  })
+  void deleteGalleryThumbs([...uniqueIds, ...attachmentIds])
+  notifyListeners()
+}
+
 /**
  * Toggle favorite status of a gallery item.
  * Returns the new favorite status (true if favorited, false if unfavorited).
@@ -410,6 +459,7 @@ export async function getGalleryItemsStrict(): Promise<GalleryItem[]> {
 export async function toggleFavoriteGalleryItem(id: string, video = false): Promise<boolean> {
   try {
     const db = await getDB()
+    let updated: GalleryItem | undefined
     const newStatus = await new Promise<boolean>((resolve, reject) => {
       const name = video ? VIDEO_STORE : STORE_NAME
       const tx = db.transaction(name, 'readwrite')
@@ -424,6 +474,7 @@ export async function toggleFavoriteGalleryItem(id: string, video = false): Prom
         }
         const nextFavorite = !item.isFavorite
         item.isFavorite = nextFavorite
+        updated = item
         const putReq = store.put(item)
         putReq.onsuccess = () => resolve(nextFavorite)
         putReq.onerror = () => reject(putReq.error)
@@ -431,6 +482,7 @@ export async function toggleFavoriteGalleryItem(id: string, video = false): Prom
       getReq.onerror = () => reject(getReq.error)
     })
     notifyListeners()
+    if (!video && updated !== undefined) mirrorGallery([updated])
     return newStatus
   } catch (err) {
     console.warn('[dsh-image-gen] Failed to toggle favorite item in IndexedDB:', err)
@@ -486,6 +538,7 @@ export async function deleteGalleryItem(id: string): Promise<void> {
     tx.onerror = () => reject(tx.error)
   })
   void deleteGalleryThumbs([id, ...attachmentIds])
+  mirrorGallery([], [id])
   notifyListeners()
 }
 
@@ -514,12 +567,16 @@ export async function bulkDeleteGalleryItems(ids: string[], videoIds: readonly s
       for (const id of ids) {
         tombstones.add(id)
       }
+      for (const id of videoIds) {
+        tombstones.add(id)
+      }
       resolve()
     }
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
   })
   void deleteGalleryThumbs([...ids, ...attachmentIds])
+  mirrorGallery([], [...ids, ...videoIds])
   notifyListeners()
 }
 
@@ -529,6 +586,7 @@ export async function bulkDeleteGalleryItems(ids: string[], videoIds: readonly s
 export async function bulkSetFavoriteGalleryItems(ids: string[], isFavorite: boolean, videoIds: readonly string[] = []): Promise<void> {
   if (!ids.length && !videoIds.length) return
   const db = await getDB()
+  const updated: GalleryItem[] = []
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME, VIDEO_STORE], 'readwrite')
     const update = (store: IDBObjectStore, id: string) => {
@@ -538,6 +596,7 @@ export async function bulkSetFavoriteGalleryItems(ids: string[], isFavorite: boo
         if (item && item.isFavorite !== isFavorite) {
           item.isFavorite = isFavorite
           store.put(item)
+          if (store.name === STORE_NAME) updated.push(item)
         }
       }
     }
@@ -547,6 +606,7 @@ export async function bulkSetFavoriteGalleryItems(ids: string[], isFavorite: boo
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
   })
+  if (updated.length > 0) mirrorGallery(updated)
   notifyListeners()
 }
 

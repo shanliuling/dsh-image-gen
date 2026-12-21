@@ -36,6 +36,8 @@ import {
   getGalleryItems,
   subscribeGallery,
   saveGalleryItem,
+  getGalleryTombstoneIds,
+  applyGalleryTombstones,
   deleteGalleryItem,
   bulkDeleteGalleryItems,
   getGalleryItemsStrict,
@@ -68,8 +70,10 @@ import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } f
 import { DICT, type DictKey } from './gallery-i18n.js'
 import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBlob, formatStorageBytes, galleryDownloadName, imageMediaTypeOf, persistGalleryRecord, postZipDownload, syncVaultRefs, vaultKeysOf, vaultProfileId, type GalleryStorageStats } from './gallery-media.js'
 import { galleryRows, videoGroupId, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
+import { pushGalleryMirror, readGalleryMirror } from './gallery-sync.js'
 import { GalleryCard, GalleryClipGroup, GalleryVideoCard, type GalleryCardActions } from './gallery-card.js'
 import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPreview } from './gif-gallery.js'
+import { uiLanguage } from './locale-language.js'
 
 const GALLERY_RENDER_BATCH = 120
 /** Host-provided locale service; `active` may be missing before the locale loads. */
@@ -80,6 +84,14 @@ export interface LocaleService {
 
 export type TabKey = 'gallery' | 'studio' | 'inspiration' | 'favorites' | 'video-studio'
 export type SortKey = 'newest' | 'oldest'
+
+function storedGalleryTab(key: string, fallback: TabKey): TabKey {
+  try {
+    const value = localStorage.getItem(key)
+    if (value === 'gallery' || value === 'studio' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
+  } catch { /* optional */ }
+  return fallback
+}
 
 export interface GalleryViewTabProps {
   locale?: LocaleService | undefined
@@ -110,11 +122,15 @@ export interface GalleryViewTabProps {
 
 export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const { locale, sessionId, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo } = props
-  const [activeTab, setActiveTab] = useState<TabKey>(defaultTab ?? 'gallery')
+  const tabStorageKey = `dsh-ig-active-tab-${inSidebar ? 'sidebar' : 'main'}`
+  const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
   const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
   const [videoSource, setVideoSource] = useState<{ asset: GalleryVideo; parentId?: string }>()
+  useEffect(() => {
+    try { localStorage.setItem(tabStorageKey, activeTab) } catch { /* optional */ }
+  }, [activeTab, tabStorageKey])
   // Consume once on mount, so changing workspaces cannot replay this handoff into another draft.
   useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined) } }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
@@ -268,15 +284,13 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   }, [activeTab, mediaFilter, search, selectedProvider, selectedRatio, sortBy, onlyCurrentWorkspace, activeWorkspace?.workspaceId, currentSessionId])
 
   const [lang, setLang] = useState<'zh' | 'en'>(() => {
-    const active = locale?.getSnapshot?.()?.active
-    return active?.startsWith('en') ? 'en' : 'zh'
+    return uiLanguage(locale?.getSnapshot?.()?.active)
   })
 
   useEffect(() => {
     if (!locale?.subscribe) return
     return locale.subscribe(() => {
-      const active = locale.getSnapshot?.()?.active
-      setLang(active?.startsWith('en') ? 'en' : 'zh')
+      setLang(uiLanguage(locale.getSnapshot?.()?.active))
     })
   }, [locale])
 
@@ -420,10 +434,24 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   useEffect(() => {
     let active = true
     let pruned = false
-    const load = () => {
+    let mirrored = false
+    const load = async () => {
       // Maintenance (vault gc) only runs after a complete read: a failed read
       // must not look like an empty gallery and delete every original.
-      void getGalleryItemsStrict().then((res) => {
+      try {
+        const local = await getGalleryItemsStrict()
+        if (!mirrored) {
+          mirrored = true
+          try {
+            await pushGalleryMirror(local, await getGalleryTombstoneIds())
+            const remote = await readGalleryMirror()
+            await applyGalleryTombstones(remote.deletedIds)
+            await Promise.all(remote.records.map(item => saveGalleryItem(item, { mirror: false })))
+          } catch (err) {
+            console.warn('[dsh-image-gen] Failed to sync gallery metadata:', err)
+          }
+        }
+        const res = await getGalleryItemsStrict()
         if (!active) return
         setItems(prev => mergeGalleryItems(prev, res))
         if (!pruned) {
@@ -436,17 +464,17 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             console.warn('[dsh-image-gen] Failed to sync original references:', err)
           })
         }
-      }).catch((err: unknown) => {
+      } catch (err: unknown) {
         console.warn('[dsh-image-gen] Failed to read gallery items:', err)
-      })
+      }
     }
-    load()
+    void load()
     // Batch favourite/delete operations notify once per record; coalesce the
     // full-table re-read so a bulk action does not re-render the grid N times.
     let timer: ReturnType<typeof setTimeout> | undefined
     const unsubscribe = subscribeGallery(() => {
       if (timer !== undefined) clearTimeout(timer)
-      timer = setTimeout(load, 120)
+      timer = setTimeout(() => { void load() }, 120)
     })
     return () => {
       active = false
@@ -962,7 +990,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     armZipWatchdog()
     source.addEventListener('progress', event => {
       try {
-        const data = JSON.parse((event as MessageEvent).data) as { done?: number; total?: number; state?: string }
+        const data = JSON.parse((event as MessageEvent).data) as { done?: number; total?: number; written?: number; skipped?: number; state?: string }
+        armZipWatchdog()
         if (typeof data.done === 'number' && typeof data.total === 'number' && data.total > 0) {
           if (zipWatchdogRef.current !== null) {
             window.clearTimeout(zipWatchdogRef.current)
@@ -971,7 +1000,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           setBatchDownloadStatus(String(data.done) + '/' + String(data.total))
         }
         if (data.state === 'done') {
-          showToast(t('batchDownloadComplete', { count: String(data.total ?? total) }))
+          const count = data.total ?? total
+          const skipped = typeof data.skipped === 'number' ? data.skipped : 0
+          const written = typeof data.written === 'number' ? data.written : count
+          showToast(skipped > 0
+            ? (lang === 'zh' ? `已下载 ${written}/${count} 项，跳过 ${skipped} 项` : `Downloaded ${written}/${count}; skipped ${skipped}`)
+            : t('batchDownloadComplete', { count: String(count) }))
           setIsDownloadingBatch(false)
           closeZipProgress()
         } else if (data.state === 'cancelled') {

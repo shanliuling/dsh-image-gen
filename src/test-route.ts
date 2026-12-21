@@ -4,8 +4,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { withOpenAICompatChannel, type Config, type ImageProvider } from './config.js'
 import { redactSecrets } from './redact.js'
 import { googleModelsEndpoint } from './google.js'
-import { videoKeyRef, videoRows, type VideoRow } from './video-config.js'
+import { videoCredentialConflictMessage, videoCredentialConflicts, videoKeyRef, videoRows, type VideoRow } from './video-config.js'
 import { omniEndpoint } from './video-omni.js'
+import { assertSecureVideoEndpoint } from './video-api.js'
 import type { SubscriptionManager } from './subscription.js'
 import {
   DEFAULT_COMFYUI_BASE_URL,
@@ -93,9 +94,13 @@ export type ProbeResult =
   | { ok: true; reachableOnly?: boolean }
   | { ok: false; reason: 'missing-key' | 'unauthorized' | 'invalid-response' | 'error'; message?: string }
 
-/** Model-pull outcome: a filtered list of image-capable model ids on success. */
+/**
+ * Model-pull outcome: recognized image-capable model ids on success. A relay
+ * also lists the remaining ids in `otherModels` so the user can pick one that
+ * the keyword classifier does not recognize.
+ */
 export type ModelsResult =
-  | { ok: true; models: string[] }
+  | { ok: true; models: string[]; otherModels?: string[] }
   | { ok: false; reason: 'missing-key' | 'unauthorized' | 'error'; message?: string }
 
 /** Extract bare model ids from a Google `list models` payload (`models/{id}`). */
@@ -256,10 +261,19 @@ export async function fetchOpenAIImageModels(
   if (!result.ok) return result
   if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
   const ids = parseOpenAIModelIds(result.payload)
+  if (provider === 'openai-compat') {
+    // A relay's `/models` response has no portable capability field, so a
+    // custom image model can have any id. The keyword list only classifies:
+    // recognized ids widen the workbench, and every other id stays visible
+    // for the user to pick explicitly. The request is the capability check.
+    const models = filterRelayImageModelIds(ids)
+    const recognized = new Set(models)
+    const otherModels = ids.filter(id => !recognized.has(id))
+    return { ok: true, models, ...(otherModels.length > 0 ? { otherModels } : {}) }
+  }
   return {
     ok: true,
     models: provider === 'openai' ? filterOpenAIImageModelIds(ids)
-      : provider === 'openai-compat' ? filterRelayImageModelIds(ids)
       : provider === 'seedream' ? filterSeedreamImageModelIds(ids)
       : provider === 'xai' ? ids
       : filterZhipuImageModelIds(ids),
@@ -369,6 +383,12 @@ export interface TestRouteDeps {
 async function probeVideoConnection(row: VideoRow, config: Config, deps: TestRouteDeps): Promise<ProbeResult> {
   const { provider, baseURL } = row
   if (!baseURL) return { ok: false, reason: 'error', message: 'Base URL is not configured' }
+  const conflict = videoCredentialConflicts(videoRows(config)).get(row.id)
+  if (conflict) return { ok: false, reason: 'error', message: videoCredentialConflictMessage(row.id, conflict) }
+  // Checked before the credential is read, so a plaintext endpoint never receives it.
+  if (provider !== 'comfyui') {
+    try { assertSecureVideoEndpoint(baseURL) } catch (error) { return { ok: false, reason: 'error', message: (error as Error).message } }
+  }
   const ref = videoKeyRef(row)
   const key = ref ? await deps.resolveVideoKey(ref) : undefined
   if (provider !== 'comfyui' && !key) return { ok: false, reason: 'missing-key' }

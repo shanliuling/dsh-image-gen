@@ -70,6 +70,7 @@ export type VideoWorkflowStatus = 'video' | 'custom' | 'image-input' | 'no-video
 export function inspectVideoWorkflow(json: string): Exclude<VideoWorkflowStatus, 'invalid'> {
   const workflow = parseWorkflow(json)
   if (countImagePlaceholders(workflow)) return 'image-input'
+  let videoOutput = false
   let knownOutput = false
   let customOutput = false
   for (const value of Object.values(workflow)) {
@@ -80,14 +81,15 @@ export function inspectVideoWorkflow(json: string): Exclude<VideoWorkflowStatus,
     if (type === 'savevideo' || type === 'vhsvideocombine' || type === 'videocombine') {
       knownOutput = true
       const format = typeof inputs.format === 'string' ? inputs.format.toLowerCase().trim() : ''
-      if (inputs.save_output !== false && (!format || format === 'auto' || /(?:^|[-/])mp4$/.test(format))) return 'video'
+      if (inputs.save_output !== false && (!format || format === 'auto' || /(?:^|[-/])mp4$/.test(format))) videoOutput = true
     } else if (['saveimage', 'previewimage', 'saveanimatedwebp', 'saveanimatedpng', 'savegif'].includes(type)) {
       knownOutput = true
     } else if (type && type !== 'cliptextencode') {
       customOutput = true
     }
   }
-  return knownOutput || !customOutput ? 'no-video' : 'custom'
+  if (videoOutput) return 'video'
+  return knownOutput && !customOutput ? 'no-video' : customOutput ? 'custom' : 'no-video'
 }
 
 // Settings re-render on each keystroke. Parse a saved workflow (up to 5 MB)
