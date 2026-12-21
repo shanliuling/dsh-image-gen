@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Image as ImageIcon } from 'lucide-react'
 import type { LocaleService } from './gallery-view.js'
+import { uiLanguage } from './locale-language.js'
 
 /** One open right-sidebar tab as published by DSH's `sidebarRight` inventory. */
 export interface SidebarRightTab {
@@ -62,7 +63,7 @@ const SHORTCUT_TEXT = {
 export type ShortcutLang = keyof typeof SHORTCUT_TEXT
 
 export function shortcutLang(locale: LocaleService | undefined): ShortcutLang {
-  return locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'
+  return uiLanguage(locale?.getSnapshot?.()?.active)
 }
 
 /** Tooltip and accessible name: the action the next click performs. */

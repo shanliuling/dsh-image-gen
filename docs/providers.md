@@ -11,7 +11,7 @@
 | Google Gemini      | `gemini-3.1-flash-image`     | `https://generativelanguage.googleapis.com/v1beta/interactions` |
 | OpenAI Images      | `gpt-image-2.6-flare`        | `https://api.openai.com/v1`                                     |
 | OpenAI Compatible  | 自定义                       | 自定义 Base URL                                                 |
-| ByteDance Seedream | `doubao-seedream-5-0-pro-260628` | `https://ark.cn-beijing.volces.com/api/v3`                      |
+| ByteDance Seedream | `doubao-seedream-5-5-261028` | `https://ark.cn-beijing.volces.com/api/v3`                      |
 | Aliyun DashScope   | `qwen-image-3.0`             | `https://dashscope.aliyuncs.com/api/v1`                         |
 | xAI Grok Imagine   | `grok-imagine-image-2.0`     | `https://api.x.ai/v1`                                           |
 | 智谱 GLM-Image     | `glm-image`                  | `https://open.bigmodel.cn/api/paas/v4`                         |
@@ -20,7 +20,38 @@
 | Grok 订阅         | `grok-imagine-image-2.0`（通道固定） | 账号登录，无需配置                                    |
 | Google 订阅       | `gemini-3.1-flash-image`（通道固定） | 账号登录，无需配置                                        |
 
-> 火山方舟于 2026-11-24 下线 `doubao-seedream-5-0-260128`（插件原默认）、`doubao-seedream-5-0-lite-260128` 与 `doubao-seedream-4-5-251128`；设置里保存的这些型号会自动改用 `doubao-seedream-5-0-pro-260628`，清晰度相应变为 1K / 1.5K / 2K。
+> 火山方舟于 2026-11-24 下线 `doubao-seedream-5-0-260128`（插件原默认）、`doubao-seedream-5-0-lite-260128` 与 `doubao-seedream-4-5-251128`；设置里保存的这些型号会自动改用当前默认的 `doubao-seedream-5-5-261028`，清晰度为 1K / 1.5K / 2K。
+
+## 生成视频
+
+需要支持 Jobs 和文件附件的 DSH 0.3。视频模型填在“视频生成”设置页的独立渠道中，每行单独保存视频 API Key 和接口地址。旧版视频字段仍可作为迁移兼容值读取，推荐使用“从图片配置复制凭据”完成迁移。视频生成可能单独计费。
+
+| 来源 | 在哪里填 | 视频模型示例 | 接口 |
+| --- | --- | --- | --- |
+| OpenAI 兼容渠道 | OpenAI 兼容行或新增渠道 | `muse/muse-video`、`sora-2` | `POST {Base URL}/videos`，Base URL 填到 `/v1` |
+| 火山方舟 Seedance | 字节 Seedream 行 | `doubao-seedance-2-0-260128` | `/contents/generations/tasks` |
+| 阿里万相 | 阿里 DashScope 行 | `wan3.0-video` | `/services/aigc/video-generation/video-synthesis`，wan2.7 及以后的新版协议 |
+| 可灵 Kling | 可灵 Kling（视频）行 | `kling-4.0` | `/text-to-video/{模型}`，使用开放平台 API Key |
+| Google Gemini Omni | Google Gemini 行 | `gemini-omni-1.2-flash` | Interactions 接口，同步返回内联 MP4 |
+| 本地 ComfyUI | 本地 ComfyUI 行的「视频工作流」 | 工作流名称 | 工作流需保存 H.264 MP4 |
+
+**验证状态（2026-12-17）。** 以 `/content` 交付成片的 OpenAI 兼容中转此前用真实服务跑通过。其余来源和下述兼容方言按各家公开文档实现，只经过本地模拟服务的测试，尚未用真实账号验证。遇到问题请在 Issue 中附上脱敏后的完整报错。
+
+**OpenAI 兼容方言。** 完成状态接受 `completed` 和 `succeeded`。成片优先从 `/videos/{id}/content` 下载，该地址不可用时改用查询结果里的 `url`、`video_url`、`content.video_url`、`metadata.url` 或 `unsigned_urls`。API Key 只发往中转站自身的域名，其他域名的链接不带 Key 下载。请求以 JSON 发送 `prompt`、`model`、`size` 和 `seconds`。中转站需要其他字段时，在该渠道的「视频附加字段（JSON）」中填写，会合并到请求体末尾。
+
+**原生接口的参数。** `size` 传比例（如 `9:16`）或像素（如 `1280x720`，会约分成比例）。`seconds` 为整数秒，省略时使用厂商默认值。分辨率、水印、声音等在该行的「视频附加字段（JSON）」中填写：Seedance 合并到请求体，万相合并到 `parameters`，可灵的 `settings` 与比例、时长合并，Gemini Omni 合并到 `response_format`。可灵暂不支持单独配置代理。
+
+**ComfyUI。** 在 ComfyUI 行导入视频工作流并选为「视频工作流」。可用占位符 `{{prompt}}`、`{{seed}}`、`{{width}}`、`{{height}}` 和 `{{seconds}}`（默认 5）。比例映射到 1280×720、720×1280、960×960、1088×832 和 832×1088，也可传精确像素。输出须为 MP4（SaveVideo 或 Video Combine 节点）。跟踪时长取 10 分钟与 ComfyUI 超时设置中的较大值。
+
+**选择来源。** 在对话输入栏打开模型选择器，切到「视频」选择默认渠道。「图片」和「视频」分别保存。视频工作台打开时沿用这个默认值，工作台里临时改选不会改动对话设置。明确指定的 `provider` 和 `channel` 优先。未保存视频默认渠道时，只有一个匹配的视频来源才会自动选中。有多个来源时请手动选择，切换图片渠道不会影响视频。已选渠道移除后需要重新选择，插件不会自动改用其他付费渠道。
+
+对话里请求单个视频时，AI 调用一次 `generate_video`。在支持 `plan_video` 的宿主上制作短片时，先用 `plan_video(action=save)` 创建并保存方案，展示方案卡片并取得用户确认，再用同一个 `plan_id` 和最新 `revision` 调用 `plan_video(action=generate)`。没有 `plan_video` 的旧宿主才直接用 `generate_video` 的 `shots` 一次传入 2–32 个分镜。插件在后台最多同时生成 3 段，全部完成后按序拼接，保留原声。每段各发起一次生成并单独计费，`seconds` 是每段的期望时长。可选的 `path` 指定成片位置。独立备选视频请分别生成。
+
+AI 调用 `video_result`，用 `task_ids` 传入任务编号。默认最多等待 600 秒，设 `wait_seconds=0` 可查看即时进度。超出等待时间后可用原编号继续等待，重复查询不会重新生成。成片与「查看原片」共用一个播放器。需要手动组合已有视频或替换镜头时，仍可按播放顺序传入原片编号调用 `merge_videos`。拼接要求各段为画面规格一致的 H.264 MP4，音轨均为相同配置的 AAC 或全部无声。
+
+只有连接未建立时才会自动重试提交，最多 3 次。单段生成通常有 10 分钟跟踪时限，下载独立计时，连续 60 秒无数据时重试下载，最多 3 次，总计 10 分钟。分镜失败后停止安排后续镜头，已提交的任务可能继续执行，已完成的片段仍可查看。请保持 DSH 运行，重启后可查询已存储的成片和原片。
+
+首次显示会将视频加入当前浏览器的「画廊 → 视频」。移除画廊条目会保留对话附件和工作区副本。可用 `path` 指定工作区内的相对文件名（如 `clips/cat.mp4`），已有文件不会被覆盖。是否自动保存视频由独立的 `saveVideoToWorkspace` 设置控制，工作区文件夹与图片共享。若时长或画幅与请求不符，结果的 `warnings` 会说明差异。
 
 ## Seedream PNG 原图与透明背景编辑
 

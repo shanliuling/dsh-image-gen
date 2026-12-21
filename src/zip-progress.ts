@@ -7,6 +7,8 @@ interface ZipJob {
   token: string
   total: number
   done: number
+  written: number
+  skipped: number
   state: ZipJobState
   cancelled: boolean
   listeners: Set<() => void>
@@ -43,6 +45,8 @@ function ensureJob(token: string): ZipJob | undefined {
       token,
       total: 0,
       done: 0,
+      written: 0,
+      skipped: 0,
       state: 'running',
       cancelled: false,
       listeners: new Set(),
@@ -59,16 +63,20 @@ export function createZipJob(token: string, total: number): void {
   if (job === undefined) return
   job.total = total
   job.done = 0
+  job.written = 0
+  job.skipped = 0
   job.state = 'running'
   // A placeholder may already have been cancelled from the progress stream;
   // keep that flag so the export stops before its first attachment.
   notify(job)
 }
 
-export function updateZipJob(token: string, done: number): void {
+export function updateZipJob(token: string, done: number, written = done, skipped = 0): void {
   const job = jobs.get(token)
   if (job === undefined || job.state !== 'running') return
   job.done = Math.max(job.done, done)
+  job.written = Math.max(job.written, written)
+  job.skipped = Math.max(job.skipped, skipped)
   notify(job)
 }
 
@@ -114,7 +122,7 @@ export function serveZipProgress(req: IncomingMessage, res: ServerResponse): voi
   })
   const send = (): void => {
     if (res.writableEnded) return
-    res.write('event: progress\ndata: ' + JSON.stringify({ done: job.done, total: job.total, state: job.state }) + '\n\n')
+    res.write('event: progress\ndata: ' + JSON.stringify({ done: job.done, total: job.total, written: job.written, skipped: job.skipped, state: job.state }) + '\n\n')
     if (job.state !== 'running') {
       job.listeners.delete(send)
       res.end()
@@ -123,9 +131,7 @@ export function serveZipProgress(req: IncomingMessage, res: ServerResponse): voi
   send()
   if (job.state === 'running') {
     job.listeners.add(send)
-    const heartbeat = setInterval(() => {
-      if (!res.writableEnded) res.write(': ping\n\n')
-    }, 15_000)
+    const heartbeat = setInterval(send, 15_000)
     heartbeat.unref?.()
     // Request close signals the completed GET, not the SSE socket; clean up
     // when the response itself closes instead.

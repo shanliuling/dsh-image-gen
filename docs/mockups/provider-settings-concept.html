@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>dsh-image-gen 设置页概念稿</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --card: #fff;
+      --line: #e5e7eb;
+      --line-strong: #d6dae1;
+      --text: #20242b;
+      --muted: #69717d;
+      --brand: #3578f6;
+      --brand-soft: #edf4ff;
+      --green: #11834b;
+      --green-soft: #eaf8f0;
+      --orange: #a56000;
+      --orange-soft: #fff6e8;
+      --purple: #6d43b7;
+      --purple-soft: #f4efff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); }
+    .page { width: min(960px, calc(100vw - 40px)); margin: 30px auto 70px; }
+    .concept { display: inline-flex; gap: 6px; align-items: center; color: var(--brand); background: var(--brand-soft); border: 1px solid #cfe0ff; border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 600; }
+    h1 { margin: 14px 0 5px; font-size: 22px; letter-spacing: -.02em; }
+    .intro { margin: 0 0 20px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+    .tab { position: relative; border: 0; background: none; padding: 10px 2px 12px; color: var(--muted); cursor: pointer; font-size: 14px; font-weight: 600; }
+    .tab.active { color: var(--text); }
+    .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--brand); border-radius: 2px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .summary { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 20px; }
+    .summary h2 { margin: 0 0 5px; font-size: 15px; }
+    .summary p { margin: 0; color: var(--muted); font-size: 12px; }
+    .summary-side { display: flex; gap: 9px; align-items: center; }
+    .select { background: #fff; border: 1px solid var(--line-strong); border-radius: 7px; padding: 8px 10px; font-size: 12px; color: var(--text); }
+    .section { margin: 20px 0; }
+    .section-head { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; }
+    .section-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
+    .count { color: var(--muted); font-size: 11px; font-weight: 500; }
+    .filter { display: flex; gap: 6px; }
+    .filter button { border: 1px solid var(--line-strong); background: #fff; color: var(--muted); border-radius: 999px; padding: 5px 9px; font-size: 11px; cursor: pointer; }
+    .filter button.active { color: var(--brand); background: var(--brand-soft); border-color: #b8d0ff; }
+    .rows { display: flex; flex-direction: column; gap: 8px; }
+    .row { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .row-head { min-height: 54px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+    .row-head:hover { background: #fbfcfe; }
+    .logo { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; font-weight: 700; font-size: 12px; color: var(--brand); background: #fff; }
+    .row-main { min-width: 0; flex: 1; }
+    .row-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; }
+    .row-meta { color: var(--muted); font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 7px; font-size: 10px; font-weight: 650; white-space: nowrap; }
+    .badge.ok { color: var(--green); background: var(--green-soft); }
+    .badge.missing { color: var(--orange); background: var(--orange-soft); }
+    .badge.local { color: var(--purple); background: var(--purple-soft); }
+    .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .chevron { color: #9199a4; font-size: 16px; transform: rotate(0); transition: transform .15s; }
+    .row.open .chevron { transform: rotate(180deg); }
+    .row-body { display: none; border-top: 1px solid var(--line); padding: 15px 16px 16px 56px; }
+    .row.open .row-body { display: block; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field.full { grid-column: 1 / -1; }
+    label { color: var(--muted); font-size: 11px; font-weight: 600; }
+    input, textarea { width: 100%; border: 1px solid var(--line-strong); border-radius: 7px; padding: 8px 9px; background: #fff; color: var(--text); font: inherit; font-size: 12px; }
+    textarea { min-height: 62px; resize: vertical; }
+    .hint { color: var(--muted); font-size: 10px; line-height: 1.45; }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    button.primary, button.secondary { border-radius: 7px; padding: 8px 12px; font-size: 12px; cursor: pointer; }
+    button.primary { border: 1px solid var(--brand); color: #fff; background: var(--brand); }
+    button.secondary { border: 1px solid var(--line-strong); color: var(--text); background: #fff; }
+    .common { margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+    .common-title { font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+    .checks { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12px; }
+    .checks label { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 12px; font-weight: 500; }
+    .checks input { width: auto; }
+    @media (max-width: 650px) {
+      .page { width: calc(100vw - 24px); margin-top: 18px; }
+      .summary { grid-template-columns: 1fr; }
+      .summary-side { justify-content: flex-start; }
+      .form-grid { grid-template-columns: 1fr; }
+      .field.full { grid-column: auto; }
+      .row-body { padding-left: 16px; }
+      .row-meta { max-width: 180px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <span class="concept">概念稿 · 不改生产代码</span>
+    <h1>生成设置</h1>
+    <p class="intro">图片和视频分开管理。先看已配置渠道，需要时再展开某个渠道修改 Key、地址和模型。</p>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="image" role="tab">图片生成</button>
+      <button class="tab" data-tab="video" role="tab">视频生成</button>
+    </nav>
+
+    <section class="panel active" id="image-panel">
+      <div class="summary">
+        <div><h2>图片渠道</h2><p>3 个渠道已配置，其他渠道保持收起，不占用首屏空间。</p></div>
+        <div class="summary-side"><span class="badge ok"><span class="dot"></span>3 个可用</span><select class="select"><option>默认：Google Gemini</option><option>OpenAI</option><option>OpenAI 兼容</option></select></div>
+      </div>
+
+      <div class="section" data-group="configured">
+        <div class="section-head"><div class="section-title">已配置的图片渠道 <span class="count">3</span></div><div class="filter"><button class="active" data-filter="configured">已配置</button><button data-filter="all">全部 10</button></div></div>
+        <div class="rows">
+          <article class="row open" data-ready="true"><div class="row-head"><div class="logo">G</div><div class="row-main"><div class="row-title">Google Gemini <span class="badge ok"><span class="dot"></span>已配置</span></div><div class="row-meta">gemini-2.5-flash-image · api.google.com</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>API Key</label><input value="••••••••••••••••" /></div><div class="field"><label>图片模型</label><input value="gemini-2.5-flash-image" /></div><div class="field full"><label>Endpoint</label><input value="https://generativelanguage.googleapis.com" /></div></div><div class="actions"><button class="secondary">测试连接</button><button class="primary">保存</button></div></div></article>
+          <article class="row" data-ready="true"><div class="row-head"><div class="logo">O</div><div class="row-main"><div class="row-title">OpenAI <span class="badge ok"><span class="dot"></span>已配置</span></div><div class="row-meta">gpt-image-1.5 · api.openai.com</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>API Key</label><input value="••••••••••••••••" /></div><div class="field"><label>图片模型</label><input value="gpt-image-1.5" /></div><div class="field full"><label>Endpoint</label><input value="https://api.openai.com/v1" /></div></div><div class="actions"><button class="secondary">测试连接</button><button class="primary">保存</button></div></div></article>
+          <article class="row" data-ready="true"><div class="row-head"><div class="logo">中</div><div class="row-main"><div class="row-title">OpenAI 兼容 · 中转站 <span class="badge ok"><span class="dot"></span>已配置</span></div><div class="row-meta">Qwen-Image · https://relay.example/v1</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>API Key</label><input value="••••••••••••••••" /></div><div class="field"><label>图片模型</label><input value="Qwen/Qwen-Image" /></div><div class="field full"><label>Endpoint</label><input value="https://relay.example/v1" /></div></div><div class="actions"><button class="secondary">测试连接</button><button class="primary">保存</button></div></div></article>
+        </div>
+      </div>
+
+      <div class="section" data-group="all" hidden>
+        <div class="section-head"><div class="section-title">其他图片渠道 <span class="count">7</span></div></div>
+        <div class="rows"><article class="row" data-ready="false"><div class="row-head"><div class="logo">字</div><div class="row-main"><div class="row-title">字节 Seedream <span class="badge missing"><span class="dot"></span>未配置</span></div><div class="row-meta">填写 Key 后可使用</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>API Key</label><input placeholder="输入 API Key" /></div><div class="field"><label>图片模型</label><input placeholder="doubao-seedream-5-0" /></div><div class="field full"><label>Endpoint</label><input value="https://ark.cn-beijing.volces.com/api/v3" /></div></div><div class="actions"><button class="primary">保存</button></div></div></article><article class="row" data-ready="false"><div class="row-head"><div class="logo">C</div><div class="row-main"><div class="row-title">本地 ComfyUI <span class="badge local"><span class="dot"></span>本地</span></div><div class="row-meta">工作流按需导入</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field full"><label>ComfyUI 地址</label><input value="http://127.0.0.1:8188" /></div><div class="field full"><label>工作流</label><input placeholder="导入 API Format Workflow JSON" /></div></div><div class="actions"><button class="primary">保存</button></div></div></article></div>
+      </div>
+    </section>
+
+    <section class="panel" id="video-panel">
+      <div class="summary">
+        <div><h2>视频渠道</h2><p>视频 Key、Endpoint 和模型独立保存，不自动读取图片凭据。</p></div>
+        <div class="summary-side"><span class="badge ok"><span class="dot"></span>2 个可用</span><select class="select"><option>默认：Gemini Omni</option><option>Wan</option><option>OpenAI 兼容视频</option></select></div>
+      </div>
+
+      <div class="section"><div class="section-head"><div class="section-title">原生视频渠道 <span class="count">4</span></div><div class="filter"><button class="active">已配置</button><button>全部 6</button></div></div><div class="rows">
+        <article class="row open"><div class="row-head"><div class="logo">G</div><div class="row-main"><div class="row-title">Google Gemini Omni <span class="badge ok"><span class="dot"></span>已配置</span></div><div class="row-meta">gemini-omni-1.2-flash · 独立视频凭据</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>视频 Key</label><input value="••••••••••••••••" /></div><div class="field"><label>视频模型</label><input value="gemini-omni-1.2-flash" /></div><div class="field full"><label>视频 Endpoint</label><input value="https://generativelanguage.googleapis.com" /></div><div class="field full"><label>视频附加参数（高级）</label><textarea placeholder='例如 {"resolution":"1080p"}'></textarea><span class="hint">从图片配置复制凭据只复制一次，不会自动绑定。</span></div></div><div class="actions"><button class="secondary">从图片配置复制凭据</button><button class="secondary">测试连接</button><button class="primary">保存</button></div></div></article>
+        <article class="row"><div class="row-head"><div class="logo">W</div><div class="row-main"><div class="row-title">Wan <span class="badge ok"><span class="dot"></span>已配置</span></div><div class="row-meta">wan3.0-video · DashScope</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>视频 Key</label><input value="••••••••••••••••" /></div><div class="field"><label>视频模型</label><input value="wan3.0-video" /></div><div class="field full"><label>视频 Endpoint</label><input value="https://dashscope.aliyuncs.com/api/v1" /></div></div><div class="actions"><button class="secondary">测试连接</button><button class="primary">保存</button></div></div></article>
+        <article class="row"><div class="row-head"><div class="logo">K</div><div class="row-main"><div class="row-title">Kling <span class="badge missing"><span class="dot"></span>未配置</span></div><div class="row-meta">填写独立视频 Key 后启用</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>视频 Key</label><input placeholder="输入独立视频 Key" /></div><div class="field"><label>视频模型</label><input placeholder="kling-4.0" /></div><div class="field full"><label>视频 Endpoint</label><input value="https://api-beijing.klingai.com" /></div></div><div class="actions"><button class="primary">保存</button></div></div></article>
+        <article class="row"><div class="row-head"><div class="logo">中</div><div class="row-main"><div class="row-title">OpenAI 兼容视频 <span class="badge missing"><span class="dot"></span>未配置</span></div><div class="row-meta">通用 /videos 接口，可添加多个中转渠道</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field"><label>视频 Key</label><input placeholder="输入独立视频 Key" /></div><div class="field"><label>视频模型</label><input placeholder="muse/muse-video" /></div><div class="field full"><label>视频 Endpoint</label><input placeholder="https://relay.example/v1" /></div></div><div class="actions"><button class="primary">保存</button></div></div></article>
+      </div></div>
+      <div class="section"><div class="section-head"><div class="section-title">本地视频工作流 <span class="count">1</span></div></div><div class="rows"><article class="row"><div class="row-head"><div class="logo">C</div><div class="row-main"><div class="row-title">ComfyUI <span class="badge local"><span class="dot"></span>本地</span></div><div class="row-meta">地址 + 视频工作流，不需要 API Key</div></div><span class="chevron">⌄</span></div><div class="row-body"><div class="form-grid"><div class="field full"><label>ComfyUI 地址</label><input value="http://127.0.0.1:8188" /></div><div class="field full"><label>视频工作流</label><input value="wan-t2v" /></div></div><div class="actions"><button class="primary">保存</button></div></div></article></div></div>
+    </section>
+
+    <section class="common"><div class="common-title">工作区保存</div><div class="checks"><label><input type="checkbox" checked /> 图片保存到工作区</label><label><input type="checkbox" checked /> 视频保存到工作区</label><span class="hint">两项独立生效，目录设置只出现一次。</span></div></section>
+  </main>
+  <script>
+    const tabs = [...document.querySelectorAll('.tab')]
+    const panels = { image: document.querySelector('#image-panel'), video: document.querySelector('#video-panel') }
+    tabs.forEach(tab => tab.addEventListener('click', () => { tabs.forEach(item => item.classList.toggle('active', item === tab)); Object.entries(panels).forEach(([name, panel]) => panel.classList.toggle('active', name === tab.dataset.tab)) }))
+    document.querySelectorAll('.row-head').forEach(head => head.addEventListener('click', () => head.parentElement.classList.toggle('open')))
+    document.querySelectorAll('[data-filter]').forEach(button => button.addEventListener('click', () => { const section = button.closest('.section'); section.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('active', item === button)); const configured = section.querySelector('[data-group="configured"]'); const all = section.querySelector('[data-group="all"]'); if (configured && all) { configured.hidden = button.dataset.filter !== 'configured'; all.hidden = button.dataset.filter === 'configured' } }))
+  </script>
+</body>
+</html>

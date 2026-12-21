@@ -73,6 +73,36 @@ describe('image tool defaults and placeholders', () => {
     const legacyActive = imageToolContext({ provider: 'openai-compat', openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'relay-generate', openaiCompatChannels: [relay2] } as never)
     expect(legacyActive).toContain('generation model: "relay-generate"')
   })
+
+  it('explains how to request an exact DashScope size', () => {
+    const text = imageToolContext({ provider: 'dashscope', dashscopeModel: 'qwen-image-3.0' } as never)
+    expect(text).toContain('DashScope requires pixel dimensions in size')
+    expect(text).toContain('aspect_ratio is mapped to a supported pixel size')
+    expect(text).toContain('1024x1536')
+  })
+
+  it('maps DashScope chat aspect ratios for generation and editing', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/services/aigc/multimodal-generation/generation')) {
+        return Response.json({ output: { choices: [{ message: { content: [{ image: 'https://dashscope-result.example/image.png' }] } }] } })
+      }
+      return new Response(new Uint8Array(Buffer.from('png')), { headers: { 'content-type': 'image/png' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const h = harness()
+    h.config.provider = 'dashscope'
+    h.config.dashscopeModel = 'qwen-image-3.0'
+
+    await h.tool('generate_image').execute({ prompt: 'a portrait', aspect_ratio: '3:4' }, h.exec)
+    await h.tool('edit_image').execute({ prompt: 'keep the portrait', aspect_ratio: '3:4' }, h.exec)
+
+    const generation = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))
+    const edit = JSON.parse(String(fetchMock.mock.calls[2]![1]!.body))
+    expect(generation.parameters.size).toBe('864*1152')
+    expect(edit.parameters.size).toBe('864*1152')
+  })
+
   it('lists the ComfyUI workflow names the workflow argument accepts', () => {
     expect(imageToolContext({ provider: 'openai' } as never)).not.toContain('ComfyUI workflows')
     const workflows = [{ name: '人像 "8步"', json: '{}' }, { name: 'landscape', json: '{}' }]
@@ -214,5 +244,42 @@ describe('systemPrompt credential listeners', () => {
     expect(live(root)).toEqual([0, 0])
     expect(live(generations.at(-2))).toEqual([0, 0])
     expect(live(generations.at(-1))).toEqual([1, 1])
+  })
+})
+
+describe('video prompt context', () => {
+  function videoContext(config: Config) {
+    const contexts: Array<{ name: string; text: () => string }> = []
+    const warn = vi.fn()
+    const scope = { effect: (setup: () => unknown) => setup(), systemPrompt: { context: (entry: { name: string; text: () => string }) => { contexts.push(entry); return () => {} } } }
+    const owner = {
+      get: (name: string) => name === 'jobs' ? { start: vi.fn() } : undefined,
+      tools: { register: () => {} }, effect: (setup: () => unknown) => setup(), on: () => () => {},
+      inject: (services: string[], callback: (value: unknown) => void) => { if (services.includes('systemPrompt')) callback(scope) },
+    }
+    const ctx = {
+      tools: { register: () => {} }, effect: (setup: () => unknown) => setup(),
+      credentials: { resolve: vi.fn(async () => undefined) },
+      inject: (services: string[], callback: (value: unknown) => void) => { if (services.includes('jobs')) callback(owner) },
+      attachments: { imageLimits: { maxImageBytes: 1024, mediaTypes: ['image/png'] }, readImage: vi.fn(), saveImage: vi.fn() },
+      logger: { warn }, get: () => undefined, on: () => () => {},
+    } as unknown as Context
+    apply(ctx, config)
+    return { text: contexts.find(entry => entry.name === 'dsh-image-gen:video')!.text, warn }
+  }
+
+  it('keeps the agent turn working when two video channels share a credential slot', () => {
+    const { text } = videoContext({ saveToWorkspace: false, videoChannels: {
+      'openai-compat:a': { model: 'one', baseURL: 'https://a.example/v1', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      'openai-compat:b': { model: 'two', baseURL: 'https://b.example/v1', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      kling: { model: 'kling-4.0', baseURL: 'https://kling.example', keyRef: 'DSH_VIDEO_GEN_KLING_KEY' },
+    } })
+    expect(text()).toContain('generate_video')
+  })
+
+  it('drops only the hint when the video configuration cannot be read', () => {
+    const { text, warn } = videoContext({ saveToWorkspace: false, videoChannels: { comfyui: { model: 'wan', baseURL: 'http://127.0.0.1:8188', keyRef: undefined, workflows: 'broken' as never } } })
+    expect(text()).toBe('')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('video prompt context unavailable'))
   })
 })

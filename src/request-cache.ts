@@ -1,7 +1,7 @@
 /** Bounded maintenance for the attachment backend's request-image cache. */
 import { lstat, readdir, realpath, stat, unlink } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { resolveDshHome } from './dsh-home.js'
 
 /** Default retention for request-image variants. */
 export const DEFAULT_REQUEST_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000
@@ -42,13 +42,12 @@ interface CacheFile {
 
 /** Resolve the default cache root below DSH_HOME. */
 export function resolveRequestImageCacheDir(home?: string): string {
-  const root = home?.trim() || process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
-  return join(root, 'cache', 'attachments', 'request-images')
+  return join(resolveDshHome(home), 'cache', 'attachments', 'request-images')
 }
 
 /** Durable attachment objects; never a pruning target, even via a broad override. */
 export function durableAttachmentsRoot(): string {
-  return join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'attachments')
+  return join(resolveDshHome(), 'attachments')
 }
 
 function comparable(path: string): string {

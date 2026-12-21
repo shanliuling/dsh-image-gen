@@ -1,4 +1,4 @@
-import { isGalleryItemTombstoned, saveGalleryItem, type GalleryItem } from './gallery-store.js'
+import { isGalleryItemTombstoned, saveGalleryItem, isVideo, type GalleryMedia, type GalleryItem } from './gallery-store.js'
 import { VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, ZIP_ROUTE, vaultUrlFor } from '../shared.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 
@@ -162,15 +162,26 @@ export function extensionFor(mediaType: string): string {
   return 'png'
 }
 
+/**
+ * A short, portable file-name stem for one gallery version: the attachment
+ * digest prefix, plus the vault original's prefix when the version has one.
+ * Other record ids, such as imports, are used as they are.
+ */
+export function galleryFileStem(item: Pick<GalleryItem, 'provider' | 'id'>): string {
+  const [attachment = item.id, original] = item.id.split('#gif:')
+  const digest = attachment.startsWith('sha256:') ? attachment.slice('sha256:'.length, 'sha256:'.length + 12) : attachment
+  return `dsh-${item.provider}-${original ? digest + '-' + original.slice(0, 8) : digest}`
+}
+
 /** Download names must follow the resolved bytes, including vault fallbacks. */
 export function galleryDownloadName(item: GalleryItem, blob: Blob): string {
-  return `dsh-${item.provider}-${item.id}.${extensionFor(blob.type || item.attachment.mediaType)}`
+  return `${galleryFileStem(item)}.${extensionFor(blob.type || item.attachment.mediaType)}`
 }
 
 function zipEntryName(item: GalleryItem): string {
   const importedName = item.provider === 'import' ? item.attachment.name : undefined
   if (typeof importedName === 'string' && importedName.length > 0) return importedName
-  return `dsh-${item.provider}-${item.id.slice(0, 8)}.${extensionFor(item.original?.mediaType ?? item.attachment.mediaType)}`
+  return `${galleryFileStem(item)}.${extensionFor(item.original?.mediaType ?? item.attachment.mediaType)}`
 }
 
 /**
@@ -178,8 +189,8 @@ function zipEntryName(item: GalleryItem): string {
  * A real form navigation would replace the SPA, so the response lands in an
  * off-screen iframe and the browser download manager owns the transfer.
  */
-export function postZipDownload(items: GalleryItem[], token: string): void {
-  const payload = items.map(item => ({
+export function postZipDownload(items: GalleryMedia[], token: string): void {
+  const payload = items.map(item => isVideo(item) ? { videoId: item.id } : ({
     name: zipEntryName(item),
     attachment: {
       attachmentId: item.attachment.attachmentId,

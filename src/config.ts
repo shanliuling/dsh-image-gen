@@ -1,4 +1,4 @@
-/** User-facing configuration for supported image providers. */
+import type { VideoSettings } from './video-config.js'
 import z from '@deepseek-ai/schemastery'
 import { compatEditFormat } from './watermark.js'
 import type { ProviderProxySettings } from './proxy-settings.js'
@@ -15,6 +15,7 @@ import {
   DEFAULT_COMFYUI_WORKFLOW_LABEL,
   DEFAULT_GOOGLE_ENDPOINT,
   DEFAULT_GOOGLE_MODEL,
+  DEFAULT_KLING_BASE_URL,
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_SEEDREAM_BASE_URL,
@@ -83,6 +84,12 @@ export {
 /** Default workspace subfolder that receives generated image files. */
 export const DEFAULT_WORKSPACE_FOLDER = 'dsh-image-gen'
 
+export function mediaFolder(folder: string | undefined, kind: 'images' | 'videos'): string {
+  const parent = (folder ?? DEFAULT_WORKSPACE_FOLDER).trim()
+  if (!parent) return kind
+  return parent.replace(/[\\/]+$/, '') + '/' + kind
+}
+
 /** Google tool-level controls. Aligned with gemini-3.1-flash-image's common set. */
 export const ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'] as const
 export const IMAGE_SIZES = ['1K', '2K', '4K'] as const
@@ -90,7 +97,7 @@ export type AspectRatio = typeof ASPECT_RATIOS[number]
 export type ImageSize = typeof IMAGE_SIZES[number]
 
 /** Bundle configuration from the profile patch and the Web settings page. */
-export interface Config {
+export interface Config extends VideoSettings {
   /** Opt in to public HTTPS:443 result downloads with pinned DNS and no redirects. */
   strictImageDownloads?: boolean
   providerProxies?: ProviderProxySettings
@@ -104,6 +111,8 @@ export interface Config {
   googleNative?: boolean
   openaiBaseURL?: string
   openaiModel?: string
+  /** Official image models selected for the workbench model picker. */
+  imageModels?: Partial<Record<Exclude<ImageProvider, 'openai-compat' | 'comfyui' | 'chatgpt-sub' | 'grok-sub' | 'google-sub'>, string[]>>
   /** Official model size table: ratio -> resolution tier -> pixels. Empty uses model presets. */
   openaiSizes?: Record<string, Record<string, string>>
   /** OpenAI-compatible relay settings; independent from the official OpenAI row. */
@@ -118,7 +127,6 @@ export interface Config {
   /** Editing model; empty reuses the generation model. */
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
-  /** Default quality; empty preserves the upstream default by omitting the field. */
   openaiCompatQuality?: string
   /** Quality values accepted by this relay; independent of resolution tiers. */
   openaiCompatQualityOptions?: string[]
@@ -191,7 +199,9 @@ export interface Config {
   comfyuiTimeoutMs?: number
   /** Also write every generated image as a file under the session workspace. */
   saveToWorkspace?: boolean
-  /** Workspace subfolder for generated images; empty means the workspace root. */
+  /** Prefer one workspace MP4 over an internal attachment. */
+  saveVideoToWorkspace?: boolean
+  /** Workspace subfolder for generated media; empty means the workspace root. */
   workspaceFolder?: string
   /** Show the provider switcher beside the chat input. */
   showProviderPill?: boolean
@@ -243,6 +253,7 @@ export const Config = z.object({
   googleNative: volatile(z.boolean().default(false)),
   openaiBaseURL: volatile(z.string().default(DEFAULT_OPENAI_BASE_URL)),
   openaiModel: volatile(z.string().default(DEFAULT_OPENAI_MODEL)),
+  imageModels: volatile(z.dict(z.array(z.string())).default({})),
   openaiSizes: volatile(z.dict(z.dict(z.string())).default({})),
   openaiCompatLabel: volatile(z.string().default('')),
   openaiCompatBaseURL: volatile(z.string().default('')),
@@ -257,6 +268,8 @@ export const Config = z.object({
     models: z.array(z.string()).default([]),
     supportsGif: z.boolean().default(false),
     editModel: z.string().default(''),
+    videoModel: z.string().default(''),
+    videoExtraBody: z.dict(z.any()).default({}),
     quality: z.string().default(''),
     qualityOptions: z.array(z.string()).default([]),
     extraBody: z.dict(z.any()).default({}),
@@ -268,6 +281,26 @@ export const Config = z.object({
   openaiCompatActiveChannel: volatile(z.string().default('')),
   openaiCompatSupportsGif: volatile(z.boolean().default(false)),
   openaiCompatEditModel: volatile(z.string().default('')),
+  videoChannels: volatile(z.dict(z.object({
+    removed: z.boolean().default(false),
+    model: z.string().default(''),
+    label: z.string().default(''),
+    baseURL: z.string().default(''),
+    keyRef: z.string().default(''),
+    extraBody: z.dict(z.any()).default({}),
+    workflows: z.array(z.object({ name: z.string(), json: z.string(), presetPrompt: z.string().default('') })).default([]),
+    timeoutMs: z.number().min(1_000).max(3_600_000).default(600_000),
+  })).default({})),
+  openaiCompatVideoModel: volatile(z.string().default('')),
+  openaiCompatVideoExtraBody: volatile(z.dict(z.any()).default({})),
+  googleVideoModel: volatile(z.string().default('')),
+  videoSource: volatile(z.string().default('')),
+  seedreamVideoModel: volatile(z.string().default('')),
+  dashscopeVideoModel: volatile(z.string().default('')),
+  klingBaseURL: volatile(z.string().default(DEFAULT_KLING_BASE_URL)),
+  klingVideoModel: volatile(z.string().default('')),
+  comfyuiVideoWorkflow: volatile(z.string().default('')),
+  videoExtraBody: volatile(z.dict(z.dict(z.any())).default({})),
   openaiCompatQuality: volatile(z.string().default('')),
   openaiCompatQualityOptions: volatile(z.array(z.string()).default(['auto', 'low', 'medium', 'high'])),
   openaiCompatExtraBody: volatile(z.dict(z.any()).default({})),
@@ -293,6 +326,7 @@ export const Config = z.object({
   comfyuiWorkflowName: volatile(z.string().default('')),
   comfyuiTimeoutMs: volatile(z.number().min(1_000).max(3_600_000).default(DEFAULT_COMFYUI_TIMEOUT_MS)),
   saveToWorkspace: volatile(z.boolean().default(true)),
+  saveVideoToWorkspace: volatile(z.boolean().default(true)),
   workspaceFolder: volatile(z.string().default(DEFAULT_WORKSPACE_FOLDER)),
   showProviderPill: volatile(z.boolean().default(false)),
   tldrawLicenseKey: volatile(z.string().default('')),
@@ -381,6 +415,8 @@ export function withOpenAICompatChannel(config: Config, channelId?: string): Con
     openaiCompatModels: channel.models ?? [],
     openaiCompatSupportsGif: channel.supportsGif === true,
     openaiCompatEditModel: channel.editModel ?? '',
+    openaiCompatVideoModel: channel.videoModel ?? '',
+    openaiCompatVideoExtraBody: channel.videoExtraBody ?? {},
     openaiCompatQuality: channel.quality ?? '',
     openaiCompatQualityOptions: channel.qualityOptions ?? [],
     openaiCompatExtraBody: channel.extraBody ?? {},

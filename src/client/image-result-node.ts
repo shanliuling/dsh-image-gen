@@ -5,6 +5,8 @@ import { VAULT_KEY_PATTERN } from '../shared.js'
 export const IMAGE_RESULT_NODE_KIND = 'dsh-image-result'
 
 export interface ImageResultPresentation {
+  /** Time of the original tool result, even when an old chat is replayed. */
+  readonly createdAt?: number
   /**
    * The stored raster attachment. Absent for an SVG result, which the
    * attachment layer cannot store and which travels as `svg` markup instead.
@@ -41,6 +43,7 @@ interface ImageResultState {
 }
 
 interface EventLike {
+  readonly time?: number
   readonly type: string
   readonly seq: number
   readonly data: Record<string, unknown>
@@ -59,7 +62,7 @@ interface ContextLike<State> {
   readonly state?: State
 }
 
-interface ConversationNodeDefinitionLike<State> {
+export interface ConversationNodeDefinitionLike<State> {
   readonly kind: string
   readonly target: 'chat'
   match(event: EventLike): { id: string; role: 'start' | 'update' } | null
@@ -68,56 +71,45 @@ interface ConversationNodeDefinitionLike<State> {
   buildViewNode(context: ContextLike<State>): Record<string, unknown> | null
 }
 
-/** Default definition for the successful images from each Tool invocation. */
+function timedResult(result: ImageResultPresentation, { time, seq }: EventLike) {
+  return { ...result, seq, ...(time && time > 0 && Number.isFinite(time) ? { createdAt: time } : {}) }
+}
+
+/** Default definition for successful images produced in one conversation turn. */
 export const imageResultDefinition: ConversationNodeDefinitionLike<ImageResultState> =
   createImageResultDefinition()
 
-/**
- * Give each image Tool result its own Chat row at the event that produced it.
- * PTC (run_code) sub-calls already have their own stable sub-call identity.
- */
+/** Group image results from one turn so repeated single-image calls still form one collection. */
 export function createImageResultDefinition(): ConversationNodeDefinitionLike<ImageResultState> {
   return {
     kind: IMAGE_RESULT_NODE_KIND,
     target: 'chat',
     match: (event) => {
-      // PTC (run_code) sub-calls carry neither a turn nor presentationMeta.
-      // A successful dispatch of our image tools becomes its own node keyed
-      // by the sub-call (#38).
+      if (imageResultsForEvent(event).length === 0) return null
+      const turn = eventTurn(event)
+      let id = `result:${event.seq}`
       if (event.type === 'tool/ptc-dispatch') {
-        const subCallId = event.data.subCallId
-        if (typeof subCallId !== 'string' || subCallId === '') return null
-        return imageResultsFromPtcDispatch(event).length === 0
-          ? null
-          : { id: `ptc:${subCallId}`, role: 'start' }
+        const { rootCallId, parentCallId, subCallId } = event.data
+        if (typeof subCallId !== 'string' || !subCallId.trim()) return null
+        // Turn-less run_code events share a root, even for nested sub-calls.
+        // Old logs may provide only a parent or a single dispatch identity.
+        if (typeof rootCallId === 'string' && rootCallId.trim()) id = `ptc:root:${rootCallId}`
+        else if (typeof parentCallId === 'string' && parentCallId.trim()) id = `ptc:parent:${parentCallId}`
+        else id = `ptc:${subCallId}`
       }
-      if (event.type === 'tool/result'
-        && eventTurn(event) !== undefined
-        && imageResultsFromMeta(event.data.meta).length > 0) {
-        return { id: `result:${event.seq}`, role: 'start' }
-      }
-      return null
+      return { id: turn === undefined ? id : `turn:${turn}`, role: 'start' }
     },
     start: (_context, match) => {
-      if (match.event.type === 'tool/ptc-dispatch') {
-        const results = imageResultsFromPtcDispatch(match.event)
-        if (results.length === 0) throw new Error('dsh-image-result start requires a plugin image dispatch')
-        return { results: results.map(result => ({ ...result, seq: match.event.seq })) }
-      }
+      const results = imageResultsForEvent(match.event)
       const turn = eventTurn(match.event)
-      const results = match.event.type === 'tool/result'
-        ? imageResultsFromMeta(match.event.data.meta)
-        : []
-      if (turn === undefined || results.length === 0) {
+      if (results.length === 0) {
         throw new Error('dsh-image-result start requires an image Tool result')
       }
-      return { turn, results: results.map(result => ({ ...result, seq: match.event.seq })) }
+      return { ...(turn === undefined ? {} : { turn }), results: results.map(result => timedResult(result, match.event)) }
     },
     update: (context, match) => {
-      if (match.event.type !== 'tool/ptc-dispatch') return context.state
-      // Defensive merge: a re-dispatch of the same sub-call must not duplicate.
-      return imageResultsFromPtcDispatch(match.event).reduce(
-        (state, result) => appendResult(state, result, match.event.seq), context.state,
+      return imageResultsForEvent(match.event).reduce(
+        (state, result) => appendResult(state, result, match.event), context.state,
       )
     },
     buildViewNode: (context) => {
@@ -146,6 +138,12 @@ export function createImageResultDefinition(): ConversationNodeDefinitionLike<Im
   }
 }
 
+function imageResultsForEvent(event: EventLike): readonly ImageResultPresentation[] {
+  if (event.type === 'tool/ptc-dispatch') return imageResultsFromPtcDispatch(event)
+  if (event.type === 'tool/result') return imageResultsFromMeta(event.data.meta)
+  return []
+}
+
 /**
  * Identity of one result inside a card. A stored image is its attachment; an
  * SVG has no attachment, so its markup stands in for one.
@@ -159,13 +157,13 @@ export function resultIdentity(result: ImageResultPresentation): string {
 function appendResult(
   state: ImageResultState,
   result: ImageResultPresentation,
-  seq: number,
+  event: EventLike,
 ): ImageResultState {
   const identity = resultIdentity(result)
   if (state.results.some(candidate => resultIdentity(candidate) === identity)) {
     return state
   }
-  return { ...state, results: [...state.results, { ...result, seq }] }
+  return { ...state, results: [...state.results, timedResult(result, event)] }
 }
 
 /** Parse the plugin-owned durable presentation metadata from a Tool result event. */

@@ -21,7 +21,7 @@ import {
   MAX_CACHE_COUNT,
 } from '../src/client/image-cache.js'
 import { formatRelativeTime, downloadBlobUrl } from '../src/client/browser-image-utils.js'
-import { conversationRegenerateRequest, gifOutputRequest } from '../src/client/conversation-regenerate.js'
+import { canRegenerateProvider, conversationRegenerateRequest, gifOutputRequest } from '../src/client/conversation-regenerate.js'
 import { gifBytes } from './gif-fixture.js'
 import {
   appendConversationImageRevision,
@@ -108,9 +108,8 @@ describe('image workbench provider capabilities', () => {
 
     const seedream = studioProfile({}, 'seedream', true)
     expect(seedream).toMatchObject({ model: DEFAULT_SEEDREAM_MODEL, defaultRatio: 'auto', defaultQuality: '2K', configured: true })
-    // Seedream 5.0 pro (the default since 5.0/5.0 lite retire on 2026-11-24)
-    // takes 1K/1.5K/2K; the earlier models keep 2K/3K/4K, where 1K used to be
-    // a guaranteed upstream error.
+    // Seedream 5.5 takes 1K/1.5K/2K; the earlier models keep 2K/3K/4K, where
+    // 1K used to be a guaranteed upstream error.
     expect(seedream.ratioOptions.map(o => o.value)).toEqual(['auto', '1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'])
     expect(seedream.qualityOptions.map(o => o.value)).toEqual(['1K', '1.5K', '2K'])
     expect(studioProfile({ seedreamModel: 'doubao-seedream-5-5-261028' }, 'seedream', true).qualityOptions.map(o => o.value)).toEqual(['1K', '1.5K', '2K'])
@@ -119,9 +118,17 @@ describe('image workbench provider capabilities', () => {
     // A saved retired model, the former default among them, runs on its replacement.
     expect(studioProfile({ seedreamModel: 'doubao-seedream-5-0-260128' }, 'seedream', true).model).toBe(DEFAULT_SEEDREAM_MODEL)
 
+    const selected = studioProfile({
+      seedreamModel: DEFAULT_SEEDREAM_MODEL,
+      imageModels: { seedream: [DEFAULT_SEEDREAM_MODEL, 'doubao-seedream-5-0-flash-260915'] },
+    }, 'seedream', true)
+    expect(selected.modelOptions?.map(option => option.value)).toEqual([
+      DEFAULT_SEEDREAM_MODEL, 'doubao-seedream-5-0-flash-260915',
+    ])
+
     const dashscope = studioProfile({}, 'dashscope', true)
     expect(dashscope).toMatchObject({ model: DEFAULT_DASHSCOPE_MODEL, defaultRatio: '1:1', defaultQuality: '1K', configured: true })
-    expect(dashscope.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'])
+    expect(dashscope.ratioOptions.map(o => o.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'])
     expect(dashscope.qualityOptions.map(o => o.value)).toEqual(['512', '1K', '2K'])
 
     // xAI takes aspect_ratio+resolution, not size — the profile must not offer
@@ -443,6 +450,23 @@ describe('subscription workbench generation', () => {
     expect(ctx.attachments.saveImage).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the subscription original when the host normalizes the attachment', async () => {
+    const manager = stubSubscriptionManager({ 'grok-sub': { state: 'logged-in', email: 'user@example.com' } })
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-sub-vault-'))
+    try {
+      const result = await generateFromStudio(studioCtx(), { vaultDir: dir }, {
+        mode: 'generate', provider: 'grok-sub', model: DEFAULT_SUBSCRIPTION_MODELS['grok-sub'],
+        prompt: 'a lighthouse', ratio: 'auto', quality: '1k',
+      }, new AbortController().signal, undefined, manager)
+      const png = Buffer.from(TINY_PNG, 'base64')
+      const expected = { key: createHash('sha256').update(png).digest('hex'), bytes: png.byteLength, mediaType: 'image/png' }
+      expect(result.original).toEqual(expected)
+      expect(result.items[0]!.original).toEqual(expected)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('rejects subscription edits that arrive without any reference image', async () => {
     const manager = stubSubscriptionManager({ 'grok-sub': { state: 'logged-in', email: 'user@example.com' } })
     await expect(generateFromStudio(
@@ -671,7 +695,25 @@ describe('conversation and gallery image regeneration', () => {
     })
   })
 
+  it('can regenerate subscription images through the studio defaults', () => {
+    expect(conversationRegenerateRequest({
+      provider: 'grok-sub', model: 'grok-imagine-image-2.0', output: 'subscription',
+    }, '  another version  ')).toEqual({
+      mode: 'generate', provider: 'grok-sub', model: 'grok-imagine-image-2.0',
+      prompt: 'another version', ratio: 'auto', quality: '1k',
+    })
+    expect(conversationRegenerateRequest({
+      provider: 'google-sub', model: 'gemini-3.1-flash-image', output: 'subscription',
+    }, 'another version', { ratio: '16:9', quality: 'hd' })).toMatchObject({
+      provider: 'google-sub', ratio: '16:9', quality: 'hd',
+    })
+  })
+
   it('rejects providers not supported by the API workbench', () => {
+    expect(canRegenerateProvider('google')).toBe(true)
+    expect(canRegenerateProvider('grok-sub')).toBe(true)
+    expect(canRegenerateProvider('comfyui')).toBe(false)
+    expect(canRegenerateProvider('future-provider')).toBe(false)
     expect(() => conversationRegenerateRequest({
       provider: 'comfyui', model: 'workflow', output: 'API workflow',
     }, 'another version')).toThrow('Provider')

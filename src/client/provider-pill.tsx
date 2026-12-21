@@ -1,10 +1,10 @@
 /**
- * Composer tool-row pill: switch the default image provider without leaving
- * the chat. Registered into the official 'conversation.input.right' slot; the
- * write path is the same `provider` settings field the settings card uses, so
- * the two views can never disagree.
+ * Composer shortcut for independent image and video defaults. An image channel
+ * and its video source can share a key while keeping separate selections.
  */
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { uiLanguage } from './locale-language.js'
+import { Check, Image as ImageIcon, Video } from 'lucide-react'
 import {
   CLOUD_IMAGE_PROVIDERS,
   DEFAULT_MODELS,
@@ -12,6 +12,8 @@ import {
   SUBSCRIPTION_PROVIDERS,
   SUBSCRIPTION_STATUS_ROUTE,
   STUDIO_ROUTE,
+  VIDEO_STUDIO_ROUTE,
+  type VideoStudioState,
   type StudioConfigResponse,
   type StudioProviderProfile,
   studioModelOptionsForMode,
@@ -33,10 +35,13 @@ import {
 import type { SettingsScope } from './index.js'
 import type { LocaleService } from './gallery-view.js'
 import { writeSetting } from './settings-write.js'
+import type { VideoChannelSettings } from '../video-config.js'
 
 /** Settings fields the pill reads; a structural subset of the full settings shape. */
 export interface PillSettings {
   provider?: ImageProvider
+  videoSource?: string
+  videoChannels?: Record<string, Partial<VideoChannelSettings>>
   googleModel?: string
   openaiModel?: string
   openaiCompatLabel?: string
@@ -75,7 +80,18 @@ export interface ProviderPillFace {
 const PILL_DICT = {
   zh: {
     pillLabel: '生图',
-    menuTitle: '生图模型',
+    menuTitle: '默认生成模型',
+    image: '图片',
+    video: '视频',
+    videoEmpty: '请先在插件设置中填写视频模型和渠道凭据。',
+    videoLoad: '正在读取视频渠道…',
+    videoError: '无法读取视频渠道，请重新打开菜单。',
+    videoMissing: '原视频渠道已移除，请重新选择。',
+    videoDisabled: '默认视频渠道已停用，请在插件设置中重新启用工作流或选择其他渠道。',
+    videoIncomplete: '默认视频渠道配置不完整，请检查地址和模型或工作流。',
+    videoKeyMissing: '默认视频渠道缺少 Key，请在插件设置中补充或选择其他渠道。',
+    videoUnavailable: '渠道未配置完整',
+    selectVideo: '选择视频',
     keyConfigured: 'Key 已配置',
     keyMissing: '未配置 Key',
     noKeyNeeded: '无需 Key',
@@ -84,14 +100,25 @@ const PILL_DICT = {
     subSignedIn: '已登录',
     subSignedOut: '未登录',
     subStatusUnknown: '状态未知',
-    readOnly: '图像设置为只读，无法在此切换',
+    readOnly: '设置为只读，无法在此切换',
     switchFailed: '切换失败',
     writeRejected: '设置未保存，请重试',
     noneReady: '还没有可用的生图渠道。在插件设置里填好 Key 或登录订阅后，会显示在这里。',
   },
   en: {
     pillLabel: 'Image',
-    menuTitle: 'Image model',
+    menuTitle: 'Default generation models',
+    image: 'Image',
+    video: 'Video',
+    videoEmpty: 'Set up a video model and credentials in plugin settings.',
+    videoLoad: 'Loading video channels…',
+    videoError: 'Could not load video channels. Reopen the menu to retry.',
+    videoMissing: 'The previous video channel was removed. Choose another.',
+    videoDisabled: 'The default video channel is disabled. Enable its workflow in plugin settings or choose another.',
+    videoIncomplete: 'Check the endpoint and model or workflow in plugin settings.',
+    videoKeyMissing: 'Add a key for the default video channel in plugin settings or choose another.',
+    videoUnavailable: 'Setup incomplete',
+    selectVideo: 'Choose video',
     keyConfigured: 'Key configured',
     keyMissing: 'No key',
     noKeyNeeded: 'No key needed',
@@ -100,7 +127,7 @@ const PILL_DICT = {
     subSignedIn: 'Signed in',
     subSignedOut: 'Signed out',
     subStatusUnknown: 'Unknown',
-    readOnly: 'Image settings are read-only; switch them in the config source',
+    readOnly: 'Settings are read-only',
     switchFailed: 'Switch failed',
     writeRejected: 'Setting was not saved. Please try again',
     noneReady: 'No image provider is ready yet. Add a key or sign in to a subscription in the plugin settings to see it here.',
@@ -175,7 +202,7 @@ function anchorOf(button: HTMLButtonElement | null): { left: number; bottom?: nu
   const host = button?.parentElement
   if (rect === undefined || host === null || host === undefined) return undefined
   const origin = fixedOriginNear(host)
-  const left = rect.left - origin.left
+  const left = Math.max(12, Math.min(rect.left, window.innerWidth - 332)) - origin.left
   if (rect.top >= MENU_MAX_HEIGHT + 12) {
     return { left, bottom: origin.bottom - rect.top + 6 }
   }
@@ -203,7 +230,7 @@ export function pillModelOf(provider: ImageProvider, value: PillSettings | undef
     const workflow = activeComfyUIWorkflow(value ?? {})
     return workflow === undefined ? '' : workflow.name
   }
-  if ((SUBSCRIPTION_PROVIDERS as readonly string[]).includes(provider)) {
+  if (isSubscriptionProvider(provider)) {
     return DEFAULT_MODELS[provider]
   }
   if (provider === 'openai-compat') {
@@ -273,16 +300,30 @@ export function pillButtonLabel(provider: ImageProvider, providerLabel: string, 
 /** One fixed-position provider menu anchored to the pill button. */
 export function ImageProviderPill(props: ProviderPillFace) {
   const [snapshot, setSnapshot] = useState(() => props.scope.getSnapshot())
-  const [lang, setLang] = useState<'zh' | 'en'>(() => (props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh'))
+  const [lang, setLang] = useState<'zh' | 'en'>(() => uiLanguage(props.locale?.getSnapshot?.()?.active))
   const [open, setOpen] = useState(false)
+  const [tab, setTab] = useState<'image' | 'video'>('image')
+  const [video, setVideo] = useState<Pick<VideoStudioState, 'channels' | 'defaultSource'> | null>()
   const [expanded, setExpanded] = useState<string | undefined>(undefined)
-  const [pending, setPending] = useState<ImageProvider | undefined>(undefined)
+  const [pending, setPending] = useState<ImageProvider | 'video' | undefined>(undefined)
   const [error, setError] = useState('')
   const [dots, setDots] = useState<Record<string, KeyDot>>({})
   const [keyTick, setKeyTick] = useState(0)
   const [profiles, setProfiles] = useState<StudioProviderProfile[]>([])
   useEffect(() => {
-    if (!open) return
+    if (!pillVisible(snapshot.value)) return
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const response = await fetch(VIDEO_STUDIO_ROUTE + '?channels', { credentials: 'same-origin', signal: controller.signal })
+        const data = response.ok ? await response.json() as VideoStudioState : null
+        if (!controller.signal.aborted) setVideo(data && Array.isArray(data.channels) ? data : null)
+      } catch { if (!controller.signal.aborted) setVideo(null) }
+    })()
+    return () => controller.abort()
+  }, [snapshot.value, keyTick, open])
+  useEffect(() => {
+    if (!open || tab !== 'image') return
     const controller = new AbortController()
     let retry: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
@@ -298,7 +339,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
     setProfiles([])
     void refresh()
     return () => { controller.abort(); clearTimeout(retry) }
-  }, [open, keyTick, snapshot.value])
+  }, [open, keyTick, snapshot.value, tab])
   // Subscription login state read from the host status route; the browser sees
   // only state words and the account email, never a token.
   const [subDots, setSubDots] = useState<Record<SubscriptionProvider, 'logged-in' | 'logged-out' | 'unknown'>>(
@@ -309,7 +350,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
 
   useEffect(() => props.scope.subscribe(() => { setSnapshot(props.scope.getSnapshot()) }), [props.scope])
   useEffect(() => props.locale?.subscribe?.(() => {
-    setLang(props.locale?.getSnapshot?.()?.active?.startsWith('en') ? 'en' : 'zh')
+    setLang(uiLanguage(props.locale?.getSnapshot?.()?.active))
   }), [props.locale])
   useEffect(() => props.credentialEvents?.listen(() => { setKeyTick(tick => tick + 1) }), [props.credentialEvents])
 
@@ -344,7 +385,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
   // host credential events (a login/logout in the settings card flips the
   // dots here too). Same status route as the settings card; state words only.
   useEffect(() => {
-    if (!open) return
+    if (!open || tab !== 'image') return
     let active = true
     const probe = async (): Promise<void> => {
       try {
@@ -362,13 +403,21 @@ export function ImageProviderPill(props: ProviderPillFace) {
     }
     void probe()
     return () => { active = false }
-  }, [open, keyTick])
+  }, [open, keyTick, tab])
 
   const t = (keyName: PillDictKey): string => (lang === 'en' ? PILL_DICT.en : PILL_DICT.zh)[keyName]
 
   const current = snapshot.value?.provider ?? 'google'
   const currentChannel = current === 'openai-compat' ? resolveOpenAICompatChannel(snapshot.value ?? {}) : undefined
   const writable = snapshot.writable
+  const videoId = snapshot.value?.videoSource?.trim() || video?.defaultSource
+  const pinnedVideo = video?.channels.find(item => item.id === videoId)
+  const activeVideo = pinnedVideo?.configured ? pinnedVideo : undefined
+  const savedVideo = videoId ? snapshot.value?.videoChannels?.[videoId] : undefined
+  const videoIssue = pinnedVideo ? 'videoKeyMissing'
+    : videoId === 'comfyui' && !savedVideo?.model?.trim() ? 'videoDisabled'
+    : savedVideo && !savedVideo.removed ? 'videoIncomplete' : 'videoMissing'
+  const videoLabel = activeVideo ? localizeChannelLabel(activeVideo.label, lang) : t('selectVideo')
 
   // Anchor the fixed-position menu next to the pill each time it opens, and
   // re-anchor on viewport changes: the menu follows the button instead of
@@ -458,6 +507,16 @@ export function ImageProviderPill(props: ProviderPillFace) {
       .finally(() => { setPending(undefined) })
   }
 
+  const selectVideo = (id: string) => {
+    if (pending !== undefined) return
+    setError('')
+    setPending('video')
+    void writeSetting(props.scope, 'videoSource', id, t('writeRejected'))
+      .then(() => { setOpen(false) })
+      .catch(cause => { setError(cause instanceof Error ? cause.message : String(cause)) })
+      .finally(() => { setPending(undefined) })
+  }
+
   /** Plan A dots: ComfyUI is always fixed blue (theme-independent); each
    * subscription reflects its login state (green in, gray out); cloud rows
    * reflect their API-key state as before. */
@@ -510,6 +569,9 @@ export function ImageProviderPill(props: ProviderPillFace) {
     .filter(entry => pillEntryVisible(readiness(entry.provider, entry.channel?.id), isActive(entry.provider, entry.channel?.id)))
     .sort((a, b) => Number(readiness(b.provider, b.channel?.id) === 'ready') - Number(readiness(a.provider, a.channel?.id) === 'ready'))
   const anyReady = menuEntries.some(entry => readiness(entry.provider, entry.channel?.id) === 'ready')
+  const imageLabel = pillButtonLabel(current, PILL_PROVIDER_LABELS[lang][current], snapshot.value, currentChannel === undefined ? undefined : localizeChannelLabel(currentChannel.label, lang))
+  const hasVideo = Boolean(video?.channels.length || videoId)
+  const summary = t('image') + ' · ' + imageLabel + (hasVideo ? ' / ' + t('video') + ' · ' + (activeVideo?.model ?? videoLabel) : '')
 
   return (
     <div className="dsh-ig-pill-root">
@@ -517,24 +579,55 @@ export function ImageProviderPill(props: ProviderPillFace) {
         type="button"
         ref={buttonRef}
         className={`dsh-ig-pill-button${open ? ' dsh-ig-pill-button-open' : ''}`}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        title={writable ? t('menuTitle') : t('readOnly')}
+        title={writable ? summary : t('readOnly')}
+        aria-label={summary}
         disabled={!writable}
-        onClick={() => { setOpen(value => !value) }}
+        onClick={() => { setError(''); setOpen(value => !value) }}
       >
         <svg className="dsh-ig-pill-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="1.5" y="2.5" width="13" height="11" rx="2" /><circle cx="5.5" cy="6.5" r="1.3" /><path d="M14.5 10.5l-3.2-3.2-6.3 6.2" />
         </svg>
-        <span className="dsh-ig-pill-provider">{pillButtonLabel(current, PILL_PROVIDER_LABELS[lang][current], snapshot.value, currentChannel === undefined ? undefined : localizeChannelLabel(currentChannel.label, lang))}</span>
+        <span className="dsh-ig-pill-provider">{imageLabel}</span>
+        {hasVideo && <>
+          <span className="dsh-ig-pill-divider" />
+          <Video className="dsh-ig-pill-icon" size={14} aria-hidden="true" />
+          <span className="dsh-ig-pill-provider">{videoLabel}</span>
+        </>}
         <span className={`dsh-ig-pill-caret${open ? ' dsh-ig-pill-caret-open' : ''}`} aria-hidden="true">
           <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10l4-4 4 4" /></svg>
         </span>
       </button>
       {open && menuStyle !== null ? (
-        <div className="dsh-ig-pill-menu" role="menu" aria-label={t('menuTitle')} style={menuStyle}>
-          <div className="dsh-ig-pill-menu-title">{t('menuTitle')}</div>
-          {menuEntries.map(({ provider, channel }) => {
+        <div className="dsh-ig-pill-menu" role="dialog" aria-label={t('menuTitle')} style={menuStyle}>
+          <div className="dsh-ig-pill-tabs">
+            {(['image', 'video'] as const).map(key => <button type="button" key={key} aria-pressed={tab === key}
+              disabled={pending !== undefined} onClick={() => { setTab(key); setError('') }}>
+              {key === 'image' ? <ImageIcon size={14} /> : <Video size={14} />}{t(key)}
+            </button>)}
+          </div>
+          <div className="dsh-ig-pill-list" key={tab} role="menu" aria-label={t(tab)}>
+          {tab === 'video' && <>
+            {videoId && video && !activeVideo && <div className="dsh-ig-pill-empty" role="alert">{t(videoIssue)}</div>}
+            {video?.channels.map(item => {
+              const active = activeVideo?.id === item.id
+              return <button type="button" key={item.id} role="menuitemradio" aria-checked={active}
+                className={`dsh-ig-pill-option${active ? ' dsh-ig-pill-option-active' : ''}`}
+                disabled={!item.configured || pending !== undefined} onClick={() => selectVideo(item.id)}>
+                <span className={`dsh-ig-pill-dot dsh-ig-pill-dot-${item.configured ? 'ok' : 'missing'}`} />
+                <span className="dsh-ig-pill-option-text">
+                  <span className="dsh-ig-pill-option-name">{localizeChannelLabel(item.label, lang)}</span>
+                  <span className="dsh-ig-pill-option-sub" title={item.model}>{item.configured ? item.model : t('videoUnavailable') + ' · ' + item.model}</span>
+                </span>
+                {active && <Check className="dsh-ig-pill-check" size={14} aria-hidden="true" />}
+              </button>
+            })}
+            {!video?.channels.length && <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">
+              {t(video === undefined ? 'videoLoad' : video === null ? 'videoError' : 'videoEmpty')}
+            </div>}
+          </>}
+          {tab === 'image' && menuEntries.map(({ provider, channel }) => {
             const channelId = channel?.id
             const profile = profiles.find(item => item.provider === provider && item.channel === channelId)
             const modelOptions = pillModelOptionsOf(provider, snapshot.value, channelId, profile)
@@ -590,7 +683,8 @@ export function ImageProviderPill(props: ProviderPillFace) {
               </Fragment>
             )
           })}
-          {!anyReady ? <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">{t('noneReady')}</div> : null}
+          {tab === 'image' && !anyReady ? <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">{t('noneReady')}</div> : null}
+          </div>
           {error.length > 0 ? <div className="dsh-ig-pill-error" role="alert">{t('switchFailed')}：{error}</div> : null}
         </div>
       ) : null}
@@ -607,15 +701,21 @@ export const PROVIDER_PILL_STYLE = `
 .dsh-ig-pill-button:disabled{opacity:.5;cursor:not-allowed}
 .dsh-ig-pill-button-open{border-color:var(--dsw-alias-brand-primary,#4c78ff);color:var(--dsw-alias-label-primary,#111827)}
 .dsh-ig-pill-icon{flex:none;color:var(--dsw-alias-brand-primary,#4c78ff)}
-.dsh-ig-pill-provider{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-ig-pill-provider{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-ig-pill-divider{height:13px;width:1px;background:var(--dsw-alias-border-l2,#e5e7eb);margin:0 2px}
 .dsh-ig-pill-caret{display:inline-flex;flex:none;transition:transform .15s}
 .dsh-ig-pill-caret-open{transform:rotate(180deg)}
 @container (max-width:700px){
   .dsh-ig-pill-caret{display:none}
+  .dsh-ig-pill-provider{max-width:72px}
   .dsh-ig-pill-button{padding:0 7px 0 6px}
 }
-.dsh-ig-pill-menu{position:fixed;z-index:1000;min-width:264px;max-width:min(320px,calc(100vw - 24px));padding:6px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:12px;background:var(--dsw-alias-bg-layer-3,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.08);max-height:min(320px,calc(100vh - 48px));overflow-y:auto}
-.dsh-ig-pill-menu-title{padding:6px 8px 4px;font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280)}
+@container (max-width:520px){.dsh-ig-pill-provider{display:none}}
+.dsh-ig-pill-menu{position:fixed;z-index:1000;box-sizing:border-box;display:flex;flex-direction:column;width:min(296px,calc(100vw - 24px));padding:6px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:12px;background:var(--dsw-alias-bg-layer-3,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.08);max-height:min(320px,calc(100vh - 48px))}
+.dsh-ig-pill-list{overflow-y:auto;overscroll-behavior:contain}
+.dsh-ig-pill-tabs{display:flex;gap:3px;padding:3px;margin-bottom:5px;background:var(--dsw-alias-bg-layer-2,#f3f4f6);border-radius:9px}
+.dsh-ig-pill-tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:5px;border:none;border-radius:7px;cursor:pointer;font:inherit;font-size:13px;color:var(--dsw-alias-label-secondary,#4b5563);background:transparent}
+.dsh-ig-pill-tabs button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-brand-primary,#4c78ff);box-shadow:0 1px 3px rgba(0,0,0,.08);font-weight:600}
 .dsh-ig-pill-option{display:flex;width:100%;align-items:center;gap:9px;padding:7px 8px;border:0;border-radius:8px;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .dsh-ig-pill-option:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,#f3f4f6)}
 .dsh-ig-pill-option:disabled{opacity:.6;cursor:default}

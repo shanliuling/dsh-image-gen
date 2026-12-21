@@ -100,9 +100,22 @@ describe('generated original keeping', () => {
     await expect(keepGeneratedOriginal(config, generatedPng, pngAttachment, 'image/png', vi.fn())).resolves.toBeUndefined()
   })
 
-  it('keeps nothing for a normalized still format nobody explicitly requested', async () => {
+  it('keeps a normalized still format even when nobody explicitly requested it', async () => {
     const config = await makeConfig()
-    await expect(keepGeneratedOriginal(config, generatedPng, jpegAttachment, undefined, vi.fn())).resolves.toBeUndefined()
+    const saved = await keepGeneratedOriginal(config, generatedPng, jpegAttachment, undefined, vi.fn())
+    expect(saved).toMatchObject({ bytes: generatedPng.data.byteLength, mediaType: 'image/png' })
+    const stored = await readOriginal(config, saved!.key, 'image/png')
+    expect(new Uint8Array(stored!.data)).toEqual(generatedPng.data)
+  })
+
+  it('saves a same-format JPEG when the host changed its byte length', async () => {
+    const config = await makeConfig()
+    const generatedJpeg = { data: new Uint8Array([255, 216, 255, 224, 1, 2, 3, 4]), mediaType: 'image/jpeg' as const }
+    const attachment = { attachmentId: 'sha256:jpeg-normalized' as never, mediaType: 'image/jpeg' as const, bytes: 4 }
+    const saved = await keepGeneratedOriginal(config, generatedJpeg, attachment, undefined, vi.fn())
+    expect(saved).toMatchObject({ bytes: generatedJpeg.data.byteLength, mediaType: 'image/jpeg' })
+    const stored = await readOriginal(config, saved!.key, 'image/jpeg')
+    expect(new Uint8Array(stored!.data)).toEqual(generatedJpeg.data)
   })
 })
 

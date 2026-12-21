@@ -1,5 +1,6 @@
 import { imageResultsFromMeta } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
+import { uiLanguage } from './locale-language.js'
 
 export type SessionPanelActivityStatus = 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
 export interface SessionPanelActivityItem {
@@ -56,7 +57,7 @@ export function imageActivityText(lang: 'zh' | 'en'): ImageActivityText {
 }
 
 function localeLang(locale: LocaleService | undefined): 'zh' | 'en' {
-  return locale?.getSnapshot?.().active?.startsWith('en') ? 'en' : 'zh'
+  return uiLanguage(locale?.getSnapshot?.().active)
 }
 
 const IMAGE_TOOLS: ReadonlySet<string> = new Set(['generate_image', 'generate_images', 'edit_image', 'decompose_image_layers'])

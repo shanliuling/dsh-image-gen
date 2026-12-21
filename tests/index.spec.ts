@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 import { apply } from '../src/index.js'
 import { gifBytes } from './gif-fixture.js'
-import { THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, ZIP_ROUTE } from '../src/shared.js'
+import { GALLERY_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_ROUTE } from '../src/shared.js'
 import { createImageResultDefinition, imageResultsFromPtcDispatch } from '../src/client/image-result-node.js'
 
 function attachment(id: string): ImageAttachmentRef {
@@ -425,7 +425,7 @@ describe('image tool registration', () => {
   it('installs the settings section through the modern service API', () => {
     const { ctx, tools, installSection } = harnessContext()
     apply(ctx, { provider: 'google', saveToWorkspace: false })
-    expect(tools.map(tool => tool.name)).toEqual(['canvas_state', 'view_canvas', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
+    expect(tools.map(tool => tool.name)).toEqual(['plan_video', 'canvas_state', 'view_canvas', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
     expect(installSection).toHaveBeenCalledTimes(1)
     const [owner, ns, schema, entry, hooks] = installSection.mock.calls[0] as unknown as [Context, string, unknown, unknown, { setSource(): void; onChange(): void }]
     expect(owner).toBe(ctx)
@@ -442,7 +442,7 @@ describe('image tool registration', () => {
   it('registers canvas tools, generate_image, and edit_image', () => {
     const { ctx, tools } = harnessContext()
     apply(ctx, { provider: 'google', saveToWorkspace: false })
-    expect(tools.map(tool => tool.name)).toEqual(['canvas_state', 'view_canvas', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
+    expect(tools.map(tool => tool.name)).toEqual(['plan_video', 'canvas_state', 'view_canvas', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
   })
 
   it('does not require webServer, so headless, acp and sdk profiles can activate it', async () => {
@@ -460,12 +460,16 @@ describe('image tool registration', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('mounts the same HTTP routes as before when a webServer is present', () => {
+  it('mounts the image and video routes when a webServer is present', () => {
     const { ctx } = harnessContext()
     apply(ctx, { provider: 'google', saveToWorkspace: false })
     const paths = vi.mocked((ctx as unknown as { webServer: { register: (route: { path: string }) => unknown } }).webServer.register).mock.calls.map(([route]) => route.path)
-    expect(paths).toHaveLength(21)
-    expect(new Set(paths).size).toBe(21)
+    expect(paths).toHaveLength(25)
+    expect(new Set(paths).size).toBe(25)
+    expect(paths).toContain(GALLERY_ROUTE)
+    expect(paths).toContain(VIDEO_ROUTE)
+    expect(paths).toContain(VIDEO_STUDIO_ROUTE)
+    expect(paths).toContain(VIDEO_CREDENTIAL_COPY_ROUTE)
     expect(paths).toContain(ZIP_ROUTE)
     expect(paths).toContain(THUMB_ROUTE)
     expect(paths).toContain(VAULT_DELETE_ROUTE)
@@ -1661,7 +1665,7 @@ describe('generated originals kept for the conversation card', () => {
     }
   })
 
-  it('keeps no original when the host returns the same GIF bytes, when a still image was normalized, or when the vault is off', async () => {
+  it('keeps originals for normalized stills while skipping unchanged and single-frame GIFs', async () => {
     const { ctx, tools } = harnessContext()
     const fetchMock = vi.fn(async () => gifResponse())
     vi.stubGlobal('fetch', fetchMock)
@@ -1670,8 +1674,10 @@ describe('generated originals kept for the conversation card', () => {
     vi.mocked(ctx.attachments.saveImage).mockResolvedValueOnce({ ...attachment('sha256:gif'), mediaType: 'image/gif', bytes: gif.byteLength })
     expect(await toolByName(tools, 'generate_image').execute({ prompt: 'wave', output_format: 'gif' }, exec())).not.toHaveProperty('original')
     vi.mocked(ctx.attachments.saveImage).mockResolvedValueOnce(webp())
-    fetchMock.mockResolvedValueOnce(jsonResponse('iVBORw0KGgo='))
-    expect(await toolByName(tools, 'generate_image').execute({ prompt: 'wave' }, exec())).not.toHaveProperty('original')
+    const png = Buffer.from('iVBORw0KGgo=', 'base64')
+    fetchMock.mockResolvedValueOnce(jsonResponse(png.toString('base64')))
+    const pngValue = await toolByName(tools, 'generate_image').execute({ prompt: 'wave' }, exec()) as Record<string, unknown>
+    expect(pngValue.original).toEqual({ key: createHash('sha256').update(png).digest('hex'), bytes: png.byteLength, mediaType: 'image/png' })
     // A single-frame GIF is a still image (as the animation notes say), so nothing animates to keep.
     vi.mocked(ctx.attachments.saveImage).mockResolvedValueOnce(webp())
     fetchMock.mockResolvedValueOnce(jsonResponse(Buffer.from(gifBytes(1)).toString('base64')))
