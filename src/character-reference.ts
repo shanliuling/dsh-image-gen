@@ -6,12 +6,9 @@
  * can render one searchable library and the route can resolve only known image
  * ids. Image bytes stay remote and are fetched on demand.
  */
-import rawPose from './character-reference/data/pose-zh.json' with { type: 'json' }
-import rawCostume from './character-reference/data/costume-zh.json' with { type: 'json' }
-import rawPortrait from './character-reference/data/portrait-zh.json' with { type: 'json' }
-import rawShisei from './character-reference/data/costume-shisei-zh.json' with { type: 'json' }
-import rawAnime from './character-reference/data/costume-anime-zh.json' with { type: 'json' }
-import rawGiaAnime from './character-reference/data/costume-gia-anime-zh.json' with { type: 'json' }
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   CHARACTER_REFERENCE_SOURCE_ID,
   CHARACTER_REFERENCE_SOURCE_REPOSITORY,
@@ -42,6 +39,23 @@ const CDN_ROOT = `https://cdn.jsdelivr.net/gh/anhao/ai-pose-gallery-zh@${CHARACT
 const RAW_ROOT = `https://raw.githubusercontent.com/anhao/ai-pose-gallery-zh/${CHARACTER_REFERENCE_SOURCE_VERSION}/`
 const SITE_ROOT = 'https://ai-pose-gallery.anhao.app/'
 const PAGES_ROOT = 'https://ai-pose-gallery.pages.dev/'
+const DATA_FILES = ['pose-zh.json', 'costume-zh.json', 'portrait-zh.json', 'costume-shisei-zh.json', 'costume-anime-zh.json', 'costume-gia-anime-zh.json'] as const
+
+function readRawCatalogData(): unknown[][] {
+  const moduleDir = dirname(fileURLToPath(import.meta.url))
+  const candidateDirs = [
+    join(moduleDir, 'types', 'character-reference', 'data'),
+    join(moduleDir, 'character-reference', 'data'),
+  ]
+  for (const directory of candidateDirs) {
+    try {
+      return DATA_FILES.map(file => JSON.parse(readFileSync(join(directory, file), 'utf8')) as unknown[])
+    } catch { /* try the next layout */ }
+  }
+  throw new Error('角色参考库数据文件缺失')
+}
+
+const [rawPose, rawCostume, rawPortrait, rawShisei, rawAnime, rawGiaAnime] = readRawCatalogData()
 
 type RawRecord = Record<string, unknown>
 
