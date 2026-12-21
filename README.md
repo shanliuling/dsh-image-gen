@@ -33,6 +33,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#核心能力">核心能力</a> ·
   <a href="#provider-支持情况">Provider 支持</a> ·
+  <a href="#赞助商与合作伙伴">赞助商与合作伙伴</a> ·
   <a href="#常见问题">常见问题</a>
 </p>
 
@@ -64,6 +65,35 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
 > 每个版本的更新内容见 [Releases](https://github.com/shanliuling/dsh-image-gen/releases)。
+
+## 赞助商与合作伙伴
+
+<p align="center"><sub>以下链接已明确标注为赞助或合作链接。点击完全自愿，优惠、奖励和服务条款以赞助商当前页面为准。</sub></p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <h3>🟢 <a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef">OpenDesign Router</a></h3>
+      <p><strong>OpenAI 兼容多模态模型网关</strong></p>
+      <p align="left">插件设置内置快捷预设，可填入接口地址和推荐模型。该推广链接可能为项目维护提供支持。</p>
+      <p><a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef"><img src="https://img.shields.io/badge/快捷配置-OpenAI%20Compatible-5b6ee1?style=flat-square" alt="OpenDesign Router 快捷配置" /></a></p>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <h3>🟩 <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">ModelGo</a></h3>
+      <p><strong>一站式 AI 模型聚合平台</strong></p>
+      <p align="left">一个 API Key 调用 Claude、GPT、Gemini、DeepSeek 及图片、语音、视频多模态模型。</p>
+      <p><strong>🎁 注册 5 折 DeepSeek V4.1 Flash 1214 · 首充最高 $25 奖励</strong></p>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
+    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo 赞助商宣传图" width="100%" />
+  </a>
+  <br />
+  <sub>ModelGo 赞助商宣传图 · 点击图片查看活动详情</sub>
+</div>
 
 ---
 
@@ -393,26 +423,6 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 > OpenAI 兼容渠道内置 **OpenDesign Router** 快捷预设，可一键填充 `https://amr-link.open-design.ai/v1` 及常用多模态生图模型，详见 [Provider 配置参考](docs/providers.md#opendesign-routeropenai-兼容快捷预设)。
 
 📖 **默认模型与 Endpoint、各 Provider 的比例 / 清晰度、尺寸表、水印、中转站编辑格式等高级配置，见 [Provider 配置参考](docs/providers.md)。**
-
----
-
-## 赞助商与合作伙伴
-
-本项目会展示已明确披露的赞助商与合作链接。点击这些链接可能为项目维护提供支持，使用完全自愿，也不会影响插件功能或 Provider 选择。优惠、奖励和服务条款以赞助商当前页面为准。
-
-### OpenDesign Router
-
-[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef) 是 OpenAI 兼容的多模态模型网关。插件设置中提供快捷预设，可以填入它的接口地址和推荐模型。这个链接属于项目推广链接，通过该链接使用服务可能支持本项目持续维护。
-
-### ModelGo
-
-[ModelGo](https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme) 是一站式 AI 模型聚合平台，一个 API Key 即可调用 Claude、GPT、Gemini、DeepSeek 等热门模型和图片、语音、视频多模态模型。赞助商当前宣传注册即享 5 折 DeepSeek V4.1 Flash 1214，首次充值最高可享 25 美元奖励，具体活动以 ModelGo 页面为准。
-
-<div align="center">
-  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
-    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo 赞助商宣传图" width="100%" />
-  </a>
-</div>
 
 ---
 

@@ -33,6 +33,7 @@
   <a href="#quick-start">Quick Start</a> ·
   <a href="#core-capabilities">Core Capabilities</a> ·
   <a href="#provider-support">Provider Support</a> ·
+  <a href="#sponsors-and-partners">Sponsors and partners</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
@@ -64,6 +65,35 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
 > See [Releases](https://github.com/shanliuling/dsh-image-gen/releases) for what changed in each version.
+
+## Sponsors and partners
+
+<p align="center"><sub>These links are clearly disclosed as sponsored or partner links. Clicking is optional, and current offers, rewards, and terms are set by each sponsor.</sub></p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <h3>🟢 <a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef">OpenDesign Router</a></h3>
+      <p><strong>OpenAI-compatible multimodal gateway</strong></p>
+      <p align="left">The plugin includes a quick preset for its endpoint and recommended models. This referral link may support project maintenance.</p>
+      <p><a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef"><img src="https://img.shields.io/badge/Quick%20setup-OpenAI%20Compatible-5b6ee1?style=flat-square" alt="OpenDesign Router quick setup" /></a></p>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <h3>🟩 <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">ModelGo</a></h3>
+      <p><strong>All-in-one AI model platform</strong></p>
+      <p align="left">One API key can access Claude, GPT, Gemini, DeepSeek, and current image, audio, and video models.</p>
+      <p><strong>🎁 50% off DeepSeek V4.1 Flash 1214 · Up to US$25 first-recharge reward</strong></p>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
+    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo sponsor banner" width="100%" />
+  </a>
+  <br />
+  <sub>ModelGo sponsor banner · Click the image for current offer details</sub>
+</div>
 
 ---
 
@@ -393,26 +423,6 @@ Bring private image generation on your local GPU directly into Agent conversatio
 > The OpenAI Compatible channel includes a built-in **OpenDesign Router** quick preset to prefill `https://amr-link.open-design.ai/v1` and popular multimodal image models; see the [Provider configuration reference](docs/providers.en.md#opendesign-router-openai-compatible-preset).
 
 📖 **For default models and endpoints, per-Provider aspect ratios and quality tiers, size tables, watermarks, relay edit formats, and other advanced settings, see the [Provider configuration reference](docs/providers.en.md).**
-
----
-
-## Sponsors and partners
-
-This project may show clearly disclosed sponsored and partner links. Opening these links may support maintenance of the project. They are optional and do not affect plugin functionality or Provider choice. Offers, rewards, and terms are subject to the sponsor's current page.
-
-### OpenDesign Router
-
-[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef) is an OpenAI-compatible multimodal gateway. The plugin settings include a quick preset for its endpoint and recommended models. This is a project referral link, and using the service through it may support ongoing maintenance.
-
-### ModelGo
-
-[ModelGo](https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme) is an all-in-one AI model aggregation platform. One API key can access Claude, GPT, Gemini, DeepSeek, and current multimodal image, audio, and video models. The sponsor currently advertises 50% off DeepSeek V4.1 Flash 1214 for new registrations and up to US$25 in first-recharge rewards. See the ModelGo page for current offer details.
-
-<div align="center">
-  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
-    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo sponsor banner" width="100%" />
-  </a>
-</div>
 
 ---
 
