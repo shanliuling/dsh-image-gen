@@ -4,3 +4,6 @@ lib/
 .DS_Store
 *.log
 .smoke-home/
+
+# Local-only planning notes and agent handoffs
+docs/_internal/
