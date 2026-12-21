@@ -43,13 +43,9 @@ export function running(task: VideoStudioTask): boolean {
   return ['submitting', 'processing', 'downloading'].includes(task.status)
 }
 
-/**
- * Workbench history is authoritative for records without a conversation
- * session. Conversation result cards carry sessionId and remain browser-local.
- */
+/** Keep only process-persisted videos and clips referenced by a persisted film. */
 export function visibleStudioVideos(items: readonly GalleryVideo[], studioIds: ReadonlySet<string>): GalleryVideo[] {
-  return items.filter(item => typeof item.sessionId === 'string'
-    || studioIds.has(item.id)
+  return items.filter(item => studioIds.has(item.id)
     || (item.filmId !== undefined && studioIds.has(item.filmId))
     || (item.clipGroup !== undefined && studioIds.has(item.clipGroup)))
 }

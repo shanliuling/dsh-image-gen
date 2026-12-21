@@ -103,7 +103,7 @@ describe('gallery video groups', () => {
     const currentClip = { id: 'current-clip', filmId: 'current', createdAt: 2, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
     const stale = { id: 'stale', createdAt: 1, model: 'gemini', prompt: '', seconds: 6, bytes: 4, width: 720, height: 1280, warnings: [] }
 
-    expect(visibleStudioVideos([conversation, current, currentClip, stale], new Set(['current']))).toEqual([conversation, current, currentClip])
+    expect(visibleStudioVideos([conversation, current, currentClip, stale], new Set(['conversation', 'current']))).toEqual([conversation, current, currentClip])
   })
 })
 
