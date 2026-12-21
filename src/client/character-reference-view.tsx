@@ -300,4 +300,3 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
     </div>
   </section>
 }
-
