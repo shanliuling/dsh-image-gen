@@ -269,6 +269,7 @@ export async function syncGalleryVideos(assets: readonly GalleryVideo[], remove 
       }
     }
   })
+  if (remove) mirrorGallery([], assets.map(asset => asset.id))
   notifyListeners()
 }
 
@@ -433,11 +434,13 @@ export async function applyGalleryTombstones(ids: readonly string[]): Promise<vo
   const attachmentIds = await attachmentIdsFor(db, uniqueIds)
   const deletedAt = Date.now()
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_NAME, TOMBSTONE_STORE], 'readwrite')
+    const tx = db.transaction([STORE_NAME, VIDEO_STORE, TOMBSTONE_STORE], 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const videos = tx.objectStore(VIDEO_STORE)
     const tombstoneStore = tx.objectStore(TOMBSTONE_STORE)
     for (const id of uniqueIds) {
       store.delete(id)
+      videos.delete(id)
       tombstoneStore.put({ id, deletedAt })
       tombstones.add(id)
     }
@@ -564,13 +567,16 @@ export async function bulkDeleteGalleryItems(ids: string[], videoIds: readonly s
       for (const id of ids) {
         tombstones.add(id)
       }
+      for (const id of videoIds) {
+        tombstones.add(id)
+      }
       resolve()
     }
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
   })
   void deleteGalleryThumbs([...ids, ...attachmentIds])
-  mirrorGallery([], ids)
+  mirrorGallery([], [...ids, ...videoIds])
   notifyListeners()
 }
 

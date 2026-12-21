@@ -12,6 +12,7 @@ type FakeRequest = {
 
 function createFakeIndexedDB() {
   const records = new Map<string, Record<string, unknown>>()
+  const videoRecords = new Map<string, Record<string, unknown>>()
   const tombstoneIds = new Set<string>()
   const state = { openCalls: 0, failOpens: false }
 
@@ -23,7 +24,9 @@ function createFakeIndexedDB() {
     get: (id: string) => {
       const request: FakeRequest = {
         onsuccess: null, onerror: null,
-        result: name === 'gallery_tombstones' ? (tombstoneIds.has(id) ? { id } : undefined) : records.get(id),
+        result: name === 'gallery_tombstones'
+          ? (tombstoneIds.has(id) ? { id } : undefined)
+          : (name === 'gallery_videos' ? videoRecords.get(id) : records.get(id)),
         error: undefined,
       }
       schedule(request)
@@ -31,6 +34,7 @@ function createFakeIndexedDB() {
     },
     put: (record: Record<string, unknown>) => {
       if (name === 'gallery_tombstones') tombstoneIds.add(String(record.id))
+      else if (name === 'gallery_videos') videoRecords.set(String(record.id), record)
       else records.set(String(record.id), record)
       const request: FakeRequest = { onsuccess: null, onerror: null, result: undefined, error: undefined }
       schedule(request)
@@ -38,6 +42,7 @@ function createFakeIndexedDB() {
     },
     delete: (id: string) => {
       if (name === 'gallery_tombstones') tombstoneIds.delete(id)
+      else if (name === 'gallery_videos') videoRecords.delete(id)
       else records.delete(id)
       const request: FakeRequest = { onsuccess: null, onerror: null, result: undefined, error: undefined }
       schedule(request)
@@ -62,6 +67,7 @@ function createFakeIndexedDB() {
 
   return {
     records,
+    videoRecords,
     tombstoneIds,
     state,
     indexedDB: {
@@ -133,6 +139,34 @@ describe('saveGalleryItem failure signalling', () => {
 
     expect(fake.records.has('remote-delete')).toBe(false)
     expect(fake.tombstoneIds.has('remote-delete')).toBe(true)
+  })
+
+  it('applies a process-side deletion tombstone to a local video record', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const store = await loadStore()
+    fake.videoRecords.set('remote-video-delete', { id: 'remote-video-delete', createdAt: 123 })
+
+    await store.applyGalleryTombstones(['remote-video-delete'])
+
+    expect(fake.videoRecords.has('remote-video-delete')).toBe(false)
+    expect(fake.tombstoneIds.has('remote-video-delete')).toBe(true)
+  })
+
+  it('mirrors video deletion IDs so another browser can remove the same video', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const fetch = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    const store = await loadStore()
+    fake.videoRecords.set('local-video-delete', { id: 'local-video-delete', createdAt: 123 })
+
+    await store.bulkDeleteGalleryItems([], ['local-video-delete'])
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+
+    expect(fake.videoRecords.has('local-video-delete')).toBe(false)
+    const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as { deletedIds?: string[] }
+    expect(body.deletedIds).toEqual(['local-video-delete'])
   })
   it('resolves to false when IndexedDB cannot open, instead of swallowing the failure', async () => {
     const fake = createFakeIndexedDB()
