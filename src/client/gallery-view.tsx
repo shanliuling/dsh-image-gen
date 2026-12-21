@@ -415,7 +415,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     setActiveTab('studio')
   }, [])
 
-  const useCharacterRecipe = useCallback(async (selection: CharacterRecipeSelection) => {
+  const useCharacterRecipe = useCallback(async (selection: CharacterRecipeSelection, prompt: string) => {
     const ordered: Array<{ kind: 'portrait' | 'costume' | 'pose'; item: NonNullable<CharacterRecipeSelection['portrait']> | NonNullable<CharacterRecipeSelection['costume']> | NonNullable<CharacterRecipeSelection['pose']> }> = []
     if (selection.portrait !== undefined) ordered.push({ kind: 'portrait', item: selection.portrait })
     if (selection.costume !== undefined) ordered.push({ kind: 'costume', item: selection.costume })
@@ -429,7 +429,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       files.push(new File([blob], `character-${entry.kind}-${entry.item.id}.${extension}`, { type: blob.type }))
     }
     setCharacterRecipe(selection)
-    setStudioDraft(buildCharacterReferencePrompt(selection))
+    setStudioDraft(prompt.trim() || buildCharacterReferencePrompt(selection))
     setStudioReference(undefined)
     setStudioReferences(files)
     setActiveTab('studio')

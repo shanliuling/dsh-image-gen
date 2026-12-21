@@ -152,7 +152,7 @@ export const InspirationView: FC<{
   onUseReference?: ((file: File, prompt: string) => void) | undefined
   characterRecipe?: CharacterRecipeSelection | undefined
   onCharacterRecipeChange?(selection: CharacterRecipeSelection): void
-  onUseCharacterRecipe?(selection: CharacterRecipeSelection): Promise<void>
+  onUseCharacterRecipe?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
 }> = ({ locale, onUsePrompt, onUseReference, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe }) => {
   const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)

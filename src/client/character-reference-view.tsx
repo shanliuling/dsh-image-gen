@@ -17,10 +17,10 @@ type Language = 'zh' | 'en'
 
 const COPY = {
   zh: {
-    title: '角色制作', subtitle: '挑选人像、服装和姿势，组合成角色配方，再带入工作台继续创作。', portrait: '人像', costume: '服装', pose: '姿势', search: '搜索名称、分类、标签…', allCategories: '全部分类', results: '找到 {count} 个素材', loading: '读取参考图中…', failed: '参考图暂时无法读取', retry: '重试', select: '加入配方', selected: '已加入', replace: '替换当前素材', recipe: '角色配方', emptySlot: '请选择素材', clear: '清空配方', use: '带入工作台', using: '准备参考图中…', noResults: '没有匹配的素材', noFavorites: '暂无收藏的角色素材', onlyFavorites: '仅看收藏', favorite: '收藏', favorited: '已收藏', standard: '素体白模', depth: 'Depth 深度图', variant: '姿势图类型', openSource: '打开完整角色参考库', referenceCount: '已选择 {count}/3', prompt: '生成 Prompt 预览', partialHint: '可以先带入已选素材，缺少的部分稍后在工作台补充。', source: '数据版本 {version}', sensitive: '敏感素材已隐藏', includeSensitive: '显示敏感素材', close: '取消选择', labels: { portrait: '人物身份与发型', costume: '服装款式与材质', pose: '动作、视角与构图' },
+    title: '角色制作', subtitle: '挑选人像、服装和姿势，组合成角色配方，再带入工作台继续创作。', portrait: '人像', costume: '服装', pose: '姿势', search: '搜索名称、分类、标签…', allCategories: '全部分类', results: '找到 {count} 个素材', loading: '读取参考图中…', failed: '参考图暂时无法读取', retry: '重试', select: '加入配方', selected: '已加入', replace: '替换当前素材', recipe: '角色配方', emptySlot: '请选择素材', clear: '清空配方', use: '带入工作台', using: '准备参考图中…', noResults: '没有匹配的素材', noFavorites: '暂无收藏的角色素材', onlyFavorites: '仅看收藏', favorite: '收藏', favorited: '已收藏', standard: '素体白模', depth: 'Depth 深度图', variant: '姿势图类型', openSource: '打开完整角色参考库', referenceCount: '已选择 {count}/3', prompt: '可编辑 Prompt', partialHint: '可以先带入已选素材，缺少的部分稍后在工作台补充。', source: '数据版本 {version}', sensitive: '角色库敏感素材默认隐藏', includeSensitive: '显示角色库敏感素材', close: '取消选择', labels: { portrait: '人物身份与发型', costume: '服装款式与材质', pose: '动作、视角与构图' },
   },
   en: {
-    title: 'Character maker', subtitle: 'Pick a portrait, costume, and pose, then bring the recipe into Studio.', portrait: 'Portrait', costume: 'Costume', pose: 'Pose', search: 'Search names, categories, tags…', allCategories: 'All categories', results: '{count} assets', loading: 'Loading reference…', failed: 'Reference image unavailable', retry: 'Retry', select: 'Add to recipe', selected: 'Added', replace: 'Replace current asset', recipe: 'Character recipe', emptySlot: 'Choose an asset', clear: 'Clear recipe', use: 'Open in Studio', using: 'Preparing references…', noResults: 'No matching assets', noFavorites: 'No favorited character assets', onlyFavorites: 'Favorites only', favorite: 'Favorite', favorited: 'Favorited', standard: 'White mannequin', depth: 'Depth map', variant: 'Pose image type', openSource: 'Open full reference library', referenceCount: '{count}/3 selected', prompt: 'Prompt preview', partialHint: 'You can bring the selected assets first and finish the recipe in Studio.', source: 'Data {version}', sensitive: 'Sensitive assets are hidden', includeSensitive: 'Show sensitive assets', close: 'Clear selection', labels: { portrait: 'Identity and hair', costume: 'Outfit and materials', pose: 'Pose, camera and composition' },
+    title: 'Character maker', subtitle: 'Pick a portrait, costume, and pose, then bring the recipe into Studio.', portrait: 'Portrait', costume: 'Costume', pose: 'Pose', search: 'Search names, categories, tags…', allCategories: 'All categories', results: '{count} assets', loading: 'Loading reference…', failed: 'Reference image unavailable', retry: 'Retry', select: 'Add to recipe', selected: 'Added', replace: 'Replace current asset', recipe: 'Character recipe', emptySlot: 'Choose an asset', clear: 'Clear recipe', use: 'Open in Studio', using: 'Preparing references…', noResults: 'No matching assets', noFavorites: 'No favorited character assets', onlyFavorites: 'Favorites only', favorite: 'Favorite', favorited: 'Favorited', standard: 'White mannequin', depth: 'Depth map', variant: 'Pose image type', openSource: 'Open full reference library', referenceCount: '{count}/3 selected', prompt: 'Editable prompt', partialHint: 'You can bring the selected assets first and finish the recipe in Studio.', source: 'Data {version}', sensitive: 'Sensitive character-library assets are hidden by default', includeSensitive: 'Show character-library sensitive assets', close: 'Clear selection', labels: { portrait: 'Identity and hair', costume: 'Outfit and materials', pose: 'Pose, camera and composition' },
   },
 } as const
 
@@ -94,7 +94,7 @@ export interface CharacterReferenceViewProps {
   locale?: LocaleService | undefined
   selection: CharacterRecipeSelection
   onSelectionChange(selection: CharacterRecipeSelection): void
-  onUseRecipe(selection: CharacterRecipeSelection): Promise<void>
+  onUseRecipe(selection: CharacterRecipeSelection, prompt: string): Promise<void>
 }
 
 export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale, selection, onSelectionChange, onUseRecipe }) => {
@@ -109,6 +109,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   const [error, setError] = useState('')
   const [favorites, setFavorites] = useState<Set<string>>(() => loadCharacterFavorites())
   const [onlyFavorites, setOnlyFavorites] = useState(false)
+  const [promptDraft, setPromptDraft] = useState(() => buildCharacterReferencePrompt(selection))
   const sentinelRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -136,6 +137,10 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   const visibleItems = matchingItems.slice(0, visibleLimit)
   const selectedCount = KIND_ORDER.filter(item => selection[item] !== undefined).length
   const previewPrompt = buildCharacterReferencePrompt(selection)
+
+  useEffect(() => {
+    setPromptDraft(previewPrompt)
+  }, [previewPrompt])
 
   useEffect(() => {
     setVisibleLimit(60)
@@ -190,7 +195,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
     setBusy(true)
     setError('')
     try {
-      await onUseRecipe(selection)
+      await onUseRecipe(selection, promptDraft.trim())
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '参考图准备失败')
     } finally {
@@ -214,7 +219,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
             <option value="">{t('allCategories')}</option>
             {categories.map(item => <option key={item} value={item}>{item}</option>)}
           </select>
-          <button type="button" className={`dsh-ig-character-fav-filter ${onlyFavorites ? 'is-active' : ''}`} onClick={() => setOnlyFavorites(value => !value)} title={t('onlyFavorites')}><Star size={14} className="fill-star" />{t('onlyFavorites')}</button>
+          <button type="button" className={`dsh-ig-character-fav-filter ${onlyFavorites ? 'is-active' : ''}`} onClick={() => setOnlyFavorites(value => !value)} title={t('onlyFavorites')}><Star size={14} className={onlyFavorites ? 'fill-star' : ''} />{t('onlyFavorites')}</button>
           <label className="dsh-ig-character-sensitive"><input type="checkbox" checked={includeSensitive} onChange={event => setIncludeSensitive(event.target.checked)} />{t('includeSensitive')}</label>
         </div>
         {kind === 'pose' && (
@@ -271,7 +276,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
             </div>
           })}
         </div>
-        <div className="dsh-ig-character-prompt"><div><span>{t('prompt')}</span><span>{previewPrompt.length}</span></div><p>{previewPrompt}</p></div>
+        <div className="dsh-ig-character-prompt"><div><span>{t('prompt')}</span><span>{promptDraft.length}</span></div><textarea className="dsh-ig-character-prompt-input" value={promptDraft} onChange={event => setPromptDraft(event.target.value)} aria-label={t('prompt')} /></div>
         {error && <p className="dsh-ig-character-error">{error}</p>}
         <div className="dsh-ig-character-recipe-actions"><button type="button" onClick={() => onSelectionChange({})} disabled={selectedCount === 0}><Trash2 size={14} />{t('clear')}</button><button type="button" className="is-primary" onClick={() => void useRecipe()} disabled={selectedCount === 0 || busy}><Sparkles size={14} />{busy ? t('using') : t('use')}</button></div>
         <p className="dsh-ig-character-partial-hint">{t('partialHint')}</p>
