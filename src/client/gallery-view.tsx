@@ -58,6 +58,8 @@ import { deselectStudioTlCanvases } from './tl/studio-tl-canvas.js'
 import { galleryLanding } from './tl/gallery-image-transfer.js'
 import { pushTlLandings } from './tl/tl-canvas-bridge.js'
 import { InspirationView } from './inspiration-view.js'
+import { fetchCharacterReferenceImage } from './character-reference-cache.js'
+import { buildCharacterReferencePrompt, type CharacterRecipeSelection, CHARACTER_REFERENCE_SOURCE_VERSION } from '../character-reference.js'
 import { evictAttachmentCache, fetchAttachmentBlob } from './image-cache.js'
 import { shouldShowBatchBar } from './gallery-batch-bar.js'
 import { mergeGalleryItems } from './gallery-merge.js'
@@ -135,6 +137,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined) } }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
+  const [studioReferences, setStudioReferences] = useState<File[] | undefined>(undefined)
+  const [characterRecipe, setCharacterRecipe] = useState<CharacterRecipeSelection>({})
   const [openInfiniteCanvasRequest, setOpenInfiniteCanvasRequest] = useState<number | undefined>(undefined)
   const openInfiniteCanvasNonceRef = useRef(0)
   const [items, setItems] = useState<GalleryItem[]>([])
@@ -407,6 +411,27 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const useInspirationReference = useCallback((file: File, prompt: string) => {
     setStudioDraft(prompt)
     setStudioReference(file)
+    setStudioReferences(undefined)
+    setActiveTab('studio')
+  }, [])
+
+  const useCharacterRecipe = useCallback(async (selection: CharacterRecipeSelection) => {
+    const ordered: Array<{ kind: 'portrait' | 'costume' | 'pose'; item: NonNullable<CharacterRecipeSelection['portrait']> | NonNullable<CharacterRecipeSelection['costume']> | NonNullable<CharacterRecipeSelection['pose']> }> = []
+    if (selection.portrait !== undefined) ordered.push({ kind: 'portrait', item: selection.portrait })
+    if (selection.costume !== undefined) ordered.push({ kind: 'costume', item: selection.costume })
+    if (selection.pose !== undefined) ordered.push({ kind: 'pose', item: selection.pose })
+    if (ordered.length === 0) return
+    const files: File[] = []
+    for (const entry of ordered) {
+      const variant = entry.kind === 'pose' && selection.poseVariant === 'depth' ? 'depth-original' as const : 'original' as const
+      const blob = await fetchCharacterReferenceImage(entry.kind, entry.item.id, variant, CHARACTER_REFERENCE_SOURCE_VERSION)
+      const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/png' ? 'png' : 'webp'
+      files.push(new File([blob], `character-${entry.kind}-${entry.item.id}.${extension}`, { type: blob.type }))
+    }
+    setCharacterRecipe(selection)
+    setStudioDraft(buildCharacterReferencePrompt(selection))
+    setStudioReference(undefined)
+    setStudioReferences(files)
     setActiveTab('studio')
   }, [])
 
@@ -1560,9 +1585,16 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             {...(videoImage ? { initialImage: videoImage } : {})}
             {...(videoSource ? { initialSource: videoSource } : {})} workspaceId={videoWorkspace?.workspaceId} />
         ) : activeTab === 'inspiration' ? (
-          <InspirationView locale={locale} onUsePrompt={useInspirationPrompt} onUseReference={useInspirationReference} />
+          <InspirationView
+            locale={locale}
+            onUsePrompt={useInspirationPrompt}
+            onUseReference={useInspirationReference}
+            characterRecipe={characterRecipe}
+            onCharacterRecipeChange={setCharacterRecipe}
+            onUseCharacterRecipe={useCharacterRecipe}
+          />
         ) : (
-          <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onOpenInspiration={() => setActiveTab('inspiration')} />
+          <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialReferences={studioReferences} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onInitialReferencesApplied={() => setStudioReferences(undefined)} onOpenInspiration={() => setActiveTab('inspiration')} />
         )}
       </div>
 

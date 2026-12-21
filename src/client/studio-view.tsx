@@ -198,6 +198,8 @@ export const StudioView: FC<{
   initialPrompt?: string | undefined
   /** Reference image applied once on arrival (e.g. an inspiration card used as 图生图 input). */
   initialReference?: File | undefined
+  /** Ordered reference images applied once on arrival (e.g. a character recipe). */
+  initialReferences?: File[] | undefined
   /**
    * Canvas surface opened first: 'preview' (single-image viewer, the default)
    * or 'infinite' (the tldraw editor). The right-sidebar variant opens the
@@ -213,11 +215,12 @@ export const StudioView: FC<{
   showInfiniteCanvasHint?: boolean
   onInitialPromptApplied?(): void
   onInitialReferenceApplied?(): void
+  onInitialReferencesApplied?(): void
   /** Nonce asking the workbench to open the infinite canvas once. */
   openInfiniteCanvasRequest?: number | undefined
   onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
-}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onOpenInspiration }) => {
+}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration }) => {
   const [lang, setLang] = useState<'zh' | 'en'>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -1079,6 +1082,15 @@ export const StudioView: FC<{
     setMode('edit')
     onInitialReferenceApplied?.()
   }, [initialReference, onInitialReferenceApplied])
+
+  const appliedReferencesRef = useRef<File[] | null>(null)
+  useEffect(() => {
+    if (initialReferences === undefined || initialReferences.length === 0 || appliedReferencesRef.current === initialReferences) return
+    appliedReferencesRef.current = initialReferences
+    void addReferenceFiles(initialReferences)
+    setMode('edit')
+    onInitialReferencesApplied?.()
+  }, [initialReferences, onInitialReferencesApplied])
 
   const appliedOpenInfiniteRef = useRef<number | undefined>(undefined)
   useEffect(() => {

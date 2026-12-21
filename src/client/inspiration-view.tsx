@@ -19,6 +19,8 @@ import {
   type BaoyuSelection,
 } from '../baoyu-compose.js'
 import type { LocaleService } from './gallery-view.js'
+import { CharacterReferenceView } from './character-reference-view.js'
+import type { CharacterRecipeSelection } from '../character-reference.js'
 
 type Language = 'zh' | 'en'
 
@@ -144,7 +146,14 @@ const COPY = {
 
 type CopyKey = keyof typeof COPY.zh
 
-export const InspirationView: FC<{ locale?: LocaleService | undefined; onUsePrompt(prompt: string): void; onUseReference?: ((file: File, prompt: string) => void) | undefined }> = ({ locale, onUsePrompt, onUseReference }) => {
+export const InspirationView: FC<{
+  locale?: LocaleService | undefined
+  onUsePrompt(prompt: string): void
+  onUseReference?: ((file: File, prompt: string) => void) | undefined
+  characterRecipe?: CharacterRecipeSelection | undefined
+  onCharacterRecipeChange?(selection: CharacterRecipeSelection): void
+  onUseCharacterRecipe?(selection: CharacterRecipeSelection): Promise<void>
+}> = ({ locale, onUsePrompt, onUseReference, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe }) => {
   const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
   const [activeSourceId, setActiveSourceId] = useState('')
@@ -247,6 +256,7 @@ export const InspirationView: FC<{ locale?: LocaleService | undefined; onUseProm
 
   const source = catalog?.sources.find(candidate => candidate.id === activeSourceId) ?? catalog?.sources[0] ?? null
   const composerActive = activeSourceId === BAOYU_COMPOSER_SOURCE_ID
+  const characterActive = activeSourceId === 'character-reference'
 
   /** Switch the active library; each source owns its own category/style/scene vocabularies. */
   const switchSource = (id: string) => {
@@ -499,6 +509,18 @@ export const InspirationView: FC<{ locale?: LocaleService | undefined; onUseProm
             <Sparkles size={11} />
             {t('composeTab')}
           </button>
+          {onCharacterRecipeChange !== undefined && onUseCharacterRecipe !== undefined ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={characterActive}
+              className={`dsh-ig-inspiration-source-chip ${characterActive ? 'is-active' : ''}`}
+              onClick={() => switchSource('character-reference')}
+            >
+              <Sparkles size={11} />
+              {language === 'zh' ? '角色制作' : 'Character maker'}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {composerActive ? (
@@ -507,6 +529,13 @@ export const InspirationView: FC<{ locale?: LocaleService | undefined; onUseProm
           selection={baoyuSelection}
           onChange={setBaoyuSelection}
           onUsePrompt={onUsePrompt}
+        />
+      ) : characterActive && onCharacterRecipeChange !== undefined && onUseCharacterRecipe !== undefined ? (
+        <CharacterReferenceView
+          locale={locale}
+          selection={characterRecipe}
+          onSelectionChange={onCharacterRecipeChange}
+          onUseRecipe={onUseCharacterRecipe}
         />
       ) : <>
       <div className="dsh-ig-inspiration-toolbar">
