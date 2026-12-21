@@ -17,10 +17,10 @@ type Language = 'zh' | 'en'
 
 const COPY = {
   zh: {
-    title: '角色制作', subtitle: '挑选人像、服装和姿势，组合成角色配方，再带入工作台继续创作。', portrait: '人像', costume: '服装', pose: '姿势', search: '搜索名称、分类、标签…', allCategories: '全部分类', results: '找到 {count} 个素材', loading: '读取参考图中…', failed: '参考图暂时无法读取', retry: '重试', select: '加入配方', selected: '已加入', replace: '替换当前素材', recipe: '角色配方', emptySlot: '请选择素材', clear: '清空配方', use: '带入工作台', using: '准备参考图中…', noResults: '没有匹配的素材', noFavorites: '暂无收藏的角色素材', onlyFavorites: '仅看收藏', favorite: '收藏', favorited: '已收藏', standard: '素体白模', depth: 'Depth 深度图', variant: '姿势图类型', openSource: '打开完整角色参考库', referenceCount: '已选择 {count}/3', prompt: '可编辑 Prompt', partialHint: '可以先带入已选素材，缺少的部分稍后在工作台补充。', source: '数据版本 {version}', sensitive: '角色库敏感素材默认隐藏', includeSensitive: '显示角色库敏感素材', close: '取消选择', labels: { portrait: '人物身份与发型', costume: '服装款式与材质', pose: '动作、视角与构图' },
+    title: '角色制作', subtitle: '挑选人像、服装和姿势，组合成角色配方，再带入工作台或当前会话。', portrait: '人像', costume: '服装', pose: '姿势', search: '搜索名称、分类、标签…', allCategories: '全部分类', results: '找到 {count} 个素材', loading: '读取参考图中…', failed: '参考图暂时无法读取', retry: '重试', select: '加入配方', selected: '已加入', replace: '替换当前素材', recipe: '角色配方', emptySlot: '请选择素材', clear: '清空配方', use: '带入工作台', useSession: '带入会话', using: '准备参考图中…', usingSession: '准备会话素材中…', noResults: '没有匹配的素材', noFavorites: '暂无收藏的角色素材', onlyFavorites: '仅看收藏', favorite: '收藏', favorited: '已收藏', standard: '素体白模', depth: 'Depth 深度图', variant: '姿势图类型', openSource: '打开完整角色参考库', referenceCount: '已选择 {count}/3', prompt: '可编辑 Prompt', partialHint: '可以先带入已选素材，缺少的部分稍后在工作台补充。', source: '数据版本 {version}', sensitive: '角色库敏感素材默认隐藏', includeSensitive: '显示角色库敏感素材', close: '取消选择', labels: { portrait: '人物身份与发型', costume: '服装款式与材质', pose: '动作、视角与构图' },
   },
   en: {
-    title: 'Character maker', subtitle: 'Pick a portrait, costume, and pose, then bring the recipe into Studio.', portrait: 'Portrait', costume: 'Costume', pose: 'Pose', search: 'Search names, categories, tags…', allCategories: 'All categories', results: '{count} assets', loading: 'Loading reference…', failed: 'Reference image unavailable', retry: 'Retry', select: 'Add to recipe', selected: 'Added', replace: 'Replace current asset', recipe: 'Character recipe', emptySlot: 'Choose an asset', clear: 'Clear recipe', use: 'Open in Studio', using: 'Preparing references…', noResults: 'No matching assets', noFavorites: 'No favorited character assets', onlyFavorites: 'Favorites only', favorite: 'Favorite', favorited: 'Favorited', standard: 'White mannequin', depth: 'Depth map', variant: 'Pose image type', openSource: 'Open full reference library', referenceCount: '{count}/3 selected', prompt: 'Editable prompt', partialHint: 'You can bring the selected assets first and finish the recipe in Studio.', source: 'Data {version}', sensitive: 'Sensitive character-library assets are hidden by default', includeSensitive: 'Show character-library sensitive assets', close: 'Clear selection', labels: { portrait: 'Identity and hair', costume: 'Outfit and materials', pose: 'Pose, camera and composition' },
+    title: 'Character maker', subtitle: 'Pick a portrait, costume, and pose, then bring the recipe into Studio or the current chat.', portrait: 'Portrait', costume: 'Costume', pose: 'Pose', search: 'Search names, categories, tags…', allCategories: 'All categories', results: '{count} assets', loading: 'Loading reference…', failed: 'Reference image unavailable', retry: 'Retry', select: 'Add to recipe', selected: 'Added', replace: 'Replace current asset', recipe: 'Character recipe', emptySlot: 'Choose an asset', clear: 'Clear recipe', use: 'Open in Studio', useSession: 'Send to chat', using: 'Preparing references…', usingSession: 'Preparing chat references…', noResults: 'No matching assets', noFavorites: 'No favorited character assets', onlyFavorites: 'Favorites only', favorite: 'Favorite', favorited: 'Favorited', standard: 'White mannequin', depth: 'Depth map', variant: 'Pose image type', openSource: 'Open full reference library', referenceCount: '{count}/3 selected', prompt: 'Editable prompt', partialHint: 'You can bring the selected assets first and finish the recipe in Studio.', source: 'Data {version}', sensitive: 'Sensitive character-library assets are hidden by default', includeSensitive: 'Show character-library sensitive assets', close: 'Clear selection', labels: { portrait: 'Identity and hair', costume: 'Outfit and materials', pose: 'Pose, camera and composition' },
   },
 } as const
 
@@ -95,9 +95,10 @@ export interface CharacterReferenceViewProps {
   selection: CharacterRecipeSelection
   onSelectionChange(selection: CharacterRecipeSelection): void
   onUseRecipe(selection: CharacterRecipeSelection, prompt: string): Promise<void>
+  onUseSession?: ((selection: CharacterRecipeSelection, prompt: string) => Promise<void>) | undefined
 }
 
-export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale, selection, onSelectionChange, onUseRecipe }) => {
+export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale, selection, onSelectionChange, onUseRecipe, onUseSession }) => {
   const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [kind, setKind] = useState<CharacterReferenceKind>('portrait')
   const [query, setQuery] = useState('')
@@ -105,7 +106,8 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   const [includeSensitive, setIncludeSensitive] = useState(false)
   const [visibleLimit, setVisibleLimit] = useState(60)
   const [selected, setSelected] = useState<CharacterReferenceItem | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [workbenchBusy, setWorkbenchBusy] = useState(false)
+  const [sessionBusy, setSessionBusy] = useState(false)
   const [error, setError] = useState('')
   const [favorites, setFavorites] = useState<Set<string>>(() => loadCharacterFavorites())
   const [onlyFavorites, setOnlyFavorites] = useState(false)
@@ -191,15 +193,28 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   }
 
   const useRecipe = async () => {
-    if (selectedCount === 0 || busy) return
-    setBusy(true)
+    if (selectedCount === 0 || workbenchBusy) return
+    setWorkbenchBusy(true)
     setError('')
     try {
       await onUseRecipe(selection, promptDraft.trim())
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '参考图准备失败')
     } finally {
-      setBusy(false)
+      setWorkbenchBusy(false)
+    }
+  }
+
+  const useSession = async () => {
+    if (selectedCount === 0 || onUseSession === undefined || sessionBusy) return
+    setSessionBusy(true)
+    setError('')
+    try {
+      await onUseSession(selection, promptDraft.trim())
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '会话素材准备失败')
+    } finally {
+      setSessionBusy(false)
     }
   }
 
@@ -278,7 +293,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
         </div>
         <div className="dsh-ig-character-prompt"><div><span>{t('prompt')}</span><span>{promptDraft.length}</span></div><textarea className="dsh-ig-character-prompt-input" value={promptDraft} onChange={event => setPromptDraft(event.target.value)} aria-label={t('prompt')} /></div>
         {error && <p className="dsh-ig-character-error">{error}</p>}
-        <div className="dsh-ig-character-recipe-actions"><button type="button" onClick={() => onSelectionChange({})} disabled={selectedCount === 0}><Trash2 size={14} />{t('clear')}</button><button type="button" className="is-primary" onClick={() => void useRecipe()} disabled={selectedCount === 0 || busy}><Sparkles size={14} />{busy ? t('using') : t('use')}</button></div>
+        <div className="dsh-ig-character-recipe-actions"><button type="button" onClick={() => onSelectionChange({})} disabled={selectedCount === 0 || workbenchBusy || sessionBusy}><Trash2 size={14} />{t('clear')}</button><button type="button" className="is-primary" onClick={() => void useRecipe()} disabled={selectedCount === 0 || workbenchBusy}><Sparkles size={14} />{workbenchBusy ? t('using') : t('use')}</button><button type="button" onClick={() => void useSession()} disabled={selectedCount === 0 || onUseSession === undefined || sessionBusy} title={onUseSession === undefined ? '当前会话不可用' : undefined}><Sparkles size={14} />{sessionBusy ? t('usingSession') : t('useSession')}</button></div>
         <p className="dsh-ig-character-partial-hint">{t('partialHint')}</p>
         <p className="dsh-ig-character-source">{t('source', { version: CHARACTER_REFERENCE_SOURCE_VERSION.slice(0, 8) })}</p>
       </aside>

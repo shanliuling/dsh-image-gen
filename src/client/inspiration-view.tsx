@@ -153,7 +153,8 @@ export const InspirationView: FC<{
   characterRecipe?: CharacterRecipeSelection | undefined
   onCharacterRecipeChange?(selection: CharacterRecipeSelection): void
   onUseCharacterRecipe?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
-}> = ({ locale, onUsePrompt, onUseReference, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe }) => {
+  onUseCharacterRecipeToSession?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
+}> = ({ locale, onUsePrompt, onUseReference, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe, onUseCharacterRecipeToSession }) => {
   const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
   const [activeSourceId, setActiveSourceId] = useState('')
@@ -536,6 +537,7 @@ export const InspirationView: FC<{
           selection={characterRecipe}
           onSelectionChange={onCharacterRecipeChange}
           onUseRecipe={onUseCharacterRecipe}
+            onUseSession={onUseCharacterRecipeToSession}
         />
       ) : <>
       <div className="dsh-ig-inspiration-toolbar">

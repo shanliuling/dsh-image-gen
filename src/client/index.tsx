@@ -109,6 +109,25 @@ type ProviderRowTarget = Provider | `openai-compat:${string}`
 type ProviderRows = Record<ProviderRowTarget, ProviderRowState>
 type VideoRowTarget = string
 type VideoRows = Record<VideoRowTarget, VideoRowState>
+
+/** Minimal runtime faces used to deliver character references into a chat turn. */
+interface CharacterSessionFace {
+  getSnapshot?: () => unknown
+}
+interface CharacterSessionBinding extends CharacterSessionFace {
+  session?: CharacterSessionFace
+}
+interface CharacterSessionsFace {
+  binding(id: string): CharacterSessionBinding | undefined
+}
+interface CharacterDraftAttachment {
+  id: string
+}
+interface CharacterConversationFace {
+  createDrafts(sessionId: string, files: readonly File[]): readonly CharacterDraftAttachment[]
+  sendSession(session: CharacterSessionFace, text: string, attachmentIds: readonly string[], mode: 'queue'): Promise<{ kind: 'success' | 'error'; text?: string }>
+  releaseDraftAttachment?(id: string): void
+}
 interface ImageSettings {
   provider?: Provider
   cloudTimeoutMs?: number
@@ -284,6 +303,24 @@ export function apply(ctx: Context): void {
   const locale = ctx.get('locale') as LocaleService | undefined
   const promotion = { enabled: false }
   const selection = createCanvasSessionSelection()
+  const useCharacterRecipeInSession = async (sessionId: string, files: File[], prompt: string): Promise<void> => {
+    const sessions = ctx.get('sessions') as CharacterSessionsFace | undefined
+    const conversation = ctx.get('conversation') as CharacterConversationFace | undefined
+    const binding = sessions?.binding(sessionId)
+    const session = binding?.session ?? binding
+    if (session === undefined || conversation === undefined || typeof conversation.createDrafts !== 'function' || typeof conversation.sendSession !== 'function') {
+      throw new Error('当前会话不可用，请重启 DSH 后再试')
+    }
+    const drafts = conversation.createDrafts(sessionId, files)
+    const attachmentIds = drafts.map(draft => draft.id)
+    try {
+      const outcome = await conversation.sendSession(session, prompt, attachmentIds, 'queue')
+      if (outcome.kind !== 'success') throw new Error(outcome.text ?? '会话发送失败，请重试')
+    } catch (reason) {
+      for (const attachmentId of attachmentIds) conversation.releaseDraftAttachment?.(attachmentId)
+      throw reason
+    }
+  }
   ctx.effect(() => installDatalistScrollFix() || (() => {}), 'dsh-image-gen: datalist scroll handling')
 
   ;(ctx.inject as unknown as (services: string[], callback: (owner: Context) => void) => void)(
@@ -513,7 +550,7 @@ export function apply(ctx: Context): void {
       const active = locale?.getSnapshot?.()?.active
       return uiLanguage(active) === 'en' ? 'Visual Studio' : '视觉创作'
     },
-    inject: () => ({ locale, credentialEvents, selection }),
+    inject: () => ({ locale, credentialEvents, selection, onUseCharacterRecipeToSession: useCharacterRecipeInSession }),
   }, GalleryViewTab))
 
   // 4. Global left-sidebar panel (DSH `main` + `sidebar.panellist`). Both
@@ -525,6 +562,7 @@ export function apply(ctx: Context): void {
     inject: (): GalleryViewTabProps => ({
       locale,
       selection, credentialEvents,
+      onUseCharacterRecipeToSession: useCharacterRecipeInSession,
       inSidebar: false,
       defaultTab: 'gallery',
     }),
@@ -573,6 +611,7 @@ export function apply(ctx: Context): void {
         inject: (): GalleryViewTabProps => ({
           locale,
           selection, credentialEvents,
+          onUseCharacterRecipeToSession: useCharacterRecipeInSession,
           inSidebar: true,
           defaultTab: 'studio',
           initialCanvasSurface: 'infinite',

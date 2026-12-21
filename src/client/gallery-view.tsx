@@ -120,10 +120,12 @@ export interface GalleryViewTabProps {
    * conversation tab, where the hook is optional).
    */
   useTabInfo?: (() => { tab?: { visible?: boolean } }) | undefined
+  /** Deliver a character recipe to the currently selected Conversation. */
+  onUseCharacterRecipeToSession?: ((sessionId: string, files: File[], prompt: string) => Promise<void>) | undefined
 }
 
 export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
-  const { locale, sessionId, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo } = props
+  const { locale, sessionId, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo, onUseCharacterRecipeToSession } = props
   const tabStorageKey = `dsh-ig-active-tab-${inSidebar ? 'sidebar' : 'main'}`
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
@@ -415,12 +417,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     setActiveTab('studio')
   }, [])
 
-  const useCharacterRecipe = useCallback(async (selection: CharacterRecipeSelection, prompt: string) => {
+  const loadCharacterRecipeFiles = useCallback(async (selection: CharacterRecipeSelection): Promise<File[]> => {
     const ordered: Array<{ kind: 'portrait' | 'costume' | 'pose'; item: NonNullable<CharacterRecipeSelection['portrait']> | NonNullable<CharacterRecipeSelection['costume']> | NonNullable<CharacterRecipeSelection['pose']> }> = []
     if (selection.portrait !== undefined) ordered.push({ kind: 'portrait', item: selection.portrait })
     if (selection.costume !== undefined) ordered.push({ kind: 'costume', item: selection.costume })
     if (selection.pose !== undefined) ordered.push({ kind: 'pose', item: selection.pose })
-    if (ordered.length === 0) return
+    if (ordered.length === 0) return []
     const files: File[] = []
     for (const entry of ordered) {
       const variant = entry.kind === 'pose' && selection.poseVariant === 'depth' ? 'depth-original' as const : 'original' as const
@@ -428,12 +430,26 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/png' ? 'png' : 'webp'
       files.push(new File([blob], `character-${entry.kind}-${entry.item.id}.${extension}`, { type: blob.type }))
     }
+    return files
+  }, [])
+
+  const useCharacterRecipe = useCallback(async (selection: CharacterRecipeSelection, prompt: string) => {
+    const files = await loadCharacterRecipeFiles(selection)
+    if (files.length === 0) return
     setCharacterRecipe(selection)
     setStudioDraft(prompt.trim() || buildCharacterReferencePrompt(selection))
     setStudioReference(undefined)
     setStudioReferences(files)
     setActiveTab('studio')
-  }, [])
+  }, [loadCharacterRecipeFiles])
+
+  const useCharacterRecipeInSession = useCallback(async (selection: CharacterRecipeSelection, prompt: string) => {
+    if (onUseCharacterRecipeToSession === undefined) throw new Error('当前会话不可用')
+    if (currentSessionId === undefined) throw new Error('请先打开一个会话')
+    const files = await loadCharacterRecipeFiles(selection)
+    if (files.length === 0) return
+    await onUseCharacterRecipeToSession(currentSessionId, files, prompt.trim() || buildCharacterReferencePrompt(selection))
+  }, [currentSessionId, loadCharacterRecipeFiles, onUseCharacterRecipeToSession])
 
   const clearStudioDraft = useCallback(() => setStudioDraft(undefined), [])
   const clearStudioReference = useCallback(() => setStudioReference(undefined), [])
@@ -1592,6 +1608,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             characterRecipe={characterRecipe}
             onCharacterRecipeChange={setCharacterRecipe}
             onUseCharacterRecipe={useCharacterRecipe}
+            onUseCharacterRecipeToSession={useCharacterRecipeInSession}
           />
         ) : (
           <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialReferences={studioReferences} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onInitialReferencesApplied={() => setStudioReferences(undefined)} onOpenInspiration={() => setActiveTab('inspiration')} />
