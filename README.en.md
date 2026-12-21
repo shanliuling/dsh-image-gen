@@ -73,13 +73,12 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 <table>
   <tr>
     <td width="50%" valign="top" align="center">
-      <h3>🟢 <a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef">OpenDesign Router</a></h3>
+      <h3><a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef"><img src="docs/assets/readme/opendesign-router-logo.svg" alt="OpenDesign Router" height="32" /></a></h3>
       <p><strong>OpenAI-compatible multimodal gateway</strong></p>
       <p align="left">The plugin includes a quick preset for its endpoint and recommended models. This referral link may support project maintenance.</p>
-      <p><a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef"><img src="https://img.shields.io/badge/Quick%20setup-OpenAI%20Compatible-5b6ee1?style=flat-square" alt="OpenDesign Router quick setup" /></a></p>
     </td>
     <td width="50%" valign="top" align="center">
-      <h3>🟩 <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">ModelGo</a></h3>
+      <h3><a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme"><img src="docs/assets/readme/modelgo-logo.svg" alt="ModelGo" width="38" height="27" /> ModelGo</a></h3>
       <p><strong>All-in-one AI model platform</strong></p>
       <p align="left">One API key can access Claude, GPT, Gemini, DeepSeek, and current image, audio, and video models.</p>
       <p><strong>🎁 50% off DeepSeek V4.1 Flash 1214 · Up to US$25 first-recharge reward</strong></p>

@@ -73,13 +73,12 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 <table>
   <tr>
     <td width="50%" valign="top" align="center">
-      <h3>🟢 <a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef">OpenDesign Router</a></h3>
+      <h3><a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef"><img src="docs/assets/readme/opendesign-router-logo.svg" alt="OpenDesign Router" height="32" /></a></h3>
       <p><strong>OpenAI 兼容多模态模型网关</strong></p>
       <p align="left">插件设置内置快捷预设，可填入接口地址和推荐模型。该推广链接可能为项目维护提供支持。</p>
-      <p><a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef"><img src="https://img.shields.io/badge/快捷配置-OpenAI%20Compatible-5b6ee1?style=flat-square" alt="OpenDesign Router 快捷配置" /></a></p>
     </td>
     <td width="50%" valign="top" align="center">
-      <h3>🟩 <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">ModelGo</a></h3>
+      <h3><a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme"><img src="docs/assets/readme/modelgo-logo.svg" alt="ModelGo" width="38" height="27" /> ModelGo</a></h3>
       <p><strong>一站式 AI 模型聚合平台</strong></p>
       <p align="left">一个 API Key 调用 Claude、GPT、Gemini、DeepSeek 及图片、语音、视频多模态模型。</p>
       <p><strong>🎁 注册 5 折 DeepSeek V4.1 Flash 1214 · 首充最高 $25 奖励</strong></p>
