@@ -11,7 +11,7 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 | Google Gemini | `gemini-3.1-flash-image` | `https://generativelanguage.googleapis.com/v1beta/interactions` |
 | OpenAI Images | `gpt-image-2.6-flare` | `https://api.openai.com/v1` |
 | OpenAI Compatible | Custom | Custom Base URL |
-| ByteDance Seedream | `doubao-seedream-5-0-pro-260628` | `https://ark.cn-beijing.volces.com/api/v3` |
+| ByteDance Seedream | `doubao-seedream-5-5-261028` | `https://ark.cn-beijing.volces.com/api/v3` |
 | Aliyun DashScope | `qwen-image-3.0` | `https://dashscope.aliyuncs.com/api/v1` |
 | xAI Grok Imagine | `grok-imagine-image-2.0` | `https://api.x.ai/v1` |
 | Zhipu GLM-Image | `glm-image` | `https://open.bigmodel.cn/api/paas/v4` |
@@ -21,7 +21,38 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 | Grok subscription | `grok-imagine-image-2.0` (channel-fixed) | Account sign-in, no configuration |
 | Google subscription | `gemini-3.1-flash-image` (channel-fixed) | Account sign-in, no configuration |
 
-> Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on `doubao-seedream-5-0-pro-260628`, whose tiers are 1K / 1.5K / 2K.
+> Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on the current default `doubao-seedream-5-5-261028`, with 1K / 1.5K / 2K tiers.
+
+## Video generation
+
+Requires DSH 0.3 with Jobs and file attachments. Each video model lives in its own row on the Video generation settings tab, with a separate video API key and endpoint. Legacy video fields remain readable as migration fallbacks, and the Copy credential from image action is available for migration. Separate charges may apply.
+
+| Source | Where to set it | Example video model | API |
+| --- | --- | --- | --- |
+| OpenAI-compatible channel | The OpenAI-compatible row or an added channel | `muse/muse-video`, `sora-2` | `POST {base URL}/videos`, base URL through `/v1` |
+| Volcengine Seedance | Seedream row | `doubao-seedance-2-0-260128` | `/contents/generations/tasks` |
+| Alibaba Wan | DashScope row | `wan3.0-video` | `/services/aigc/video-generation/video-synthesis`, the wan2.7 and later protocol |
+| Kling | Kling (video) row | `kling-4.0` | `/text-to-video/{model}` with a developer platform API key |
+| Google Gemini Omni | Google Gemini row | `gemini-omni-1.2-flash` | Interactions API, synchronous with an inline MP4 |
+| Local ComfyUI | "Video workflow" on the ComfyUI row | Workflow name | The workflow must save an H.264 MP4 |
+
+**Verification status (2026-12-17).** OpenAI-compatible relays that deliver through `/content` have run against a real service. Every other source, and the relay dialects below, follow each vendor's public documentation and are covered only by tests against local mock servers. They have not run with real accounts. When something fails, attach the complete redacted error to an issue.
+
+**OpenAI-compatible dialects.** Both `completed` and `succeeded` count as done. The file comes from `/videos/{id}/content` first. When that is unavailable the plugin uses `url`, `video_url`, `content.video_url`, `metadata.url` or `unsigned_urls` from the status response. The API key only goes to the relay's own origin; links on other hosts are fetched without it. The request is JSON with `prompt`, `model`, `size` and `seconds`. Put any other field a relay needs in that channel's "Video extra fields (JSON)", which is merged last.
+
+**Native parameters.** `size` takes a ratio such as `9:16` or pixels such as `1280x720`, which are reduced to a ratio. `seconds` is a whole number; omitting it keeps the vendor default. Set resolution, watermark, audio and similar options in the row's "Video extra fields (JSON)": Seedance merges them into the request, Wan into `parameters`, Kling merges `settings` with the ratio and duration, and Gemini Omni merges them into `response_format`. Kling has no separate proxy setting yet.
+
+**ComfyUI.** Import a video workflow on the ComfyUI row and select it as the video workflow. Placeholders are `{{prompt}}`, `{{seed}}`, `{{width}}`, `{{height}}` and `{{seconds}}` (default 5). Ratios map to 1280×720, 720×1280, 960×960, 1088×832 and 832×1088; exact pixels also work. The output must be an MP4 from SaveVideo or Video Combine. Tracking lasts for the longer of ten minutes and the ComfyUI timeout setting.
+
+**Choosing a source.** Open the model picker in chat and select **Video** to save a default separately from **Image**. Video Studio starts with that default. Choosing a different channel in the studio leaves the chat setting unchanged. Explicit `provider` and `channel` arguments take priority. Without a saved video default, the plugin selects a source only when exactly one matches. Choose a video channel if several match. Switching image channels leaves video selection unchanged. If a saved source is removed, choose another before generating.
+
+For a single clip, the agent calls `generate_video` once. On hosts with `plan_video`, it creates and saves a film plan with `plan_video(action=save)`, presents the plan for confirmation, then calls `plan_video(action=generate)` with the same `plan_id` and latest `revision`. Only older hosts without `plan_video` should send 2–32 scenes directly as `shots` to `generate_video`. The plugin generates up to three shots concurrently and joins them locally with their original sound. Each shot is billed separately and `seconds` applies to each shot. An explicit `path` is for the final film. Generate independent alternatives separately.
+
+The agent calls `video_result` with `task_ids` to wait up to 600 seconds by default. Use `wait_seconds=0` for a progress check. A longer job can be collected later with the same ID without regenerating. One player shows the film and gives access to the original clips. To join existing clips or substitute a replacement, call `merge_videos` with clip IDs in playback order. Joining requires matching H.264 MP4 video settings and matching AAC audio or entirely silent clips.
+
+The plugin retries submission only if no connection was made, with three attempts in total. Each shot normally has a ten-minute generation limit. The download has its own ten-minute limit and retries after 60 seconds without data, up to three attempts. If a shot fails, no more shots are scheduled. Submitted work may still finish and successful clips remain available. Keep DSH running. Stored films and clips can be retrieved after restart.
+
+The first display adds each video to Gallery → Videos in this browser. Removing the gallery entry keeps the chat attachment and workspace copy. Pass a relative `path` such as `clips/cat.mp4` to export without overwriting existing files. Automatic video saving is controlled independently by `saveVideoToWorkspace`; the workspace folder is shared with images. Check `warnings` for differences in duration or dimensions.
 
 ## Seedream PNG originals and transparent-background edits
 

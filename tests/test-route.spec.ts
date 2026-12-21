@@ -126,11 +126,15 @@ describe('probe classification', () => {
 })
 
 describe('test connection route', () => {
-  let server: Server
+  let server: Server | undefined
   let serverUrl: string
   let probeCalls: Array<{ provider: string; key: string | undefined; channel?: string }>
 
   const deps = (options: { key?: string; config?: TestRouteDeps['config'] }): TestRouteDeps => ({
+    resolveVideoKey: async ref => {
+      probeCalls.push({ provider: 'video', key: ref })
+      return options.key
+    },
     resolveKey: async (provider, channel) => {
       probeCalls.push({ provider, key: options.key, ...(channel === undefined ? {} : { channel }) })
       return options.key
@@ -154,24 +158,121 @@ describe('test connection route', () => {
   })
 
   async function startServer(options: { key?: string; config?: TestRouteDeps['config'] }): Promise<void> {
-    server = createServer((req, res) => {
+    const started = createServer((req, res) => {
       void serveTestConnection(req, res, deps(options)).catch(() => { res.statusCode = 500; res.end() })
     })
+    server = started
     await new Promise<void>(resolve => {
-      server.listen(0, '127.0.0.1', () => {
-        serverUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      started.listen(0, '127.0.0.1', () => {
+        serverUrl = `http://127.0.0.1:${(started.address() as AddressInfo).port}`
         resolve()
       })
     })
   }
 
+  // Direct probe cases never start the route server.
   afterEach(async () => {
-    await new Promise<void>(resolve => server.close(() => resolve()))
     vi.unstubAllGlobals()
+    const running = server
+    server = undefined
+    if (running) await new Promise<void>(resolve => running.close(() => resolve()))
+  })
+
+  const checkVideo = async (sourceId: string) => fetch(serverUrl, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'video', sourceId }),
+  })
+
+  it('probes only the saved named video relay with a read-only request', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    await startServer({ key: 'video-test', config: () => ({
+      openaiCompatBaseURL: 'https://image.example/v1',
+      videoChannels: { 'openai-compat:studio': { baseURL: 'https://video.example/v1', model: '', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_STUDIO' } },
+    }) })
+    await expect((await checkVideo('openai-compat:studio')).json()).resolves.toEqual({ ok: true })
+    expect(request).toHaveBeenCalledWith('https://video.example/v1/models', expect.objectContaining({
+      method: 'GET', redirect: 'error', headers: { authorization: 'Bearer video-test' },
+    }))
+    expect((await checkVideo('openai-compat:missing')).status).toBe(400)
+    expect(probeCalls).toEqual([{ provider: 'video', key: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_STUDIO' }])
+  })
+
+  it('uses video system_stats for ComfyUI without an image address or credential', async () => {
+    const request = stubProbeFetch(async () => Response.json({ system: {} }))
+    await startServer({ config: () => ({ comfyuiBaseURL: 'http://image.example', videoChannels: {
+      comfyui: { model: '', baseURL: 'http://video.example/comfy', keyRef: 'ignored' },
+    } }) })
+    await expect((await checkVideo('comfyui')).json()).resolves.toEqual({ ok: true })
+    expect(request).toHaveBeenCalledWith('http://video.example/comfy/system_stats', expect.objectContaining({ method: 'GET', headers: {} }))
+    expect(probeCalls).toHaveLength(0)
+  })
+
+  it('requires a ComfyUI health response on both tabs even for HTTP 200', async () => {
+    stubProbeFetch(async () => Response.json({ data: [] }))
+    await startServer({})
+    const image = await fetch(serverUrl, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'comfyui' }),
+    })
+    const expected = { ok: false, reason: 'invalid-response' }
+    await expect(image.json()).resolves.toEqual(expected)
+    await expect((await checkVideo('comfyui')).json()).resolves.toEqual(expected)
+  })
+
+  it('distinguishes a rejected video key from a host that has no model listing', async () => {
+    let status = 401
+    const request = stubProbeFetch(async () => new Response(null, { status }))
+    await startServer({ key: 'video-test' })
+    await expect((await checkVideo('google')).json()).resolves.toEqual({ ok: false, reason: 'unauthorized' })
+    expect(request).toHaveBeenCalledWith('https://generativelanguage.googleapis.com/v1beta/models', expect.objectContaining({
+      method: 'GET', headers: { 'x-goog-api-key': 'video-test' },
+    }))
+    status = 405
+    await expect((await checkVideo('kling')).json()).resolves.toEqual({ ok: true, reachableOnly: true })
+    expect(request).toHaveBeenCalledWith(expect.stringContaining('/tasks'), expect.objectContaining({ method: 'HEAD' }))
+  })
+
+  it('names a plaintext endpoint or a shared credential slot before reading the key', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    await startServer({ key: 'video-test', config: () => ({ videoChannels: {
+      'openai-compat:plain': { baseURL: 'http://video.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_PLAIN' },
+      'openai-compat:a': { baseURL: 'https://a.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      'openai-compat:b': { baseURL: 'https://b.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },
+      'openai-compat:solo': { baseURL: 'https://solo.example/v1', model: 'v', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SOLO' },
+    } }) })
+    await expect((await checkVideo('openai-compat:plain')).json()).resolves.toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/HTTPS/) })
+    await expect((await checkVideo('openai-compat:b')).json()).resolves.toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/shares credential slot/) })
+    expect(probeCalls).toEqual([])
+    expect(request).toHaveBeenCalledTimes(2)
+    await expect((await checkVideo('openai-compat:solo')).json()).resolves.toEqual({ ok: true })
+  })
+
+  it('does not attempt an upstream video request without a stored key', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    await startServer({})
+    await expect((await checkVideo('seedream')).json()).resolves.toEqual({ ok: false, reason: 'missing-key' })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not report a successful video catalog check for HTML or forward server error bodies', async () => {
+    let status = 200
+    stubProbeFetch(async () => new Response('<html>internal details</html>', { status }))
+    await startServer({ key: 'video-test' })
+    await expect((await checkVideo('dashscope')).json()).resolves.toEqual({ ok: false, reason: 'invalid-response' })
+    status = 404
+    await expect((await checkVideo('seedream')).json()).resolves.toEqual({ ok: false, reason: 'error', message: 'HTTP 404' })
+    status = 503
+    await expect((await checkVideo('seedream')).json()).resolves.toEqual({ ok: false, reason: 'error', message: 'HTTP 503' })
+  })
+
+  it.each(['<html>Welcome</html>', '{}', '{"data":[],"error":"bad key"}'])('rejects invalid image probe replies: %s', async body => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body)))
+    await expect(probeProviderConnection('openai-compat', { openaiCompatBaseURL: 'https://relay.example' }, 'fake'))
+      .resolves.toEqual({ ok: false, reason: 'invalid-response' })
   })
 
   it('probes the requested provider with its stored key', async () => {
-    const fetchMock = stubProbeFetch(async () => new Response('ok', { status: 200 }))
+    const fetchMock = stubProbeFetch(async () => Response.json({ data: [] }))
     await startServer({ key: 'sk-live' })
     const response = await fetch(serverUrl, {
       method: 'POST',
@@ -185,7 +286,7 @@ describe('test connection route', () => {
   })
 
   it('probes a named compat channel against its own relay and credential slot', async () => {
-    const fetchMock = stubProbeFetch(async () => new Response('ok', { status: 200 }))
+    const fetchMock = stubProbeFetch(async () => Response.json({ data: [] }))
     await startServer({
       key: 'sk-relay-b',
       config: () => ({
@@ -490,8 +591,16 @@ describe('openai model pull', () => {
     }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     const result = await fetchOpenAIImageModels('openai-compat', { openaiCompatBaseURL: 'https://relay.example.com/v1/' }, 'sk-relay')
-    expect(result).toEqual({ ok: true, models: ['flux-pro-1.1', 'qwen-image'] })
+    expect(result).toEqual({ ok: true, models: ['flux-pro-1.1', 'qwen-image'], otherModels: ['deepseek-chat'] })
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://relay.example.com/v1/models')
+  })
+
+  it('lists custom relay model ids for explicit selection even when their names do not mention images', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      data: [{ id: 'vision-prod-2026' }, { id: 'text-prod-2026' }],
+    }), { status: 200 })))
+    await expect(fetchOpenAIImageModels('openai-compat', { openaiCompatBaseURL: 'https://relay.example.com/v1' }, 'sk-relay'))
+      .resolves.toEqual({ ok: true, models: [], otherModels: ['vision-prod-2026', 'text-prod-2026'] })
   })
 
   it('classifies missing keys, unconfigured relay addresses, and auth failures', async () => {

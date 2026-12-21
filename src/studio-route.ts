@@ -4,11 +4,11 @@ import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { parseImageAttachmentRef } from './reference-image.js'
 import { UPSTREAM_TIMEOUT_HINT } from './generation-timeout.js'
 import {
-  STUDIO_PROVIDERS,
   cloudTimeoutFor,
   STUDIO_WATERMARK_VALUES,
   SUBSCRIPTION_TIMEOUT_MS,
   isSubscriptionProvider,
+  isStudioProvider,
   type GifOutputRequest,
   type StudioConfigResponse,
   type StudioGenerateRequest,
@@ -222,14 +222,14 @@ function requiredText(value: unknown, message: string, maxLength?: number): stri
 }
 
 function studioProvider(value: unknown): value is StudioProvider {
-  return typeof value === 'string' && (STUDIO_PROVIDERS as readonly string[]).includes(value)
+  return typeof value === 'string' && isStudioProvider(value)
 }
 
 function imageMediaType(value: unknown): value is ImageMediaType {
   return value === 'image/png' || value === 'image/jpeg' || value === 'image/webp' || value === 'image/gif'
 }
 
-function sameOrigin(req: IncomingMessage): boolean {
+export function sameOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin
   const host = req.headers.host
   return origin === undefined || host === undefined || origin === `http://${host}` || origin === `https://${host}`
@@ -239,7 +239,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+export async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of req) {
@@ -255,13 +255,13 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback
 }
 
-function json(res: ServerResponse, status: number, value: unknown): void {
+export function json(res: ServerResponse, status: number, value: unknown): void {
   if (res.headersSent || res.writableEnded || res.destroyed) return
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   res.end(JSON.stringify(value))
 }
 
-function jsonError(res: ServerResponse, status: number, message: string): void {
+export function jsonError(res: ServerResponse, status: number, message: string): void {
   if (res.headersSent || res.writableEnded || res.destroyed) return
   json(res, status, { error: message })
 }

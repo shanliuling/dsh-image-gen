@@ -6,7 +6,7 @@
 
 <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-# 🎨 dsh-image-gen
+# <img src="assets/dsh-image-gen-icon.jpg" alt="dsh-image-gen" width="58" height="58" align="middle" /> dsh-image-gen
 
 ### Draw by talking, right inside DeepSeek Harness
 
@@ -33,6 +33,7 @@
   <a href="#quick-start">Quick Start</a> ·
   <a href="#core-capabilities">Core Capabilities</a> ·
   <a href="#provider-support">Provider Support</a> ·
+  <a href="#sponsors-and-partners">Sponsors and partners</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
@@ -64,6 +65,34 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
 > See [Releases](https://github.com/shanliuling/dsh-image-gen/releases) for what changed in each version.
+
+## Sponsors and partners
+
+<p align="center"><sub>These links are clearly disclosed as sponsored or partner links. Clicking is optional, and current offers, rewards, and terms are set by each sponsor.</sub></p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <h3><a href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef"><img src="docs/assets/readme/opendesign-router-logo.svg" alt="OpenDesign Router" height="32" /></a></h3>
+      <p><strong>OpenAI-compatible multimodal gateway</strong></p>
+      <p align="left">The plugin includes a quick preset for its endpoint and recommended models. This referral link may support project maintenance.</p>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <h3><a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme"><img src="docs/assets/readme/modelgo-logo.svg" alt="ModelGo" width="38" height="27" /> ModelGo</a></h3>
+      <p><strong>All-in-one AI model platform</strong></p>
+      <p align="left">One API key can access Claude, GPT, Gemini, DeepSeek, and current image, audio, and video models.</p>
+      <p><strong>🎁 50% off DeepSeek V4.1 Flash 1214 · Up to US$25 first-recharge reward</strong></p>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
+    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo sponsor banner" width="100%" />
+  </a>
+  <br />
+  <sub>ModelGo sponsor banner · Click the image for current offer details</sub>
+</div>
 
 ---
 
@@ -128,7 +157,7 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 
 ### 2. Configure a Provider
 
-Expand **Per-provider proxy settings** in the plugin settings. It starts collapsed and shows only configured providers by default; switch to **Unconfigured** or **All** to see others. For each provider choose **Inherit host** (default; unchanged network behavior), **Direct** (bypass the DSH application-level proxy), or **Use proxy** for each provider. Enter an `http://`, `https://`, or `socks5://` address reachable from the DSH host, such as `http://127.0.0.1:7890`. Do not include a username, password, path, or query. All OpenAI-compatible relay channels share that provider's setting. Chat model routing is unchanged. After saving, use **Test connection** for cloud providers or ComfyUI; for subscriptions this button only checks sign-in status.
+Expand **Advanced** in the plugin settings (collapsed by default); it contains **Per-provider proxy settings** and the **Infinite canvas** tldraw license key. The proxy list shows only configured providers by default; switch to **Unconfigured** or **All** to see others. For each provider choose **Inherit host** (default; unchanged network behavior), **Direct** (bypass the DSH application-level proxy), or **Use proxy** for each provider. Enter an `http://`, `https://`, or `socks5://` address reachable from the DSH host, such as `http://127.0.0.1:7890`. Do not include a username, password, path, or query. All OpenAI-compatible relay channels share that provider's setting. Chat model routing is unchanged. After saving, use **Test connection** for cloud providers or ComfyUI; for subscriptions this button only checks sign-in status.
 
 The provider setting applies to API calls, task polling, model lists, and ordinary result downloads. Browser pages used for subscription sign-in still use the browser's network settings. Strict URL downloads require a validated direct connection and fail explicitly with a provider proxy rather than bypass it or relax validation. Seedream layer decomposition follows `strictImageDownloads` for its layer downloads too: by default they are ordinary result downloads and can use an explicit proxy; with strict downloads on they are strict and do not support one.
 
@@ -217,7 +246,7 @@ Sketch on an infinite canvas, lay out references, circle what should change, the
 - **Combine references**: drag images from Recent generations or the Gallery onto the canvas, or click Send to canvas on a thumbnail, then select several together as references. Repeated imports of the same history item are deduplicated.
 - Every result stays on the canvas, so you can keep iterating from any version.
 
-> **HTTPS deployment note**: tldraw 5 treats HTTPS on a non-localhost host as production and requires a valid tldraw license key before it will render the infinite canvas. Enter your key in the **Infinite canvas** section of the plugin settings (the configuration field is `tldrawLicenseKey`). Without one, the canvas stops rendering after about five seconds and the console reports `No tldraw license key provided!`; all other image features keep working. You can request a license at [tldraw.dev](https://tldraw.dev/get-a-license/trial) (a 100-day trial is available).
+> **HTTPS deployment note**: tldraw 5 treats HTTPS on a non-localhost host as production and requires a valid tldraw license key before it will render the infinite canvas. Enter your key in **Advanced → Infinite canvas** in the plugin settings (the configuration field is `tldrawLicenseKey`). Without one, the canvas stops rendering after about five seconds and the console reports `No tldraw license key provided!`; all other image features keep working. You can request a license at [tldraw.dev](https://tldraw.dev/get-a-license/trial) (a 100-day trial is available).
 
 <div align="center">
   <img src="docs/assets/readme/canvas-edit.webp" alt="Circle the sword on the canvas, say one sentence, and the Agent swaps only the sword for an axe" width="100%" />
@@ -248,6 +277,14 @@ Sketch on an infinite canvas, lay out references, circle what should change, the
 
 <br />
 
+### 🧭 DSH 0.3 integration: session panel and turn deliverables
+
+- **Session panel activity**: when a chat calls `generate_image`, `generate_images`, `edit_image`, or `decompose_image_layers`, the DSH 0.3 session panel shows an **Image generation** activity with running, done, failed, or canceled status. Entries show a prompt summary or the tool name, and finished items also show the Provider and model.
+- **Turn deliverables**: with **Save to workspace** enabled, successfully generated images are registered as deliverables for the current turn; compatible DSH 0.3 versions list them in the turn-end deliverables card.
+- On DSH 0.2 these integrations are skipped automatically and existing behavior is unchanged.
+
+<br />
+
 ### 🎞️ Animated GIFs: generate, play, edit by frame
 
 With a GIF-capable model such as GPT Image 2.6, just ask for a "GIF" or "animation" in chat to get a looping animation, including animating the character from a reference image. Frame count and timing can be set with `frame_count` (2–16) and `frame_duration_ms` (20–2000 ms).
@@ -272,6 +309,7 @@ Ships with a hand-drawn style cookbook (styles / layouts / theme colors) and the
 - **Name it in chat**: say "use style #123", "make it an infographic layout", or "Morandi palette", and the Agent searches the library first, then applies the template to your topic. Styles, layouts, and theme colors can be combined.
 - **Browse in the UI**: filter, favorite, copy, or send a prompt straight to Studio (see the Studio demo below).
 - Images are cached locally, so browsing and learning consume no tokens or generation quota.
+- **Character maker**: the Inspiration entry includes a native character recipe panel for searching portraits, costumes, and poses. Bring the selected references and a structured prompt into Studio in one step. Images load on demand and stay out of the plugin bundle.
 
 <br />
 
@@ -288,7 +326,7 @@ Ships with a hand-drawn style cookbook (styles / layouts / theme colors) and the
 When you want precise control, open **Gallery → Studio** from the conversation header or the sidebar's **Images** entry, and every parameter is right there.
 
 - **Start from inspiration**: click "Send to Studio" in the inspiration library and the prompt is filled in.
-- **Every parameter in view**: pick the Provider, model, aspect ratio, quality, and watermark separately; generate 1–4 candidates and save only the ones you like.
+- **Every parameter in view**: pick the Provider, model, aspect ratio, quality, and watermark separately; generate 1–4 candidates. A single-model, single-image success is saved to the Gallery automatically; multi-image candidates and comparisons still wait for you to pick and save.
 - The provider picker shows configured providers by default; check "Show all providers" to see the rest.
 - Each provider remembers its aspect ratio, resolution, generation quality, and watermark choices.
 - **Keep editing past results**: drag an image in from Recent generations and click "Continue editing" to make it the image-to-image reference (up to 5).
@@ -299,7 +337,7 @@ When you want precise control, open **Gallery → Studio** from the conversation
 <div align="center">
   <img src="docs/assets/readme/studio.webp" alt="Picking a prompt from the inspiration library, sending it to Studio, and generating a poster" width="100%" />
   <br />
-  <sub>Pick a prompt from the library → send it to Studio → set parameters and generate → decide what to keep. (Waiting sped up.)</sub>
+  <sub>Pick a prompt from the library → send it to Studio → set parameters and generate → a single success lands in the Gallery; multi-image or comparison results wait for you to choose. (Waiting sped up.)</sub>
   <br /><br />
   <img src="docs/assets/readme/studio-ref.webp" alt="Dragging an image in from Recent generations and clicking Continue editing to use it as a reference" width="100%" />
   <br />
@@ -326,6 +364,7 @@ Run the same prompt and reference images across multiple models concurrently, th
 
 - Manage images saved from chat and Studio in one place, isolated by workspace.
 - Search, filter, favorite, download, continue editing, regenerate, and batch-manage results.
+- **Edit in canvas**: from a static image's enlarged preview, click **Edit in canvas** to close the preview, open the Studio infinite canvas, and land the image selected and focused in view; an image already on the canvas is focused in place.
 
 <br />
 
@@ -367,7 +406,7 @@ Bring private image generation on your local GPU directly into Agent conversatio
 | **OpenAI Images** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | ✅ |
 | **OpenAI Compatible (relay)** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | ✅ |
 | **ByteDance Seedream / Volcengine Ark** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
-| **Aliyun DashScope / Qwen Image** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
+| **Aliyun DashScope / Qwen Image / Wan 2.7** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
 | **xAI Grok Imagine** | ✅ | ✅ | ⚠️ Limited | ✅ | ✅ | — |
 | **Zhipu GLM-Image** | ✅ | ✅ | — | ✅ | ✅ | — |
 | **ImagineArt** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
@@ -380,6 +419,8 @@ Bring private image generation on your local GPU directly into Agent conversatio
 > Zhipu GLM-Image does not support image-to-image upstream. xAI image editing goes through the OpenAI-compatible protocol (multipart); some gateways may need further adaptation.
 > Subscription channels work through account sign-in (no API key). Edits ride each channel's edit endpoint (up to 5 reference images), with aspect ratio and quality selectable directly in Studio.
 > Chat generation and editing on OpenAI and compatible channels can produce an animated GIF directly, for example animating the character in a reference image (the model and relay must support it; editing also needs the relay to support image edits); frame count and timing options are in the [Provider configuration reference](docs/providers.en.md). The endpoint the ChatGPT subscription uses does not offer GIF output yet.
+> The DashScope channel also supports `wan2.7-image` and `wan2.7-image-pro`; Wan 2.7 has a 768×768 minimum, so Studio offers 1K and 2K tiers.
+> The OpenAI Compatible channel includes a built-in **OpenDesign Router** quick preset to prefill `https://amr-link.open-design.ai/v1` and popular multimodal image models; see the [Provider configuration reference](docs/providers.en.md#opendesign-router-openai-compatible-preset).
 
 📖 **For default models and endpoints, per-Provider aspect ratios and quality tiers, size tables, watermarks, relay edit formats, and other advanced settings, see the [Provider configuration reference](docs/providers.en.md).**
 
@@ -392,11 +433,11 @@ Bring private image generation on your local GPU directly into Agent conversatio
 - **Cloud requests:** The prompt and reference images used for a request are sent to the selected Provider. Follow that Provider's terms of service.
 - **Provider image downloads:** Ordinary downloads use the provider's routing setting, inheriting the host network by default, with no additional Fake-IP, private-address, or loopback blocking. See `strictImageDownloads` above for validated public destinations.
 - **Local ComfyUI:** Requests are sent to the configured ComfyUI address.
-- **Workspace files:** When workspace saving is enabled, chat results are written to disk; Studio saves only the candidates you select.
+- **Workspace files:** When workspace saving is enabled, chat results are written to disk; Studio saves a single-model, single-image success to the Gallery automatically, while multi-image candidates and comparisons are saved only after you select them.
 - **GIF originals:** The original file of an animated result is also kept in the raw-image vault (`vaultEnabled` turns it off) so the card can play and export it; it is removed together with the gallery entry.
-- **Gallery and favorites:** Gallery metadata and favorite state are stored in the current browser's local storage.
+- **Gallery and favorites:** Gallery metadata and favorite state stay in the current browser's local storage, with a process-side mirror under `~/.dsh/image-gen/gallery/` so another browser can restore the records. When the gallery is opened or refreshed, image and video deletion records are applied from that mirror. Image bytes still use attachments and the original vault, and removing a video from the gallery keeps its original attachment and workspace file.
 - **Deleted records:** Normal deletion retains a small image ID marker, including after 30 days, so reopening an old conversation does not silently restore the image to the gallery.
-- **Inspiration cache:** Example metadata ships with the plugin. Images load on demand and are cached locally, and the cache can be cleared at any time.
+- **Inspiration cache:** Example metadata ships with the plugin. Images load on demand and are cached locally, and the cache can be cleared at any time. Refresh and image requests reuse the Provider proxy configured on the OpenAI Compatible row, and failures include the upstream host to make the unreachable leg visible.
 
 ## FAQ
 
@@ -425,7 +466,11 @@ Up to 10 per batch call; beyond that, the plugin tells the Agent to split the re
 <details>
 <summary><strong>Where are generated images saved?</strong></summary>
 
-When “Save to workspace” is enabled, chat results are saved to the `dsh-image-gen/` subdirectory of the current workspace by default. You can change this directory in Settings; compatible DSH versions can also list the files in the turn-end deliverables card. Studio candidates remain on the temporary canvas until you select which results should enter the gallery and be saved.
+In File storage, choose independently whether to save images and videos in the workspace. New files go to `dsh-image-gen/images/` and `dsh-image-gen/videos/` by default. Changing the parent folder leaves existing files in place. Compatible DSH versions can include images in the turn-end deliverables card. Image Studio candidates stay on the temporary canvas until you select which results to keep.
+
+Saving videos to the workspace is recommended. Each new video has one stored copy. An explicit relative path takes precedence. With workspace saving off or the workspace unavailable, DSH stores the video internally. Moving, renaming or deleting a workspace video may break playback. Turn off the current workspace filter to see older videos without workspace or session information.
+
+Compatible DSH 0.3 versions also list successful images in the turn-end deliverables card. Studio saves a single-model, single-image success to the Gallery automatically, while multi-image candidates and comparisons remain on the temporary canvas until you choose which results to keep.
 
 </details>
 
@@ -450,7 +495,7 @@ Studio and multi-model comparison currently support cloud Providers only; ComfyU
 <details>
 <summary><strong>Why does the infinite canvas stay blank on an HTTPS domain, with "No tldraw license key provided" in the console?</strong></summary>
 
-The tldraw 5 SDK enforces licensing in production, which includes HTTPS on a non-localhost host. Enter your own tldraw license key in the **Infinite canvas** section of the plugin settings (configuration field `tldrawLicenseKey`), then reopen the workbench or reload the page. The key is a public string: it ships to the browser and is validated against the deployment domain, so it must match the domain you use to access DSH.
+The tldraw 5 SDK enforces licensing in production, which includes HTTPS on a non-localhost host. Enter your own tldraw license key in **Advanced → Infinite canvas** in the plugin settings (configuration field `tldrawLicenseKey`), then reopen the workbench or reload the page. The key is a public string: it ships to the browser and is validated against the deployment domain, so it must match the domain you use to access DSH.
 
 Without a key, the infinite canvas still works on `localhost` or in development; on an HTTPS deployment it stops rendering after about five seconds, while every other image feature keeps working. You can request a 100-day trial at [tldraw.dev](https://tldraw.dev/get-a-license/trial); commercial and hobby licenses are listed on the [tldraw pricing page](https://tldraw.dev/pricing).
 

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import * as plugin from '../src/client/index.js'
-import { imageRef } from '../src/client/image-ref.js'
+import { imageRef, toolResultError } from '../src/client/image-ref.js'
 import { IMAGE_RESULT_NODE_KIND } from '../src/client/image-result-node.js'
 
 function snapshotStore<T>(initial: T) {
@@ -135,7 +135,7 @@ function clientHarness(options: {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('DSH client compatibility', () => {
-  it('renders every legacy batch image and suppresses duplicate tool cards after promotion', () => {
+  it('renders a legacy batch as one image collection and suppresses duplicate tool cards after promotion', () => {
     const meta = { kind: 'dsh-image-gen-batch', images: ['first', 'second'].map(name => ({
       kind: 'dsh-image-gen',
       attachment: { attachmentId: `sha256:${name}`, mediaType: 'image/png', bytes: 12, width: 32, height: 24 },
@@ -143,7 +143,10 @@ describe('DSH client compatibility', () => {
     })) }
     const block = { kind: 'tool-result', meta }
     const legacy = renderToStaticMarkup(createElement(plugin.GeneratedImagesCard, { block, promoted: false } as never))
-    expect(legacy.match(/<section class="dsh-ig-result"/g)).toHaveLength(2)
+    expect(legacy.match(/<section class="dsh-ig-result"/g)).toHaveLength(1)
+    expect(legacy).toContain('dsh-ig-image-collection')
+    expect(legacy).toContain('1 / 2')
+    expect(legacy).toContain('下载全部图片')
     const promoted = renderToStaticMarkup(createElement(plugin.GeneratedImagesCard, { block, promoted: true } as never))
     expect(promoted).not.toContain('<section')
   })
@@ -294,7 +297,7 @@ describe('DSH client compatibility', () => {
     }
     const toolRegistrations = harness.slotRegistrations.filter(({ options }) =>
       options.name === 'tool.call.toolview')
-    expect(toolRegistrations.map(({ options }) => options.key)).toEqual(['generate_image', 'generate_images', 'edit_image'])
+    expect(toolRegistrations.map(({ options }) => options.key)).toEqual(['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result', 'merge_videos', 'plan_video'])
     for (const { options } of toolRegistrations) {
       expect((options.inject as () => unknown)()).toMatchObject({ promoted: true })
     }
@@ -424,7 +427,7 @@ describe('DSH client compatibility', () => {
 
     const panel = harness.slotRegistrations.find(({ options }) => options.name === 'sidebar.panellist' && options.id === 'image-gen')
     expect(panel?.options).toMatchObject({ order: 15 })
-    expect((panel?.options.label as () => string)()).toBe('画廊')
+    expect((panel?.options.label as () => string)()).toBe('视觉创作')
 
     await fiber.dispose()
   })
@@ -544,6 +547,22 @@ describe('DSH client compatibility', () => {
         subCalls: [],
       }
       expect(imageRef(textOnlyResult as never)).toBeUndefined()
+    })
+
+    it('exposes a failed image tool result so the card cannot stay in a loading state', () => {
+      const failedResult = {
+        kind: 'tool-result' as const,
+        seq: 5,
+        time: 5000,
+        callId: 'call-5',
+        call: { name: 'generate_image', argsRaw: '{}' },
+        callTime: 4900,
+        content: [{ type: 'text' as const, text: 'provider failed' }],
+        isError: true,
+        error: { name: 'Error', code: 'upstream-failed', reason: 'provider failed' },
+        subCalls: [],
+      }
+      expect(toolResultError(failedResult as never)).toBe('provider failed')
     })
   })
 })

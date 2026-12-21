@@ -28,6 +28,11 @@ export interface StudioViewState {
   currentBatch: GalleryItem[] | null
   selectedBatchIds: string[]
   batchKind: StudioBatchKind | null
+  /** Viewport state is optional for compatibility with sessions saved by older builds. */
+  canvasSurface?: 'preview' | 'infinite'
+  zoom?: number
+  fit?: boolean
+  offset?: { x: number; y: number }
 }
 
 /**

@@ -299,6 +299,18 @@ describe('zip export writer', () => {
 })
 
 describe('zip export route', () => {
+  it('exports images and verified video IDs together without accepting video paths or caller filenames', async () => {
+    const res = new FakeResponse()
+    const videoId = '51a0a4fb-56de-4561-b2ac-21f668e81a3b'
+    const readVideo = vi.fn(async () => Buffer.from('mp4'))
+    await serveZip(formRequest([
+      { attachment: attachment('a', 1), name: 'a.png' }, { videoId, name: 'wrong.png' }, { videoId: '../private' },
+    ]), res as unknown as ServerResponse, { readImage: async ref => ({ ref, data: Buffer.from('x') }), readVideo })
+    expect(readVideo).toHaveBeenCalledTimes(1)
+    expect(readVideo).toHaveBeenCalledWith(videoId)
+    expect(localEntries(res.body()).map(entry => entry.name)).toEqual(['a.png', 'video-' + videoId + '.mp4'])
+  })
+
   it('caps real archive bytes even when an original is underdeclared', async () => {
     const res = new FakeResponse()
     await serveZip(formRequest([{ attachment: attachment('a', 1), originalKey: 'b'.repeat(64) }]), res as unknown as ServerResponse, {

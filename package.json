@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-gen",
-  "version": "0.13.0",
+  "version": "0.14.1",
   "description": "Bring ChatGPT-like image generation to DeepSeek Harness — Gemini, OpenAI, Seedream, DashScope, local ComfyUI & more.",
   "type": "module",
   "author": "shanliuling",
@@ -12,6 +12,7 @@
     "url": "https://github.com/shanliuling/dsh-image-gen/issues"
   },
   "homepage": "https://github.com/shanliuling/dsh-image-gen#readme",
+  "icon": "./assets/dsh-image-gen-icon.jpg",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "exports": {
@@ -26,9 +27,11 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "assets/dsh-image-gen-icon.jpg",
     "lib/index.js",
     "lib/client.js",
     "lib/types/**/*.d.ts",
+    "lib/types/character-reference/data/*.json",
     "skills/**/*.md",
     "cordis.patch.yml",
     "README.md",
@@ -56,7 +59,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "node scripts/clean-lib.mjs && tsc && tsdown",
+    "build": "node scripts/clean-lib.mjs && tsc && tsdown && node scripts/copy-character-reference-data.mjs",
     "prepare": "pnpm run build",
     "test": "vitest run",
     "test:package": "node scripts/check-package.mjs",
@@ -131,6 +134,7 @@
     "@types/node": "^22.20.0",
     "@types/react": "~18.3.1",
     "lucide-react": "^1.38.0",
+    "mediabunny": "1.66.8",
     "react": "^18.2.0",
     "react-dom": "18.3.1",
     "tldraw": "5.3.0",

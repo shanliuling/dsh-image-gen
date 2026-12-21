@@ -1,5 +1,84 @@
-import type { GalleryItem } from './gallery-store.js'
+import { isVideo, type GalleryMedia, type GalleryVideo, type GalleryItem } from './gallery-store.js'
 import type { DictKey } from './gallery-i18n.js'
+
+interface GalleryRow {
+  item: GalleryMedia
+  /** A batch without a film is selected as a group. */
+  clips?: GalleryVideo[]
+  /** A film is selected on its own. Its sources are managed inside the film. */
+  originals?: GalleryVideo[]
+}
+
+/** Shift selection follows visible cards, including every matching clip in each group. */
+export function toggleGalleryRow(
+  selected: ReadonlySet<string>, rows: GalleryRow[], index: number, anchor: number | null,
+) {
+  const next = new Set(selected)
+  const range = anchor === null ? [rows[index]!] : rows.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)
+  for (const row of range) {
+    const members = row.clips ?? [row.item]
+    const clear = anchor === null && members.every(item => selected.has(item.id))
+    for (const item of members) {
+      if (clear) next.delete(item.id)
+      else next.add(item.id)
+    }
+  }
+  return next
+}
+
+export function videoGroupId(video: GalleryVideo) {
+  return video.clipGroup ?? video.filmId
+}
+
+function shotOrder(clip: GalleryVideo) {
+  return clip.clipIndex ?? (clip.shotIndex ?? 1) - 1
+}
+
+/** Only group records in the filtered set. Never infer relationships from timestamps or prompts. */
+export function galleryRows(items: GalleryMedia[], expanded: boolean) {
+  const groups = new Map<string, GalleryVideo[]>()
+  const films = new Map<string, GalleryVideo[]>()
+  const rows: GalleryRow[] = []
+  if (expanded) return { rows: items.map((item): GalleryRow => ({ item })), groups, films }
+  const videos = new Map<string, GalleryVideo>()
+  const batches = new Map<string, GalleryVideo[]>()
+  for (const item of items) {
+    if (!isVideo(item)) continue
+    videos.set(item.id, item)
+    const key = videoGroupId(item)
+    if (!key) continue
+    const clips = batches.get(key)
+    if (clips) clips.push(item)
+    else batches.set(key, [item])
+  }
+  const children = new Set<string>()
+  for (const film of videos.values()) {
+    // Legacy chat records link clipGroup to the film. A loose batch instead
+    // uses its first clip's ID as the key, which must not turn it into a film.
+    if (!film.clipIds?.length && videoGroupId(film)) continue
+    const originals = film.clipIds?.length
+      ? Array.from(new Set(film.clipIds), id => videos.get(id)).filter((c): c is GalleryVideo => !!c && c !== film)
+      : batches.get(film.id)
+    if (!originals?.length) continue
+    if (!film.clipIds?.length) originals.sort((a, b) => shotOrder(a) - shotOrder(b))
+    films.set(film.id, originals)
+    for (const c of originals) children.add(c.id)
+  }
+  for (const item of items) {
+    if (!isVideo(item)) { rows.push({ item }); continue }
+    const originals = films.get(item.id)
+    if (originals) { rows.push({ item, originals }); continue }
+    if (children.has(item.id)) continue
+    const key = videoGroupId(item)
+    if (!key) { rows.push({ item }); continue }
+    if (groups.has(key)) continue
+    const clips = batches.get(key)!.filter(c => !children.has(c.id) && !films.has(c.id))
+    clips.sort((a, b) => shotOrder(a) - shotOrder(b))
+    groups.set(key, clips)
+    rows.push(clips.length > 1 ? { item, clips } : { item })
+  }
+  return { rows, groups, films }
+}
 
 export function formatRelativeTime(
   timestamp: number,
@@ -30,19 +109,23 @@ function hasImageDimensions(item: GalleryItem): boolean {
   return Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0
 }
 
+function pixelRatio(width: number, height: number): string {
+  for (const [label, value] of [
+    ['1:1', 1], ['16:9', 16 / 9], ['9:16', 9 / 16],
+    ['4:3', 4 / 3], ['3:4', 3 / 4], ['3:2', 3 / 2], ['2:3', 2 / 3],
+  ] as const) {
+    if (Math.abs(width / height / value - 1) < 0.08) return label
+  }
+  return 'custom'
+}
+
 /** Extract standard aspect ratio for precise filtering */
-export function getItemRatio(item: GalleryItem): string {
+export function getItemRatio(item: GalleryMedia): string {
+  if (isVideo(item)) return pixelRatio(item.width, item.height)
   // Imports have no requested ratio; subscription output can ignore one.
   // Filter these cards by saved pixels, including records imported earlier.
   if ((item.provider === 'import' || item.provider === 'chatgpt-sub') && hasImageDimensions(item)) {
-    const actual = item.attachment.width / item.attachment.height
-    for (const [label, value] of [
-      ['1:1', 1], ['16:9', 16 / 9], ['9:16', 9 / 16],
-      ['4:3', 4 / 3], ['3:4', 3 / 4], ['3:2', 3 / 2], ['2:3', 2 / 3],
-    ] as const) {
-      if (Math.abs(actual / value - 1) < 0.08) return label
-    }
-    return 'custom'
+    return pixelRatio(item.attachment.width, item.attachment.height)
   }
   if (item.aspectRatio && item.aspectRatio !== 'custom') {
     return item.aspectRatio

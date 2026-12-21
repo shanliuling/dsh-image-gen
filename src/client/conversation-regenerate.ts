@@ -1,17 +1,19 @@
 import {
-  CLOUD_IMAGE_PROVIDERS,
   GIF_FRAME_COUNT_MAX,
   GIF_FRAME_COUNT_MIN,
   GIF_FRAME_DURATION_MS_MAX,
   GIF_FRAME_DURATION_MS_MIN,
   GIF_SHEET_MAX_EDGE,
+  isStudioProvider,
+  isSubscriptionProvider,
   type CloudImageProvider,
+  type StudioProvider,
   type GifOutputRequest,
   type StudioGenerateRequest,
   type StudioWatermark,
 } from '../shared.js'
 import { gifFrameDurationMs, type GifInfo } from '../gif-info.js'
-import { CLOUD_CAPABILITIES } from '../capabilities.js'
+import { CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES } from '../capabilities.js'
 import { officialSizeTable } from '../openai-output.js'
 
 export interface RegeneratableImage {
@@ -27,8 +29,23 @@ export function conversationRegenerateRequest(
   prompt: string,
   remembered?: { ratio: string; quality: string; resolution?: string | undefined; generationQuality?: string | undefined; watermark?: StudioWatermark | undefined } | undefined,
 ): StudioGenerateRequest {
-  if (!(CLOUD_IMAGE_PROVIDERS as readonly string[]).includes(image.provider)) {
+  if (!canRegenerateProvider(image.provider)) {
     throw new Error('当前图片使用的 Provider 暂不支持重新生成')
+  }
+  if (isSubscriptionProvider(image.provider)) {
+    const provider = image.provider
+    const capability = SUBSCRIPTION_CAPABILITIES[provider]
+    return {
+      mode: 'generate',
+      provider,
+      model: image.model,
+      prompt: prompt.trim(),
+      // Subscription chat results historically stored only "subscription" as
+      // output. Use the channel capability defaults when no studio settings
+      // were persisted. An explicit remembered setting still wins.
+      ratio: remembered?.ratio ?? capability.defaultRatio,
+      quality: remembered?.quality ?? capability.defaultQuality,
+    }
   }
   const provider = image.provider as CloudImageProvider
   const settings = remembered ?? outputSettings(provider, image.output, image.model)
@@ -44,6 +61,11 @@ export function conversationRegenerateRequest(
     ...(settings.generationQuality === undefined ? {} : { generationQuality: settings.generationQuality }),
     ...(settings.watermark === undefined ? {} : { watermark: settings.watermark }),
   }
+}
+
+/** True when a result provider can be sent back through the shared studio route. */
+export function canRegenerateProvider(provider: string): provider is StudioProvider {
+  return isStudioProvider(provider)
 }
 
 function outputSettings(provider: CloudImageProvider, output?: string | undefined, model = ''): { ratio: string; quality: string; resolution?: string; generationQuality?: string; watermark?: StudioWatermark } {

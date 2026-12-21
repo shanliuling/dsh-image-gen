@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { resolveDshHome } from './dsh-home.js'
 import {
   BUNDLED_INSPIRATION_CATALOG,
   HANDDRAW_SOURCE_ID,
@@ -17,6 +18,13 @@ import {
   type ResolvedInspirationCatalog,
   type ResolvedSource,
 } from './inspiration.js'
+import {
+  CHARACTER_REFERENCE_SOURCE_VERSION,
+  characterReferenceImageCandidates,
+  publicCharacterReferenceCatalog,
+  type CharacterReferenceImageVariant,
+  type CharacterReferenceKind,
+} from './character-reference.js'
 
 const MAX_INDEX_BYTES = 3 * 1024 * 1024
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
@@ -27,6 +35,8 @@ const REMOTE_RAW = 'https://raw.githubusercontent.com/freestylefly/awesome-gpt-i
 
 export interface InspirationRouteDeps {
   fetch?: typeof fetch
+  /** Resolve the transport for each request so settings changes take effect without a restart. */
+  getFetch?: () => typeof fetch
 }
 
 /**
@@ -36,7 +46,7 @@ export interface InspirationRouteDeps {
 let diskCacheEpoch = 0
 
 export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
-  const request = deps.fetch ?? fetch
+  const getRequest = () => deps.getFetch?.() ?? deps.fetch ?? fetch
   let activeCatalog = BUNDLED_INSPIRATION_CATALOG
   let triedRefreshForUnknownCase = false
 
@@ -46,9 +56,12 @@ export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
     if (req.method === 'GET' && url.pathname === '/catalog') {
       return json(res, 200, publicInspirationCatalog(activeCatalog))
     }
+    if (req.method === 'GET' && url.pathname === '/character/catalog') {
+      return json(res, 200, publicCharacterReferenceCatalog())
+    }
     if (req.method === 'POST' && url.pathname === '/refresh') {
       try {
-        const refreshed = await fetchSnapshot(request)
+        const refreshed = await fetchSnapshot(getRequest())
         // Only the awesome-gpt-image-2 source is refreshable at runtime; the
         // handraw-style source is pinned to the bundled snapshot.
         const handdraw = BUNDLED_INSPIRATION_CATALOG.sources.find(source => source.id === HANDDRAW_SOURCE_ID)
@@ -63,6 +76,18 @@ export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
       await clearDiskCache()
       return json(res, 200, { ok: true })
     }
+    const characterMatch = /^\/character\/(portrait|costume|pose)\/([a-zA-Z0-9_-]{1,120})\/(thumbnail|original|depth-thumbnail|depth-original)$/u.exec(url.pathname)
+    if (req.method === 'GET' && characterMatch !== null) {
+      const [, rawKind, id, rawVariant] = characterMatch
+      const kind = rawKind as CharacterReferenceKind | undefined
+      const variant = rawVariant as CharacterReferenceImageVariant | undefined
+      if (kind === undefined || id === undefined || variant === undefined) return jsonError(res, 404, 'character-reference-not-found')
+      const urls = characterReferenceImageCandidates(kind, id, variant)
+      if (urls.length === 0) return jsonError(res, 404, 'character-reference-not-found')
+      const result = await serveRemoteImage(req, res, getRequest(), `character_${CHARACTER_REFERENCE_SOURCE_VERSION}_${kind}_${id}_${variant}`, urls)
+      if (result.served) return
+      return jsonError(res, 502, result.failure === undefined ? 'source-image-unavailable' : `source-image-unavailable: ${result.failure}`)
+    }
     const match = /^\/image\/([a-z0-9-]{1,80})\/([a-zA-Z0-9_-]{1,120})$/u.exec(url.pathname)
     if (req.method !== 'GET' || match === null) return jsonError(res, 404, 'not-found')
     const [, sourceId, caseId] = match
@@ -74,46 +99,55 @@ export function createInspirationRoute(deps: InspirationRouteDeps = {}) {
     if (item === undefined && sourceId === INSPIRATION_SOURCE_ID && !triedRefreshForUnknownCase) {
       triedRefreshForUnknownCase = true
       try {
-        activeCatalog = await fetchSnapshot(request)
+        activeCatalog = await fetchSnapshot(getRequest())
         item = findInspirationCase(activeCatalog, sourceId, caseId)
       } catch { /* best effort */ }
     }
     if (item === undefined) return jsonError(res, 404, 'case-not-found')
     const cacheKey = `${sourceId}_${caseId}`
-    const requestEpoch = diskCacheEpoch
     const source = activeCatalog.sources.find(candidate => candidate.id === sourceId)
-    // 1. 先查磁盘缓存——命中则零网络开销直接返回 (纯异步非阻塞)
-    const cached = await readImageCache(cacheKey)
-    if (cached !== undefined) {
-      sendImage(req, res, 200, cached.data, cached.type)
-      return
-    }
-    // 2. 磁盘未命中，走三源瀑布降级拉取
-    for (const imageUrl of imageUrls(source, item.imagePath)) {
-      try {
-        const upstream = await request(imageUrl, {
-          signal: AbortSignal.timeout(12_000),
-          redirect: 'error',
-          headers: { accept: 'image/avif,image/webp,image/png,image/jpeg' },
-        })
-        if (!upstream.ok) continue
-        const type = upstream.headers.get('content-type')?.toLowerCase().split(';')[0] ?? ''
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) continue
-        const declaredBytes = Number(upstream.headers.get('content-length') ?? '0')
-        if (Number.isFinite(declaredBytes) && declaredBytes > MAX_IMAGE_BYTES) continue
-        // 流式限长读取：边读边算，超 12MB 立刻拔网线，防御 chunked 内存尖峰
-        const body = await readLimitedStream(upstream, MAX_IMAGE_BYTES)
-        if (body === null || body.byteLength === 0) continue
-        // 3. 拉取成功，异步写入磁盘缓存（串行排队 + 防崩溃吞错 + 代次校验）
-        if (requestEpoch === diskCacheEpoch) {
-          writeImageCache(cacheKey, type, body)
-        }
-        sendImage(req, res, 200, body, type)
-        return
-      } catch { /* best effort */ }
-    }
-    jsonError(res, 502, 'source-image-unavailable')
+    const result = await serveRemoteImage(req, res, getRequest(), cacheKey, imageUrls(source, item.imagePath))
+    if (result.served) return
+    jsonError(res, 502, result.failure === undefined ? 'source-image-unavailable' : `source-image-unavailable: ${result.failure}`)
   }
+}
+
+async function serveRemoteImage(
+  req: IncomingMessage,
+  res: ServerResponse,
+  request: typeof fetch,
+  cacheKey: string,
+  urls: readonly string[],
+): Promise<{ served: true } | { served: false; failure?: string }> {
+  const cached = await readImageCache(cacheKey)
+  if (cached !== undefined) {
+    sendImage(req, res, 200, cached.data, cached.type)
+    return { served: true }
+  }
+  const requestEpoch = diskCacheEpoch
+  let lastFailure: string | undefined
+  for (const imageUrl of urls) {
+    try {
+      const upstream = await request(imageUrl, {
+        signal: AbortSignal.timeout(12_000),
+        redirect: 'error',
+        headers: { accept: 'image/avif,image/webp,image/png,image/jpeg' },
+      })
+      if (!upstream.ok) continue
+      const type = upstream.headers.get('content-type')?.toLowerCase().split(';')[0] ?? ''
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) continue
+      const declaredBytes = Number(upstream.headers.get('content-length') ?? '0')
+      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_IMAGE_BYTES) continue
+      const body = await readLimitedStream(upstream, MAX_IMAGE_BYTES)
+      if (body === null || body.byteLength === 0) continue
+      if (requestEpoch === diskCacheEpoch) writeImageCache(cacheKey, type, body)
+      sendImage(req, res, 200, body, type)
+      return { served: true }
+    } catch (error) {
+      lastFailure = upstreamFailure(error, imageUrl)
+    }
+  }
+  return { served: false, ...(lastFailure === undefined ? {} : { failure: lastFailure }) }
 }
 
 /**
@@ -184,12 +218,13 @@ async function readLimitedStream(upstream: Response, maxBytes: number): Promise<
 }
 
 async function fetchSnapshot(request: typeof fetch): Promise<ResolvedInspirationCatalog> {
-  const commitResponse = await request(REMOTE_API, { cache: 'no-store', signal: AbortSignal.timeout(10_000), headers: { accept: 'application/vnd.github+json' } })
+  const commitResponse = await requestUpstream(request, REMOTE_API, { cache: 'no-store', signal: AbortSignal.timeout(10_000), headers: { accept: 'application/vnd.github+json' } })
   if (!commitResponse.ok) throw new Error(`素材源不可用 (${String(commitResponse.status)})`)
   const commit = await commitResponse.json() as { sha?: unknown; commit?: { author?: { date?: unknown } } }
   const sha = typeof commit.sha === 'string' && /^[a-f0-9]{40}$/i.test(commit.sha) ? commit.sha : undefined
   if (sha === undefined) throw new Error('素材源版本无效')
-  const response = await request(`${REMOTE_RAW}/${sha}/data/cases.json`, { cache: 'no-store', signal: AbortSignal.timeout(15_000), redirect: 'error' })
+  const rawUrl = `${REMOTE_RAW}/${sha}/data/cases.json`
+  const response = await requestUpstream(request, rawUrl, { cache: 'no-store', signal: AbortSignal.timeout(15_000), redirect: 'error' })
   if (!response.ok) throw new Error(`素材索引不可用 (${String(response.status)})`)
   const bytes = new Uint8Array(await response.arrayBuffer())
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_INDEX_BYTES) throw new Error('素材索引体积无效')
@@ -203,6 +238,22 @@ async function fetchSnapshot(request: typeof fetch): Promise<ResolvedInspiration
   const updatedAt = commit.commit?.author?.date
   if (typeof updatedAt === 'string' && Number.isFinite(Date.parse(updatedAt))) catalog.sources[0]!.updatedAt = updatedAt
   return catalog
+}
+
+async function requestUpstream(request: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await request(url, init)
+  } catch (error) {
+    throw new Error(upstreamFailure(error, url), { cause: error })
+  }
+}
+
+function upstreamFailure(error: unknown, url: string): string {
+  let host = url
+  try { host = new URL(url).host } catch { /* keep the safe input */ }
+  const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : undefined
+  const detail = error instanceof Error && error.message.trim() ? error.message.trim() : 'request failed'
+  return `${host}${code === undefined ? '' : ` (${code})`}: ${detail.slice(0, 160)}`
 }
 
 function imageUrls(source: ResolvedSource | undefined, imagePath: string): string[] {
@@ -253,9 +304,7 @@ const MIME_TO_EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png':
 const EXT_TO_MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }
 
 async function getCacheDir(): Promise<string> {
-  const home = process.env.USERPROFILE || process.env.HOME || ''
-  if (!home) return ''
-  const dir = join(home, '.dsh', 'cache', 'dsh-image-gen', 'inspiration')
+  const dir = join(resolveDshHome(), 'cache', 'dsh-image-gen', 'inspiration')
   try {
     await mkdir(dir, { recursive: true })
     return dir

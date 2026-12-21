@@ -69,6 +69,100 @@ export const ZIP_ROUTE = pluginRoute('zip')
 export const THUMB_ROUTE = pluginRoute('thumb')
 export const PREVIEW_ROUTE = pluginRoute('preview')
 export const VAULT_ROUTE = pluginRoute('vault')
+export const VIDEO_ROUTE = pluginRoute('video')
+export const VIDEO_STUDIO_ROUTE = pluginRoute('video-studio')
+export const VIDEO_CREDENTIAL_COPY_ROUTE = pluginRoute('video-credential-copy')
+/** Browser route used to mirror image gallery metadata in the DSH process. */
+export const GALLERY_ROUTE = pluginRoute('gallery')
+
+export const VIDEO_RATIOS = ['16:9', '9:16', '1:1'] as const
+
+export const VIDEO_PROVIDERS = ['openai-compat', 'seedream', 'dashscope', 'kling', 'google', 'comfyui'] as const
+export type VideoProvider = typeof VIDEO_PROVIDERS[number]
+
+export const VIDEO_PROVIDER_NAMES: Record<Exclude<VideoProvider, 'openai-compat'>, string> = {
+  seedream: 'Seedance', dashscope: 'Wan', kling: 'Kling', google: 'Gemini Omni', comfyui: 'ComfyUI',
+}
+
+export interface VideoStudioInput {
+  /** One image shared by all shots. The provider decides how to use it. */
+  reference?: ImageAttachmentRef
+  shots?: string[]
+  shotSeconds?: number[]
+  workspaceId?: string
+  provider?: VideoProvider
+  channel?: string
+  prompt: string
+  size: string
+  seconds?: string
+}
+
+export interface VideoStudioTask extends VideoStudioInput {
+  planId?: string
+  shot_count?: number
+  finished_shots?: number
+  clips?: VideoAsset[]
+  task_id: string
+  createdAt: number
+  model: string
+  elapsed_seconds: number
+  status: 'submitting' | 'processing' | 'downloading' | 'completed' | 'failed' | 'timeout'
+  progress?: number
+  downloadedBytes?: number
+  asset?: VideoAsset
+  error?: string
+  /** The provider accepted work that can be finished without a new paid request. */
+  resumable?: boolean
+  warnings: string[]
+}
+
+export interface VideoStudioState {
+  defaultSource?: string
+  channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean }[]
+  tasks: VideoStudioTask[]
+  history: VideoHistoryAsset[]
+  /** All process-persisted video metadata used to restore the browser gallery. */
+  gallery?: VideoHistoryAsset[]
+}
+
+/** Persist the final cut's order independently of each shot's original generation task. */
+export interface VideoHistoryAsset extends VideoAsset {
+  reference?: ImageAttachmentRef
+  clipIds?: string[]
+  /** Films use a short title for display. Keep the full, editable prompt separately. */
+  storyboard?: { prompt: string; shots: string[]; shotSeconds: number[] }
+}
+
+/** Provider-specific errors can arrive as text even on a successful HTTP response. */
+export function videoQuotaExhausted(message: string): boolean {
+  return /(?:额度|配额|余额|积分)(?:已|已经)?(?:不足|用完|耗尽|用尽|超限)|(?:quota|balance|credits?)[_ -]*(?:has been |is )?(?:exceeded|exhausted|depleted|insufficient)|insufficient[_ -](?:quota|funds|balance|credits?)|exceeded (?:your |the )?(?:current )?quota|out of credits/i.test(message)
+}
+
+export interface VideoAsset {
+  filmId?: string
+  shotIndex?: number
+  shotCount?: number
+  workspaceId?: string
+  /** Generation metadata used when a finished video is reopened in Studio. */
+  provider?: VideoProvider
+  channel?: string
+  size?: string
+  requestedSeconds?: string
+  id: string
+  model: string
+  prompt: string
+  createdAt: number
+  width: number
+  height: number
+  seconds: number
+  bytes: number
+  warnings: string[]
+}
+
+export function videoUrl(id: string): string {
+  return VIDEO_ROUTE + '?id=' + encodeURIComponent(id)
+}
+
 export const VAULT_REFS_ROUTE = pluginRoute('vault-refs')
 export const VAULT_DELETE_ROUTE = pluginRoute('vault-delete')
 export const ZIP_PROGRESS_ROUTE = pluginRoute('zip/progress')
@@ -214,7 +308,7 @@ export const SUBSCRIPTION_PROVIDERS = ['chatgpt-sub', 'grok-sub', 'google-sub'] 
 export type SubscriptionProvider = typeof SUBSCRIPTION_PROVIDERS[number]
 
 /** True when the provider generates through a logged-in subscription account. */
-export function isSubscriptionProvider(provider: ImageProvider): provider is SubscriptionProvider {
+export function isSubscriptionProvider(provider: string): provider is SubscriptionProvider {
   return (SUBSCRIPTION_PROVIDERS as readonly string[]).includes(provider)
 }
 
@@ -243,6 +337,8 @@ export interface OpenAICompatChannel {
   model: string
   models?: string[]
   editModel?: string
+  videoModel?: string
+  videoExtraBody?: Record<string, unknown>
   supportsGif?: boolean
   quality?: string
   qualityOptions?: string[]
@@ -261,6 +357,8 @@ export interface OpenAICompatChannelSource {
   openaiCompatModels?: readonly string[]
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
+  openaiCompatVideoModel?: string
+  openaiCompatVideoExtraBody?: Record<string, unknown>
   openaiCompatQuality?: string
   openaiCompatQualityOptions?: readonly string[]
   openaiCompatExtraBody?: Record<string, unknown>
@@ -289,6 +387,8 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
     models: [...source.openaiCompatModels ?? []],
     ...(source.openaiCompatSupportsGif ? { supportsGif: true } : {}),
     editModel: source.openaiCompatEditModel ?? '',
+    videoModel: source.openaiCompatVideoModel?.trim() ?? '',
+    videoExtraBody: source.openaiCompatVideoExtraBody ?? {},
     quality: source.openaiCompatQuality ?? '',
     qualityOptions: [...source.openaiCompatQualityOptions ?? []],
     extraBody: source.openaiCompatExtraBody ?? {},
@@ -313,6 +413,8 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
       models: Array.isArray(entry.models) ? entry.models.filter((model): model is string => typeof model === 'string') : [],
       ...(entry.supportsGif === true ? { supportsGif: true } : {}),
       editModel: typeof entry.editModel === 'string' ? entry.editModel : '',
+      videoModel: typeof entry.videoModel === 'string' ? entry.videoModel.trim() : '',
+      videoExtraBody: entry.videoExtraBody ?? {},
       quality: typeof entry.quality === 'string' ? entry.quality : '',
       qualityOptions: Array.isArray(entry.qualityOptions) ? entry.qualityOptions.filter((quality): quality is string => typeof quality === 'string') : [],
       extraBody: entry.extraBody ?? {},
@@ -350,7 +452,7 @@ export function studioTargetKey(provider: StudioProvider, channel?: string): str
 }
 
 /** True when the provider is selectable in the browser workbench. */
-export function isStudioProvider(provider: ImageProvider): provider is StudioProvider {
+export function isStudioProvider(provider: string): provider is StudioProvider {
   return (STUDIO_PROVIDERS as readonly string[]).includes(provider)
 }
 
@@ -403,6 +505,7 @@ export const XAI_API_KEY_ENV = 'XAI_API_KEY'
 export const ZHIPU_API_KEY_ENV = 'ZHIPUAI_API_KEY'
 /** ImagineArt credential reference. */
 export const IMAGINE_API_KEY_ENV = 'IMAGINE_API_KEY'
+export const KLING_API_KEY_ENV = 'KLING_API_KEY'
 
 /** The credential reference each cloud provider's API key is stored under. */
 export const CLOUD_CREDENTIAL_REFS: Record<CloudImageProvider, string> = {
@@ -627,6 +730,7 @@ export const DEFAULT_XAI_BASE_URL = 'https://api.x.ai/v1'
 export const DEFAULT_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4'
 export const DEFAULT_IMAGINEART_BASE_URL = 'https://api.imagine.art/v1'
 export const DEFAULT_COMFYUI_BASE_URL = 'http://127.0.0.1:8188'
+export const DEFAULT_KLING_BASE_URL = 'https://api-beijing.klingai.com'
 export const DEFAULT_COMFYUI_TIMEOUT_MS = 300_000
 export const DEFAULT_COMFYUI_WORKFLOW_LABEL = 'API workflow'
 export const MAX_COMFYUI_WORKFLOW_BYTES = 5 * 1024 * 1024
@@ -670,11 +774,11 @@ export interface ArkOutputOptions {
  */
 export function arkOutputBody(
   options: ArkOutputOptions | undefined,
-  { background = true, explicitOpaque = false }: { background?: boolean; explicitOpaque?: boolean } = {},
+  { background = true, explicitOpaque = false, outputFormat = true }: { background?: boolean; explicitOpaque?: boolean; outputFormat?: boolean } = {},
 ): Record<string, unknown> {
   if (options === undefined) return {}
   const body: Record<string, unknown> = {}
-  if (options.outputFormat !== undefined) body.output_format = options.outputFormat
+  if (outputFormat && options.outputFormat !== undefined) body.output_format = options.outputFormat
   if (options.watermark !== undefined) body.watermark = options.watermark
   if (background && (options.background === 'transparent' || (explicitOpaque && options.background === 'opaque'))) body.background = options.background
   return body
@@ -685,10 +789,28 @@ export function seedreamGeneratesTransparent(model: string): boolean {
   return /seedream-5-5(?:-\d+)?$/.test(model)
 }
 
+/**
+ * Ark documents `output_format` for Seedream 5.x only; Seedream 4.x, 3.x and
+ * SeedEdit reject the field. Other names, such as `ep-` inference endpoint
+ * IDs, still send it and rely on {@link seedreamRejectsOutputFormat} to retry.
+ */
+export function seedreamSupportsOutputFormat(model: string): boolean {
+  return !/seed(?:ream-[34](?:[-.]\d+)?(?:-|$)|edit)/i.test(model)
+}
+
+/**
+ * Whether an Ark HTTP 400 body rejects only the `output_format` field. Such a
+ * request was refused before generation, so sending it once more without the
+ * field cannot charge twice.
+ */
+export function seedreamRejectsOutputFormat(status: number, text: string): boolean {
+  return status === 400 && /output_format/i.test(text) && /not\s+(?:supported|valid)|unsupported|invalid|不支持|无效/i.test(text)
+}
+
 /** Default model names. */
 export const DEFAULT_GOOGLE_MODEL = 'gemini-3.1-flash-image'
 export const DEFAULT_OPENAI_MODEL = 'gpt-image-2.6-flare'
-export const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-5-0-pro-260628'
+export const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-5-5-261028'
 
 /**
  * Seedream models Volcano Ark retires on 2026-11-24 (batch 10), mapped to the

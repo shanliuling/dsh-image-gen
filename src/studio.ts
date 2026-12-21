@@ -25,6 +25,7 @@ import {
   DEFAULT_SUBSCRIPTION_MODELS,
   SUBSCRIPTION_PROVIDERS,
   isSubscriptionProvider,
+  isStudioProvider,
   resolveOpenAICompatChannel,
   resolveOpenAICompatChannels,
   resolveOpenAICompatModels,
@@ -47,7 +48,7 @@ import { ratioLabel } from './ratio-labels.js'
 import { readGifInfo } from './gif-info.js'
 import { compatGenerationExtraBody, compatQualityOptions, compatRequestQuality, gifRequestFields, officialQualityOptions, officialSizeTable, validateGifFrameSize, validateOfficialSize, PROVIDER_DEFAULT_QUALITY } from './openai-output.js'
 import { keepGeneratedOriginal } from './vault-registry.js'
-import { vaultConfigOf } from './vault-store.js'
+import { vaultConfigOf, type VaultConfig } from './vault-store.js'
 import { refreshProfileModels, widenProfileModels, withCachedChannelModels } from './channel-model-discovery.js'
 import { compatEditExtraBody, compatEditFormat, selectedWatermark, watermarkProfile } from './watermark.js'
 
@@ -271,8 +272,7 @@ export async function describeStudio(
 
 /** The persisted default provider is usable directly when the workbench can drive it. */
 function isStudioPreferred(preferred: string | undefined): preferred is NonNullable<StudioConfigResponse['activeProvider']> {
-  return preferred !== undefined && (CLOUD_IMAGE_PROVIDERS as readonly string[]).includes(preferred)
-    || preferred !== undefined && (SUBSCRIPTION_PROVIDERS as readonly string[]).includes(preferred)
+  return preferred !== undefined && isStudioProvider(preferred)
 }
 
 /** Subscription profiles come from the shared capability table (see capabilities.ts). */
@@ -328,7 +328,7 @@ export async function generateFromStudio(
     if (subscriptions === undefined) throw new Error('订阅生图不可用：订阅管理器未初始化')
     const subProfile = subscriptionStudioProfile(input.provider, true)
     assertAllowed(subProfile, input, input.output?.format === 'gif')
-    return generateSubscriptionFromStudio(ctx, subscriptions, input, signal)
+    return generateSubscriptionFromStudio(ctx, subscriptions, input, signal, vaultConfigOf(config))
   }
   const channel = input.provider === 'openai-compat' ? resolveOpenAICompatChannel(config, input.channel) : undefined
   const requestConfig = input.provider === 'openai-compat' ? withOpenAICompatChannel(config, input.channel) : config
@@ -564,6 +564,7 @@ async function generateSubscriptionFromStudio(
   subscriptions: SubscriptionManager,
   input: StudioGenerateRequest,
   signal: AbortSignal,
+  vault: VaultConfig,
 ): Promise<StudioGenerateResponse> {
   // Narrow once for the closure: the entry branch already guaranteed this.
   const provider = input.provider as SubscriptionProvider
@@ -608,8 +609,12 @@ async function generateSubscriptionFromStudio(
       mediaType: generated.mediaType,
       name: count > 1 ? `studio-image-${index + 1}` : 'studio-image',
     })
+    // A subscription result is paid for the same way, so the host's normalized
+    // copy must not replace the delivered original either.
+    const original = await keepGeneratedOriginal(vault, generated, attachment, undefined, message => { ctx.logger.warn(message) })
     return {
       attachment,
+      ...(original === undefined ? {} : { original }),
       output: subscriptionOutput(input.ratio, input.quality, requestedOutput, attachment.width, attachment.height, generated.reportedQuality),
     }
   }
@@ -667,6 +672,7 @@ function subscriptionResponse(
     failedCount,
     items,
     ...(primary.savedTo ? { savedTo: primary.savedTo } : {}),
+    ...(primary.original === undefined ? {} : { original: primary.original }),
     ...(errors !== undefined && errors.length > 0 ? { errors } : {}),
   }
 }
@@ -704,7 +710,7 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
   const model = active.model
   if (provider === 'google') {
     const cap = CLOUD_CAPABILITIES.google
-    return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality)
+    return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, model))
   }
   if (provider === 'openai-compat') {
     // An empty model is valid at request time (the relay falls back to its
@@ -718,12 +724,19 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
     const groups = openAICompatTable({ openaiCompatSizes: table }).sort((a, b) => order.indexOf(a.ratio) - order.indexOf(b.ratio))
     const resolutionOptions = Object.fromEntries(groups.map(group => [group.ratio, group.tiers.map(entry => ({ value: entry.tier, label: `${entry.tier} · ${entry.size}` }))]))
     const defaultRatio = groups.some(group => group.ratio === '1:1') ? '1:1' : groups[0]?.ratio ?? '1:1'
-    return { ...profile(provider, model, configured, groups.map(group => option(group.ratio)), officialQualityOptions(model), defaultRatio, 'auto'),
+    return { ...profile(provider, model, configured, groups.map(group => option(group.ratio)), officialQualityOptions(model), defaultRatio, 'auto', selectedImageModelOptions(config, provider, model)),
       resolutionOptions, defaultResolution: resolutionOptions[defaultRatio]?.[0]?.value ?? '1K' }
   }
   // Every remaining cloud row reads its picker shape from the capability table.
   const cap = cloudCapability(provider as Exclude<CloudImageProvider, 'openai-compat'>, model)
-  return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality)
+  return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, model))
+}
+
+/** Saved official model choices are optional. An empty list keeps the single-model UI. */
+function selectedImageModelOptions(config: Config, provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): StudioOption[] | undefined {
+  const selected = config.imageModels?.[provider]
+  if (selected === undefined || selected.length === 0) return undefined
+  return resolveOpenAICompatModels({ openaiCompatModel: model, openaiCompatModels: selected }).map(value => ({ value, label: value }))
 }
 
 /** Output capabilities remain visible before credentials, address or model are configured. */
@@ -755,6 +768,7 @@ function profile(
   qualityOptions: StudioOption[],
   defaultRatio: string,
   defaultQuality: string,
+  modelOptions?: StudioOption[],
 ): StudioProviderProfile {
   return {
     provider,
@@ -766,6 +780,7 @@ function profile(
     qualityOptions,
     defaultRatio,
     defaultQuality,
+    ...(modelOptions === undefined ? {} : { modelOptions }),
   }
 }
 

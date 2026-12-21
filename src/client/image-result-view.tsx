@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { imageRef, type ToolCallBlock } from './image-ref.js'
+import { imageRef, toolResultError, type ToolCallBlock } from './image-ref.js'
 import { imageResultsFromMeta, imageVersionKey, isRasterResult, originalFromMeta, resultIdentity, type ImageResultPresentation, type RasterImageResult } from './image-result-node.js'
 import {
   appendConversationImageRevision,
@@ -10,12 +11,13 @@ import {
   type ConversationImageRevisionChain,
 } from './conversation-image-revisions.js'
 import { saveGalleryItem } from './gallery-store.js'
-import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord, type GalleryRecord } from './gallery-media.js'
+import { canUseServerZip, extensionFor, fetchGalleryItemBlob, persistGalleryRecord, postZipDownload, type GalleryRecord } from './gallery-media.js'
+import { createZipBlob, downloadBlobUrl, type ZipFileInput } from './browser-image-utils.js'
 import { copyImageBlob, type LocaleService } from './gallery-view.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { DICT, usePluginLanguage, type DictKey } from './plugin-i18n.js'
-import { CLOUD_IMAGE_PROVIDERS, STUDIO_ROUTE, type ImageProvider, type StudioGenerateResponse } from '../shared.js'
-import { conversationRegenerateRequest, gifOutputRequest } from './conversation-regenerate.js'
+import { STUDIO_ROUTE, ZIP_PROGRESS_ROUTE, type ImageProvider, type StudioGenerateResponse } from '../shared.js'
+import { canRegenerateProvider, conversationRegenerateRequest, gifOutputRequest } from './conversation-regenerate.js'
 import { GifCardOverlay, GifToolbarDownload, useGifCard } from './gif-card.js'
 import { GIF_EDIT_PREFETCH_WAIT_MS, GIF_EDIT_SENT_TOAST_MS, GifCardEditChip, GifEditDoneDock, GifEditLightbox, GifEditNotice, useGifEdit, waitAtMost } from './gif-edit.js'
 import { GifStage } from './gif-player.js'
@@ -33,8 +35,9 @@ export interface ImageResultNodeProps {
 
 export function GeneratedImageCard(props: ImageCardProps) {
   const result = imageResultFromBlock(props.block)
+  const failure = toolResultError(props.block)
   if (props.promoted && result !== undefined) return <PromotedResultNotice locale={props.locale} />
-  if (result === undefined) return <ImageResultCard locale={props.locale} />
+  if (result === undefined) return <ImageResultCard locale={props.locale} error={failure} />
   return <ResultCard result={result} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />
 }
 
@@ -56,30 +59,276 @@ export function GeneratedImagesCard(props: ImageCardProps) {
   if (props.promoted && results.length > 0) return <PromotedResultNotice locale={props.locale} />
   if (results.length === 0) {
     if (!('kind' in block)) return <ImageResultCard locale={props.locale} />
-    const content = block.content ?? block.resultView?.content ?? []
-    return <div>{content.filter(item => item.type === 'text').map((item, index) => <p key={index}>{item.text}</p>)}</div>
+    return <ImageResultCard locale={props.locale} error={toolResultError(block as never)} />
   }
   return <div className="dsh-ig-promoted-results">
-    {results.map((result, index) => <ResultCard key={`${resultIdentity(result)}:${index}`} result={result} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />)}
+    {results.length === 1
+      ? <ResultCard result={results[0]!} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />
+      : <ImageCollectionCard results={results} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />}
   </div>
 }
 
 /** Route one result to its card: vector markup has no attachment to render. */
-function ResultCard({ result, locale, sessionId, openFile }: {
+function ResultCard({ result, locale, sessionId, openFile, hidden = false }: {
   result: ImageResultPresentation
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   openFile?: ((path: string) => void) | undefined
+  hidden?: boolean
 }) {
-  if (!isRasterResult(result)) return <SvgResultCard result={result} locale={locale} openFile={openFile} />
-  return <ImageResultCard result={result} locale={locale} sessionId={sessionId} openFile={openFile} />
+  if (!isRasterResult(result)) return <SvgResultCard result={result} locale={locale} openFile={openFile} hidden={hidden} />
+  return <ImageResultCard result={result} locale={locale} sessionId={sessionId} openFile={openFile} hidden={hidden} />
 }
 
 /** Render modern image artifacts as final conversation output instead of Tool process content. */
 export function PromotedImageResultNode(props: ImageResultNodeProps) {
   return <div className="dsh-ig-promoted-results">
-    {props.node.data.results.map((result, index) =>
-      <ResultCard key={`${resultIdentity(result)}:${index}`} result={result} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />)}
+    {props.node.data.results.length === 1
+      ? <ResultCard result={props.node.data.results[0]!} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />
+      : <ImageCollectionCard results={props.node.data.results} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />}
+  </div>
+}
+
+/**
+ * Keep a batch compact while retaining the full result card for the selected
+ * image. Every result is still written to Gallery when the collection mounts,
+ * including images the user never opens from the strip.
+ */
+function ImageCollectionCard({ results, locale, sessionId, openFile }: {
+  results: readonly ImageResultPresentation[]
+  locale?: LocaleService | undefined
+  sessionId?: string | undefined
+  openFile?: ((path: string) => void) | undefined
+}) {
+  const [selected, setSelected] = useState(0)
+  const strip = useRef<HTMLDivElement>(null)
+  const identities = results.map(resultIdentity)
+  const identityKey = identities.join('\u0000')
+  const current = Math.min(selected, Math.max(results.length - 1, 0))
+  const selectedResult = results[current]
+  const [thumbnailUrls, setThumbnailUrls] = useState<Record<string, string>>({})
+  const [isDownloadingAll, setIsDownloadingAll] = useState(false)
+  const [downloadStatus, setDownloadStatus] = useState('')
+  const downloadStatusTimer = useRef<number>()
+  const zipEventSourceRef = useRef<EventSource | null>(null)
+  const zipWatchdogRef = useRef<number | null>(null)
+  const lang = usePluginLanguage(locale)
+  const zh = lang === 'zh'
+  const downloadableCount = results.length
+
+  useEffect(() => {
+    setSelected(previous => Math.min(previous, Math.max(results.length - 1, 0)))
+  }, [identityKey, results.length])
+
+  useEffect(() => {
+    let canceled = false
+    const createdUrls: string[] = []
+    const load = async () => {
+      const entries = await Promise.all(results.map(async result => {
+        if (!isRasterResult(result)) return [resultIdentity(result), `data:image/svg+xml;charset=utf-8,${encodeURIComponent(result.svg ?? '')}`] as const
+        try {
+          const blob = await fetchAttachmentBlob(result.attachment)
+          if (canceled) return undefined
+          const url = URL.createObjectURL(blob)
+          createdUrls.push(url)
+          return [resultIdentity(result), url] as const
+        } catch {
+          return undefined
+        }
+      }))
+      if (canceled) {
+        for (const url of createdUrls) URL.revokeObjectURL(url)
+        return
+      }
+      setThumbnailUrls(Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => entry !== undefined)))
+    }
+    void load()
+    return () => {
+      canceled = true
+      for (const url of createdUrls) URL.revokeObjectURL(url)
+    }
+  }, [identityKey])
+
+  useEffect(() => {
+    const list = strip.current
+    const button = list?.children[current]
+    if (!list || !button) return
+    const outer = list.getBoundingClientRect()
+    const inner = button.getBoundingClientRect()
+    if (inner.left < outer.left) list.scrollLeft += inner.left - outer.left
+    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right
+  }, [current])
+
+  useEffect(() => {
+    for (const result of results) {
+      if (isRasterResult(result)) void persistGalleryRecord(galleryRecordForResult(result, sessionId))
+    }
+  }, [identityKey, sessionId])
+
+  const closeZipProgress = () => {
+    if (zipWatchdogRef.current !== null) {
+      window.clearTimeout(zipWatchdogRef.current)
+      zipWatchdogRef.current = null
+    }
+    zipEventSourceRef.current?.close()
+    zipEventSourceRef.current = null
+  }
+
+  useEffect(() => () => {
+    if (downloadStatusTimer.current !== undefined) window.clearTimeout(downloadStatusTimer.current)
+    closeZipProgress()
+  }, [])
+
+  const move = (next: number) => {
+    if (next < 0 || next >= results.length) return
+    setSelected(next)
+  }
+
+  const flashDownloadStatus = (message: string) => {
+    setDownloadStatus(message)
+    if (downloadStatusTimer.current !== undefined) window.clearTimeout(downloadStatusTimer.current)
+    downloadStatusTimer.current = window.setTimeout(() => {
+      downloadStatusTimer.current = undefined
+      setDownloadStatus('')
+    }, 4000)
+  }
+
+  const watchServerZip = (token: string, total: number) => {
+    const source = new EventSource(ZIP_PROGRESS_ROUTE + '?token=' + encodeURIComponent(token))
+    zipEventSourceRef.current = source
+    const armWatchdog = () => {
+      if (zipWatchdogRef.current !== null) window.clearTimeout(zipWatchdogRef.current)
+      zipWatchdogRef.current = window.setTimeout(() => {
+        closeZipProgress()
+        setIsDownloadingAll(false)
+        flashDownloadStatus(zh ? '打包下载超时，请稍后重试' : 'Archive download timed out. Please try again.')
+      }, 30_000)
+    }
+    armWatchdog()
+    source.addEventListener('progress', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { done?: number; total?: number; written?: number; skipped?: number; state?: string }
+        armWatchdog()
+        const done = typeof data.done === 'number' ? data.done : 0
+        const count = typeof data.total === 'number' && data.total > 0 ? data.total : total
+        if (data.state === 'done') {
+          closeZipProgress()
+          setIsDownloadingAll(false)
+          const written = typeof data.written === 'number' ? data.written : count
+          const skipped = typeof data.skipped === 'number' ? data.skipped : 0
+          flashDownloadStatus(skipped > 0
+            ? (zh ? `已打包 ${written}/${count} 项，跳过 ${skipped} 项` : `Packed ${written}/${count}; skipped ${skipped}`)
+            : (zh ? `已打包 ${count} 张图片` : `Packed ${count} images`))
+        } else if (data.state === 'cancelled' || data.state === 'error') {
+          closeZipProgress()
+          setIsDownloadingAll(false)
+          flashDownloadStatus(zh ? '打包下载失败，请稍后重试' : 'Archive download failed. Please try again.')
+        } else {
+          setDownloadStatus(zh ? `正在打包 ${done}/${count}` : `Packing ${done}/${count}`)
+        }
+      } catch {
+        // The next progress event carries the complete state.
+      }
+    })
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) {
+        closeZipProgress()
+        setIsDownloadingAll(false)
+        flashDownloadStatus(zh ? '打包下载失败，请稍后重试' : 'Archive download failed. Please try again.')
+      }
+    }
+  }
+
+  const downloadAll = async (event: React.MouseEvent) => {
+    event.stopPropagation()
+    if (isDownloadingAll || downloadableCount === 0) return
+    setIsDownloadingAll(true)
+    let awaitingServer = false
+    try {
+      const rasterResults = results.filter(isRasterResult)
+      // The server archive route accepts stored attachments and preserves raw
+      // GIF originals. Mixed SVG/raster sets use the browser packer below so
+      // the vector files are included as well.
+      if (rasterResults.length === results.length && await canUseServerZip()) {
+        const items = rasterResults.map(result => ({
+          ...galleryRecordForResult(result, sessionId),
+          createdAt: result.createdAt ?? Date.now(),
+        }))
+        if (typeof EventSource === 'function' && typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+          const token = crypto.randomUUID()
+          watchServerZip(token, items.length)
+          postZipDownload(items, token)
+          setDownloadStatus(zh ? `正在打包 0/${items.length}` : `Packing 0/${items.length}`)
+          awaitingServer = true
+        } else {
+          postZipDownload(items, '')
+        }
+      } else {
+        const files: ZipFileInput[] = []
+        for (const [index, result] of results.entries()) {
+          const provider = result.provider.replace(/[^a-z0-9_-]+/gi, '-') || 'image'
+          const stem = `dsh-${provider}-${String(index + 1).padStart(2, '0')}`
+          if (isRasterResult(result)) {
+            const blob = await fetchGalleryItemBlob({ createdAt: 0, ...galleryRecordForResult(result, sessionId) })
+            files.push({ name: `${stem}.${extensionFor(blob.type || result.attachment.mediaType)}`, data: new Uint8Array(await blob.arrayBuffer()) })
+          } else {
+            files.push({ name: `${stem}.svg`, data: new TextEncoder().encode(result.svg ?? '') })
+          }
+        }
+        const zipUrl = URL.createObjectURL(createZipBlob(files))
+        downloadBlobUrl(zipUrl, `dsh-images-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.zip`)
+        window.setTimeout(() => URL.revokeObjectURL(zipUrl), 10_000)
+      }
+      if (!awaitingServer) flashDownloadStatus(zh ? `已开始打包 ${results.length} 张图片` : `Started packing ${results.length} images`)
+    } catch {
+      flashDownloadStatus(zh ? '打包下载失败，请稍后重试' : 'Archive download failed. Please try again.')
+    } finally {
+      if (!awaitingServer) setIsDownloadingAll(false)
+    }
+  }
+
+  if (selectedResult === undefined) return null
+  return <div className="dsh-ig-image-collection">
+    {results.map((result, index) => <ResultCard key={resultIdentity(result)} result={result} locale={locale} sessionId={sessionId} openFile={openFile} hidden={index !== current} />)}
+    <div className="dsh-ig-image-strip" role="group" aria-label={zh ? '本轮生成的图片' : 'Images in this result'}>
+      <div className="dsh-ig-image-strip-nav">
+        <span>{zh ? '图片合集' : 'Image set'}</span>
+        <button type="button" className="dsh-ig-image-download-all" disabled={isDownloadingAll || downloadableCount === 0} onClick={downloadAll}
+          aria-label={zh ? '下载全部图片' : 'Download all images'} title={isDownloadingAll ? (zh ? '正在打包…' : 'Packing…') : (zh ? '下载全部图片（ZIP）' : 'Download all images (ZIP)')}>
+          <Download size={14} /><span>{zh ? '全部下载' : 'Download all'}</span>
+        </button>
+        <button type="button" disabled={current <= 0} onClick={() => move(current - 1)} aria-label={zh ? '上一张图片' : 'Previous image'}><ChevronLeft size={16} /></button>
+        <span aria-live="polite">{current + 1} / {results.length}</span>
+        <button type="button" disabled={current >= results.length - 1} onClick={() => move(current + 1)} aria-label={zh ? '下一张图片' : 'Next image'}><ChevronRight size={16} /></button>
+      </div>
+      {downloadStatus ? <div className="dsh-ig-image-download-status" role="status">{downloadStatus}</div> : null}
+      <div ref={strip} className="dsh-ig-image-strip-list" onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        event.stopPropagation()
+        const next = current + (event.key === 'ArrowLeft' ? -1 : 1)
+        move(next)
+        strip.current?.querySelectorAll('button')[next]?.focus({ preventScroll: true })
+      }}>
+        {results.map((result, index) => {
+          const identity = resultIdentity(result)
+          return <button
+            type="button"
+            key={`${identity}:${index}`}
+            aria-pressed={index === current}
+            aria-label={zh ? `第 ${index + 1} 张图片` : `Image ${index + 1}`}
+            title={result.prompt}
+            tabIndex={index === current ? 0 : -1}
+            onClick={() => move(index)}
+          >
+            {thumbnailUrls[identity] !== undefined
+              ? <img src={thumbnailUrls[identity]} alt="" aria-hidden="true" />
+              : <span>{index + 1}</span>}
+            <span>{String(index + 1).padStart(2, '0')}</span>
+          </button>
+        })}
+      </div>
+    </div>
   </div>
 }
 
@@ -88,16 +337,40 @@ function PromotedResultNotice({ locale }: { locale?: LocaleService | undefined }
   return <div className="dsh-ig-loading">{DICT[lang].resultShown}</div>
 }
 
+function galleryRecordForResult(presentation: RasterImageResult, sessionId?: string): GalleryRecord {
+  return {
+    id: imageVersionKey(String(presentation.attachment.attachmentId), presentation.original),
+    attachment: presentation.attachment,
+    ...(presentation.createdAt ? { createdAt: presentation.createdAt } : {}),
+    prompt: presentation.prompt,
+    provider: presentation.provider as ImageProvider,
+    ...(presentation.channel === undefined ? {} : { channel: presentation.channel }),
+    model: presentation.model,
+    output: presentation.output,
+    ...(presentation.savedTo ? { savedTo: presentation.savedTo } : {}),
+    ...(presentation.seed !== undefined ? { seed: presentation.seed } : {}),
+    ...(presentation.sourceAttachmentIds !== undefined && presentation.sourceAttachmentIds.length > 0
+      ? { sourceAttachmentIds: [...presentation.sourceAttachmentIds] }
+      : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(presentation.original === undefined ? {} : { original: presentation.original }),
+  }
+}
+
 function ImageResultCard({
   result,
   locale,
   sessionId,
   openFile,
+  error: terminalError,
+  hidden = false,
 }: {
   result?: RasterImageResult | undefined
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   openFile?: ((path: string) => void) | undefined
+  error?: string | undefined
+  hidden?: boolean
 }) {
   const attachment = result?.attachment
   const originId = attachment?.attachmentId
@@ -154,22 +427,7 @@ function ImageResultCard({
     return text
   }
 
-  const baseGalleryRecord = (presentation: RasterImageResult): GalleryRecord => ({
-    id: imageVersionKey(String(presentation.attachment.attachmentId), presentation.original),
-    attachment: presentation.attachment,
-    prompt: presentation.prompt,
-    provider: presentation.provider as ImageProvider,
-    ...(presentation.channel === undefined ? {} : { channel: presentation.channel }),
-    model: presentation.model,
-    output: presentation.output,
-    ...(presentation.savedTo ? { savedTo: presentation.savedTo } : {}),
-    ...(presentation.seed !== undefined ? { seed: presentation.seed } : {}),
-    ...(presentation.sourceAttachmentIds !== undefined && presentation.sourceAttachmentIds.length > 0
-      ? { sourceAttachmentIds: [...presentation.sourceAttachmentIds] }
-      : {}),
-    ...(sessionId ? { sessionId } : {}),
-    ...(presentation.original === undefined ? {} : { original: presentation.original }),
-  })
+  const baseGalleryRecord = (presentation: RasterImageResult): GalleryRecord => galleryRecordForResult(presentation, sessionId)
   const revisionGalleryRecord = (revision: ConversationImageRevision): GalleryRecord => ({
     id: imageVersionKey(String(revision.attachment.attachmentId), revision.original),
     attachment: revision.attachment,
@@ -240,7 +498,7 @@ function ImageResultCard({
   useEffect(() => {
     if (result === undefined) return
     void persistGalleryRecord(baseGalleryRecord(result))
-  }, [result?.attachment.attachmentId])
+  }, [result?.attachment.attachmentId, result?.createdAt, sessionId])
 
   useEffect(() => {
     if (!originId) return
@@ -466,12 +724,15 @@ function ImageResultCard({
   }
 
   const canRegenerate = activeResult !== undefined
-    && (CLOUD_IMAGE_PROVIDERS as readonly string[]).includes(activeResult.provider)
+    && canRegenerateProvider(activeResult.provider)
     && activeResult.model.trim().length > 0
   const versionTotal = revisionChain.revisions.length + 1
   const versionCurrent = revisionChain.currentIndex + 1
 
-  if (attachment === undefined) return <div className="dsh-ig-loading">{t('generating')}</div>
+  if (attachment === undefined) return terminalError === undefined
+    ? <div className="dsh-ig-loading">{t('generating')}</div>
+    : <div className="dsh-ig-error">{terminalError}</div>
+  if (hidden) return null
   return <section className="dsh-ig-result" aria-label={t('generatedTitle')}>
     <div className="dsh-ig-result-title">{t('generatedTitle')}{gif.animated ? <span className="dsh-ig-tag dsh-ig-gif-badge" title={gif.t('gifBadge')}>GIF</span> : null}</div>
     {savedTo !== undefined ? <div className="dsh-ig-savedto">{t('savedToPath')}: {openFile === undefined ? savedTo : <button type="button" className="dsh-ig-savedto-open" title={savedTo} onClick={() => { openFile(savedTo) }}>{savedTo}</button>}</div> : null}
@@ -575,10 +836,11 @@ function ImageResultCard({
  * in the conversation exactly like a bitmap card, with vector-only actions
  * (copy markup, download .svg).
  */
-function SvgResultCard({ result, locale, openFile }: {
+function SvgResultCard({ result, locale, openFile, hidden = false }: {
   result: ImageResultPresentation
   locale?: LocaleService | undefined
   openFile?: ((path: string) => void) | undefined
+  hidden?: boolean
 }) {
   const lang = usePluginLanguage(locale)
   const t = (keyName: DictKey): string => DICT[lang][keyName] || DICT.zh[keyName] || keyName
@@ -609,6 +871,7 @@ function SvgResultCard({ result, locale, openFile }: {
     anchor.remove()
     setTimeout(() => { URL.revokeObjectURL(blobUrl) }, 10_000)
   }
+  if (hidden) return null
   return <section className="dsh-ig-result" aria-label={t('generatedTitle')}>
     <div className="dsh-ig-result-title">
       {t('generatedTitle')}

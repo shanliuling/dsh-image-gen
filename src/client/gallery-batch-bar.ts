@@ -1,5 +1,5 @@
 /** The two gallery tabs that render the selectable grid. */
-export type BatchBarTab = 'gallery' | 'studio' | 'inspiration' | 'favorites'
+export type BatchBarTab = 'gallery' | 'studio' | 'inspiration' | 'favorites' | 'video-studio'
 
 /**
  * The batch bar is a fixed overlay at the page root, so it must only render on

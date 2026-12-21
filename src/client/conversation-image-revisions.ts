@@ -1,5 +1,5 @@
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { STUDIO_PROVIDERS, STUDIO_WATERMARK_VALUES, type StudioProvider, type StudioWatermark } from '../shared.js'
+import { isStudioProvider, STUDIO_WATERMARK_VALUES, type StudioProvider, type StudioWatermark } from '../shared.js'
 import { imageVersionKey, originalFromMeta, type ImageResultPresentation } from './image-result-node.js'
 
 function revisionKey(revision: Pick<ConversationImageRevision, 'attachment' | 'original'>): string {
@@ -105,7 +105,7 @@ function isRevision(value: unknown): value is ConversationImageRevision {
   const candidate = value as Partial<ConversationImageRevision>
   return isAttachment(candidate.attachment)
     && typeof candidate.provider === 'string'
-    && (STUDIO_PROVIDERS as readonly string[]).includes(candidate.provider)
+    && isStudioProvider(candidate.provider)
     && (candidate.channel === undefined || typeof candidate.channel === 'string')
     && typeof candidate.prompt === 'string'
     && typeof candidate.model === 'string'

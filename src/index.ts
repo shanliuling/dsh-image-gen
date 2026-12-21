@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import { defineTool, type ToolResult } from '@deepseek-ai/dsh-tools'
-import { Config, migrateOpenAICompatConfig, resolveProvider, selectComfyUIWorkflow, withOpenAICompatChannel, withProviderOverrides, type AspectRatio, type ImageSize } from './config.js'
+import { Config, mediaFolder, migrateOpenAICompatConfig, resolveProvider, selectComfyUIWorkflow, withOpenAICompatChannel, withProviderOverrides, type AspectRatio, type ImageSize } from './config.js'
 import { providerTransport } from './provider-transport.js'
 import { withGenerationTimeout } from './generation-timeout.js'
 import { requireApiKey, resolveApiKey } from './credentials.js'
@@ -35,7 +35,7 @@ import { type ResolvedReferenceImage, resolveReferenceImages } from './reference
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, registerSubscriptionRoutes, subscriptionToolParameters, SubscriptionManager } from './subscription.js'
-import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
+import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
@@ -51,6 +51,14 @@ import { imageToolContext } from './image-tool-context.js'
 import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
 import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
+import { registerVideoTools } from './video-tools.js'
+import { selectVideoSource, videoKey, videoSources } from './video-sources.js'
+import { durationRange } from './video-plan.js'
+import { createVideoPlans, registerPlanTool } from './video-plans.js'
+import { videoStudioHandler } from './video-studio-route.js'
+import { videoCredentialCopyHandler } from './video-credential-route.js'
+import { readVideoForZip, serveVideo } from './video-store.js'
+import { galleryRoute } from './gallery-route.js'
 
 export { Config } from './config.js'
 export { IMAGE_ROUTE, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, imageAttachmentFromMeta } from './image-route.js'
@@ -106,7 +114,8 @@ function comfyUIFrame(workflowName: string, slots: { size: boolean }, args: { si
   return { size: comfyUIRequestedSize(args.size, args.aspect_ratio) ?? { ...COMFYUI_DEFAULT_SIZE } }
 }
 
-const dashScopeRatios = CLOUD_CAPABILITIES.dashscope.ratioOptions.map(option => option.value)
+// Studio can send custom pixel presets. Keep the narrower chat aspect_ratio contract.
+const dashScopeRatios = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16']
 const aspectRatioDescription = `Optional output aspect ratio for Google Gemini, xAI Grok, ImagineArt, subscription channels, and ComfyUI workflows with {{width}}/{{height}} placeholders (about one megapixel). For DashScope, ratios (${dashScopeRatios.join(', ')}) map to 1K-tier pixel dimensions; use size instead for explicit dimensions.`
 
 function dashScopeChatSize(args: { size?: string; aspect_ratio?: string }, fallbackSize: string): string {
@@ -334,6 +343,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
   }, 'dsh-image-gen: request image cache upkeep')
   let webAdmission: WebAdmission | undefined
+  let hasVideoPlanner = false
   const getWebAdmission = () => resolveWebAdmission(webAdmission, current().requireHostAdmission === true)
   ctx.inject(['connection'], (connectionCtx: Context) => {
     const check: WebAdmission = request => connectionCtx.connection.requestRejection(request)
@@ -346,6 +356,21 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
     registerSubscriptionRoutes(webCtx, subscriptionManager, getWebAdmission)
+    const plans = createVideoPlans(webCtx, current)
+    registerPlanTool(webCtx, current, plans)
+    hasVideoPlanner = true
+    webCtx.effect(() => () => { hasVideoPlanner = false }, 'dsh-image-gen: video planning')
+    const videoStudio = videoStudioHandler(webCtx, current, plans)
+    webCtx.effect(() => register({
+      kind: 'exact', path: VIDEO_STUDIO_ROUTE, handler: videoStudio,
+    }), 'dsh-image-gen: video studio route')
+    webCtx.effect(() => register({
+      kind: 'exact', path: VIDEO_CREDENTIAL_COPY_ROUTE, handler: videoCredentialCopyHandler(webCtx),
+    }), 'dsh-image-gen: video credential copy route')
+    webCtx.effect(() => register({
+      kind: 'exact', path: VIDEO_ROUTE,
+      handler: (req, res) => serveVideo(webCtx, req, res),
+    }), 'dsh-image-gen: video route')
     webCtx.effect(() => register({
       kind: 'exact', path: SETTINGS_HEALTH_ROUTE,
       handler: (req, res) => serveSettingsHealth(req, res, settingsHealth()),
@@ -354,6 +379,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       kind: 'exact', path: IMAGE_ROUTE,
       handler: (req, res) => serveImage(req, res, { readImage: ref => ctx.attachments.readImage(ref) }),
     }), 'dsh-image-gen: image route')
+    webCtx.effect(() => register({
+      kind: 'exact', path: GALLERY_ROUTE,
+      handler: galleryRoute(),
+    }), 'dsh-image-gen: gallery route')
     webCtx.effect(() => register({
       kind: 'exact', path: THUMB_ROUTE,
       handler: (req, res) => serveThumb(req, res, {
@@ -383,6 +412,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     webCtx.effect(() => register({
       kind: 'exact', path: ZIP_ROUTE,
       handler: (req, res) => serveZip(req, res, {
+        readVideo: id => readVideoForZip(webCtx, id),
         readImage: ref => ctx.attachments.readImage(ref),
         readVault: (key, mediaType) => readOriginal(vaultConfig(), key, mediaType),
         maxEntries: 2000,
@@ -428,13 +458,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       kind: 'exact', path: SAVE_WORKSPACE_ROUTE,
       handler: (req, res) => serveSaveWorkspace(req, res, {
         readImage: ref => ctx.attachments.readImage(ref),
+        readOriginal: (key, mediaType) => readOriginal(vaultConfig(), key, mediaType),
         saveToWorkspace: options => {
           if (options.workspaceRoot) {
             knownWorkspaceRoots.add(options.workspaceRoot)
           }
           return saveImageToWorkspace({
             workspaceRoot: options.workspaceRoot,
-            folder: current().workspaceFolder,
+            folder: mediaFolder(current().workspaceFolder, 'images'),
             attachmentId: options.attachmentId,
             mediaType: options.mediaType,
             data: options.data,
@@ -451,6 +482,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     webCtx.effect(() => register({
       kind: 'exact', path: TEST_CONNECTION_ROUTE,
       handler: (req, res) => serveTestConnection(req, res, {
+        resolveVideoKey: keyRef => videoKey(ctx, { keyRef }),
         resolveKey: (provider, channel) => resolveApiKey(ctx, provider, provider === 'openai-compat' ? resolveOpenAICompatChannel(current(), channel).keyRef : undefined),
         config: () => current(),
         subscriptionManager,
@@ -496,6 +528,36 @@ export function apply(ctx: Context, config: Config = {}): void {
       text: () => canvasMirror.digest(),
     }), 'dsh-image-gen: canvas context')
   })
+  ctx.inject(['jobs'], owner => {
+    registerVideoTools(owner, current, () => hasVideoPlanner)
+    owner.inject(['systemPrompt'], scope => {
+      scope.effect(() => scope.systemPrompt.context({
+        name: 'dsh-image-gen:video', order: 61,
+        text: () => {
+          // The host assembles this text for every model request. A broken
+          // video configuration must disable this hint, never the agent turn.
+          try { return videoToolContext(current()) } catch (error) {
+            ctx.logger.warn(`dsh-image-gen: video prompt context unavailable: ${error instanceof Error ? error.message : String(error)}`)
+            return ''
+          }
+        },
+      }), 'dsh-image-gen: video tool context')
+    })
+  })
+  function videoToolContext(config: Config): string {
+    if (!videoSources(config).some(source => source.ready)) return ''
+    let limits = 'Clip limits unknown. Follow model defaults for unspecified durations.'
+    try {
+      const source = selectVideoSource(config)
+      const r = durationRange(source.provider, source.model)
+      if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
+    } catch { /* The tool will ask the user to choose the channel. */ }
+    return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
+      + (hasVideoPlanner
+        ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
+        : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')
+      + ' Never resubmit failed paid work or inspect files unless asked.'
+  }
   registerCanvasTools(ctx, canvasMirror, {
     // Materialization hook: view_canvas persists a screenshot only when the
     // model actually views it. The content-addressed store dedupes repeat
@@ -527,7 +589,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       channelPollsTask: input => channelPollsTask(current(), input),
       }),
     }), 'dsh-image-gen: studio route')
-    const serveInspiration = createInspirationRoute()
+    const serveInspiration = createInspirationRoute({
+      // Inspiration assets are public web resources. Reuse the configured
+      // OpenAI-compatible relay proxy as the general outbound web route so a
+      // blocked raw/CDN host can be reached without adding another credential.
+      getFetch: () => providerTransport(current().providerProxies, 'openai-compat')?.fetch ?? fetch,
+    })
     webCtx.effect(() => register({
       kind: 'prefix', path: INSPIRATION_ROUTE,
       handler: (req, res) => {
@@ -1021,7 +1088,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         source: references[0], model: active.model, baseURL: active.baseURL, apiKey, transport: providerTransport(config.providerProxies, 'seedream'),
         prompt: args.prompt, size: args.size, maxImages: args.max_images, watermark: active.arkOptions.watermark ?? true,
         requestTimeoutMs: cloudTimeoutFor(config.cloudTimeoutMs, true),
-        workspaceRoot, folder: config.workspaceFolder, maxBytes, signal: exec.signal,
+        workspaceRoot, folder: mediaFolder(config.workspaceFolder, 'images'), maxBytes, signal: exec.signal,
         strictImageDownloads: config.strictImageDownloads === true,
       })
     },
@@ -1220,7 +1287,7 @@ async function saveGenerated(
   if (workspaceRoot === undefined) return value
   knownRoots?.add(workspaceRoot)
   try {
-    value.savedTo = await saveImageToWorkspace({ workspaceRoot, folder: config.workspaceFolder, attachmentId: attachment.attachmentId, mediaType: raster.mediaType, data: raster.data, signal: exec.signal })
+    value.savedTo = await saveImageToWorkspace({ workspaceRoot, folder: mediaFolder(config.workspaceFolder, 'images'), attachmentId: attachment.attachmentId, mediaType: raster.mediaType, data: raster.data, signal: exec.signal })
   } catch (error) {
     exec.signal.throwIfAborted()
     ctx.logger.warn(`dsh-image-gen: failed to save image to workspace: ${error instanceof Error ? error.message : String(error)}`)
@@ -1258,7 +1325,7 @@ async function saveGeneratedSvg(
     // The file name is content-addressed exactly like a raster attachment, so
     // the same drawing always lands on the same .svg path.
     value.savedTo = await saveImageToWorkspace({
-      workspaceRoot, folder: config.workspaceFolder,
+      workspaceRoot, folder: mediaFolder(config.workspaceFolder, 'images'),
       attachmentId: `sha256:${createHash('sha256').update(generated.data).digest('hex')}`,
       mediaType: 'image/svg+xml', data: generated.data, signal: exec.signal,
     })

@@ -75,11 +75,11 @@ describe('promoted image result conversation node', () => {
       kind: 'dsh-image-result',
       anchorSeq: 4,
       location: { kind: 'session' },
-      data: { results: [{ attachment, prompt: 'a promoted image' }] },
+      data: { results: [{ attachment, prompt: 'a promoted image', createdAt: 4000 }] },
     })
   })
 
-  it('keeps two images in the same turn at their separate result positions', () => {
+  it('groups two image results from the same turn into one collection', () => {
     const definition = createImageResultDefinition()
     const secondAttachment = { ...attachment, attachmentId: 'sha256:second-image' }
     const secondResultEvent = {
@@ -95,21 +95,17 @@ describe('promoted image result conversation node', () => {
     const secondIdentity = definition.match(secondResultEvent)
     expect(firstIdentity).toMatchObject({ role: 'start' })
     expect(secondIdentity).toMatchObject({ role: 'start' })
-    expect(firstIdentity?.id).not.toBe(secondIdentity?.id)
+    expect(firstIdentity?.id).toBe('turn:1')
+    expect(secondIdentity?.id).toBe(firstIdentity?.id)
 
     const firstMatch = match(resultEvent, 'start', 13)
     const secondMatch = match(secondResultEvent, 'start', 13)
     const firstState = definition.start(context(undefined, [firstMatch], 13, firstIdentity!.id), firstMatch, reader)
-    const secondState = definition.start(context(undefined, [secondMatch], 13, secondIdentity!.id), secondMatch, reader)
-    expect(definition.buildViewNode(context(firstState, [firstMatch], 13, firstIdentity!.id))).toMatchObject({
+    const combinedState = definition.update({ ...context(firstState, [firstMatch], 13, firstIdentity!.id), state: firstState }, secondMatch)
+    expect(definition.buildViewNode(context(combinedState, [firstMatch, secondMatch], 13, firstIdentity!.id))).toMatchObject({
       anchorSeq: 4,
       location: { kind: 'session' },
-      data: { results: [{ attachment, prompt: 'a promoted image' }] },
-    })
-    expect(definition.buildViewNode(context(secondState, [secondMatch], 13, secondIdentity!.id))).toMatchObject({
-      anchorSeq: 10,
-      location: { kind: 'session' },
-      data: { results: [{ attachment: secondAttachment, prompt: 'second image' }] },
+      data: { results: [{ attachment, prompt: 'a promoted image' }, { attachment: secondAttachment, prompt: 'second image' }] },
     })
   })
 
@@ -165,9 +161,9 @@ describe('ptc dispatch image results (#38)', () => {
 
   function ptcContext(state: unknown, matches: readonly ReturnType<typeof ptcMatch>[]) {
     return {
-      key: 'dsh-image-result:ptc:sub-1',
+      key: 'dsh-image-result:ptc:root:run-1',
       kind: 'dsh-image-result',
-      id: 'ptc:sub-1',
+      id: 'ptc:root:run-1',
       matches,
       start: matches[0],
       state,
@@ -178,8 +174,33 @@ describe('ptc dispatch image results (#38)', () => {
 
   const reader = { previous: () => undefined }
 
-  it('matches a successful plugin image dispatch and keys the node by sub-call', () => {
-    expect(createImageResultDefinition().match(dispatchEvent)).toEqual({ id: 'ptc:sub-1', role: 'start' })
+  it('collects five sibling image dispatches from one run_code into one ordered card', () => {
+    const definition = createImageResultDefinition()
+    const events = Array.from({ length: 5 }, (_, i) => ({
+      ...dispatchEvent, seq: 19 + i,
+      data: {
+        ...dispatchEvent.data, subCallId: 'sub-' + i, parentCallId: 'nested-' + i,
+        content: [{ type: 'image', attachment: { ...attachment, attachmentId: 'sha256:image-' + i, width: 512 + i * 64 } }],
+      },
+    }))
+    const ids = events.map(event => definition.match(event)?.id)
+    expect(ids).toEqual(Array(5).fill('ptc:root:run-1'))
+    const matches = events.map(event => ptcMatch(event))
+    let state = definition.start(ptcContext(undefined, matches), matches[0]!, reader)
+    for (const match of matches.slice(1)) state = definition.update(ptcContext(state, matches), match)
+    const node = definition.buildViewNode(ptcContext(state, matches))
+    expect(node).toMatchObject({ anchorSeq: 19, data: {
+      results: events.map(event => ({ attachment: event.data.content[0]!.attachment })),
+    } })
+  })
+
+  it('keeps independent roots separate, prefers a known turn and handles old dispatches', () => {
+    const definition = createImageResultDefinition()
+    const id = (patch: Record<string, unknown>) => definition.match({ ...dispatchEvent, data: { ...dispatchEvent.data, ...patch } })?.id
+    expect(id({ rootCallId: 'run-2' })).not.toBe(id({}))
+    expect(id({ turn: 4 })).toBe('turn:4')
+    expect(id({ rootCallId: undefined })).toBe('ptc:parent:run-1')
+    expect(id({ rootCallId: '', parentCallId: undefined })).toBe('ptc:sub-1')
   })
 
   it('ignores dispatches from other tools, failed dispatches, and dispatches without a valid image', () => {
@@ -206,6 +227,7 @@ describe('ptc dispatch image results (#38)', () => {
       location: { kind: 'session' },
       data: {
         results: [{
+          createdAt: 19000,
           attachment: { attachmentId: 'sha256:ptc-image', mediaType: 'image/png' },
           prompt: 'a q-version comic',
           provider: 'openai-compat',
