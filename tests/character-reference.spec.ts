@@ -36,6 +36,12 @@ describe('character reference catalog', () => {
       expect.stringContaining('raw.githubusercontent.com/anhao/ai-pose-gallery-zh/'),
     ])
   })
+
+  it('keeps external costume sources outside the bundled CDN path', () => {
+    expect(characterReferenceImageCandidates('costume', 'charadb-O306', 'thumbnail')).toEqual([
+      'https://charadb-2fi.pages.dev/thumb/O306.webp',
+    ])
+  })
 })
 
 describe('character recipe prompt', () => {
@@ -81,5 +87,20 @@ describe('character reference route', () => {
     expect(upstream).toHaveBeenCalledWith(expect.stringContaining('/img/portrait/f71f980dde3.webp'), expect.any(Object))
     const blocked = await fetch(`${base}/character/portrait/unknown/original`)
     expect(blocked.status).toBe(404)
+  })
+
+  it('proxies an external costume image at its original source URL', async () => {
+    const upstream = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(128).fill(8), {
+      status: 200,
+      headers: { 'content-type': 'image/webp' },
+    }))
+    const route = createInspirationRoute({ fetch: upstream })
+    server = createServer((req, res) => { void route(req, res) })
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+    const address = server.address() as AddressInfo
+    const base = `http://127.0.0.1:${String(address.port)}`
+    const image = await fetch(`${base}/character/costume/charadb-O306/thumbnail`)
+    expect(image.status).toBe(200)
+    expect(upstream).toHaveBeenCalledWith('https://charadb-2fi.pages.dev/thumb/O306.webp', expect.any(Object))
   })
 })

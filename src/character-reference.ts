@@ -73,7 +73,12 @@ function strings(value: unknown): string[] {
 }
 
 function internalAsset(path: string): string | undefined {
-  const normalized = path.trim().replace(/^\/+/, '')
+  const raw = path.trim()
+  // The costume indexes also contain absolute URLs from external libraries.
+  // Treat those as external assets instead of accidentally prefixing them with
+  // our jsDelivr root (which produces a URL such as `.../https://host/...`).
+  if (!raw || raw.startsWith('//') || /^[a-z][a-z\d+.-]*:/iu.test(raw)) return undefined
+  const normalized = raw.replace(/^\/+/, '')
   if (!normalized || normalized.includes('..') || normalized.includes('\\')) return undefined
   return `${CDN_ROOT}${normalized}`
 }
