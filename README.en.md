@@ -389,6 +389,7 @@ Bring private image generation on your local GPU directly into Agent conversatio
 > Subscription channels work through account sign-in (no API key). Edits ride each channel's edit endpoint (up to 5 reference images), with aspect ratio and quality selectable directly in Studio.
 > Chat generation and editing on OpenAI and compatible channels can produce an animated GIF directly, for example animating the character in a reference image (the model and relay must support it; editing also needs the relay to support image edits); frame count and timing options are in the [Provider configuration reference](docs/providers.en.md). The endpoint the ChatGPT subscription uses does not offer GIF output yet.
 > The DashScope channel also supports `wan2.7-image` and `wan2.7-image-pro`; Wan 2.7 has a 768×768 minimum, so Studio offers 1K and 2K tiers.
+> The OpenAI Compatible channel includes a built-in **[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef)** quick preset (partner referral link) to prefill `https://amr-link.open-design.ai/v1` and popular multimodal image models; see the [Provider configuration reference](docs/providers.en.md#opendesign-router-openai-compatible-preset).
 
 📖 **For default models and endpoints, per-Provider aspect ratios and quality tiers, size tables, watermarks, relay edit formats, and other advanced settings, see the [Provider configuration reference](docs/providers.en.md).**
 

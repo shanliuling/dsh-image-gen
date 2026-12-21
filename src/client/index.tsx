@@ -29,6 +29,8 @@ import {
   CLOUD_CREDENTIAL_REFS,
   CLOUD_IMAGE_PROVIDERS,
   API_KEY_CONSOLE_URLS,
+  OPENAI_COMPAT_PRESETS,
+  matchOpenAICompatPreset,
   DEFAULT_BASE_URLS,
   DEFAULT_CLOUD_TIMEOUT_MS,
   DEFAULT_COMFYUI_TIMEOUT_MS,
@@ -2250,9 +2252,37 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       ...(row.models.length > 0 || row.modelOptions.length > 0 ? [row.model] : []),
     ].map(model => model.trim()).filter(Boolean))]
     const recommendedSeedreamModel = DEFAULT_MODELS.seedream
+    const apiKeyConsoleURL = provider === 'openai-compat'
+      ? matchOpenAICompatPreset(row.baseURL)?.apiKeyConsoleURL
+      : (channel === undefined ? API_KEY_CONSOLE_URLS[provider] : undefined)
     return (
       <div className="dsh-ig-provider-body">
         <form onSubmit={(event) => { event.preventDefault(); void saveProviderRow(provider, channel) }}>
+          {provider === 'openai-compat' && OPENAI_COMPAT_PRESETS.length > 0 ? (
+            <div className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('compatPresets')}</span>
+              <div className="dsh-ig-row-buttons">
+                {OPENAI_COMPAT_PRESETS.map(preset => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="dsh-ig-btn-secondary"
+                    data-compat-preset={preset.id}
+                    disabled={row.saving || row.testing || !settingsWritable}
+                    onClick={() => {
+                      update({
+                        label: preset.label,
+                        baseURL: preset.baseURL,
+                        model: preset.defaultModel,
+                        models: [...preset.models],
+                      })
+                    }}
+                  >{preset.label}</button>
+                ))}
+              </div>
+              <span className="dsh-ig-hint">{t('compatPresetHint')}</span>
+            </div>
+          ) : null}
           {provider === 'openai-compat' ? (
             <label className="dsh-ig-field">
               <span className="dsh-ig-label">{t('channelName')}</span>
@@ -2274,10 +2304,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               {keyUnavailable ? t('credentialsUnavailable')
                 : keyReadOnly ? t('keyReadOnly', { source: row.keyInfo?.source ?? '' })
                 : t('apiKeyHint', { key: keyRef })}
-              {channel === undefined && API_KEY_CONSOLE_URLS[provider] !== undefined ? (
+              {apiKeyConsoleURL !== undefined ? (
                 <>
                   {' '}
-                  <a className="dsh-ig-link" href={API_KEY_CONSOLE_URLS[provider]} target="_blank" rel="noopener noreferrer">{t('getApiKey')}</a>
+                  <a className="dsh-ig-link" href={apiKeyConsoleURL} target="_blank" rel="noopener noreferrer">{t('getApiKey')}</a>
                 </>
               ) : null}
             </span>

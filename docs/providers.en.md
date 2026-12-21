@@ -22,6 +22,18 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 
 > Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on the current default `doubao-seedream-5-5-261028`, with 1K / 1.5K / 2K tiers.
 
+## OpenDesign Router (OpenAI-Compatible Preset)
+
+[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef) is an OpenAI-compatible multimodal gateway that lets you access multiple image generation and editing models (such as `nano-banana-3`, `seedream-5.5`, and `gpt-image-2`) with a single API key.
+
+- **Quick setup**: Expand **OpenAI Compatible (relay)** (or click `+` to add a new relay channel) in plugin settings, click the **OpenDesign Router** quick preset to prefill the endpoint and recommended models, then paste your API key and save.
+- **Manual values**:
+  - Base URL: `https://amr-link.open-design.ai/v1`
+  - Recommended models: `nano-banana-3`, `seedream-5.5`, `gpt-image-2` (click **Fetch models** to pull the full catalog)
+  - API key: [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef)
+
+> Note: The OpenDesign Router link above is a partner referral link that helps support ongoing maintenance of this project. You can also configure any other OpenAI-compatible relay or official provider directly.
+
 ## Video generation
 
 Requires DSH 0.3 with Jobs and file attachments. Each video model lives in its own row on the Video generation settings tab, with a separate video API key and endpoint. Legacy video fields remain readable as migration fallbacks, and the Copy credential from image action is available for migration. Separate charges may apply.
