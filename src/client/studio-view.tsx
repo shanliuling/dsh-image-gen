@@ -1083,10 +1083,16 @@ export const StudioView: FC<{
     onInitialReferenceApplied?.()
   }, [initialReference, onInitialReferenceApplied])
 
+  // A handoff from a recipe is a complete reference set. Replace any
+  // references restored from the previous Studio session before adding it,
+  // otherwise an earlier generation can silently contaminate the new one.
   const appliedReferencesRef = useRef<File[] | null>(null)
   useEffect(() => {
     if (initialReferences === undefined || initialReferences.length === 0 || appliedReferencesRef.current === initialReferences) return
     appliedReferencesRef.current = initialReferences
+    releasePreviews(referencesRef.current.map(item => item.previewUrl))
+    referencesRef.current = []
+    setReferences([])
     void addReferenceFiles(initialReferences)
     setMode('edit')
     onInitialReferencesApplied?.()
