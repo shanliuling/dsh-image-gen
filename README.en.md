@@ -280,6 +280,7 @@ Ships with a hand-drawn style cookbook (styles / layouts / theme colors) and the
 - **Name it in chat**: say "use style #123", "make it an infographic layout", or "Morandi palette", and the Agent searches the library first, then applies the template to your topic. Styles, layouts, and theme colors can be combined.
 - **Browse in the UI**: filter, favorite, copy, or send a prompt straight to Studio (see the Studio demo below).
 - Images are cached locally, so browsing and learning consume no tokens or generation quota.
+- **Character reference library**: the Inspiration entry links to an external library for poses, costumes, and portraits. It opens separately and does not bundle those images into this plugin. Follow the library's and original creators' copyright and usage terms.
 
 <br />
 
