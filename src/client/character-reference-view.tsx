@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FC } from 'react'
-import { Check, ExternalLink, ImageIcon, LoaderCircle, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FC } from 'react'
+import { Check, ImageIcon, LoaderCircle, Search, Sparkles, Trash2, X } from 'lucide-react'
 import {
   CHARACTER_REFERENCE_CATALOG,
   CHARACTER_REFERENCE_SOURCE_VERSION,
@@ -9,7 +9,6 @@ import {
   type CharacterReferenceItem,
   type CharacterReferenceKind,
 } from '../character-reference.js'
-import { CHARACTER_REFERENCE_GALLERY_URL } from '../inspiration.js'
 import { fetchCharacterReferenceImage } from './character-reference-cache.js'
 import { uiLanguage } from './locale-language.js'
 import type { LocaleService } from './gallery-view.js'
@@ -85,6 +84,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   const [selected, setSelected] = useState<CharacterReferenceItem | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!locale?.subscribe) return
@@ -115,6 +115,18 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
     setVisibleLimit(60)
     setSelected(null)
   }, [kind, query, category, includeSensitive])
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current
+    if (sentinel === null || visibleItems.length >= matchingItems.length) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisibleLimit(limit => Math.min(limit + 60, matchingItems.length))
+      }
+    }, { rootMargin: '360px' })
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [matchingItems.length, visibleItems.length])
 
   const pick = (item: CharacterReferenceItem) => {
     setSelected(item)
@@ -150,14 +162,6 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   }
 
   return <section className="dsh-ig-character" aria-label={t('title')}>
-    <div className="dsh-ig-character-intro">
-      <div>
-        <p className="dsh-ig-character-kicker">Character recipe</p>
-        <h2>{t('title')}</h2>
-        <p>{t('subtitle')}</p>
-      </div>
-      <a className="dsh-ig-inspiration-external" href={CHARACTER_REFERENCE_GALLERY_URL} target="_blank" rel="noreferrer"><ExternalLink size={13} />{t('openSource')}</a>
-    </div>
     <div className="dsh-ig-character-layout">
       <main className="dsh-ig-character-browser">
         <div className="dsh-ig-character-kinds" role="tablist">
@@ -194,7 +198,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
               </button>
             })}
           </div>
-          {visibleItems.length < matchingItems.length && <button type="button" className="dsh-ig-character-load-more" onClick={() => setVisibleLimit(value => Math.min(value + 60, matchingItems.length))}>加载更多</button>}
+          {visibleItems.length < matchingItems.length && <div ref={sentinelRef} className="dsh-ig-character-scroll-sentinel" aria-hidden="true" />}
         </>}
       </main>
       <aside className="dsh-ig-character-recipe">
