@@ -80,7 +80,13 @@ describe('character reference route', () => {
     const base = `http://127.0.0.1:${String(address.port)}`
     const catalog = await fetch(`${base}/character/catalog`)
     expect(catalog.status).toBe(200)
-    expect((await catalog.json() as { counts: { pose: number } }).counts.pose).toBe(1439)
+    const publicCatalog = await catalog.json() as { counts: { pose: number }; items: Array<Record<string, unknown>> }
+    expect(publicCatalog.counts.pose).toBe(1439)
+    expect(publicCatalog.items[0]).toHaveProperty('searchText')
+    expect(publicCatalog.items[0]).not.toHaveProperty('thumbnailUrl')
+    expect(publicCatalog.items[0]).not.toHaveProperty('imageUrl')
+    expect(publicCatalog.items[0]).not.toHaveProperty('depthThumbnailUrl')
+    expect(publicCatalog.items[0]).not.toHaveProperty('depthImageUrl')
     const image = await fetch(`${base}/character/portrait/f71f980dde3/original`)
     expect(image.status).toBe(200)
     expect(image.headers.get('content-type')).toBe('image/webp')

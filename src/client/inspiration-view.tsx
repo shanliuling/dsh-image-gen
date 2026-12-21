@@ -20,7 +20,7 @@ import {
 } from '../baoyu-compose.js'
 import type { LocaleService } from './gallery-view.js'
 import { CharacterReferenceView } from './character-reference-view.js'
-import type { CharacterRecipeSelection } from '../character-reference.js'
+import type { CharacterRecipeSelection } from '../character-reference-contract.js'
 
 type Language = 'zh' | 'en'
 

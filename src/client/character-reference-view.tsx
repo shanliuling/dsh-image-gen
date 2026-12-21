@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FC } from 'react'
 import { Check, ImageIcon, LoaderCircle, Search, Sparkles, Star, Trash2, X } from 'lucide-react'
 import {
-  CHARACTER_REFERENCE_CATALOG,
   CHARACTER_REFERENCE_SOURCE_VERSION,
   buildCharacterReferencePrompt,
-  type CharacterRecipeSelection,
   type CharacterReferenceImageVariant,
-  type CharacterReferenceItem,
+  type CharacterRecipeSelection,
+  type PublicCharacterReferenceCatalog,
+  type PublicCharacterReferenceItem,
   type CharacterReferenceKind,
-} from '../character-reference.js'
+} from '../character-reference-contract.js'
 import { fetchCharacterReferenceImage } from './character-reference-cache.js'
+import { fetchCharacterReferenceCatalog } from './character-reference-catalog.js'
 import { uiLanguage } from './locale-language.js'
 import type { LocaleService } from './gallery-view.js'
 
@@ -29,7 +30,7 @@ type CopyKey = Exclude<keyof typeof COPY.zh, 'labels'>
 const KIND_ORDER: CharacterReferenceKind[] = ['portrait', 'costume', 'pose']
 const CHARACTER_FAVORITES_STORAGE_KEY = 'dsh-ig-character-favorites'
 
-function characterFavoriteKey(item: Pick<CharacterReferenceItem, 'kind' | 'id'>): string {
+function characterFavoriteKey(item: Pick<PublicCharacterReferenceItem, 'kind' | 'id'>): string {
   return `${item.kind}:${item.id}`
 }
 
@@ -57,7 +58,7 @@ function imageVariant(kind: CharacterReferenceKind, selection: CharacterRecipeSe
 }
 
 const CharacterReferenceImage: FC<{
-  item: CharacterReferenceItem
+  item: PublicCharacterReferenceItem
   selection: CharacterRecipeSelection
   original?: boolean
   alt?: string
@@ -105,13 +106,15 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   const [category, setCategory] = useState('')
   const [includeSensitive, setIncludeSensitive] = useState(false)
   const [visibleLimit, setVisibleLimit] = useState(60)
-  const [selected, setSelected] = useState<CharacterReferenceItem | null>(null)
+  const [selected, setSelected] = useState<PublicCharacterReferenceItem | null>(null)
   const [workbenchBusy, setWorkbenchBusy] = useState(false)
   const [sessionBusy, setSessionBusy] = useState(false)
   const [error, setError] = useState('')
   const [favorites, setFavorites] = useState<Set<string>>(() => loadCharacterFavorites())
   const [onlyFavorites, setOnlyFavorites] = useState(false)
   const [promptDraft, setPromptDraft] = useState(() => buildCharacterReferencePrompt(selection))
+  const [catalog, setCatalog] = useState<PublicCharacterReferenceCatalog>()
+  const [catalogError, setCatalogError] = useState('')
   const sentinelRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -119,13 +122,26 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
     return locale.subscribe(() => setLanguage(uiLanguage(locale.getSnapshot?.().active)))
   }, [locale])
 
+  useEffect(() => {
+    let mounted = true
+    void fetchCharacterReferenceCatalog().then(data => {
+      if (!mounted) return
+      setCatalog(data)
+      setCatalogError('')
+    }).catch(reason => {
+      if (!mounted) return
+      setCatalogError(reason instanceof Error ? reason.message : '角色参考库目录加载失败')
+    })
+    return () => { mounted = false }
+  }, [])
+
   const t = (key: CopyKey, values?: Record<string, string>): string => {
     let value: string = COPY[language][key] ?? COPY.zh[key]
     for (const [name, replacement] of Object.entries(values ?? {})) value = value.replace(`{${name}}`, replacement)
     return value
   }
 
-  const kindItems = useMemo(() => CHARACTER_REFERENCE_CATALOG.items.filter(item => item.kind === kind), [kind])
+  const kindItems = useMemo(() => catalog?.items.filter(item => item.kind === kind) ?? [], [catalog, kind])
   const categories = useMemo(() => Array.from(new Set(kindItems.map(item => item.category).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN')), [kindItems])
   const matchingItems = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -161,13 +177,17 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
     return () => observer.disconnect()
   }, [matchingItems.length, visibleItems.length])
 
-  const pick = (item: CharacterReferenceItem) => {
+  if (catalog === undefined) return <section className="dsh-ig-character" aria-label={t('title')}>
+    <div className="dsh-ig-loading">{catalogError || t('loading')}</div>
+  </section>
+
+  const pick = (item: PublicCharacterReferenceItem) => {
     setSelected(item)
     onSelectionChange({ ...selection, [kind]: item })
     setError('')
   }
 
-  const toggleFavorite = (item: CharacterReferenceItem) => {
+  const toggleFavorite = (item: PublicCharacterReferenceItem) => {
     setFavorites(previous => {
       const next = new Set(previous)
       const key = characterFavoriteKey(item)
@@ -224,7 +244,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
         <div className="dsh-ig-character-kinds" role="tablist">
           {KIND_ORDER.map(item => (
             <button key={item} type="button" role="tab" aria-selected={kind === item} className={kind === item ? 'is-active' : ''} onClick={() => changeKind(item)}>
-              {t(item)} <span>{CHARACTER_REFERENCE_CATALOG.counts[item]}</span>
+              {t(item)} <span>{catalog.counts[item]}</span>
             </button>
           ))}
         </div>

@@ -1,5 +1,5 @@
 import { INSPIRATION_ROUTE } from '../shared.js'
-import type { CharacterReferenceImageVariant, CharacterReferenceKind } from '../character-reference.js'
+import type { CharacterReferenceImageVariant, CharacterReferenceKind } from '../character-reference-contract.js'
 
 const DB_NAME = 'dsh-image-gen-character-reference'
 const STORE = 'images'
