@@ -87,6 +87,12 @@ export const VIDEO_PROVIDER_NAMES: Record<Exclude<VideoProvider, 'openai-compat'
 export interface VideoStudioInput {
   /** One image shared by all shots. The provider decides how to use it. */
   reference?: ImageAttachmentRef
+  /** Exact first frame of a single clip, or of every shot that has no slot of its own. */
+  firstFrame?: ImageAttachmentRef
+  /** Exact last frame. Only a single clip can end on one. */
+  lastFrame?: ImageAttachmentRef
+  /** One first frame per shot, `null` where a shot uses the shared frame or none. */
+  shotFrames?: (ImageAttachmentRef | null)[]
   shots?: string[]
   shotSeconds?: number[]
   workspaceId?: string

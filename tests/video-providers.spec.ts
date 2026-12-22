@@ -286,6 +286,58 @@ describe('native video providers', () => {
   })
 })
 
+describe('video frame requests', () => {
+  const first = { data: 'YWJj', mediaType: 'image/png' }
+  const last = { data: 'ZGVm', mediaType: 'image/jpeg' }
+  const firstUrl = 'data:image/png;base64,YWJj'
+  const lastUrl = 'data:image/jpeg;base64,ZGVm'
+
+  it('names both frame roles in the Seedance content list', async () => {
+    const ark = await serve(seen => seen.method === 'POST' ? { id: 'cgt-1' } : undefined)
+    const api = seedanceApi({ base: ark.url + '/api/v3', key })
+    await api.submit(input, signal)
+    await api.submit({ ...input, firstFrame: first }, signal)
+    await api.submit({ ...input, firstFrame: first, lastFrame: last }, signal)
+    expect(ark.seen.map(seen => seen.path)).toEqual(Array(3).fill('/api/v3/contents/generations/tasks'))
+    expect(ark.seen.map(seen => seen.body.content)).toEqual([
+      [{ type: 'text', text: 'a cat' }],
+      [{ type: 'text', text: 'a cat' }, { type: 'image_url', image_url: { url: firstUrl }, role: 'first_frame' }],
+      [{ type: 'text', text: 'a cat' }, { type: 'image_url', image_url: { url: firstUrl }, role: 'first_frame' },
+        { type: 'image_url', image_url: { url: lastUrl }, role: 'last_frame' }],
+    ])
+  })
+
+  it('switches Kling to image-to-video and drops aspect_ratio', async () => {
+    const kling = await serve(() => ({ code: 0, message: 'ok', data: { id: 'k1', status: 'submitted' } }))
+    const api = klingApi({ base: kling.url, key })
+    const model = { ...input, model: 'kling-4.0' }
+    await api.submit(model, signal)
+    await api.submit({ ...model, firstFrame: first }, signal)
+    await api.submit({ ...model, firstFrame: first, lastFrame: last }, signal)
+    expect(kling.seen.map(seen => seen.path)).toEqual(['/text-to-video/kling-4.0', '/image-to-video/kling-4.0', '/image-to-video/kling-4.0'])
+    expect(kling.seen[0]!.body).toEqual({ prompt: 'a cat', settings: { aspect_ratio: '16:9', duration: 5 } })
+    expect(kling.seen[1]!.body).toEqual({ contents: [{ type: 'prompt', text: 'a cat' }, { type: 'first_frame', url: firstUrl }], settings: { duration: 5 } })
+    expect(kling.seen[2]!.body).toEqual({ contents: [{ type: 'prompt', text: 'a cat' }, { type: 'first_frame', url: firstUrl },
+      { type: 'last_frame', url: lastUrl }], settings: { duration: 5 } })
+  })
+
+  it('keeps the Wan ratio only for text and wan3.0', async () => {
+    const dashscope = await serve(() => ({ output: { task_id: 't1', task_status: 'PENDING' } }))
+    const api = wanApi({ base: dashscope.url + '/api/v1', key })
+    const model = { ...input, model: 'wan2.7-i2v' }
+    await api.submit(model, signal)
+    await api.submit({ ...model, firstFrame: first }, signal)
+    await api.submit({ ...model, firstFrame: first, lastFrame: last }, signal)
+    await api.submit({ ...model, model: 'wan3.0-video', firstFrame: first }, signal)
+    expect(dashscope.seen.map(seen => seen.body)).toEqual([
+      { model: 'wan2.7-i2v', input: { prompt: 'a cat' }, parameters: { ratio: '16:9', duration: 5 } },
+      { model: 'wan2.7-i2v', input: { prompt: 'a cat', media: [{ type: 'first_frame', url: firstUrl }] }, parameters: { duration: 5 } },
+      { model: 'wan2.7-i2v', input: { prompt: 'a cat', media: [{ type: 'first_frame', url: firstUrl }, { type: 'last_frame', url: lastUrl }] }, parameters: { duration: 5 } },
+      { model: 'wan3.0-video', input: { prompt: 'a cat', media: [{ type: 'first_frame', url: firstUrl }] }, parameters: { ratio: '16:9', duration: 5 } },
+    ])
+  })
+})
+
 describe('video retry classification', () => {
   const wrap = (code: string) => new Error('Submit video failed after 10.7s', { cause: Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('x'), { code }) }) })
 

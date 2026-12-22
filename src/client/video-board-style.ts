@@ -70,6 +70,15 @@ export const VIDEO_BOARD_STYLE = `
 .ig-vs .ig-vs-settings select{font-size:12px}
 .ig-vs .ig-switcher{font-size:12px;color:var(--ig-blue);margin-left:auto}
 .ig-vs .ig-mode-note{margin-top:-8px}
+.ig-vs .ig-frame-modes button{font-size:12px;padding:6px 2px}
+.ig-vs .ig-lint{margin:0;padding-left:18px;display:grid;gap:2px}
+.ig-vs .ig-shot-frame{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid var(--ig-line);border-radius:10px;background:var(--ig-bg)}
+.ig-vs .ig-shot-frame img{width:48px;height:54px;object-fit:contain;border-radius:6px;background:var(--ig-line)}
+.ig-vs .ig-shot-frame strong,.ig-vs .ig-shot-frame small{display:block;font-size:12px}
+.ig-vs .ig-shot-frame small{color:var(--ig-fg-2);font-size:11px}
+.ig-vs .ig-shot-frame>div{margin-right:auto;min-width:0}
+.ig-vs .ig-overview button{position:relative}
+.ig-lint-dot{position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--ig-warn)}
 .ig-board>*{flex-shrink:0}
 .ig-vs-grid .ig-vs-preview:has(.ig-board){background:linear-gradient(180deg,var(--ig-bg) 38%,color-mix(in srgb,var(--ig-blue) 3%,var(--ig-bg)))}
 .ig-vs .ig-vs-preview header{flex-shrink:0;flex-wrap:wrap;height:auto;padding-block:8px;min-height:var(--ig-header-h)}

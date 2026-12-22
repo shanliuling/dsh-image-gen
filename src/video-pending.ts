@@ -27,6 +27,8 @@ interface PendingBase {
   size?: string
   seconds?: string
   reference?: VideoStudioInput['reference']
+  firstFrame?: VideoStudioInput['firstFrame']
+  lastFrame?: VideoStudioInput['lastFrame']
   workspaceId?: string
   /** Workspace export decided at submission. */
   target?: { root: string; path: string }

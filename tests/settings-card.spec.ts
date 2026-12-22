@@ -41,6 +41,8 @@ vi.mock('react', async importOriginal => {
 })
 
 type Element = ReactElement<Record<string, any>>
+/** Row key of the shipped ModelGo channel; the harness helpers target user channels only. */
+const BUILT_IN_ROW_KEY = 'openai-compat:modelgo'
 function elements(node: ReactNode): Element[] {
   if (Array.isArray(node)) return node.flatMap(elements)
   if (node === null || typeof node !== 'object' || !('props' in node)) return []
@@ -84,7 +86,14 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   const row = () => elements(render()).find(element => element.key === provider
     && element.props.className?.startsWith('dsh-ig-provider-row'))!
   const find = (predicate: (element: Element) => boolean) => elements(row()).find(predicate)!
-  const channelRow = () => elements(render()).find(element => element.props.className?.includes('dsh-ig-compat-channel-row'))
+  const channelRow = () => elements(render()).find(element => element.props.className?.includes('dsh-ig-compat-channel-row')
+    && element.key !== BUILT_IN_ROW_KEY)
+  const builtInRow = () => elements(render()).find(element => element.key === BUILT_IN_ROW_KEY
+    && element.props.className?.startsWith('dsh-ig-provider-row'))!
+  const groupRowKeys = (groupId: string) => {
+    const section = elements(render()).find(element => element.props['data-channel-group'] === groupId)!
+    return elements(section).filter(element => element.props.className?.startsWith('dsh-ig-provider-row')).map(element => String(element.key))
+  }
   const findChannel = (predicate: (element: Element) => boolean) => elements(channelRow()).find(predicate)
   // The card renders open on the plugin's own page now, so the provider row
   // and the advanced section (proxy, tldraw license) still need clicks to expand.
@@ -183,6 +192,8 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
     addChannel: () => elements(render()).find(element => element.props['aria-label'] === (lang === 'zh' ? '新增 OpenAI 兼容渠道' : 'Add OpenAI-compatible channel'))!.props.onClick(),
     channelExists: () => channelRow() !== undefined,
     channelText: () => text(channelRow()),
+    builtInRow,
+    groupRowKeys,
     channelField: (label: string, value: string) => {
       const field = findChannel(element => element.type === 'label' && text(element).startsWith(label))!
       elements(field).find(element => ['input', 'textarea', 'select'].includes(String(element.type)))!.props.onChange({ target: { value } })
@@ -232,7 +243,7 @@ describe('settings card credential actions', () => {
   it('shows grouped configured channels first and reveals local channels with All', () => {
     const form = formHarness('zh')
     expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription'])
-    form.channelFilter('全部 11')
+    form.channelFilter('全部 12')
     expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription', 'local'])
     form.videoTab()
     expect(form.channelGroupIds()).toEqual(['native', 'compat'])
@@ -723,6 +734,59 @@ describe('settings card compat channels', () => {
     await vi.waitFor(() => expect(form.channelExists()).toBe(false))
     expect(form.setSetting).toHaveBeenCalledWith('openaiCompatChannels', [])
     expect(form.setSetting).toHaveBeenCalledWith('openaiCompatActiveChannel', 'default')
+  })
+
+  it('lists the built-in ModelGo channel after OpenAI with its preset endpoint and model', () => {
+    const form = formHarness('zh')
+    expect(form.groupRowKeys('native')).toEqual(['google', 'openai', BUILT_IN_ROW_KEY, 'seedream', 'dashscope', 'xai', 'zhipu'])
+    expect(form.groupRowKeys('compat')).toEqual(['openai-compat'])
+    const rowText = text(form.builtInRow())
+    expect(rowText).toContain('ModelGo')
+    expect(rowText).toContain('gpt-image-2.6-flare')
+    expect(rowText).toContain('api.modelgo.ai/v1')
+    elements(form.builtInRow()).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
+    expect(elements(form.builtInRow()).find(element => element.props.type === 'url')!.props.value).toBe('https://api.modelgo.ai/v1')
+    expect(elements(form.builtInRow()).some(element => element.type === 'button' && text(element) === '删除渠道')).toBe(false)
+  })
+
+  it('shows the sponsor line with its link only on the built-in ModelGo channel', () => {
+    const form = formHarness('zh')
+    elements(form.builtInRow()).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
+    const rowText = text(form.builtInRow())
+    expect(rowText).toContain('🌟 赞助商')
+    expect(rowText).toContain('享 5 折 DeepSeek V4.1 Flash 1214最新版')
+    const link = elements(form.builtInRow()).find(element => element.type === 'a' && element.props.className === 'dsh-ig-link')!
+    expect(link.props.href).toBe('https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=provider&campaign_id=dsh-image-gen&ad_group_id=provider')
+    expect(text(link)).toBe('去官方获取 Key ↗')
+    form.addChannel()
+    expect(form.channelText()).not.toContain('赞助商')
+  })
+
+  it('shows the English sponsor line in an English host', () => {
+    const form = formHarness('en')
+    elements(form.builtInRow()).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
+    const rowText = text(form.builtInRow())
+    expect(rowText).toContain('🌟 Sponsor')
+    expect(rowText).toContain('50% off DeepSeek V4.1 Flash (latest 1214 build)')
+  })
+
+  it('persists the built-in ModelGo channel only when its own row is saved', async () => {
+    const form = formHarness('zh')
+    elements(form.builtInRow()).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
+    elements(form.builtInRow()).find(element => element.type === 'form')!.props.onSubmit({ preventDefault() {} })
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatChannels', [
+      expect.objectContaining({ id: 'modelgo', label: 'ModelGo', baseURL: 'https://api.modelgo.ai/v1', model: 'gpt-image-2.6-flare' }),
+    ]))
+  })
+
+  it.each(['拉取模型', '测试连接'])('asks to save the built-in ModelGo channel before %s reaches the host', async action => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh')
+    elements(form.builtInRow()).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
+    elements(form.builtInRow()).find(element => element.type === 'button' && text(element) === action)!.props.onClick()
+    await vi.waitFor(() => expect(text(form.builtInRow())).toContain('请先保存 API Key'))
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 
