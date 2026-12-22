@@ -425,6 +425,26 @@ Bring private image generation on your local GPU directly into Agent conversatio
 
 ---
 
+## Sponsors and partners
+
+This project may show clearly disclosed sponsored and partner links. Opening these links may support maintenance of the project. They are optional and do not affect plugin functionality or Provider choice. Offers, rewards, and terms are subject to the sponsor's current page.
+
+### OpenDesign Router
+
+[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef) is an OpenAI-compatible multimodal gateway. The plugin settings include a quick preset for its endpoint and recommended models. This is a project referral link, and using the service through it may support ongoing maintenance.
+
+### ModelGo
+
+[ModelGo](https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme) is an all-in-one AI model aggregation platform. One API key can access Claude, GPT, Gemini, DeepSeek, and current multimodal image, audio, and video models. The sponsor currently advertises 50% off DeepSeek V4.1 Flash 1214 for new registrations and up to US$25 in first-recharge rewards. See the ModelGo page for current offer details.
+
+<div align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
+    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo sponsor banner" width="100%" />
+  </a>
+</div>
+
+---
+
 ## Data and Privacy
 
 - **BYOK:** API keys are stored through the DSH Credentials service and are never displayed in plaintext on the settings page.

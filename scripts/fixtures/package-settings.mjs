@@ -33,7 +33,7 @@ await writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'test-setti
 await writeFile(join(bundle, 'cordis.patch.yml'), JSON.stringify([{ insert: [
   { id: 'config-editor', name: 'cordis:editor' },
   { id: 'settings', name: 'cordis:settings' },
-  { id: 'image-gen', name: 'cordis:image', config: { provider: 'google', saveToWorkspace: false } },
+  { id: 'image-gen', name: 'cordis:image', config: { provider: 'google', openaiCompatBaseURL: 'https://saved.example/v1', saveToWorkspace: false } },
 ] }]))
 await writeFile(join(profileDir, 'cordis.yml'), '[]\n')
 const profile = {
