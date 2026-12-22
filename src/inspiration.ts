@@ -28,9 +28,6 @@ export const HANDDRAW_SOURCE_REPOSITORY = 'https://github.com/yang0/handraw-styl
  */
 export const HANDDRAW_IMAGE_REVISION = '3'
 
-/** External character reference workbench. We link out instead of bundling its images. */
-export const CHARACTER_REFERENCE_GALLERY_URL = 'https://ai-pose-gallery.anhao.app/'
-
 export interface InspirationCase {
   id: string
   title: string
