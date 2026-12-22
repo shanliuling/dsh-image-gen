@@ -69,6 +69,8 @@ export const PLUGIN_STYLE = `
 .dsh-ig-hint,.dsh-ig-status{margin:0;color:var(--dsw-alias-label-tertiary,#7b818b);font-size:12px;line-height:1.4}
 .dsh-ig-link{color:var(--dsw-alias-label-link,#2563eb);text-decoration:none;white-space:nowrap}.dsh-ig-link:hover{text-decoration:underline}
 .dsh-ig-hint-error{color:var(--dsw-alias-label-error,#d33)}
+.dsh-ig-sponsor-line{margin:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px;color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:1.4}
+.dsh-ig-sponsor-tag{display:inline-flex;align-items:center;gap:3px;padding:0 6px;border:1px solid rgba(76,120,255,.25);border-radius:5px;background:rgba(76,120,255,.06);color:var(--dsw-alias-brand-primary,#3b63d9);font-size:11px;font-weight:500;line-height:17px}
 .dsh-ig-status-error{color:var(--dsw-alias-label-error,#d33);font-weight:500}
 .dsh-ig-default-warning{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .dsh-ig-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l2,#eee)}
