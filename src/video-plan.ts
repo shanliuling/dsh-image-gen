@@ -1,4 +1,5 @@
 import { VIDEO_RATIOS, type VideoProvider, type VideoStudioInput, type VideoStudioTask } from './shared.js'
+import { supportsVideoReference as capabilityReference, videoCapability } from './video-capabilities.js'
 
 export interface VideoPlan {
   id: string
@@ -20,32 +21,12 @@ export const MAX_SHOTS = 32
 
 // A relay with an identical model name may use a different contract.
 export function supportsVideoReference(provider?: VideoProvider, model = '') {
-  return provider === 'google' && /^(?:models\/)?gemini-omni-(?:1\.1-flash|1\.2-flash)(?:-preview)?$/.test(model.trim().toLowerCase())
+  return capabilityReference(provider, model)
 }
 
 export function durationRange(provider?: VideoProvider, model = ''): DurationRange {
-  const name = model.trim().toLowerCase()
-  if (supportsVideoReference(provider, name)) {
-    return { min: 3, max: 15, step: 1, known: true }
-  }
-  if (provider === 'seedream') {
-    if (/seedance[-_.]?2[-_.]?[56](?:[-_.]|$)/.test(name)) return { min: 4, max: 30, step: 1, known: true }
-    if (/seedance[-_.]?2[-_.]?0(?:[-_.]|$)/.test(name)) return { min: 4, max: 15, step: 1, known: true }
-    if (/seedance[-_.]?1[-_.]?5(?:[-_.]|$)/.test(name)) return { min: 4, max: 12, step: 1, known: true }
-    if (/seedance[-_.]?1[-_.]?0(?:[-_.]|$)/.test(name)) return { min: 2, max: 12, step: 1, known: true }
-  }
-  if (provider === 'dashscope') {
-    if (/^wan3\.0-video(?:-prime)?(?:-\d{4}-\d{2}-\d{2})?$/.test(name)) return { min: 2, max: 30, step: 1, known: true }
-    if (/^wan2\.[67]-t2v(?:-\d{4}-\d{2}-\d{2})?$/.test(name)) return { min: 2, max: 15, step: 1, known: true }
-    if (name === 'wan2.5-t2v-preview') return { min: 5, max: 10, step: 5, known: true }
-    if (/^(wan2\.2-t2v-plus|wanx2\.1-t2v-(plus|turbo))$/.test(name)) return { min: 5, max: 5, step: 1, known: true }
-  }
-  if (provider === 'kling') {
-    if (/^kling[-_.]?4[-_.]?5(?:[-_.]|$)/.test(name)) return { min: 3, max: 45, step: 1, known: true }
-    if (/^kling[-_.]?4[-_.]?0(?:[-_.]|$)/.test(name)) return { min: 3, max: 30, step: 1, known: true }
-    if (/^kling[-_.]?3(?:[-_.]|$)/.test(name)) return { min: 3, max: 15, step: 1, known: true }
-  }
-  return { min: 1, max: 99, step: 1, known: false }
+  const duration = videoCapability(provider, model)?.duration
+  return duration ? { ...duration, known: true } : { min: 1, max: 99, step: 1, known: false }
 }
 
 export function acceptsDuration(range: DurationRange, seconds: number) {
@@ -100,8 +81,15 @@ export function totalSeconds(input: VideoStudioInput) {
   return input.shotSeconds?.reduce((a, b) => a + b, 0) ?? Number(input.seconds ?? 0)
 }
 
+/** The first frame that applies to one shot: its own slot, else the shared one. */
+export function shotFrame(input: VideoStudioInput, i: number) {
+  return input.shotFrames?.[i] ?? input.firstFrame
+}
+
 export function sameShot(before: VideoStudioInput, after: VideoStudioInput, i: number) {
   return before.provider === after.provider && before.channel === after.channel && before.size === after.size
     && before.reference?.attachmentId === after.reference?.attachmentId
+    && shotFrame(before, i)?.attachmentId === shotFrame(after, i)?.attachmentId
+    && before.lastFrame?.attachmentId === after.lastFrame?.attachmentId
     && before.prompt === after.prompt && before.shots?.[i] === after.shots?.[i] && before.shotSeconds?.[i] === after.shotSeconds?.[i]
 }

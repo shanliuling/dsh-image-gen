@@ -49,6 +49,7 @@ function render(initial: Partial<VideoStudioInput> = {}) {
   const get = (type: Element['type'], props: Record<string, unknown> = {}) =>
     nodes.find(n => n.type === type && Object.entries(props).every(([k, v]) => n.props[k] === v))!.props
   return {
+    nodes,
     start: () => get('input', { type: 'file' }).onChange({ target: { files: [file] } }),
     submit: () => get('form').onSubmit({ preventDefault() {} }),
     key: (mod: string) => get('textarea').onKeyDown({ [mod]: true, key: 'Enter', nativeEvent: {}, preventDefault() {} }),
@@ -58,6 +59,11 @@ function render(initial: Partial<VideoStudioInput> = {}) {
     editor: get(DurationPicker),
     alert: nodes.find(n => n.props.role === 'alert')?.props.children,
   }
+}
+
+function modes(nodes: Element[]) {
+  const group = nodes.find(n => n.props.className === 'ig-modes ig-frame-modes')
+  return elements(group).filter(n => n.type === 'button')
 }
 
 function deferUpload() {
@@ -159,5 +165,16 @@ describe('video studio reference uploads', () => {
     hooks.slots = []
     render({ provider: 'openai-compat', channel: 'relay' }).save.onClick()
     expect(vi.mocked(planRequest).mock.calls[1]![1]).toHaveProperty('input.channel', 'relay')
+  })
+
+  it('keeps a chosen mode before any image is added', () => {
+    const before = modes(render({ provider: 'google' }).nodes)
+    const reference = before.find(node => node.props.children === 'Reference')!
+    expect(reference.props['aria-pressed']).toBe(false)
+    expect(before.find(node => node.props.children === 'First frame')!.props.disabled).toBe(true)
+    reference.props.onClick()
+    const after = render()
+    expect(modes(after.nodes).find(node => node.props.children === 'Reference')!.props['aria-pressed']).toBe(true)
+    expect(after.generate.disabled).toBe(true)
   })
 })

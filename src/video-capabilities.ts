@@ -1,0 +1,91 @@
+import type { VideoProvider } from './shared.js'
+
+/** How a model takes images besides plain text-to-video. */
+export type VideoFrameSupport = 'none' | 'first' | 'first-last'
+
+export interface VideoCapability {
+  duration: { min: number; max: number; step: number }
+  frames: VideoFrameSupport
+  /** A soft reference image sent with the prompt. It is never an exact frame. */
+  reference: boolean
+  /** Image media types this channel accepts for frames and references. */
+  imageTypes: readonly string[]
+}
+
+interface Entry extends VideoCapability {
+  provider: VideoProvider
+  match: RegExp
+}
+
+const JPEG_PNG = ['image/jpeg', 'image/png'] as const
+const JPEG_PNG_WEBP = ['image/jpeg', 'image/png', 'image/webp'] as const
+
+/**
+ * Declared per channel and model. A model that is absent, or reached through an
+ * OpenAI-compatible relay or ComfyUI, has no image-to-video: the same model
+ * name can carry a different contract there.
+ */
+const TABLE: readonly Entry[] = [
+  { provider: 'google', match: /^(?:models\/)?gemini-omni-(?:1\.1-flash|1\.2-flash)(?:-preview)?$/,
+    duration: { min: 3, max: 15, step: 1 }, frames: 'none', reference: true, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'seedream', match: /seedance[-_.]?2[-_.]?[56](?:[-_.]|$)/,
+    duration: { min: 4, max: 30, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'seedream', match: /seedance[-_.]?2[-_.]?0(?:[-_.]|$)/,
+    duration: { min: 4, max: 15, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'seedream', match: /seedance[-_.]?1[-_.]?5(?:[-_.]|$)/,
+    duration: { min: 4, max: 12, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'seedream', match: /seedance[-_.]?1[-_.]?0(?:[-_.]|$)/,
+    duration: { min: 2, max: 12, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'dashscope', match: /^wan3\.0-video(?:-prime)?(?:-\d{4}-\d{2}-\d{2})?$/,
+    duration: { min: 2, max: 30, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'dashscope', match: /^wan2\.7-i2v(?:-\d{4}-\d{2}-\d{2})?$/,
+    duration: { min: 2, max: 15, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'dashscope', match: /^wan2\.[67]-t2v(?:-\d{4}-\d{2}-\d{2})?$/,
+    duration: { min: 2, max: 15, step: 1 }, frames: 'none', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'dashscope', match: /^wan2\.5-t2v-preview$/,
+    duration: { min: 5, max: 10, step: 5 }, frames: 'none', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'dashscope', match: /^(?:wan2\.2-t2v-plus|wanx2\.1-t2v-(?:plus|turbo))$/,
+    duration: { min: 5, max: 5, step: 1 }, frames: 'none', reference: false, imageTypes: JPEG_PNG_WEBP },
+  { provider: 'kling', match: /^kling[-_.]?4[-_.]?5(?:[-_.]|$)/,
+    duration: { min: 3, max: 45, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG },
+  { provider: 'kling', match: /^kling[-_.]?4[-_.]?0(?:[-_.]|$)/,
+    duration: { min: 3, max: 30, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG },
+  { provider: 'kling', match: /^kling[-_.]?3(?:[-_.]|$)/,
+    duration: { min: 3, max: 15, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG },
+]
+
+export function videoCapability(provider?: VideoProvider, model = ''): VideoCapability | undefined {
+  const name = model.trim().toLowerCase()
+  return TABLE.find(entry => entry.provider === provider && entry.match.test(name))
+}
+
+export function supportsVideoReference(provider?: VideoProvider, model = ''): boolean {
+  return videoCapability(provider, model)?.reference === true
+}
+
+export function supportsVideoFrames(provider?: VideoProvider, model = ''): boolean {
+  return (videoCapability(provider, model)?.frames ?? 'none') !== 'none'
+}
+
+export interface FrameSelection {
+  first?: boolean
+  last?: boolean
+  reference?: boolean
+  /** At least one shot carries its own first frame. */
+  shotFrames?: boolean
+  shotCount?: number
+}
+
+/** Why this combination of images cannot be sent, or undefined when it can. */
+export function frameProblem(provider: VideoProvider | undefined, model: string, selection: FrameSelection): string | undefined {
+  const capability = videoCapability(provider, model)
+  if (selection.reference && !capability?.reference) return 'This video channel does not support reference images.'
+  const framed = Boolean(selection.first || selection.last || selection.shotFrames)
+  if (!framed) return undefined
+  if (selection.reference) return 'A first or last frame cannot be combined with a reference image.'
+  if (!capability || capability.frames === 'none') return 'This video channel does not support first or last frame images.'
+  if (selection.last && capability.frames !== 'first-last') return 'This video model takes a first frame only, not a last frame.'
+  if (selection.last && !selection.first) return 'A last frame needs a first frame as well.'
+  if (selection.last && (selection.shotCount ?? 1) > 1) return 'A last frame needs a single clip. Give each shot its own first frame instead.'
+  return undefined
+}
