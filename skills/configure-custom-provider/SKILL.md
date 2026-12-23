@@ -14,7 +14,7 @@ Use this workflow whenever a user wants to connect an unlisted image or video ge
    - `channel_id`: lowercase slug (e.g. `agnes-ai`, `together-ai`). Never use `default` or `modelgo`.
    - `label`: display name.
    - `base_url`: HTTPS API root (e.g. `https://api.agnes-ai.cn/v1`). No query string, fragment, or embedded credentials.
-   - Image fields (if supported): `model`, optional `models`, `edit_model`, `custom_protocol`.
+   - Image fields (if supported): `model`, optional `models`, `edit_model`, `sizes` (ratio -> tier -> `"WxH"` pixel table when documented, e.g. `{"1:1":{"2K":"2048x2048"},"16:9":{"2K":"2048x1152"}}`, so the workbench ratio and resolution pickers match vendor specs), `custom_protocol`.
    - Video fields (if supported): `video_model`, optional `video_base_url` (only when different from `base_url`), `video_protocol`.
    - Optional `api_key_url` and short `notes`.
 3. Call `propose_custom_channel` with the validated config (provide at least one of `model` or `video_model`). **Never ask the user to paste their API key into chat** — the interactive card collects it locally and writes directly to host credential storage (with a shared-key toggle when both image and video are enabled).

@@ -329,3 +329,37 @@ export function readSafeDotPath(root: unknown, dotPath: string): unknown {
   }
   return current
 }
+
+function collectTemplateStrings(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    out.push(value)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectTemplateStrings(item, out)
+    return
+  }
+  if (isPlainObject(value)) {
+    for (const entry of Object.values(value)) collectTemplateStrings(entry, out)
+  }
+}
+
+/**
+ * Derive frame and reference-image capabilities directly from a declarative
+ * custom video submit body so the workbench and validation stay in sync.
+ */
+export function customVideoProtocolCapabilities(
+  protocol?: CustomVideoProtocol,
+): { frames: 'none' | 'first' | 'first-last'; reference: boolean } | undefined {
+  if (!protocol?.submitBody) return undefined
+  const strings: string[] = []
+  collectTemplateStrings(protocol.submitBody, strings)
+  const has = (token: string) => strings.some(text => text.includes(token))
+  const hasImages = has('{{images}}')
+  const hasFirst = has('{{firstFrame}}') || has('{{first_frame}}') || hasImages
+  const hasLast = has('{{lastFrame}}') || has('{{last_frame}}') || hasImages
+  const hasReference = has('{{reference}}') || hasImages
+  const frames: 'none' | 'first' | 'first-last' = hasFirst && hasLast ? 'first-last' : hasFirst ? 'first' : 'none'
+  if (frames === 'none' && !hasReference) return undefined
+  return { frames, reference: hasReference }
+}

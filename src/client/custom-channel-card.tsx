@@ -31,6 +31,7 @@ export interface CustomChannelProposalData {
   model?: string
   models?: string[]
   editModel?: string
+  sizes?: Record<string, Record<string, string>>
   apiKeyUrl?: string
   customProtocol?: CustomImageProtocol
   videoModel?: string
@@ -269,6 +270,7 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
           model: proposal.model,
           models: [...new Set([proposal.model, ...(proposal.models ?? [])])],
           ...(proposal.editModel !== undefined ? { editModel: proposal.editModel } : {}),
+          ...(proposal.sizes !== undefined ? { sizes: proposal.sizes } : {}),
           ...(proposal.customProtocol !== undefined ? { customProtocol: proposal.customProtocol } : {}),
         }
         if (proposal.customProtocol === undefined) delete updatedChannel.customProtocol
@@ -424,6 +426,9 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
       <div className="dsh-ig-custom-card-meta">
         {hasImage ? <div><strong>{zh ? '图片默认模型' : 'Image model'}：</strong><code>{proposal.model}</code></div> : null}
         {hasImage && proposal.editModel ? <div><strong>{zh ? '图生图模型' : 'Edit model'}：</strong><code>{proposal.editModel}</code></div> : null}
+        {hasImage && proposal.sizes && Object.keys(proposal.sizes).length > 0 ? (
+          <div><strong>{zh ? '支持比例' : 'Supported ratios'}：</strong><code>{Object.keys(proposal.sizes).join(', ')}</code></div>
+        ) : null}
         {hasVideo ? (
           <div>
             <strong>{zh ? '视频默认模型' : 'Video model'}：</strong><code>{proposal.videoModel}</code>

@@ -104,8 +104,19 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const [pick, setPick] = useState<PickTarget>({ slot: 'reference' })
   const [continuations, setContinuations] = useState<Record<number, string>>({})
   const [mode, setMode] = useState<ModeId>()
-  const slotSupported = (channel: { provider?: VideoStudioInput['provider']; model: string } | undefined, slot: Slot) => {
-    const support = videoCapability(channel?.provider, channel?.model)
+  const channelCapability = (channel: { provider?: VideoStudioInput['provider']; model: string; capabilities?: { frames: 'none' | 'first' | 'first-last'; reference: boolean } } | undefined) => {
+    if (channel?.capabilities) {
+      return {
+        duration: { min: 1, max: 99, step: 1 },
+        frames: channel.capabilities.frames,
+        reference: channel.capabilities.reference,
+        imageTypes: ['image/jpeg', 'image/png', 'image/webp'] as const,
+      }
+    }
+    return videoCapability(channel?.provider, channel?.model)
+  }
+  const slotSupported = (channel: { provider?: VideoStudioInput['provider']; model: string; capabilities?: { frames: 'none' | 'first' | 'first-last'; reference: boolean } } | undefined, slot: Slot) => {
+    const support = channelCapability(channel)
     return slot === 'reference' ? support?.reference === true
       : slot === 'lastFrame' ? support?.frames === 'first-last'
       : support !== undefined && support.frames !== 'none'
@@ -365,7 +376,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
       edit(!!next.input.shots)
     } catch (cause) { setFailure((cause as Error).message) }
   }
-  const support = videoCapability(current?.provider, current?.model)
+  const support = channelCapability(current)
   const modeOptions: { id: ModeId; label: string; enabled: boolean; reason: string }[] = [
     { id: 'text', label: zh ? '文生' : 'Text', enabled: true, reason: '' },
     { id: 'first', label: zh ? '首帧' : 'First frame', enabled: support !== undefined && support.frames !== 'none',

@@ -3,6 +3,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { parseImageAttachmentRef } from './reference-image.js'
 import type { VideoProvider, VideoStudioInput } from './shared.js'
 import type { VideoImage } from './video-api.js'
+import type { CustomVideoProtocol } from './custom-video-protocol.js'
 import { frameProblem, supportsVideoReference, videoCapability } from './video-capabilities.js'
 
 type FrameInput = {
@@ -13,9 +14,9 @@ type FrameInput = {
   shots?: VideoStudioInput['shots']
 }
 
-function attachment(value: unknown, label: string, provider: VideoProvider, model: string): ImageAttachmentRef {
+function attachment(value: unknown, label: string, provider: VideoProvider, model: string, customProtocol?: CustomVideoProtocol): ImageAttachmentRef {
   const ref = parseImageAttachmentRef(value)
-  const types = videoCapability(provider, model)?.imageTypes ?? []
+  const types = videoCapability(provider, model, customProtocol)?.imageTypes ?? []
   if (!ref || !ref.attachmentId.trim() || ref.attachmentId.length > 256 || ref.bytes <= 0 || !types.includes(ref.mediaType)) {
     throw new Error(`Invalid video ${label} image`)
   }
@@ -23,13 +24,13 @@ function attachment(value: unknown, label: string, provider: VideoProvider, mode
 }
 
 /** Canonicalize host references before saving. Never accept a file path, URL or inline image. */
-export function videoReference(value: unknown, provider: VideoProvider, model: string) {
-  if (!supportsVideoReference(provider, model)) throw new Error('This video channel does not support reference images')
-  return attachment(value, 'reference', provider, model)
+export function videoReference(value: unknown, provider: VideoProvider, model: string, customProtocol?: CustomVideoProtocol) {
+  if (!supportsVideoReference(provider, model, customProtocol)) throw new Error('This video channel does not support reference images')
+  return attachment(value, 'reference', provider, model, customProtocol)
 }
 
 /** Canonicalize every image of one request, or throw before anything is sent. */
-export function checkVideoFrames(input: FrameInput, provider: VideoProvider, model: string): void {
+export function checkVideoFrames(input: FrameInput, provider: VideoProvider, model: string, customProtocol?: CustomVideoProtocol): void {
   const slots = input.shotFrames
   if (slots !== undefined && (!Array.isArray(slots) || !input.shots || slots.length !== input.shots.length)) {
     throw new Error('Provide exactly one first frame slot per shot')
@@ -37,11 +38,11 @@ export function checkVideoFrames(input: FrameInput, provider: VideoProvider, mod
   const problem = frameProblem(provider, model, {
     first: input.firstFrame !== undefined, last: input.lastFrame !== undefined, reference: input.reference !== undefined,
     shotFrames: slots?.some(slot => slot != null) ?? false, shotCount: input.shots?.length ?? 1,
-  })
+  }, customProtocol)
   if (problem) throw new Error(problem)
-  if (input.firstFrame !== undefined) input.firstFrame = attachment(input.firstFrame, 'first frame', provider, model)
-  if (input.lastFrame !== undefined) input.lastFrame = attachment(input.lastFrame, 'last frame', provider, model)
-  if (slots) input.shotFrames = slots.map(slot => slot == null ? null : attachment(slot, 'first frame', provider, model))
+  if (input.firstFrame !== undefined) input.firstFrame = attachment(input.firstFrame, 'first frame', provider, model, customProtocol)
+  if (input.lastFrame !== undefined) input.lastFrame = attachment(input.lastFrame, 'last frame', provider, model, customProtocol)
+  if (slots) input.shotFrames = slots.map(slot => slot == null ? null : attachment(slot, 'first frame', provider, model, customProtocol))
 }
 
 async function readImage(ctx: Context, ref: ImageAttachmentRef, label: string): Promise<VideoImage> {
@@ -54,8 +55,8 @@ async function readImage(ctx: Context, ref: ImageAttachmentRef, label: string): 
 }
 
 /** Resolve once before scheduling any billable requests, including multi-shot jobs. */
-export async function readVideoReference(ctx: Context, value: unknown, provider: VideoProvider, model: string) {
-  return readImage(ctx, videoReference(value, provider, model), 'reference')
+export async function readVideoReference(ctx: Context, value: unknown, provider: VideoProvider, model: string, customProtocol?: CustomVideoProtocol) {
+  return readImage(ctx, videoReference(value, provider, model, customProtocol), 'reference')
 }
 
 export interface VideoImages {
@@ -67,8 +68,8 @@ export interface VideoImages {
 }
 
 /** Read every image of one request, so no billable request starts before all of them are in hand. */
-export async function readVideoFrames(ctx: Context, input: FrameInput, provider: VideoProvider, model: string): Promise<VideoImages> {
-  checkVideoFrames(input, provider, model)
+export async function readVideoFrames(ctx: Context, input: FrameInput, provider: VideoProvider, model: string, customProtocol?: CustomVideoProtocol): Promise<VideoImages> {
+  checkVideoFrames(input, provider, model, customProtocol)
   const cache = new Map<string, Promise<VideoImage>>()
   const read = (ref: ImageAttachmentRef | null | undefined, label: string) => {
     if (!ref) return undefined

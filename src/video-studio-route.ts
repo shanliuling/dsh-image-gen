@@ -8,6 +8,7 @@ import { getDshWorkspacesFull } from './workspace-save.js'
 import { selectVideoSource, videoSources, videoKey } from './video-sources.js'
 import { videoGalleryHistory, videoHistory } from './video-store.js'
 import { listPending, type PendingClip } from './video-pending.js'
+import { customVideoProtocolCapabilities } from './custom-video-protocol.js'
 import { prepareVideo, resumeVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
 import { STUDIO_OWNER as OWNER, type VideoPlans, type PlanAction } from './video-plans.js'
 
@@ -101,10 +102,16 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
         const tasks = [...jobs.values()].map(describe).concat(plans?.studioJobs() ?? [])
         if (query.has('poll')) return json(res, 200, { tasks })
         const config = current()
-        const channels = await Promise.all(videoSources(config).map(async source => ({
-          id: source.id, provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), label: source.label, model: source.model,
-          configured: source.ready && await videoKey(ctx, source) !== undefined,
-        })))
+        const channels = await Promise.all(videoSources(config).map(async source => {
+          const capabilities = source.provider === 'openai-compat'
+            ? customVideoProtocolCapabilities(source.customProtocol)
+            : undefined
+          return {
+            id: source.id, provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), label: source.label, model: source.model,
+            configured: source.ready && await videoKey(ctx, source) !== undefined,
+            ...(capabilities !== undefined ? { capabilities } : {}),
+          }
+        }))
         let defaultSource = config.videoSource?.trim()
         if (!defaultSource) {
           try { defaultSource = selectVideoSource(config).id } catch { /* No unambiguous default. */ }

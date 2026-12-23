@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   customVideoEndpoint,
+  customVideoProtocolCapabilities,
   renderCustomVideoBody,
   renderCustomVideoPollBody,
   validateCustomVideoProtocol,
 } from '../src/custom-video-protocol.js'
 import { customVideoApi, VideoTaskFailed } from '../src/video-api.js'
 import { validateCustomChannelProposalInput } from '../src/custom-channel-tool.js'
+import { frameProblem, videoCapability } from '../src/video-capabilities.js'
+import { checkVideoFrames } from '../src/video-reference.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -188,5 +191,50 @@ describe('custom-video-protocol', () => {
       label: 'Empty',
       base_url: 'https://api.example.com/v1',
     })).toThrow()
+  })
+
+  it('derives video frame and reference capabilities from custom submitBody placeholders', () => {
+    expect(customVideoProtocolCapabilities(undefined)).toBeUndefined()
+    expect(customVideoProtocolCapabilities({
+      submitBody: { model: '{{model}}', prompt: '{{prompt}}' },
+    })).toBeUndefined()
+    expect(customVideoProtocolCapabilities(siliconFlowVideoProtocol)).toEqual({
+      frames: 'first',
+      reference: false,
+    })
+    expect(customVideoProtocolCapabilities({
+      submitBody: { first: '{{first_frame}}', last: '{{last_frame}}' },
+    })).toEqual({
+      frames: 'first-last',
+      reference: false,
+    })
+    expect(customVideoProtocolCapabilities({
+      submitBody: { ref: '{{reference}}' },
+    })).toEqual({
+      frames: 'none',
+      reference: true,
+    })
+    expect(customVideoProtocolCapabilities({
+      submitBody: { images: '{{images}}' },
+    })).toEqual({
+      frames: 'first-last',
+      reference: true,
+    })
+
+    // Without customProtocol, openai-compat keeps frames/reference disabled.
+    expect(videoCapability('openai-compat', 'any-model')).toBeUndefined()
+    expect(frameProblem('openai-compat', 'any-model', { first: true })).toBeDefined()
+
+    // With customProtocol, capability check and checkVideoFrames allow declared slots.
+    const cap = videoCapability('openai-compat', 'any-model', siliconFlowVideoProtocol)
+    expect(cap?.frames).toBe('first')
+    expect(cap?.reference).toBe(false)
+    expect(frameProblem('openai-compat', 'any-model', { first: true }, siliconFlowVideoProtocol)).toBeUndefined()
+    expect(frameProblem('openai-compat', 'any-model', { first: true, last: true }, siliconFlowVideoProtocol)).toBeDefined()
+    expect(frameProblem('openai-compat', 'any-model', { reference: true }, siliconFlowVideoProtocol)).toBeDefined()
+
+    const ref = { attachmentId: 'att-1', mediaType: 'image/png' as const, bytes: 128, width: 512, height: 512 }
+    expect(() => checkVideoFrames({ firstFrame: ref }, 'openai-compat', 'any-model', siliconFlowVideoProtocol)).not.toThrow()
+    expect(() => checkVideoFrames({ firstFrame: ref }, 'openai-compat', 'any-model')).toThrow()
   })
 })

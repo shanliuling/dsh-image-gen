@@ -2,6 +2,7 @@
 import type { Config } from './config.js'
 import type { CompatEditFormat } from './openai-compatible.js'
 import { isDashScopeImageModel, type StudioOption, type StudioProvider, type StudioWatermark, type StudioWatermarkCapability } from './shared.js'
+import { hasCustomImageProtocol } from './custom-image-protocol.js'
 
 type Mode = 'generate' | 'edit'
 type WatermarkField = 'watermark' | 'watermark_enabled' | 'parameters.watermark'
@@ -99,9 +100,11 @@ export function watermarkProfile(config: Config, provider: StudioProvider, model
 } {
   const capability = (mode: Mode): StudioWatermarkCapability => {
     if (provider === 'seedream' || (provider === 'dashscope' && isDashScopeImageModel(model))) return { status: 'supported' }
-    if (provider === 'openai-compat') return compatWatermarkField(config, mode) === undefined
-      ? { status: 'unknown', reason: mode === 'edit' && configuredField(config.openaiCompatEditExtra) !== undefined ? 'edit-format' : 'channel-unconfirmed' }
-      : { status: 'supported' }
+    if (provider === 'openai-compat') {
+      if (compatWatermarkField(config, mode) !== undefined) return { status: 'supported' }
+      if (hasCustomImageProtocol(config.openaiCompatCustomProtocol)) return { status: 'unavailable', reason: 'no-api-control' }
+      return { status: 'unknown', reason: mode === 'edit' && configuredField(config.openaiCompatEditExtra) !== undefined ? 'edit-format' : 'channel-unconfirmed' }
+    }
     if (provider === 'zhipu') return { status: 'unknown', reason: 'account-unconfirmed' }
     if (provider === 'dashscope') return { status: 'unknown', reason: 'model-unconfirmed' }
     return { status: 'unavailable', reason: 'no-api-control' }

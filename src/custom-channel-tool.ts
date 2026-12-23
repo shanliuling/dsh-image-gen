@@ -24,6 +24,7 @@ export interface CustomChannelProposal {
   model?: string
   models?: string[]
   editModel?: string
+  sizes?: Record<string, Record<string, string>>
   apiKeyUrl?: string
   customProtocol?: CustomImageProtocol
   videoModel?: string
@@ -48,6 +49,7 @@ export interface CustomChannelProposalArgs {
   model?: string | undefined
   models?: string[] | undefined
   edit_model?: string | undefined
+  sizes?: Record<string, Record<string, string>> | undefined
   api_key_url?: string | undefined
   custom_protocol?: Record<string, unknown> | undefined
   video_model?: string | undefined
@@ -95,6 +97,46 @@ function validateApiKeyUrl(raw: string | undefined): string | undefined {
     throw new Error('api_key_url must use https:// without embedded credentials')
   }
   return parsed.toString()
+}
+
+const RATIO_KEY_RE = /^\d+:\d+$/
+const TIER_KEY_RE = /^\d+(?:\.\d+)?K?$/i
+const PIXEL_SIZE_RE = /^(\d{2,5})x(\d{2,5})$/i
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const proto: unknown = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function validateProposalSizes(raw: unknown): Record<string, Record<string, string>> | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainObject(raw)) throw new Error('sizes must be a JSON object mapping ratio to tier pixel sizes')
+  const ratioEntries = Object.entries(raw)
+  if (ratioEntries.length === 0) return undefined
+  if (ratioEntries.length > 20) throw new Error('sizes may define at most 20 ratios')
+  const out: Record<string, Record<string, string>> = {}
+  for (const [ratio, tiersRaw] of ratioEntries) {
+    const cleanRatio = ratio.trim()
+    if (!RATIO_KEY_RE.test(cleanRatio)) throw new Error(`sizes ratio key "${ratio}" must look like "16:9"`)
+    if (!isPlainObject(tiersRaw)) throw new Error(`sizes["${cleanRatio}"] must be an object mapping tier to pixel size`)
+    const tierEntries = Object.entries(tiersRaw)
+    if (tierEntries.length === 0) continue
+    if (tierEntries.length > 6) throw new Error(`sizes["${cleanRatio}"] may define at most 6 resolution tiers`)
+    const cleanTiers: Record<string, string> = {}
+    for (const [tier, sizeRaw] of tierEntries) {
+      const cleanTier = tier.trim()
+      if (!TIER_KEY_RE.test(cleanTier)) throw new Error(`sizes["${cleanRatio}"] tier key "${tier}" must look like "1K", "2K", or "4K"`)
+      if (typeof sizeRaw !== 'string') throw new Error(`sizes["${cleanRatio}"]["${cleanTier}"] must be a string like "1024x1024"`)
+      const cleanSize = sizeRaw.trim()
+      assertNoSecret(cleanSize, `sizes["${cleanRatio}"]["${cleanTier}"]`)
+      const match = PIXEL_SIZE_RE.exec(cleanSize)
+      if (!match) throw new Error(`sizes["${cleanRatio}"]["${cleanTier}"] must match "WxH" pixels (e.g. "2048x1152")`)
+      cleanTiers[cleanTier] = `${match[1]!}x${match[2]!}`
+    }
+    if (Object.keys(cleanTiers).length > 0) out[cleanRatio] = cleanTiers
+  }
+  return Object.keys(out).length === 0 ? undefined : out
 }
 
 /** Validate tool arguments into a safe, normalized image and/or video channel proposal draft. */
@@ -153,6 +195,7 @@ export function validateCustomChannelProposalInput(args: CustomChannelProposalAr
     : undefined
   if (videoBaseURL !== undefined) assertNoSecret(videoBaseURL, 'video_base_url')
 
+  const sizes = validateProposalSizes(args.sizes)
   const apiKeyUrl = validateApiKeyUrl(args.api_key_url)
   const notesRaw = args.notes?.trim()
   const notes = notesRaw && notesRaw.length > 0 ? notesRaw.slice(0, 300) : undefined
@@ -180,6 +223,7 @@ export function validateCustomChannelProposalInput(args: CustomChannelProposalAr
     ...(model !== undefined ? { model } : {}),
     ...(models !== undefined ? { models } : {}),
     ...(editModel !== undefined ? { editModel } : {}),
+    ...(sizes !== undefined ? { sizes } : {}),
     ...(apiKeyUrl !== undefined ? { apiKeyUrl } : {}),
     ...(customProtocol !== undefined ? { customProtocol } : {}),
     ...(videoModel !== undefined ? { videoModel } : {}),
@@ -205,6 +249,11 @@ export function registerCustomChannelTool(ctx: Context): void {
       model: { type: 'string', description: 'Default text-to-image model id. Omit for video-only proposals.' },
       models: { type: 'array', items: { type: 'string' }, description: 'Optional list of recommended image model ids.' },
       edit_model: { type: 'string', description: 'Optional separate image-editing model id.' },
+      sizes: {
+        type: 'object',
+        additionalProperties: true,
+        description: 'Optional supported aspect ratios and pixel resolution tiers for the workbench pickers, mapping ratio ("16:9") to tier ("1K", "2K", "4K") to "WxH" pixels, e.g. {"1:1":{"2K":"2048x2048"},"16:9":{"2K":"2048x1152"}}. Only include when the provider docs specify ratios or pixel dimensions.',
+      },
       api_key_url: { type: 'string', description: 'Optional HTTPS console URL where the user can obtain an API key.' },
       custom_protocol: {
         type: 'object',

@@ -29,7 +29,7 @@ export function buildComparisonTargets(
       const targetQuality = profile.qualityOptions.some(option => option.value === qualityIntent) ? qualityIntent : profile.defaultQuality
       const resolutions = profile.resolutionOptions?.[targetRatio]
       const targetResolution = output && resolutions ? (resolutions.some(option => option.value === output.resolution) ? output.resolution : resolutions[0]?.value) : undefined
-      const targetGenerationQuality = output && profile.provider === 'openai-compat'
+      const targetGenerationQuality = output && profile.provider === 'openai-compat' && generationOptions.length > 0
         ? (generationOptions.some(option => option.value === output.generationQuality) ? output.generationQuality : profile.defaultGenerationQuality ?? PROVIDER_DEFAULT_QUALITY) : undefined
       return {
         profile,
