@@ -17,7 +17,7 @@ import {
 import type { Config } from '../config.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
-import { uiLanguage } from './locale-language.js'
+import { uiLanguage, type UiLanguage } from './locale-language.js'
 import { writeSetting } from './settings-write.js'
 
 const CUSTOM_CHANNEL_PROPOSAL_KIND = 'dsh-custom-channel-proposal'
@@ -590,9 +590,9 @@ export function AskAiCompatGroupHeader({
   title: string
   count: number
   mode: 'image' | 'video'
-  lang: 'zh' | 'en'
+  lang: UiLanguage
 }) {
-  const zh = lang !== 'en'
+  const zh = lang === 'zh'
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)

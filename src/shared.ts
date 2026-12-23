@@ -581,9 +581,50 @@ export const PROVIDER_ENGLISH_NAMES: Record<ImageProvider, string> = {
 }
 
 /** Default channel names are generated in Chinese; show them in the UI language. Names the user typed pass through. */
-export function localizeChannelLabel(label: string, lang: 'zh' | 'en'): string {
-  const match = lang === 'en' ? /^OpenAI 兼容(?: (\d+))?$/.exec(label) : null
-  return match === null ? label : PROVIDER_ENGLISH_NAMES['openai-compat'] + (match[1] === undefined ? '' : ' ' + match[1])
+const COMPAT_CHANNEL_BASE_LABELS: Record<'en' | 'fr' | 'ru', string> = {
+  en: PROVIDER_ENGLISH_NAMES['openai-compat'],
+  fr: 'Compatible OpenAI',
+  ru: 'OpenAI-совместимый',
+}
+
+export const PROVIDER_LOCALIZED_NAMES: Record<'fr' | 'ru', Record<ImageProvider, string>> = {
+  fr: {
+    google: 'Google Gemini',
+    openai: 'OpenAI',
+    'openai-compat': 'Compatible OpenAI',
+    seedream: 'Seedream',
+    dashscope: 'DashScope',
+    xai: 'xAI Grok',
+    zhipu: 'Zhipu GLM',
+    comfyui: 'ComfyUI',
+    'chatgpt-sub': 'Abonnement ChatGPT',
+    'grok-sub': 'Abonnement Grok',
+    'google-sub': 'Abonnement Google',
+  },
+  ru: {
+    google: 'Google Gemini',
+    openai: 'OpenAI',
+    'openai-compat': 'OpenAI-совместимый',
+    seedream: 'Seedream',
+    dashscope: 'DashScope',
+    xai: 'xAI Grok',
+    zhipu: 'Zhipu GLM',
+    comfyui: 'ComfyUI',
+    'chatgpt-sub': 'Подписка ChatGPT',
+    'grok-sub': 'Подписка Grok',
+    'google-sub': 'Подписка Google',
+  },
+}
+
+export function providerDisplayName(provider: ImageProvider, lang: 'zh' | 'en' | 'fr' | 'ru'): string {
+  if (lang === 'fr' || lang === 'ru') return PROVIDER_LOCALIZED_NAMES[lang][provider]
+  return PROVIDER_ENGLISH_NAMES[provider]
+}
+
+export function localizeChannelLabel(label: string, lang: 'zh' | 'en' | 'fr' | 'ru'): string {
+  if (lang === 'zh') return label
+  const match = /^OpenAI 兼容(?: (\d+))?$/.exec(label)
+  return match === null ? label : COMPAT_CHANNEL_BASE_LABELS[lang] + (match[1] === undefined ? '' : ' ' + match[1])
 }
 
 /** Display names for the subscription providers, separate from the BYOK table. */

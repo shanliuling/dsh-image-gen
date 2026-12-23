@@ -15,7 +15,7 @@ import { canUseServerZip, extensionFor, fetchGalleryItemBlob, persistGalleryReco
 import { createZipBlob, downloadBlobUrl, type ZipFileInput } from './browser-image-utils.js'
 import { copyImageBlob, type LocaleService } from './gallery-view.js'
 import { fetchAttachmentBlob } from './image-cache.js'
-import { DICT, usePluginLanguage, type DictKey } from './plugin-i18n.js'
+import { pluginT, usePluginLanguage } from './plugin-i18n.js'
 import { STUDIO_ROUTE, ZIP_PROGRESS_ROUTE, type ImageProvider, type StudioGenerateResponse } from '../shared.js'
 import { canRegenerateProvider, conversationRegenerateRequest, gifOutputRequest } from './conversation-regenerate.js'
 import { GifCardOverlay, GifToolbarDownload, useGifCard } from './gif-card.js'
@@ -334,7 +334,7 @@ function ImageCollectionCard({ results, locale, sessionId, openFile }: {
 
 function PromotedResultNotice({ locale }: { locale?: LocaleService | undefined }) {
   const lang = usePluginLanguage(locale)
-  return <div className="dsh-ig-loading">{DICT[lang].resultShown}</div>
+  return <div className="dsh-ig-loading">{pluginT(lang)('resultShown')}</div>
 }
 
 function galleryRecordForResult(presentation: RasterImageResult, sessionId?: string): GalleryRecord {
@@ -416,16 +416,7 @@ function ImageResultCard({
   const regenerateTextareaRef = useRef<HTMLTextAreaElement>(null)
   const lang = usePluginLanguage(locale)
 
-  const t = (keyName: DictKey, params?: Record<string, string>): string => {
-    const dict = lang === 'en' ? DICT.en : DICT.zh
-    let text: string = dict[keyName] || DICT.zh[keyName] || keyName
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        text = text.replace(`{${k}}`, v)
-      }
-    }
-    return text
-  }
+  const t = pluginT(lang)
 
   const baseGalleryRecord = (presentation: RasterImageResult): GalleryRecord => galleryRecordForResult(presentation, sessionId)
   const revisionGalleryRecord = (revision: ConversationImageRevision): GalleryRecord => ({
@@ -843,7 +834,7 @@ function SvgResultCard({ result, locale, openFile, hidden = false }: {
   hidden?: boolean
 }) {
   const lang = usePluginLanguage(locale)
-  const t = (keyName: DictKey): string => DICT[lang][keyName] || DICT.zh[keyName] || keyName
+  const t = pluginT(lang)
   const markup = result.svg ?? ''
   const [previewOpen, setPreviewOpen] = useState(false)
   const [toast, setToast] = useState<string>()

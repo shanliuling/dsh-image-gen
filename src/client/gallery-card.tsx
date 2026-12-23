@@ -16,6 +16,7 @@ import { copyImageBlob, createImageThumbnail, downloadBlobUrl } from './browser-
 import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
 import type { DictKey } from './gallery-i18n.js'
+import type { UiLanguage } from './locale-language.js'
 import { fetchGalleryItemBlob, galleryDownloadName, shouldPrefetchOriginal } from './gallery-media.js'
 import { formatCardMeta, formatRelativeTime } from './gallery-format.js'
 import { GalleryGifTile } from './gif-gallery.js'
@@ -30,7 +31,7 @@ export interface GalleryCardActions {
 }
 
 export interface GalleryCardProps<T = GalleryItem> {
-  lang: 'zh' | 'en'
+  lang: UiLanguage
   item: T
   index: number
   isManageMode: boolean

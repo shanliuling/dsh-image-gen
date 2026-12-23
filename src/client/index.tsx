@@ -77,10 +77,10 @@ import { saveGalleryItem } from './gallery-store.js'
 import { GalleryViewTab, type GalleryViewTabProps, type LocaleService } from './gallery-view.js'
 import { GeneratedImageCard, GeneratedImagesCard, PromotedImageResultNode, type ImageCardFace } from './image-result-view.js'
 export { GeneratedImageCard, GeneratedImagesCard, PromotedImageResultNode } from './image-result-view.js'
-import { DICT, type DictKey } from './plugin-i18n.js'
+import { pluginT, type DictKey } from './plugin-i18n.js'
 import { PLUGIN_STYLE } from './plugin-style.js'
 import { GIF_STYLE } from './gif-style.js'
-import { uiLanguage } from './locale-language.js'
+import { pickLocaleText, uiLanguage } from './locale-language.js'
 import { createCanvasSessionSelection, startConversationLandings, type CanvasSessions, type CanvasSessionSelection } from './tl/conversation-landings.js'
 import { STUDIO_STYLE } from './studio-style.js'
 import { TL_CSS } from './tl/tl-css.js'
@@ -562,8 +562,8 @@ export function apply(ctx: Context): void {
     id: 'gallery',
     order: 20,
     label: () => {
-      const active = locale?.getSnapshot?.()?.active
-      return uiLanguage(active) === 'en' ? 'Visual Studio' : '视觉创作'
+      const lang = uiLanguage(locale?.getSnapshot?.()?.active)
+      return pickLocaleText(lang, { zh: '视觉创作', en: 'Visual Studio', fr: 'Studio visuel', ru: 'Визуальная студия' })
     },
     inject: () => ({ locale, credentialEvents, selection, onUseCharacterRecipeToSession: useCharacterRecipeInSession }),
   }, GalleryViewTab))
@@ -587,8 +587,8 @@ export function apply(ctx: Context): void {
     id: 'image-gen',
     order: 15,
     label: () => {
-      const active = locale?.getSnapshot?.()?.active
-      return uiLanguage(active) === 'en' ? 'Visual Studio' : '视觉创作'
+      const lang = uiLanguage(locale?.getSnapshot?.()?.active)
+      return pickLocaleText(lang, { zh: '视觉创作', en: 'Visual Studio', fr: 'Studio visuel', ru: 'Визуальная студия' })
     },
   }, ImageGenSidebarIcon))
 
@@ -605,8 +605,8 @@ export function apply(ctx: Context): void {
     (owner) => {
       const sidebarTabs = owner.get('sidebarRightTabs') as SidebarRightTabsFace
       const sidebarTitle = (): string => {
-        const active = locale?.getSnapshot?.()?.active
-        return uiLanguage(active) === 'en' ? 'Image Studio' : '图像工作台'
+        const lang = uiLanguage(locale?.getSnapshot?.()?.active)
+        return pickLocaleText(lang, { zh: '图像工作台', en: 'Image Studio', fr: "Studio d'images", ru: 'Студия изображений' })
       }
       // Stage one - the page type. The guide entry is the only one registered
       // (the shipped guide declares none), so `defaultSeed` lands every new
@@ -1291,16 +1291,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
   }
 
-  const t = (keyName: DictKey, params?: Record<string, string>): string => {
-    const dict = lang === 'en' ? DICT.en : DICT.zh
-    let text: string = dict[keyName] || DICT.zh[keyName] || keyName
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        text = text.replace(`{${k}}`, v)
-      }
-    }
-    return text
-  }
+  const t = pluginT(lang)
   const stateMessages = {
     loading: 'settingsLoading', remote: 'settingsRemote', unavailable: 'settingsUnavailable',
     readOnly: 'settingsReadOnly', incompatible: 'settingsIncompatible',
@@ -1927,7 +1918,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const taken = new Set([...savedVideoRows, ...Object.values(videoRowsState)].map(row => videoLabelKey(row.label)))
     let number = 2
     while (taken.has(videoLabelKey('OpenAI 兼容 ' + number))) number++
-    const label = localizeChannelLabel('OpenAI 兼容 ' + number, lang === 'en' ? 'en' : 'zh')
+    const label = localizeChannelLabel('OpenAI 兼容 ' + number, lang)
     const row = videoRowsFromSettings({ videoChannels: { [id]: { label, model: '', baseURL: '' } } })[id]!
     setVideoChannelFilter('all')
     setVideoRowsState(current => ({ ...current, [id]: { ...row, draftOnly: true, dirty: true, expanded: true } }))
@@ -2446,7 +2437,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               <span className="dsh-ig-label">{t('compatPresets')}</span>
               <div className="dsh-ig-row-buttons">
                 {OPENAI_COMPAT_PRESETS.map(preset => {
-                  const presetLabel = lang === 'en' ? preset.label : (preset.labelZh ?? preset.label)
+                  const presetLabel = lang === 'zh' ? (preset.labelZh ?? preset.label) : preset.label
                   return (
                     <button
                       key={preset.id}
@@ -2981,7 +2972,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const target = compatChannelRowKey(channel.id)
     const row = rows[target]!
     const badge = badgeOf('openai-compat', channel)
-    const name = localizeChannelLabel(channel.label, lang === 'en' ? 'en' : 'zh')
+    const name = localizeChannelLabel(channel.label, lang)
     return (
       <div key={target} className="dsh-ig-provider-row dsh-ig-compat-channel-row">
         <div className="dsh-ig-provider-head-row">
@@ -3163,7 +3154,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const showVideoName = (row: { id: string; label: string }) => {
     const name = row.label.trim() || 'OpenAI 兼容'
     const saved = savedVideoRows.find(source => source.id === row.id)
-    return localizeChannelLabel(saved?.label === name ? displayLabels.get(row.id) ?? name : name, lang === 'en' ? 'en' : 'zh')
+    return localizeChannelLabel(saved?.label === name ? displayLabels.get(row.id) ?? name : name, lang)
   }
   const videoSourceIssue = (source: typeof savedVideoRows[number] | undefined): DictKey | undefined => {
     if (!source) return 'videoDefaultRemoved'
@@ -3247,7 +3238,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             title={group.title}
             count={entries.length}
             mode={settingsTab === 'video' ? 'video' : 'image'}
-            lang={lang === 'en' ? 'en' : 'zh'}
+            lang={lang}
           />
         ) : (
           <div className="dsh-ig-provider-group-head">

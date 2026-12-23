@@ -11,10 +11,10 @@ import {
 } from '../character-reference-contract.js'
 import { fetchCharacterReferenceImage } from './character-reference-cache.js'
 import { fetchCharacterReferenceCatalog } from './character-reference-catalog.js'
-import { uiLanguage } from './locale-language.js'
+import { uiLanguage, type UiLanguage } from './locale-language.js'
 import type { LocaleService } from './gallery-view.js'
 
-type Language = 'zh' | 'en'
+type Language = UiLanguage
 
 const COPY = {
   zh: {
@@ -136,7 +136,8 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
   }, [])
 
   const t = (key: CopyKey, values?: Record<string, string>): string => {
-    let value: string = COPY[language][key] ?? COPY.zh[key]
+    const copy = language === 'zh' ? COPY.zh : COPY.en
+    let value: string = copy[key] ?? COPY.en[key]
     for (const [name, replacement] of Object.entries(values ?? {})) value = value.replace(`{${name}}`, replacement)
     return value
   }
@@ -303,7 +304,7 @@ export const CharacterReferenceView: FC<CharacterReferenceViewProps> = ({ locale
           {KIND_ORDER.map(slot => {
             const item = selection[slot]
             return <div key={slot} className={`dsh-ig-character-slot ${item ? 'has-item' : ''}`}>
-              <div className="dsh-ig-character-slot-label"><strong>{t(slot)}</strong><span>{COPY[language].labels[slot]}</span></div>
+              <div className="dsh-ig-character-slot-label"><strong>{t(slot)}</strong><span>{(language === 'zh' ? COPY.zh : COPY.en).labels[slot]}</span></div>
               {item ? <>
                 <div className="dsh-ig-character-slot-media"><CharacterReferenceImage item={item} selection={selection} /></div>
                 <div className="dsh-ig-character-slot-foot"><span title={item.title}>{item.title}</span><button type="button" aria-label={t('close')} onClick={() => clearSlot(slot)}><X size={13} /></button></div>

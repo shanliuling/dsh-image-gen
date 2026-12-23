@@ -1,6 +1,6 @@
 import { imageResultsFromMeta } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
-import { uiLanguage } from './locale-language.js'
+import { uiLanguage, type UiLanguage } from './locale-language.js'
 
 export type SessionPanelActivityStatus = 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
 export interface SessionPanelActivityItem {
@@ -47,16 +47,18 @@ export interface ActivitySessions {
 export type ImageActivityTextKey = 'generate_image' | 'generate_images' | 'edit_image' | 'decompose_image_layers' | 'title'
 export type ImageActivityText = (key: ImageActivityTextKey) => string
 
-const TEXT = {
+const TEXT: Record<UiLanguage, Record<ImageActivityTextKey, string>> = {
   zh: { generate_image: '生成图片', generate_images: '批量生成', edit_image: '编辑图片', decompose_image_layers: '拆分图层', title: '图像生成' },
   en: { generate_image: 'Generate image', generate_images: 'Generate images', edit_image: 'Edit image', decompose_image_layers: 'Split layers', title: 'Image generation' },
-} as const
+  fr: { generate_image: 'Générer une image', generate_images: 'Générer des images', edit_image: 'Modifier l’image', decompose_image_layers: 'Séparer les calques', title: 'Génération d’images' },
+  ru: { generate_image: 'Создать изображение', generate_images: 'Создать несколько изображений', edit_image: 'Редактировать изображение', decompose_image_layers: 'Разделить на слои', title: 'Генерация изображений' },
+}
 
-export function imageActivityText(lang: 'zh' | 'en'): ImageActivityText {
+export function imageActivityText(lang: UiLanguage): ImageActivityText {
   return key => TEXT[lang][key]
 }
 
-function localeLang(locale: LocaleService | undefined): 'zh' | 'en' {
+function localeLang(locale: LocaleService | undefined): UiLanguage {
   return uiLanguage(locale?.getSnapshot?.().active)
 }
 
@@ -146,7 +148,7 @@ export function createImageGenerationActivity(options: { sessions: ActivitySessi
     title: () => imageActivityText(localeLang(locale))('title'),
     observe(sessionId) {
       let cachedEntries: readonly EventEntry[] | undefined
-      let cachedLang: 'zh' | 'en' | undefined
+      let cachedLang: UiLanguage | undefined
       let cachedItems: readonly SessionPanelActivityItem[] = []
       const currentEntries = (): readonly EventEntry[] => sessions.binding(sessionId)?.eventSource.getSnapshot().entries ?? EMPTY_ENTRIES
       return {
