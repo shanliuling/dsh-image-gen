@@ -5,6 +5,7 @@ import { fetchGalleryItemBlob, galleryFileStem } from './gallery-media.js'
 import { downloadGif } from './gif-card.js'
 import { GifPlayerBar } from './gif-controls.js'
 import { gifT, type GifT } from './gif-i18n.js'
+import type { UiLanguage } from './locale-language.js'
 import { GifDownloadMenu } from './gif-menus.js'
 import { GifStage, useGifPlayer, type GifPlayer } from './gif-player.js'
 
@@ -20,7 +21,7 @@ export function galleryGifUrl(item: GalleryItem): string | undefined {
  * while the pointer is on the tile. The thumbnail stays underneath, so a slow
  * or missing original never blanks the tile, and drags still start from it.
  */
-export function GalleryGifTile({ item, lang, hovered }: { item: GalleryItem; lang: 'zh' | 'en'; hovered: boolean }) {
+export function GalleryGifTile({ item, lang, hovered }: { item: GalleryItem; lang: UiLanguage; hovered: boolean }) {
   const url = galleryGifUrl(item)
   const [failedUrl, setFailedUrl] = useState<string>()
   if (url === undefined) return null
@@ -41,7 +42,7 @@ export interface GalleryGifPreview {
  * are at hand. An original that is gone falls back to the still attachment,
  * which the gallery's own image shows.
  */
-export function useGalleryGifPreview(item: GalleryItem | null, lang: 'zh' | 'en'): GalleryGifPreview | undefined {
+export function useGalleryGifPreview(item: GalleryItem | null, lang: UiLanguage): GalleryGifPreview | undefined {
   const [loaded, setLoaded] = useState<{ item: GalleryItem; blob: Blob }>()
   const itemRef = useRef(item)
   itemRef.current = item

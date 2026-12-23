@@ -1,3 +1,4 @@
+import type { UiLanguage } from './locale-language.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, Clapperboard, Copy, Download, Film, Layers, LoaderCircle, Play, RefreshCw, Sparkles, PanelsTopLeft, ArrowLeft, RotateCw } from 'lucide-react'
 import { IMPORT_ROUTE, imageUrlFor, previewUrlFor, thumbUrlFor, VIDEO_RATIOS, videoUrl, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioTask } from '../shared.js'
@@ -28,7 +29,7 @@ function Elapsed({ task }: { task: VideoStudioTask }) {
 }
 
 interface StudioProps {
-  lang: 'zh' | 'en'
+  lang: UiLanguage
   initialImage?: VideoStudioInput['reference']
   initialPrompt?: string
   initialSource?: { asset: VideoHistoryAsset; parentId?: string }

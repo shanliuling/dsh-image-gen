@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { LocaleService } from './gallery-view.js'
-import { uiLanguage } from './locale-language.js'
+import { lookupLocaleText, uiLanguage, type LocaleDictionary, type UiLanguage } from './locale-language.js'
+import { pluginFr } from './locales/plugin-fr.js'
+import { pluginRu } from './locales/plugin-ru.js'
 
-export const DICT = {
+const PLUGIN_BASE = {
   zh: {
     title: '图像生成',
     description: '配置各 Provider 的 Key 与模型，并选择默认 Provider。',
@@ -643,10 +645,20 @@ export const DICT = {
   },
 } as const
 
-export type DictKey = keyof typeof DICT.zh
+export type DictKey = keyof typeof PLUGIN_BASE.zh
 
-export function usePluginLanguage(locale: LocaleService | undefined): 'en' | 'zh' {
-  const [lang, setLang] = useState<'en' | 'zh'>(() => uiLanguage(locale?.getSnapshot?.()?.active))
+export const DICT: LocaleDictionary<DictKey> = {
+  ...PLUGIN_BASE,
+  fr: pluginFr,
+  ru: pluginRu,
+}
+
+export function pluginT(lang: UiLanguage): (key: DictKey, values?: Record<string, string>) => string {
+  return (key, values) => lookupLocaleText(DICT, lang, key, values)
+}
+
+export function usePluginLanguage(locale: LocaleService | undefined): UiLanguage {
+  const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.()?.active))
   useEffect(() => locale?.subscribe?.(() => {
     setLang(uiLanguage(locale?.getSnapshot?.()?.active))
   }), [locale])

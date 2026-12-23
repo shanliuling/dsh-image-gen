@@ -17,7 +17,7 @@ import {
 import type { Config } from '../config.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
-import { uiLanguage } from './locale-language.js'
+import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.js'
 import { writeSetting } from './settings-write.js'
 
 const CUSTOM_CHANNEL_PROPOSAL_KIND = 'dsh-custom-channel-proposal'
@@ -590,9 +590,9 @@ export function AskAiCompatGroupHeader({
   title: string
   count: number
   mode: 'image' | 'video'
-  lang: 'zh' | 'en'
+  lang: UiLanguage
 }) {
-  const zh = lang !== 'en'
+  const zh = lang === 'zh'
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
@@ -643,12 +643,12 @@ export function AskAiCompatGroupHeader({
           {copied ? (
             <>
               <Check size={13} aria-hidden="true" />
-              <span>{zh ? '已复制，去对话粘贴' : 'Copied! Paste in chat'}</span>
+              <span>{pickLocaleText(lang, { zh: '已复制，去对话粘贴', en: 'Copied! Paste in chat', fr: 'Copié ! Collez dans le chat', ru: 'Скопировано! Вставьте в чат' })}</span>
             </>
           ) : (
             <>
               <Sparkles size={13} aria-hidden="true" />
-              <span>{zh ? '让 AI 自动适配新渠道' : 'Ask AI to add provider'}</span>
+              <span>{pickLocaleText(lang, { zh: '让 AI 自动适配新渠道', en: 'Ask AI to add provider', fr: "Demander à l'IA d'ajouter un canal", ru: 'Попросить ИИ добавить канал' })}</span>
             </>
           )}
         </button>

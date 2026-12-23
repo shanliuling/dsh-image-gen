@@ -5,9 +5,9 @@ import { videoQuotaExhausted, videoUrl, type VideoAsset, type VideoStudioInput }
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
 import { syncGalleryVideos, type GalleryVideo } from './gallery-store.js'
-import { uiLanguage } from './locale-language.js'
+import { uiLanguage, type UiLanguage } from './locale-language.js'
 
-type Language = 'zh' | 'en'
+type Language = UiLanguage
 interface VideoState { film?: VideoAsset; assets: readonly VideoAsset[]; seq: number }
 
 function validAsset(asset?: VideoAsset): asset is VideoAsset {

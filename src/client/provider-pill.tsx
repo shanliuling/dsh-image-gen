@@ -3,7 +3,7 @@
  * and its video source can share a key while keeping separate selections.
  */
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { uiLanguage } from './locale-language.js'
+import { lookupLocaleText, uiLanguage, type LocaleDictionary, type UiLanguage } from './locale-language.js'
 import { Check, Image as ImageIcon, Video } from 'lucide-react'
 import {
   CLOUD_IMAGE_PROVIDERS,
@@ -77,7 +77,7 @@ export interface ProviderPillFace {
   credentialEvents?: PillCredentialEvents | undefined
 }
 
-const PILL_DICT = {
+const PILL_BASE = {
   zh: {
     pillLabel: '生图',
     menuTitle: '默认生成模型',
@@ -134,12 +134,70 @@ const PILL_DICT = {
   },
 } as const
 
-type PillDictKey = keyof typeof PILL_DICT.zh
+type PillDictKey = keyof typeof PILL_BASE.zh
+
+const PILL_DICT: LocaleDictionary<PillDictKey> = {
+  ...PILL_BASE,
+  fr: {
+    pillLabel: 'Image',
+    menuTitle: 'Modèles par défaut',
+    image: 'Image',
+    video: 'Vidéo',
+    videoEmpty: 'Configurez un modèle vidéo et des identifiants dans les paramètres.',
+    videoLoad: 'Chargement des canaux vidéo…',
+    videoError: 'Impossible de charger les canaux vidéo. Rouvrez le menu pour réessayer.',
+    videoMissing: "L'ancien canal vidéo a été supprimé. Choisissez-en un autre.",
+    videoDisabled: 'Le canal vidéo par défaut est désactivé. Activez son workflow ou choisissez-en un autre.',
+    videoIncomplete: "Vérifiez l'URL et le modèle ou workflow dans les paramètres.",
+    videoKeyMissing: 'Ajoutez une clé pour le canal vidéo par défaut ou choisissez-en un autre.',
+    videoUnavailable: 'Configuration incomplète',
+    selectVideo: 'Choisir vidéo',
+    keyConfigured: 'Clé configurée',
+    keyMissing: 'Aucune clé',
+    noKeyNeeded: 'Sans clé',
+    noWorkflow: 'Aucun workflow',
+    subNoKey: 'Abonnement',
+    subSignedIn: 'Connecté',
+    subSignedOut: 'Déconnecté',
+    subStatusUnknown: 'Inconnu',
+    readOnly: 'Paramètres en lecture seule',
+    switchFailed: 'Changement échoué',
+    writeRejected: 'Paramètre non enregistré. Réessayez.',
+    noneReady: 'Aucun fournisseur d’image prêt. Ajoutez une clé ou connectez un abonnement.',
+  },
+  ru: {
+    pillLabel: 'Фото',
+    menuTitle: 'Модели по умолчанию',
+    image: 'Изображение',
+    video: 'Видео',
+    videoEmpty: 'Укажите модель видео и ключ в настройках плагина.',
+    videoLoad: 'Загрузка видеоканалов…',
+    videoError: 'Не удалось загрузить видеоканалы. Откройте меню ещё раз.',
+    videoMissing: 'Прежний видеоканал удалён. Выберите другой.',
+    videoDisabled: 'Видеоканал по умолчанию отключён. Включите его или выберите другой.',
+    videoIncomplete: 'Проверьте адрес и модель или воркфлоу в настройках.',
+    videoKeyMissing: 'Добавьте ключ для видеоканала по умолчанию или выберите другой.',
+    videoUnavailable: 'Не настроено',
+    selectVideo: 'Выбрать видео',
+    keyConfigured: 'Ключ настроен',
+    keyMissing: 'Нет ключа',
+    noKeyNeeded: 'Ключ не нужен',
+    noWorkflow: 'Нет воркфлоу',
+    subNoKey: 'Подписка',
+    subSignedIn: 'Вход выполнен',
+    subSignedOut: 'Не выполнен',
+    subStatusUnknown: 'Неизвестно',
+    readOnly: 'Настройки только для чтения',
+    switchFailed: 'Не удалось переключить',
+    writeRejected: 'Настройка не сохранена. Повторите попытку.',
+    noneReady: 'Нет готовых провайдеров. Добавьте ключ или войдите в подписку в настройках.',
+  },
+}
 
 /** Provider row names, per locale. Brand words stay untranslated; only the
  * qualifier ("订阅" / "Sub") localizes, so the pill and the menu agree with the
  * settings card in both languages. */
-const PILL_PROVIDER_LABELS: Record<'zh' | 'en', Record<ImageProvider, string>> = {
+const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = {
   zh: {
     google: 'Gemini',
     openai: 'OpenAI',
@@ -165,6 +223,32 @@ const PILL_PROVIDER_LABELS: Record<'zh' | 'en', Record<ImageProvider, string>> =
     'chatgpt-sub': 'ChatGPT Sub',
     'grok-sub': 'Grok Sub',
     'google-sub': 'Google Sub',
+  },
+  fr: {
+    google: 'Gemini',
+    openai: 'OpenAI',
+    'openai-compat': 'Compatible OpenAI',
+    seedream: 'Seedream',
+    dashscope: 'DashScope',
+    xai: 'Grok',
+    zhipu: 'Zhipu GLM',
+    comfyui: 'ComfyUI',
+    'chatgpt-sub': 'Abo ChatGPT',
+    'grok-sub': 'Abo Grok',
+    'google-sub': 'Abo Google',
+  },
+  ru: {
+    google: 'Gemini',
+    openai: 'OpenAI',
+    'openai-compat': 'OpenAI-совместимый',
+    seedream: 'Seedream',
+    dashscope: 'DashScope',
+    xai: 'Grok',
+    zhipu: 'Zhipu GLM',
+    comfyui: 'ComfyUI',
+    'chatgpt-sub': 'Подписка ChatGPT',
+    'grok-sub': 'Подписка Grok',
+    'google-sub': 'Подписка Google',
   },
 }
 
@@ -300,7 +384,7 @@ export function pillButtonLabel(provider: ImageProvider, providerLabel: string, 
 /** One fixed-position provider menu anchored to the pill button. */
 export function ImageProviderPill(props: ProviderPillFace) {
   const [snapshot, setSnapshot] = useState(() => props.scope.getSnapshot())
-  const [lang, setLang] = useState<'zh' | 'en'>(() => uiLanguage(props.locale?.getSnapshot?.()?.active))
+  const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(props.locale?.getSnapshot?.()?.active))
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<'image' | 'video'>('image')
   const [video, setVideo] = useState<Pick<VideoStudioState, 'channels' | 'defaultSource'> | null>()
@@ -405,7 +489,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
     return () => { active = false }
   }, [open, keyTick, tab])
 
-  const t = (keyName: PillDictKey): string => (lang === 'en' ? PILL_DICT.en : PILL_DICT.zh)[keyName]
+  const t = (keyName: PillDictKey): string => lookupLocaleText(PILL_DICT, lang, keyName)
 
   const current = snapshot.value?.provider ?? 'google'
   const currentChannel = current === 'openai-compat' ? resolveOpenAICompatChannel(snapshot.value ?? {}) : undefined

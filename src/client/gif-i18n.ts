@@ -1,8 +1,12 @@
+import { lookupLocaleText, type LocaleDictionary, type UiLanguage } from './locale-language.js'
+import { gifFr } from './locales/gif-fr.js'
+import { gifRu } from './locales/gif-ru.js'
+
 /**
  * Copy for the GIF player and the card's saved-file opener, kept apart from
  * the plugin dictionary so this UI ships as its own files.
  */
-export const GIF_TEXT = {
+const GIF_BASE = {
   zh: {
     gifBadge: 'GIF 动图',
     openInSidebar: '在右侧栏打开',
@@ -171,13 +175,15 @@ export const GIF_TEXT = {
   },
 } as const
 
-export type GifTextKey = keyof typeof GIF_TEXT.zh
+export type GifTextKey = keyof typeof GIF_BASE.zh
 export type GifT = (key: GifTextKey, params?: Record<string, string>) => string
 
-export function gifT(lang: 'zh' | 'en'): GifT {
-  return (key, params) => {
-    let text: string = GIF_TEXT[lang][key]
-    for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, value)
-    return text
-  }
+export const GIF_TEXT: LocaleDictionary<GifTextKey> = {
+  ...GIF_BASE,
+  fr: gifFr,
+  ru: gifRu,
+}
+
+export function gifT(lang: UiLanguage): GifT {
+  return (key, params) => lookupLocaleText(GIF_TEXT, lang, key, params)
 }

@@ -3,6 +3,7 @@
  * tldraw draw strokes while the request itself is composited locally so
  * pixels outside the painted region remain byte-identical to the original.
  */
+import type { UiLanguage } from '../locale-language.js'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import {
@@ -60,7 +61,7 @@ export interface CanvasEraseTarget {
 }
 
 export interface CanvasEraseContextValue {
-  lang: 'zh' | 'en'
+  lang: UiLanguage
   editTarget?: CanvasEraseTarget | undefined
   editTargetRef: { current: CanvasEraseTarget | undefined }
   sessionActive: boolean
@@ -452,7 +453,7 @@ function RunningOverlay({ x, y, width, height, startedAt, label, copy, onCancel 
 export function CanvasEraseInFront() {
   const editor = useEditor()
   const { lang, editTarget, editTargetRef, setSessionActive } = useContext(CanvasEraseTargetContext)
-  const copy = COPY[lang]
+  const copy = lang === 'zh' ? COPY.zh : COPY.en
   const [phase, setPhase] = useState<ErasePhase>('idle')
   const [errorMessage, setErrorMessage] = useState('')
   const [errorTitle, setErrorTitle] = useState('')
