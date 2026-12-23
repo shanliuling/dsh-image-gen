@@ -243,7 +243,7 @@ describe('settings card credential actions', () => {
   it('shows grouped configured channels first and reveals local channels with All', () => {
     const form = formHarness('zh')
     expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription'])
-    form.channelFilter('全部 12')
+    form.channelFilter('全部 13')
     expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription', 'local'])
     form.videoTab()
     expect(form.channelGroupIds()).toEqual(['native', 'compat'])
