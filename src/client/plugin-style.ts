@@ -446,4 +446,28 @@ button.dsh-ig-video-parts:is(:hover,:focus-visible){background:var(--dsw-alias-b
 :has(> [data-conversation-scroll]:has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar))) > [class*="widthHandle"],
 :has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar)) [class*="widthHandle"],
 .root:has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar)) [class*="widthHandle"]{display:none!important}
+
+/* Custom channel proposal card rendered in chat. */
+.dsh-ig-custom-card{display:grid;gap:10px;max-width:520px;padding:14px 16px;border:1px solid var(--dsw-alias-border-l2,#dfe3ea);border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,inherit);font-size:13px;line-height:1.5}
+.dsh-ig-custom-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dsh-ig-custom-card-title{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}
+.dsh-ig-custom-card-url{font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280);word-break:break-all}
+.dsh-ig-custom-card-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dsh-ig-custom-card-meta{display:grid;gap:4px;font-size:12.5px}
+.dsh-ig-custom-card-meta code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;padding:1px 5px;border-radius:4px;background:var(--dsw-alias-bg-layer-2,#f1f5f9)}
+.dsh-ig-custom-card-details summary{cursor:pointer;font-size:12px;color:var(--dsw-alias-label-secondary,#64748b)}
+.dsh-ig-custom-card-details pre{margin:6px 0 0;padding:8px 10px;max-height:220px;overflow:auto;border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f8fafc);border:1px solid var(--dsw-alias-border-l2,#e2e8f0);font-size:11.5px;line-height:1.45}
+.dsh-ig-custom-card-preview{display:flex;align-items:center;gap:10px}
+.dsh-ig-custom-card-preview img{border-radius:8px;border:1px solid var(--dsw-alias-border-l2,#e2e8f0);object-fit:contain;background:#fff}
+.dsh-ig-custom-card-error{display:grid;gap:8px;padding:10px;border-radius:8px;background:rgba(239,68,68,.06);border:1px solid rgba(239,68,68,.25)}
+
+/* Inline AI setup guide under OpenAI-compatible channel group headers. */
+.dsh-ig-ai-trigger{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 10px}
+.dsh-ig-ai-trigger-copied{color:#047857;border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.1)}
+.dsh-ig-ai-guide{display:grid;gap:8px;margin:8px 0 10px;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2,#d7dbe0);border-radius:10px;background:var(--dsw-alias-bg-layer-2,#f8fafc);font-size:12.5px;line-height:1.5}
+.dsh-ig-ai-guide-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dsh-ig-ai-guide-steps{margin:0;padding-left:18px;display:grid;gap:3px;color:var(--dsw-alias-label-secondary,#475569)}
+.dsh-ig-ai-guide-steps code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;padding:1px 4px;border-radius:4px;background:var(--dsw-alias-bg-layer-2,#e2e8f0)}
+.dsh-ig-ai-guide-preview{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;resize:none;background:var(--dsw-alias-bg-layer-3,#f1f5f9);color:var(--dsw-alias-label-secondary,#64748b)}
+.dsh-ig-ai-guide-preview:disabled{opacity:.72;cursor:not-allowed;background:var(--dsw-alias-bg-layer-3,#f1f5f9);border-style:dashed}
 `

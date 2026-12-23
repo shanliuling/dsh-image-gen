@@ -7,6 +7,7 @@ import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
 import { arkOutputBody, seedreamGeneratesTransparent, seedreamRejectsOutputFormat, seedreamSupportsOutputFormat, type ArkOutputOptions } from './shared.js'
+import { customImageEndpoint, extractCustomImage, parseImageDimensions, renderCustomImageBody, type CustomImageProtocol } from './custom-image-protocol.js'
 
 const ERROR_LIMIT = 4096
 
@@ -81,7 +82,48 @@ export async function generateOpenAICompatibleImage(input: WithProviderTransport
    * edit format, so every other relay keeps today's request shape untouched.
    */
   asyncImages?: boolean
+  /** Optional declarative JSON template override for `openai-compat` channels. */
+  customProtocol?: CustomImageProtocol
 }): Promise<GeneratedCompatibleImage> {
+  if (
+    input.provider === 'openai-compat'
+    && input.asyncImages !== true
+    && input.customProtocol !== undefined
+    && (input.customProtocol.generateBody !== undefined || input.customProtocol.generatePath !== undefined)
+  ) {
+    const endpoint = customImageEndpoint(input.baseURL, input.customProtocol.generatePath ?? 'images/generations')
+    const dims = parseImageDimensions(input.size)
+    const requestBody: Record<string, unknown> = input.customProtocol.generateBody !== undefined
+      ? {
+          ...renderCustomImageBody(input.customProtocol.generateBody, {
+            model: input.model,
+            prompt: input.prompt,
+            ...(input.size !== undefined ? { size: input.size } : {}),
+            ...(dims.ratio !== undefined ? { ratio: dims.ratio } : {}),
+            ...(dims.width !== undefined ? { width: dims.width } : {}),
+            ...(dims.height !== undefined ? { height: dims.height } : {}),
+            ...(input.quality !== undefined ? { quality: input.quality } : {}),
+          }),
+          ...(input.extraBody ?? {}),
+        }
+      : {
+          ...(input.model ? { model: input.model } : {}),
+          prompt: input.prompt,
+          ...(input.size === undefined ? {} : { size: input.size }),
+          ...(input.quality === undefined ? {} : { quality: input.quality }),
+          ...(input.extraBody ?? {}),
+        }
+    const response = await guardedFetch(`${input.provider} image request`, input.signal, () => (input.transport?.fetch ?? fetch)(endpoint, {
+      method: 'POST', redirect: 'error', signal: input.signal,
+      headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    }), input.apiKey)
+    return parseImageResponse(response, input.provider, {
+      ...input,
+      acceptSvg: input.extraBody?.output_format === 'svg',
+      customProtocol: input.customProtocol,
+    })
+  }
   if (input.asyncImages === true) {
     return runModelScopeAsyncTask({
       ...input,
@@ -174,7 +216,35 @@ export async function editOpenAICompatibleImage(input: WithProviderTransport & {
    * aspect_ratio/resolution pair.
    */
   extraBody?: Readonly<Record<string, unknown>>
+  /** Optional declarative JSON template override for custom image editing APIs. */
+  customProtocol?: CustomImageProtocol
 }): Promise<GeneratedCompatibleImage> {
+  if (input.customProtocol?.editBody !== undefined) {
+    const endpoint = customImageEndpoint(input.baseURL, input.customProtocol.editPath ?? 'images/generations')
+    const dataUrls = input.sourceImages.map(toDataUrl)
+    const dims = parseImageDimensions(input.size)
+    const body: Record<string, unknown> = {
+      ...renderCustomImageBody(input.customProtocol.editBody, {
+        model: input.model,
+        prompt: input.prompt,
+        ...(input.size !== undefined ? { size: input.size } : {}),
+        ...(dims.ratio !== undefined ? { ratio: dims.ratio } : {}),
+        ...(dims.width !== undefined ? { width: dims.width } : {}),
+        ...(dims.height !== undefined ? { height: dims.height } : {}),
+        ...(input.quality !== undefined ? { quality: input.quality } : {}),
+        ...(dataUrls[0] !== undefined ? { image: dataUrls[0] } : {}),
+        images: dataUrls,
+      }),
+      ...(input.editExtra ?? {}),
+      ...(input.extraBody ?? {}),
+    }
+    const response = await guardedFetch('openai-compat image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(endpoint, {
+      method: 'POST', redirect: 'error', signal: input.signal,
+      headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }), input.apiKey)
+    return parseImageResponse(response, 'openai-compat', { ...input, customProtocol: input.customProtocol })
+  }
   if (input.editFormat === 'modelscopeAsync') {
     // ModelScope edits through the same async generations endpoint (#140):
     // references ride the JSON body as `image_url`, never multipart /edits.
@@ -358,6 +428,7 @@ interface ImageResponseOptions extends WithProviderTransport {
   apiKey?: string
   strictImageDownloads?: boolean
   acceptSvg?: boolean
+  customProtocol?: CustomImageProtocol
 }
 
 /**
@@ -555,7 +626,7 @@ async function parseImageResponse(
   if (!response.ok) throw new Error(`${provider} image request failed (${response.status}): ${redactSecrets(text, input.apiKey).slice(0, ERROR_LIMIT)}${outputFormatRejectionHint(response.status, text)}`)
   let payload: unknown
   try { payload = JSON.parse(text) } catch { throw new Error(`${provider} image request returned invalid JSON`) }
-  const image = firstImage(payload)
+  const image = extractCustomImage(payload, input.customProtocol) ?? firstImage(payload)
   if (image === undefined) {
     // ModelScope's generations endpoint answers even a plain sync request —
     // with or without the async header, on generation and JSON edits alike —

@@ -5,7 +5,7 @@ import { providerTransport } from './provider-transport.js'
 import { VIDEO_PROVIDER_NAMES, mergeComfyUIPrompt, type VideoProvider } from './shared.js'
 import { videoCredentialConflictMessage, videoCredentialConflicts, videoDisplayLabels, videoKeyRef, videoRows } from './video-config.js'
 import { usableVideoWorkflow } from './comfyui-workflow.js'
-import { openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
+import { customVideoApi, openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
 import { comfyVideoApi } from './video-comfyui.js'
 import { klingApi } from './video-kling.js'
 import { omniApi } from './video-omni.js'
@@ -64,7 +64,9 @@ export function videoSources(config: Config): VideoSource[] {
           transport: provider === 'kling' ? undefined : providerTransport(config.providerProxies, provider),
         }
         switch (provider) {
-          case 'openai-compat': return openaiVideoApi(options)
+          case 'openai-compat': return row.customProtocol !== undefined
+            ? customVideoApi({ ...options, protocol: row.customProtocol })
+            : openaiVideoApi(options)
           case 'seedream': return seedanceApi(options)
           case 'dashscope': return wanApi(options)
           case 'kling': return klingApi(options)
