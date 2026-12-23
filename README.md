@@ -426,6 +426,26 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 
 ---
 
+## 赞助商与合作伙伴
+
+本项目会展示已明确披露的赞助商与合作链接。点击这些链接可能为项目维护提供支持，使用完全自愿，也不会影响插件功能或 Provider 选择。优惠、奖励和服务条款以赞助商当前页面为准。
+
+### OpenDesign Router
+
+[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef) 是 OpenAI 兼容的多模态模型网关。插件设置中提供快捷预设，可以填入它的接口地址和推荐模型。这个链接属于项目推广链接，通过该链接使用服务可能支持本项目持续维护。
+
+### ModelGo
+
+[ModelGo](https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme) 是一站式 AI 模型聚合平台，一个 API Key 即可调用 Claude、GPT、Gemini、DeepSeek 等热门模型和图片、语音、视频多模态模型。赞助商当前宣传注册即享 5 折 DeepSeek V4.1 Flash 1214，首次充值最高可享 25 美元奖励，具体活动以 ModelGo 页面为准。
+
+<div align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-image-gen&ad_group_id=readme">
+    <img src="docs/assets/readme/modelgo-sponsor.webp" alt="ModelGo 赞助商宣传图" width="100%" />
+  </a>
+</div>
+
+---
+
 ## 数据与隐私
 
 - **BYOK**：API Key 通过 DSH Credentials 服务保存，设置页不会回显 Key 明文。

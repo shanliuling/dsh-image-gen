@@ -23,6 +23,18 @@
 
 > 火山方舟于 2026-11-24 下线 `doubao-seedream-5-0-260128`（插件原默认）、`doubao-seedream-5-0-lite-260128` 与 `doubao-seedream-4-5-251128`；设置里保存的这些型号会自动改用当前默认的 `doubao-seedream-5-5-261028`，清晰度为 1K / 1.5K / 2K。
 
+## OpenDesign Router（OpenAI 兼容快捷预设）
+
+[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef) 是 OpenAI 兼容的多模态模型网关，可用一个 API Key 调用多种主流生图与编辑模型（如 `nano-banana-3`、`seedream-5.5`、`gpt-image-2`）。
+
+- **快捷配置**：在插件设置中展开「OpenAI 兼容（中转站）」（或点 `+` 新增兼容渠道），点击快捷预设中的 **OpenDesign Router**，即可一键填充接口地址与推荐模型；再填入 API Key 并保存即可。
+- **手动参数**：
+  - Base URL：`https://amr-link.open-design.ai/v1`
+  - 推荐模型：`nano-banana-3`、`seedream-5.5`、`gpt-image-2`（点击「拉取模型」可获取完整可用列表）
+  - 获取 API Key：[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef)
+
+> 注：以上 OpenDesign Router 链接为项目推广链接，通过该链接订阅可支持本项目持续维护；你也可以在 OpenAI 兼容渠道中自由配置任意其他网关或官方直连。
+
 ## 生成视频
 
 需要支持 Jobs 和文件附件的 DSH 0.3。视频模型填在“视频生成”设置页的独立渠道中，每行单独保存视频 API Key 和接口地址。旧版视频字段仍可作为迁移兼容值读取，推荐使用“从图片配置复制凭据”完成迁移。视频生成可能单独计费。

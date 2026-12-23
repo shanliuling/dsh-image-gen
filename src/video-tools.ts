@@ -8,7 +8,7 @@ import { redactSecrets } from './redact.js'
 import { type VideoStudioInput, VIDEO_PROVIDERS, videoQuotaExhausted, type VideoAsset, type VideoProvider, type VideoStudioTask } from './shared.js'
 import { connectFailure, transientFailure, videoRatio, VideoTaskFailed, type VideoApi, type VideoRequest } from './video-api.js'
 import { mergeVideos } from './video-film.js'
-import { readVideoReference } from './video-reference.js'
+import { readVideoFrames, type VideoImages } from './video-reference.js'
 import { durationRange, validateTimings } from './video-plan.js'
 import { parameterWarnings } from './video-mp4.js'
 import { providerTransport } from './provider-transport.js'
@@ -41,6 +41,8 @@ interface Jobs {
 
 export interface VideoTask {
   reference?: VideoStudioInput['reference']
+  firstFrame?: VideoStudioInput['firstFrame']
+  lastFrame?: VideoStudioInput['lastFrame']
   jobId?: string
   quotaFailure?: PromiseWithResolvers<void>
   clips?: VideoAsset[]
@@ -252,6 +254,7 @@ async function generate(ctx: Context, config: Config, api: VideoApi, task: Video
       ...(task.channel ? { channel: task.channel } : {}), ...(task.sourceKeyRef ? { keyRef: task.sourceKeyRef } : {}),
       ...(request.size ? { size: request.size } : {}), ...(request.seconds ? { seconds: request.seconds } : {}),
       ...(task.reference ? { reference: task.reference } : {}), ...(task.workspaceId ? { workspaceId: task.workspaceId } : {}),
+      ...(task.firstFrame ? { firstFrame: task.firstFrame } : {}), ...(task.lastFrame ? { lastFrame: task.lastFrame } : {}),
       ...(task.shot ? { shot: task.shot } : {}), ...(target ? { target } : {}), ...(task.planId ? { planId: task.planId } : {}),
     }).catch(() => {
       // The paid task is already running upstream. Keep tracking it in this process.
@@ -348,6 +351,9 @@ export function videoTasks<T extends VideoTask = VideoTask>(ctx: Context) {
 
 interface VideoInput {
   reference?: VideoStudioInput['reference']
+  firstFrame?: VideoStudioInput['firstFrame']
+  lastFrame?: VideoStudioInput['lastFrame']
+  shotFrames?: VideoStudioInput['shotFrames']
   shotSeconds?: number[]
   reuse?: ReadonlyMap<number, VideoAsset>
   workspaceId?: string
@@ -388,8 +394,8 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
   if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)
-  const reference = args.reference !== undefined ? await readVideoReference(ctx, args.reference, source.provider, model) : undefined
-  return videoRunner(ctx, config, owner, source, stored, model, args, reference)
+  const frames = await readVideoFrames(ctx, args, source.provider, model)
+  return videoRunner(ctx, config, owner, source, stored, model, args, frames)
 }
 
 /**
@@ -419,16 +425,18 @@ export async function resumeVideo(ctx: Context, config: Config, owner: string, i
     ...(head.workspaceId ? { workspaceId: head.workspaceId } : {}), ...(head.planId ? { planId: head.planId } : {}),
     ...(work.film ? { shots: work.film.shots, ...(work.film.shotSeconds ? { shotSeconds: work.film.shotSeconds } : {}) } : {}),
     ...(persist ? { persist } : {}),
-  }, undefined, work)
+  }, { shotFrames: [] }, work)
 }
 
 // One runner serves a fresh submission and a resumed task. With `resume`, every
 // step tracks recorded upstream tasks and no request is submitted.
 function videoRunner(ctx: Context, config: Config, owner: string, source: VideoSource, key: string, model: string,
-  args: VideoInput, reference: VideoRequest['reference'], resume?: PendingWork) {
+  args: VideoInput, frames: VideoImages, resume?: PendingWork) {
   const shots = args.shots
   const makeTask = (known?: { id: string; createdAt: number }): VideoTask => ({
     ...(args.reference ? { reference: args.reference } : {}),
+    ...(args.firstFrame ? { firstFrame: args.firstFrame } : {}),
+    ...(args.lastFrame ? { lastFrame: args.lastFrame } : {}),
     ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}), provider: source.provider,
     ...(source.channel ? { channel: source.channel } : {}), ...(args.size ? { size: args.size.trim() } : {}),
     ...(args.planId ? { planId: args.planId } : {}),
@@ -441,7 +449,9 @@ function videoRunner(ctx: Context, config: Config, owner: string, source: VideoS
     task.quotaFailure = Promise.withResolvers<void>()
   }
   const request: VideoRequest | undefined = resume ? undefined
-    : { ...(reference ? { reference } : {}), prompt: source.prompt(args.prompt, model), model, extra: source.extra, ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}) }
+    : { ...(frames.reference ? { reference: frames.reference } : {}), ...(frames.firstFrame ? { firstFrame: frames.firstFrame } : {}),
+      ...(frames.lastFrame ? { lastFrame: frames.lastFrame } : {}),
+      prompt: source.prompt(args.prompt, model), model, extra: source.extra, ...(args.size ? { size: args.size.trim() } : {}), ...(args.seconds ? { seconds: args.seconds } : {}) }
   return { task, run }
 
   // One DSH job owns the whole story. Only the provider sees a request per shot.
@@ -492,6 +502,8 @@ function videoRunner(ctx: Context, config: Config, owner: string, source: VideoS
         }
         const clip = makeTask(known)
         clip.shot = { filmId: task.id, shotIndex: index + 1, shotCount: plan.length }
+        const shotFrame = args.shotFrames?.[index] ?? args.firstFrame
+        if (shotFrame) clip.firstFrame = shotFrame
         const timeout = AbortSignal.timeout(source.timeoutMs)
         const signal = AbortSignal.any([timeout, cancel])
         try {
@@ -500,7 +512,9 @@ function videoRunner(ctx: Context, config: Config, owner: string, source: VideoS
           } else {
             const prompt = source.prompt(args.prompt.trim() + '\n' + plan[index]!.trim(), model)
             const seconds = args.shotSeconds?.[index]
-            await generate(ctx, config, source.api(key, model, signal), clip, { ...request!, prompt, ...(seconds ? { seconds: String(seconds) } : {}) }, signal, cancel,
+            const frame = frames.shotFrames[index]
+            await generate(ctx, config, source.api(key, model, signal), clip, { ...request!, prompt,
+              ...(frame ? { firstFrame: frame } : {}), ...(seconds ? { seconds: String(seconds) } : {}) }, signal, cancel,
               () => {}, root)
           }
           completed[index] = clip.asset!
@@ -602,6 +616,8 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       model: { type: 'string', description: 'Optional video model override. With provider=comfyui, the name of an imported workflow.' },
       size: { type: 'string', description: 'Aspect ratio or dimensions, e.g. 9:16. Use the same value for clips that will be joined.' },
       seconds: { type: 'string', description: 'Duration per clip in seconds, e.g. 8. For shots this applies to EACH clip, not the total.' },
+      first_frame: { type: 'object', additionalProperties: true, description: 'Exact first frame: the host image attachment reference of an image already in this conversation. Never a file path or URL. Only for channels that take frames.' },
+      last_frame: { type: 'object', additionalProperties: true, description: 'Exact last frame, with first_frame. Only a single clip can end on one.' },
       path: { type: 'string', description: 'Optional relative .mp4 export path inside the workspace.' },
     },
     output: submittedOutput(),
@@ -614,8 +630,12 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       }
       const session = exec.agent?.session.header
       const workspace = session?.id && (await getDshWorkspacesFull()).find(ws => ws.sessionIds.includes(session.id))
+      const { first_frame: firstFrame, last_frame: lastFrame, ...rest } = args
       const { task, run } = await prepareVideo(ctx, current(), owner, {
-        ...args, ...(workspace ? { workspaceId: workspace.workspaceId } : {}),
+        // Both are validated as host attachment references before anything is sent.
+        ...rest, ...(firstFrame !== undefined ? { firstFrame: firstFrame as unknown as VideoStudioInput['firstFrame'] } : {}),
+        ...(lastFrame !== undefined ? { lastFrame: lastFrame as unknown as VideoStudioInput['lastFrame'] } : {}),
+        ...(workspace ? { workspaceId: workspace.workspaceId } : {}),
       })
       exec.signal.throwIfAborted()
       for (const [id, item] of tasks) if (item.finishedAt && task.createdAt - item.finishedAt > VIDEO_TIMEOUT_MS) tasks.delete(id)

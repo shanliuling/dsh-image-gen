@@ -87,6 +87,12 @@ export const VIDEO_PROVIDER_NAMES: Record<Exclude<VideoProvider, 'openai-compat'
 export interface VideoStudioInput {
   /** One image shared by all shots. The provider decides how to use it. */
   reference?: ImageAttachmentRef
+  /** Exact first frame of a single clip, or of every shot that has no slot of its own. */
+  firstFrame?: ImageAttachmentRef
+  /** Exact last frame. Only a single clip can end on one. */
+  lastFrame?: ImageAttachmentRef
+  /** One first frame per shot, `null` where a shot uses the shared frame or none. */
+  shotFrames?: (ImageAttachmentRef | null)[]
   shots?: string[]
   shotSeconds?: number[]
   workspaceId?: string
@@ -973,6 +979,51 @@ export const API_KEY_CONSOLE_URLS: Partial<Record<ImageProvider, string>> = {
   xai: 'https://console.x.ai/team/default/api-keys',
   zhipu: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',
   imagineart: 'https://platform.imagine.art/docs',
+}
+
+export interface OpenAICompatPreset {
+  readonly id: string
+  readonly label: string
+  readonly baseURL: string
+  readonly defaultModel: string
+  readonly models: readonly string[]
+  readonly apiKeyConsoleURL: string
+}
+
+/**
+ * Optional one-click presets for OpenAI-compatible image relays.
+ * Users can still enter any custom relay URL and model list freely.
+ */
+export const OPENAI_COMPAT_PRESETS: readonly OpenAICompatPreset[] = [
+  {
+    id: 'opendesign-router',
+    label: 'OpenDesign Router',
+    baseURL: 'https://amr-link.open-design.ai/v1',
+    defaultModel: 'nano-banana-3',
+    models: ['nano-banana-3', 'seedream-5.5', 'gpt-image-2'],
+    apiKeyConsoleURL: 'https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef',
+  },
+] as const
+
+/** Normalize an HTTPS OpenAI-compatible endpoint for stable comparisons. */
+export function openAICompatEndpointIdentity(baseURL: string | undefined): string | undefined {
+  const trimmed = baseURL?.trim()
+  if (!trimmed) return undefined
+  try {
+    const url = new URL(trimmed)
+    if (url.protocol.toLowerCase() !== 'https:') return undefined
+    const path = url.pathname.replace(/\/+$/u, '') || '/'
+    return `${url.origin.toLowerCase()}${path}`
+  } catch {
+    return undefined
+  }
+}
+
+/** Return the matching OpenAI-compatible relay preset for a base URL, if any. */
+export function matchOpenAICompatPreset(baseURL: string | undefined): OpenAICompatPreset | undefined {
+  const identity = openAICompatEndpointIdentity(baseURL)
+  if (identity === undefined) return undefined
+  return OPENAI_COMPAT_PRESETS.find(preset => openAICompatEndpointIdentity(preset.baseURL) === identity)
 }
 
 export const DEFAULT_BASE_URLS: Record<ImageProvider, string> = {

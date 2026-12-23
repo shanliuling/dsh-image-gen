@@ -5,9 +5,16 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { running, studioEntries, studioSelection, useStudioVideos, planRequest, usePlanStatus, videoInputFromAsset, videoRequest } from './video-studio-state.js'
 import { VideoClipStrip, VideoThumbnail } from './video-view.js'
 import { VIDEO_STUDIO_STYLE } from './video-studio-style.js'
+import { FrameGrabFailure, grabVideoFrame } from './frame-grab.js'
 
-import { supportsVideoReference, durationRange, inputError, sameShot, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
-import { DurationPicker, ShotBoard, repartition } from './video-board.js'
+import { durationRange, inputError, sameShot, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
+import { videoCapability } from '../video-capabilities.js'
+import { lintStoryboard } from '../video-lint.js'
+import { DurationPicker, ShotBoard, repartition, type ShotFrames } from './video-board.js'
+
+type Slot = 'reference' | 'firstFrame' | 'lastFrame'
+type ModeId = 'text' | 'first' | 'first-last' | 'reference'
+type PickTarget = { slot: Slot } | { shot: number }
 
 function Elapsed({ task }: { task: VideoStudioTask }) {
   const [now, setNow] = useState(Date.now)
@@ -92,23 +99,60 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
     && JSON.stringify(t.shotSeconds) === JSON.stringify(shotSeconds))
   const pendingChange = custom !== undefined && Number(custom) !== total
   const reference = draft.reference
+  const image = reference ?? draft.firstFrame ?? draft.lastFrame
   const [unreadable, setUnreadable] = useState('')
+  const [pick, setPick] = useState<PickTarget>({ slot: 'reference' })
+  const [continuations, setContinuations] = useState<Record<number, string>>({})
+  const [mode, setMode] = useState<ModeId>()
+  const slotSupported = (channel: { provider?: VideoStudioInput['provider']; model: string } | undefined, slot: Slot) => {
+    const support = videoCapability(channel?.provider, channel?.model)
+    return slot === 'reference' ? support?.reference === true
+      : slot === 'lastFrame' ? support?.frames === 'first-last'
+      : support !== undefined && support.frames !== 'none'
+  }
+  const slotMode: ModeId = reference ? 'reference' : draft.lastFrame ? 'first-last'
+    : draft.firstFrame || draft.shotFrames?.some(Boolean) ? 'first' : 'text'
+  // An explicit choice stays until the draft holds an image it cannot take.
+  const modeKept = mode === undefined ? false
+    : mode === 'text' ? slotMode === 'text'
+    : mode === 'reference' ? slotMode === 'reference' || slotMode === 'text'
+    : mode === 'first' ? slotMode === 'first' || slotMode === 'text'
+    : slotMode !== 'reference' && !draft.shotFrames?.some(Boolean)
+  const frameMode: ModeId = modeKept ? mode! : slotMode
+  const modeMissing = frameMode === 'first-last' ? !draft.lastFrame
+    : frameMode === 'first' ? !draft.firstFrame && !draft.shotFrames?.some(Boolean)
+    : frameMode === 'reference' ? !reference : false
+  const slotLabel = (slot: Slot) => slot === 'reference' ? (zh ? '参考图' : 'reference images')
+    : slot === 'firstFrame' ? (zh ? '首帧' : 'a first frame') : (zh ? '尾帧' : 'a last frame')
   function fallbackImage(img: HTMLImageElement) {
-    if (!reference) return
-    const src = imageUrlFor(reference)
-    if (img.getAttribute('src') === src) setUnreadable(reference.attachmentId)
+    if (!image) return
+    const src = imageUrlFor(image)
+    if (img.getAttribute('src') === src) setUnreadable(image.attachmentId)
     else img.src = src
   }
-  const referenceIssue = !reference ? '' : !['image/png', 'image/jpeg', 'image/webp'].includes(reference.mediaType)
-    ? zh ? '请使用 PNG、JPEG 或 WebP 参考图。' : 'Use a PNG, JPEG or WebP reference.'
-    : reference.attachmentId === unreadable ? zh ? '参考图加载失败，请移除后重新选择。' : 'Remove and reselect the unavailable image.'
-    : channels && !supportsVideoReference(current?.provider, current?.model)
-      ? zh ? '请切换到 Google 原生 Gemini Omni 1.2 Flash，或移除参考图。' : 'Choose native Google Gemini Omni 1.2 Flash or remove the reference.'
-      : ''
-  const ready = !referenceIssue && current?.configured && !invalid && !pendingChange && !submitting && !referenceBusy && !duplicate && !error
+  const slotIssue = (slot: Slot) => {
+    const value = draft[slot]
+    if (!value) return ''
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(value.mediaType)) return zh ? '请使用 PNG、JPEG 或 WebP 图片。' : 'Use a PNG, JPEG or WebP image.'
+    if (value.attachmentId === unreadable) return zh ? '图片加载失败，请移除后重新选择。' : 'Remove and reselect the unavailable image.'
+    if (channels && !slotSupported(current, slot)) {
+      const capable = channels.filter(channel => channel.configured && slotSupported(channel, slot)).map(channel => channel.label)
+      const label = slotLabel(slot)
+      return capable.length
+        ? (zh ? '请切换到支持' + label + '的渠道：' : 'Choose a channel that supports ' + label + ': ') + capable.join(zh ? '、' : ', ') + (zh ? '，或移除该图片。' : ', or remove the image.')
+        : (zh ? '当前渠道不支持' + label + '，请移除该图片。' : 'This channel does not support ' + label + '. Remove the image.')
+    }
+    return ''
+  }
+  const combinationIssue = reference && (draft.firstFrame || draft.lastFrame)
+    ? (zh ? '首帧或尾帧不能和参考图同时使用。' : 'A first or last frame cannot be combined with a reference image.')
+    : draft.lastFrame && !draft.firstFrame ? (zh ? '尾帧需要同时提供首帧。' : 'A last frame needs a first frame as well.')
+    : draft.lastFrame && shots ? (zh ? '尾帧只适用于单段视频，请改用每镜首帧。' : 'A last frame needs a single clip. Give each shot its own first frame.') : ''
+  const imageIssue = slotIssue('reference') || slotIssue('firstFrame') || slotIssue('lastFrame') || combinationIssue
+  const ready = !imageIssue && !modeMissing && current?.configured && !invalid && !pendingChange && !submitting && !referenceBusy && !duplicate && !error
   const clips = useMemo(() => studioEntries(items, latest ? [latest, ...tasks] : tasks), [items, latest, tasks])
   const { entry, partIndex } = studioSelection(clips, selected, partId)
-  const showReference = !!reference && !selected
+  const showReference = !!image && !selected
   const clip = entry ?? (onReturn || showReference ? undefined : clips[0])
   const task = clip?.task
   const parts = clip?.parts
@@ -141,14 +185,24 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
     change({ ...draft, prompt: text })
     editor.current?.focus()
   }
-  async function addReferenceFile(file: File | undefined) {
+  async function uploadImage(file: File): Promise<ImageAttachmentRef> {
+    const form = new FormData()
+    form.append('images', file, file.name || 'video-image.' + file.type.slice('image/'.length))
+    const response = await fetch(IMPORT_ROUTE, { method: 'POST', credentials: 'same-origin', body: form })
+    if (!response.ok) throw new Error('HTTP ' + String(response.status))
+    const payload = await response.json() as { images?: { attachment?: ImageAttachmentRef }[] }
+    const attachment = payload.images?.[0]?.attachment
+    if (!attachment) throw new Error(zh ? '图片上传失败，请重试。' : 'The image could not be uploaded. Try again.')
+    return attachment
+  }
+  async function addReferenceFile(file: File | undefined, target: PickTarget = { slot: 'reference' }) {
     if (!file || referenceBusy || lock.current) return
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       setFailure(zh ? '请选择 PNG、JPEG 或 WebP 图片。' : 'Choose a PNG, JPEG, or WebP image.')
       return
     }
     if (file.size <= 0 || file.size > 10 * 1024 * 1024) {
-      setFailure(zh ? '参考图不能超过 10MB。' : 'The reference image must be 10 MB or smaller.')
+      setFailure(zh ? '图片不能超过 10MB。' : 'The image must be 10 MB or smaller.')
       return
     }
     lock.current = true
@@ -156,27 +210,68 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
     setFailure('')
     const uploadStart = { provider: draft.provider, channel: draft.channel, size: draft.size }
     try {
-      const form = new FormData()
-      form.append('images', file, file.name || 'video-reference.' + file.type.slice('image/'.length))
-      const response = await fetch(IMPORT_ROUTE, { method: 'POST', credentials: 'same-origin', body: form })
-      if (!response.ok) throw new Error('HTTP ' + String(response.status))
-      const payload = await response.json() as { images?: { attachment?: ImageAttachmentRef }[] }
-      const reference = payload.images?.[0]?.attachment
-      if (!reference) throw new Error(zh ? '参考图上传失败，请重试。' : 'The reference image could not be uploaded. Try again.')
-      const refChannel = channels?.find(channel => channel.configured && supportsVideoReference(channel.provider, channel.model))
-      const ratio = reference.width === reference.height ? '16:9' : reference.width > reference.height ? '16:9' : '9:16'
-      const latest = draftRef.current
-      const next = { ...latest, reference, ...(latest.size === uploadStart.size ? { size: ratio } : {}) }
-      const latestChannel = channels?.find(channel => channel.id === (latest.provider === 'openai-compat' ? 'openai-compat:' + latest.channel : latest.provider))
-      if (refChannel && uploadStart.provider === latest.provider && uploadStart.channel === latest.channel
-        && !supportsVideoReference(latestChannel?.provider, latestChannel?.model)) {
+      const attachment = await uploadImage(file)
+      const ratio = attachment.width === attachment.height ? '16:9' : attachment.width > attachment.height ? '16:9' : '9:16'
+      const now = draftRef.current
+      if ('shot' in target) {
+        const frames = [...now.shotFrames ?? (now.shots ?? []).map(() => null)]
+        frames[target.shot] = attachment
+        change({ ...now, shotFrames: frames })
+        return
+      }
+      const slot = target.slot
+      const next: VideoStudioInput = { ...now }
+      next[slot] = attachment
+      if (now.size === uploadStart.size) next.size = ratio
+      const refChannel = channels?.find(channel => channel.configured && slotSupported(channel, slot))
+      const latestChannel = channels?.find(channel => channel.id === (now.provider === 'openai-compat' ? 'openai-compat:' + now.channel : now.provider))
+      if (refChannel && uploadStart.provider === now.provider && uploadStart.channel === now.channel
+        && !slotSupported(latestChannel, slot)) {
         delete next.channel
         Object.assign(next, { provider: refChannel.provider, ...(refChannel.channel ? { channel: refChannel.channel } : {}) })
       }
       change(next)
       setSelected('')
     } catch (cause) {
-      setFailure((cause as Error).message || (zh ? '参考图上传失败，请重试。' : 'Reference upload failed.'))
+      setFailure((cause as Error).message || (zh ? '图片上传失败，请重试。' : 'Image upload failed.'))
+    } finally {
+      setReferenceBusy(false)
+      lock.current = false
+    }
+  }
+  const previousClip = (index: number) => latest?.clips?.find(clip => clip.shotIndex === index)
+  const staleFrame = (index: number) => continuations[index] !== undefined && previousClip(index)?.id !== continuations[index]
+  function frameFailure(cause: unknown): string {
+    const code = cause instanceof FrameGrabFailure ? cause.code : ''
+    if (code === 'cross-origin') return zh ? '视频不在当前站点，无法抽帧。' : 'The video is not on this origin, so its frames cannot be read.'
+    if (code === 'size') return zh ? '抽出的画面超过 10MB，无法保存。' : 'The frame is larger than 10 MB.'
+    if (code === 'load' || code === 'seek') return zh ? '视频加载或定位超时，请重试。' : 'The video did not load or seek in time. Try again.'
+    return (cause as Error).message || (zh ? '抽帧失败。' : 'Could not read a frame.')
+  }
+  function setShotFrame(index: number, attachment: ImageAttachmentRef | null) {
+    const now = draftRef.current
+    const frames = [...now.shotFrames ?? (now.shots ?? []).map(() => null)]
+    frames[index] = attachment
+    change({ ...now, shotFrames: frames })
+  }
+  // Manual continuation: read the last frame of the previous shot's finished clip.
+  async function continueFromPrevious(index: number) {
+    const source = previousClip(index)
+    if (!source) {
+      setFailure(zh ? '上一镜还没有生成完成。' : 'The previous shot is not finished yet.')
+      return
+    }
+    if (referenceBusy || lock.current) return
+    lock.current = true
+    setReferenceBusy(true)
+    setFailure('')
+    try {
+      const { blob } = await grabVideoFrame(videoUrl(source.id))
+      const attachment = await uploadImage(new File([blob], 'shot-' + (index + 1) + '-tail.jpg', { type: blob.type }))
+      setShotFrame(index, attachment)
+      setContinuations(current => ({ ...current, [index]: source.id }))
+    } catch (cause) {
+      setFailure(frameFailure(cause))
     } finally {
       setReferenceBusy(false)
       lock.current = false
@@ -194,7 +289,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
         .map(item => item.getAsFile()).find((item): item is File => item !== null)
       if (!image) return
       event.preventDefault()
-      void addReferenceFile(image)
+      void addReferenceFile(image, frameMode === 'first-last' ? { slot: draft.firstFrame ? 'lastFrame' : 'firstFrame' } : frameMode === 'first' ? { slot: 'firstFrame' } : { slot: 'reference' })
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
@@ -270,6 +365,63 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
       edit(!!next.input.shots)
     } catch (cause) { setFailure((cause as Error).message) }
   }
+  const support = videoCapability(current?.provider, current?.model)
+  const modeOptions: { id: ModeId; label: string; enabled: boolean; reason: string }[] = [
+    { id: 'text', label: zh ? '文生' : 'Text', enabled: true, reason: '' },
+    { id: 'first', label: zh ? '首帧' : 'First frame', enabled: support !== undefined && support.frames !== 'none',
+      reason: zh ? '当前渠道不支持首帧图生视频。' : 'This channel does not support a first frame.' },
+    { id: 'first-last', label: zh ? '首尾帧' : 'First + last', enabled: support?.frames === 'first-last' && !shots,
+      reason: shots ? (zh ? '首尾帧只适用于单段视频。' : 'A last frame needs a single clip.')
+        : (zh ? '当前渠道不支持尾帧。' : 'This channel does not support a last frame.') },
+    { id: 'reference', label: zh ? '参考图' : 'Reference', enabled: support?.reference === true,
+      reason: zh ? '当前渠道不支持参考图。' : 'This channel does not support reference images.' },
+  ]
+  const chosen = modeOptions.find(option => option.id === frameMode)
+  const modeReason = chosen && !chosen.enabled ? chosen.reason : ''
+  const slots = (['reference', 'firstFrame', 'lastFrame'] as const).filter(slot => draft[slot])
+  const missingSlot: Slot | undefined = frameMode === 'first-last' ? (draft.lastFrame ? undefined : 'lastFrame')
+    : frameMode === 'first' ? (draft.firstFrame ? undefined : 'firstFrame')
+    : reference ? undefined : 'reference'
+  const slotTitle = (slot: Slot) => slot === 'reference'
+    ? (shots ? (zh ? '所有分镜共用参考图' : 'Reference for all shots') : (zh ? '视频参考图' : 'Video reference'))
+    : slot === 'firstFrame' ? (shots ? (zh ? '未单独设置首帧的分镜共用' : 'Shared first frame') : (zh ? '首帧' : 'First frame'))
+    : (zh ? '尾帧' : 'Last frame')
+  const slotHint = (slot: Slot) => slot === 'reference' ? (zh ? '生成时随提示词发送，不锁定首帧' : 'Sent with your prompt. First frame may vary.')
+    : slot === 'firstFrame' ? (zh ? '这一段从这张图开始。' : 'The clip starts on this image.')
+    : (zh ? '这一段在这张图结束。' : 'The clip ends on this image.')
+  function chooseMode(id: ModeId) {
+    setMode(id)
+    const { reference: _reference, firstFrame: _firstFrame, lastFrame: _lastFrame, shotFrames, ...rest } = draftRef.current
+    const carried = draftRef.current.reference ?? draftRef.current.firstFrame
+    const next: VideoStudioInput = { ...rest }
+    if (id === 'first' && shotFrames) next.shotFrames = shotFrames
+    if (carried && id === 'reference') next.reference = carried
+    if (carried && (id === 'first' || id === 'first-last')) next.firstFrame = carried
+    change(next)
+  }
+  function removeSlot(slot: Slot) {
+    const next: VideoStudioInput = { ...draft }
+    delete next[slot]
+    change(next)
+  }
+  function clearShotFrame(index: number) {
+    setShotFrame(index, null)
+    setContinuations(current => {
+      const { [index]: _dropped, ...rest } = current
+      return rest
+    })
+  }
+  const issues = useMemo(() => lintStoryboard(input, range), [input, range])
+  const shotFrames: ShotFrames = {
+    supported: support !== undefined && support.frames !== 'none',
+    busy: referenceBusy,
+    frameOf: index => draft.shotFrames?.[index] ?? draft.firstFrame,
+    upload: index => { setPick({ shot: index }); referenceInput.current?.click() },
+    fromPrevious: index => { void continueFromPrevious(index) },
+    canContinue: index => !!previousClip(index),
+    clear: clearShotFrame,
+    stale: staleFrame,
+  }
   const multiTimes = splitDuration(range, total || Math.max(10, range.min * 2), 2) ?? [range.min, range.min]
   const props = { zh, input: draft, range, update: change }
 
@@ -302,7 +454,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
           <header><b><PanelsTopLeft size={16}/>{zh ? '镜头设计' : 'Shots'}</b>
             {clip && <button type="button" onClick={() => edit(false)}><Play size={14}/>{zh ? '查看作品' : 'Preview'}</button>}
           </header>
-          <ShotBoard {...props} reused={reused}/>
+          <ShotBoard {...props} reused={reused} frames={shotFrames} issues={issues}/>
         </> : <>
         <header>
           <b><Film size={16} />{showReference ? zh ? '参考图预览' : 'Reference' : zh ? '视频预览' : 'Preview'}</b>
@@ -313,7 +465,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
           {asset && <a href={videoUrl(asset.id) + '&download=1'} download={'video-' + asset.id + '.mp4'}><Download size={15} />{zh ? '下载' : 'Download'}</a>}
         </header>
         <div className="ig-vs-stage">
-          {showReference ? <img key={reference.attachmentId} className="ig-vs-still" src={previewUrlFor(reference)} onError={e => fallbackImage(e.currentTarget)} alt={zh ? '视频参考图' : 'Video reference'} />
+          {showReference ? <img key={image!.attachmentId} className="ig-vs-still" src={previewUrlFor(image!)} onError={e => fallbackImage(e.currentTarget)} alt={zh ? '视频参考图' : 'Video reference'} />
             : asset ? <video key={asset.id} src={videoUrl(asset.id)} controls playsInline preload="metadata" aria-label={asset.prompt} onError={() => setBroken(asset.id)} />
             : task ? <div className="ig-vs-message" role="status">
               {running(task) ? <LoaderCircle className="ig-vs-spin" size={34} /> : <AlertCircle size={34} />}
@@ -382,6 +534,8 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
           }}>{zh ? '撤销' : 'Undo'}</button>
         </div>}
         <div className="ig-vs-settings">
+          <input ref={referenceInput} type="file" accept="image/png,image/jpeg,image/webp" hidden
+            onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void addReferenceFile(file, pick) }} />
           <div className="ig-modes">
             <button type="button" aria-pressed={!shots} onClick={() => change(repartition(draft, total ? [Math.min(total, range.max)] : [], zh))}>
               <Film size={15}/>{zh ? '单段' : 'Single'}</button>
@@ -399,29 +553,33 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
             : !current && channels.length > 1
             ? zh ? '请为本次生成选择视频渠道，或在设置中指定默认渠道。' : 'Choose a video channel for this request or set a default in settings.'
             : zh ? '请在插件设置中为一个渠道或厂商填写视频模型、地址和 API Key。' : 'Set a video model, address and API key for a channel or provider in the plugin settings.'}</div>}
-          {reference && <>
-            <div className="ig-vs-reference">
-              <button type="button" title={zh ? '预览参考图' : 'Preview reference'} onClick={() => { select(''); edit(false) }}>
-                <img key={reference.attachmentId} src={thumbUrlFor(reference, 128)} alt={zh ? '参考图' : 'Reference'}
+          <div className="ig-modes ig-frame-modes">
+            {modeOptions.map(option => <button type="button" key={option.id} aria-pressed={frameMode === option.id}
+              disabled={!option.enabled && frameMode !== option.id} title={option.enabled ? undefined : option.reason}
+              onClick={() => chooseMode(option.id)}>
+              {option.label}</button>)}
+          </div>
+          {modeReason && <div role="note">{modeReason}</div>}
+          {modeMissing && <div role="note">{zh ? '这个模式还需要添加图片，添加后才能生成。' : 'This mode still needs an image before you can generate.'}</div>}
+          {slots.map(slot => <div className="ig-vs-reference" key={slot}>
+            <button type="button" title={zh ? '预览图片' : 'Preview image'} onClick={() => { select(''); edit(false) }}>
+              <img key={draft[slot]!.attachmentId} src={thumbUrlFor(draft[slot]!, 128)} alt={slotLabel(slot)}
                 onLoad={() => setUnreadable('')} onError={e => fallbackImage(e.currentTarget)} />
-              </button>
-              <div><strong>{shots ? zh ? '所有分镜共用参考图' : 'Reference for all shots' : zh ? '视频参考图' : 'Video reference'}</strong>
-                <small>{zh ? '生成时随提示词发送，不锁定首帧' : 'Sent with your prompt. First frame may vary.'}</small></div>
-              <button type="button" onClick={() => {
-                const { reference: _reference, ...rest } = draft
-                change(rest)
-              }}>{zh ? '移除' : 'Remove'}</button>
-            </div>
-            {referenceIssue && <div role="alert">{referenceIssue}</div>}
-          </>}
-          {!reference && <div className="ig-vs-reference-add">
-            <input ref={referenceInput} type="file" accept="image/png,image/jpeg,image/webp" hidden
-              onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void addReferenceFile(file) }} />
-            <button type="button" disabled={referenceBusy} onClick={() => referenceInput.current?.click()}>
-              {referenceBusy ? <LoaderCircle className="ig-vs-spin" size={14} /> : <Sparkles size={14} />}
-              {zh ? '添加参考图' : 'Add reference image'}
             </button>
-            <small>{zh ? '也可以直接 Ctrl+V 粘贴。当前图片会随提示词发送，暂不保证严格首帧。' : 'You can also paste with Ctrl+V. The image is sent with the prompt and is not guaranteed to be an exact first frame.'}</small>
+            <div><strong>{slotTitle(slot)}</strong><small>{slotHint(slot)}</small></div>
+            <button type="button" onClick={() => removeSlot(slot)}>{zh ? '移除' : 'Remove'}</button>
+          </div>)}
+          {imageIssue && <div role="alert">{imageIssue}</div>}
+          {missingSlot && <div className="ig-vs-reference-add">
+            <button type="button" disabled={referenceBusy} onClick={() => { setPick({ slot: missingSlot }); referenceInput.current?.click() }}>
+              {referenceBusy ? <LoaderCircle className="ig-vs-spin" size={14} /> : <Sparkles size={14} />}
+              {missingSlot === 'lastFrame' ? (zh ? '添加尾帧' : 'Add last frame')
+                : missingSlot === 'firstFrame' ? (zh ? '添加首帧' : 'Add first frame')
+                : (zh ? '添加参考图' : 'Add reference image')}
+            </button>
+            <small>{missingSlot === 'reference'
+              ? (zh ? '也可以直接 Ctrl+V 粘贴。当前图片会随提示词发送，暂不保证严格首帧。' : 'You can also paste with Ctrl+V. The image is sent with the prompt and is not guaranteed to be an exact first frame.')
+              : (zh ? '也可以直接 Ctrl+V 粘贴。这一段从这张图开始。' : 'You can also paste with Ctrl+V. The clip starts on this image.')}</small>
           </div>}
           <label>{shots ? zh ? '公共提示词' : 'Shared prompt' : zh ? '提示词' : 'Prompt'}
             <textarea ref={editor} rows={4} maxLength={8000} value={prompt} onChange={e => change({ ...draft, prompt: e.target.value })}
@@ -453,7 +611,9 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
           {(error || failure) && <div role="alert">{error || failure}</div>}
         </div>
         <footer>
-          <small>{pendingChange ? (zh ? '请应用自定义时长，或收起取消' : 'Apply or close custom duration first') : shots ? (zh ? '各段独立生成后拼接，动作可能不连续。' : 'Joined clips may differ in motion.') : (zh ? '实际时长以成片为准，按渠道计费' : 'Actual length and cost depend on the provider.')}</small>
+          <small>{pendingChange ? (zh ? '请应用自定义时长，或收起取消' : 'Apply or close custom duration first') : shots ? (shotFrames.supported
+            ? (zh ? '各段独立生成后拼接；给每镜设首帧，衔接会更稳。' : 'Joined clips may differ in motion. A first frame per shot keeps them closer.')
+            : (zh ? '各段独立生成后拼接，动作可能不连续。' : 'Joined clips may differ in motion.')) : (zh ? '实际时长以成片为准，按渠道计费' : 'Actual length and cost depend on the provider.')}</small>
           {onReturn && initialPlan && <button className="ig-save" type="button" disabled={!ready} onClick={() => void submit(false)}>
             {zh ? '保存并返回对话' : 'Save and return to chat'}</button>}
           <button disabled={!ready} type="submit"><Sparkles size={16} />{duplicate ? (zh ? '此视频正在生成' : 'Already generating') : submitting ? (zh ? '正在提交…' : 'Submitting…')

@@ -4,8 +4,12 @@ import { assertStrictDownloadTransport, type ProviderTransport } from './provide
 import { redactSecrets } from './redact.js'
 import { videoEndpointProblem } from './video-config.js'
 
+export interface VideoImage { data: string; mediaType: string }
+
 export interface VideoRequest {
-  reference?: { data: string; mediaType: string }
+  reference?: VideoImage
+  firstFrame?: VideoImage
+  lastFrame?: VideoImage
   prompt: string
   model: string
   size?: string
@@ -58,7 +62,7 @@ export function assertSecureVideoEndpoint(value: string, credentialBearing = tru
 const STATUSES: Record<string, VideoState['status'] | 'failed'> = {
   queued: 'queued', pending: 'queued', submitted: 'queued',
   in_progress: 'processing', processing: 'processing', running: 'processing',
-  completed: 'completed', succeeded: 'completed',
+  completed: 'completed', succeeded: 'completed', success: 'completed', done: 'completed', finished: 'completed',
   failed: 'failed', cancelled: 'failed', canceled: 'failed', expired: 'failed',
 }
 
@@ -98,7 +102,12 @@ export function connectFailure(error: unknown): boolean {
 /** A transport failure, rate limit or server error that a read-only request may retry. */
 export function transientFailure(error: unknown): boolean {
   const { status, cause } = error as { status?: number; cause?: unknown }
-  return Boolean(cause) || status === 429 || (status !== undefined && status >= 500)
+  return Boolean(cause) || status === 408 || status === 425 || status === 429 || (status !== undefined && status >= 500)
+}
+
+/** Inline an image for a provider that takes one in the request body. */
+export function imageDataUrl(image: VideoImage): string {
+  return `data:${image.mediaType};base64,${image.data}`
 }
 
 export function videoId(value: unknown): string {

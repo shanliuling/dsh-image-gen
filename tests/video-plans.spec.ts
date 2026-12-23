@@ -245,6 +245,29 @@ describe('shared video plans', () => {
       .rejects.toThrow(/Invalid video draft: ratio/)
   })
 
+  it('loads plans saved before frame fields, refuses frames the channel cannot take and keeps Studio frames', async () => {
+    const id = randomUUID()
+    const dir = join(home, 'image-gen', 'video-plans')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, id + '.json'), JSON.stringify({ owner: 'owner', plan: { id, input, model, revision: 1 } }))
+    const plans = createVideoPlans(ctx, current)
+    expect((await plans.access(id, { action: 'read' }, 'owner')).input).toEqual(input)
+    const frame = { attachmentId: 'sha256:abc', width: 4, height: 4, bytes: 3, mediaType: 'image/png' as const }
+    await expect(plans.access(id, { action: 'save', revision: 1, model, input: { ...input, firstFrame: frame } }, 'owner'))
+      .rejects.toThrow(/does not support first or last frame/)
+
+    const seedance = 'doubao-seedance-2-0-260128'
+    const source = () => ({ seedreamVideoModel: seedance })
+    const seeded = createVideoPlans(ctx, source)
+    registerPlanTool(ctx, source, seeded)
+    const filmId = randomUUID()
+    const draft: VideoStudioInput = { provider: 'seedream', prompt: 'Coastal train', size: '9:16', shots: ['Establish', 'Pull back'], shotSeconds: [5, 5], shotFrames: [frame, null] }
+    await seeded.access(filmId, { action: 'save', input: draft, model: seedance, revision: 0 }, 'owner')
+    await tools.at(-1)!.execute({ action: 'save', plan_id: filmId, revision: 1, prompt: 'New shared prompt' }, exec)
+    expect((await seeded.access(filmId, { action: 'read' }, 'owner')).input).toMatchObject({ prompt: 'New shared prompt', shotFrames: [frame, null] })
+    expect(prepareVideo).not.toHaveBeenCalled()
+  })
+
   it('requires a new review when the saved endpoint or credential slot changes before submission', async () => {
     let config: Record<string, unknown> = { googleVideoModel: model }
     const plans = createVideoPlans(ctx, () => config)

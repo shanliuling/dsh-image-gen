@@ -29,6 +29,9 @@ import {
   CLOUD_CREDENTIAL_REFS,
   CLOUD_IMAGE_PROVIDERS,
   API_KEY_CONSOLE_URLS,
+  OPENAI_COMPAT_PRESETS,
+  openAICompatEndpointIdentity,
+  matchOpenAICompatPreset,
   DEFAULT_BASE_URLS,
   DEFAULT_CLOUD_TIMEOUT_MS,
   DEFAULT_COMFYUI_TIMEOUT_MS,
@@ -888,6 +891,28 @@ function compatChannelRowKey(channelId: string): `openai-compat:${string}` {
   return `openai-compat:${channelId}`
 }
 
+/** Shipped relay channel that shows as an ordinary row; it is only persisted once the user saves it. */
+const MODELGO_CHANNEL_ID = 'modelgo'
+const MODELGO_CHANNEL: OpenAICompatChannel = {
+  id: MODELGO_CHANNEL_ID,
+  label: 'ModelGo',
+  keyRef: openAICompatKeyRef(MODELGO_CHANNEL_ID),
+  baseURL: 'https://api.modelgo.ai/v1',
+  model: 'gpt-image-2.6-flare',
+  models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare'],
+  qualityOptions: [...DEFAULT_COMPAT_QUALITIES],
+}
+const MODELGO_SPONSOR_URL = 'https://modelgo.ai/?utm_source=dsh-image-gen&utm_medium=sponsorship&utm_content=provider&campaign_id=dsh-image-gen&ad_group_id=provider'
+
+function withBuiltInChannels(channels: OpenAICompatChannel[]): OpenAICompatChannel[] {
+  return channels.some(channel => channel.id === MODELGO_CHANNEL_ID) ? channels : [...channels, MODELGO_CHANNEL]
+}
+
+/** The built-in channel is written only by its own row, or when settings already hold it. */
+function channelsToPersist(channels: OpenAICompatChannel[], persistedIds: ReadonlySet<string>, justSavedId?: string): OpenAICompatChannel[] {
+  return channels.filter(entry => entry.id !== MODELGO_CHANNEL_ID || entry.id === justSavedId || persistedIds.has(entry.id))
+}
+
 function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState> {
   return {
     label: channel.label,
@@ -1005,7 +1030,7 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
       } : {}),
     }
   }
-  for (const channel of resolveOpenAICompatChannels(value ?? {}).slice(1)) {
+  for (const channel of withBuiltInChannels(resolveOpenAICompatChannels(value ?? {}).slice(1))) {
     rows[compatChannelRowKey(channel.id)] = { ...emptyProviderRow(), ...compatRowFields(channel) }
   }
   return rows
@@ -1101,6 +1126,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   // Model discovery can finish for two providers at the same time. Serialize
   // the read/merge/write so each save starts from the latest accepted map.
   const imageModelWrites = useRef(Promise.resolve())
+  // A model discovery response is accepted only for the endpoint generation
+  // that started the request. Changing an endpoint invalidates older results.
+  const modelFetchGenerations = useRef<Record<string, number>>({})
   const defaultVideoEditor = useRef<HTMLDivElement>(null)
   // Last persisted derivation per row: a field is only re-adopted while the
   // draft still mirrors it, so unrelated snapshot changes (a proxy-only save)
@@ -1108,7 +1136,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [initialRows] = useState(() => derivePersistedRows(snapshot.value))
   const persistedRows = useRef(initialRows)
   const persistedVideoRows = useRef(videoRowsState)
-  const [compatChannels, setCompatChannels] = useState<OpenAICompatChannel[]>(() => resolveOpenAICompatChannels(props.scope.getSnapshot().value ?? {}).slice(1))
+  const [compatChannels, setCompatChannels] = useState<OpenAICompatChannel[]>(() => withBuiltInChannels(resolveOpenAICompatChannels(props.scope.getSnapshot().value ?? {}).slice(1)))
   // Bumped by host credential events so every badge re-checks without remounting.
   const [keyTick, setKeyTick] = useState(0)
   // Subscription login state per provider, read from the host login-status route.
@@ -1459,6 +1487,19 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
+  const updateCompatEndpoint = (target: ProviderRowTarget, baseURL: string): void => {
+    modelFetchGenerations.current[target] = (modelFetchGenerations.current[target] ?? 0) + 1
+    updateRow(target, {
+      baseURL,
+      fetchingModels: false,
+      models: [],
+      modelOptions: [],
+      otherModelOptions: [],
+      modelFetchMessage: '',
+      modelFetchIsError: false,
+    })
+  }
+
   const updateVideoRow = (target: VideoRowTarget, patch: Partial<VideoRowState>): void => {
     setVideoRowsState(current => {
       const existing = current[target]
@@ -1510,8 +1551,52 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const saveProviderRow = async (provider: Provider, channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const row = rows[target]!
+    const persistedBaseURL = persistedRows.current[target]?.baseURL ?? channel?.baseURL ?? ''
+    const endpointChanged = provider === 'openai-compat'
+      && (openAICompatEndpointIdentity(row.baseURL) ?? row.baseURL.trim()) !== (openAICompatEndpointIdentity(persistedBaseURL) ?? persistedBaseURL.trim())
+    const keyInput = row.keyInput.trim()
+    const keyRef = channel === undefined ? cloudCredentialRef(provider) : channel.keyRef
+    let storedCredentialConfigured = row.keyStatus === 'configured'
     updateRow(target, { saving: true, message: '', messageIsError: false })
+    if (endpointChanged && keyInput.length > 0 && !credentialsAvailable()) {
+      updateRow(target, { saving: false, message: t('credentialsUnavailable'), messageIsError: true })
+      return
+    }
+    if (endpointChanged && !storedCredentialConfigured && keyRef !== undefined && row.keyStatus !== 'missing') {
+      if (!credentialsAvailable()) {
+        updateRow(target, { saving: false, message: t('credentialsUnavailable'), messageIsError: true })
+        return
+      }
+      try {
+        const response = await props.credentials.describe([keyRef])
+        if (response?.ok !== true) throw new Error(t('credentialsUnavailable'))
+        storedCredentialConfigured = response.value?.[keyRef]?.configured === true
+      } catch (cause) {
+        updateRow(target, {
+          saving: false,
+          message: cause instanceof Error ? cause.message : t('credentialsUnavailable'),
+          messageIsError: true,
+        })
+        return
+      }
+    }
+    if (endpointChanged && keyInput.length === 0 && storedCredentialConfigured) {
+      updateRow(target, { saving: false, message: t('apiKeyRequiredForEndpointChange'), messageIsError: false })
+      return
+    }
+    let clearedKeyRef: string | undefined
     try {
+      // Clear an old credential before changing the endpoint. This prevents it
+      // from being sent to the new endpoint if a later key write fails.
+      if (endpointChanged && keyInput.length > 0 && storedCredentialConfigured) {
+        if (keyRef === undefined) throw new Error(t('comfyuiNoKey'))
+        if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
+        if (typeof props.credentials.unset !== 'function') throw new Error(t('apiKeyRequiredForEndpointChange'))
+        const response = await props.credentials.unset(keyRef)
+        if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
+        clearedKeyRef = keyRef
+        updateRow(target, { keyStatus: 'missing' })
+      }
       if (channel !== undefined) {
         const label = row.label.trim()
         if (label.length === 0) throw new Error(t('channelNameRequired'))
@@ -1534,11 +1619,12 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         const nextChannels = compatChannels.some(entry => entry.id === channel.id)
           ? compatChannels.map(entry => entry.id === channel.id ? updated : entry)
           : [...compatChannels, updated]
-        await saveSetting('openaiCompatChannels', nextChannels)
+        // The built-in channel stays a draft until its own row is saved.
+        await saveSetting('openaiCompatChannels', channelsToPersist(nextChannels, persistedChannelIds(), channel.id))
         setCompatChannels(nextChannels)
-        if (row.keyInput.trim().length > 0) {
+        if (keyInput.length > 0) {
           if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
-          const response = await props.credentials.set(channel.keyRef, row.keyInput.trim())
+          const response = await props.credentials.set(channel.keyRef, keyInput)
           if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
           updateRow(target, { keyInput: '', keyStatus: 'configured' })
         }
@@ -1597,11 +1683,11 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('seedreamWatermark', row.watermark)
           await saveSetting('seedreamBackground', row.background)
         }
-        if (row.keyInput.trim().length > 0) {
+        if (keyInput.length > 0) {
           const keyRef = cloudCredentialRef(provider)
           if (keyRef === undefined) throw new Error(t('comfyuiNoKey'))
           if (!credentialsAvailable()) throw new Error(t('credentialsUnavailable'))
-          const response = await props.credentials.set(keyRef, row.keyInput.trim())
+          const response = await props.credentials.set(keyRef, keyInput)
           if (!response.ok) throw new Error(response.error?.message ?? t('saveKeyFailed'))
           updateRow(target, { keyInput: '', keyStatus: 'configured' })
         }
@@ -1611,6 +1697,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         testResult: undefined, modelFetchMessage: '', modelFetchIsError: false,
       })
     } catch (cause) {
+      if (clearedKeyRef !== undefined) updateRow(target, { keyStatus: 'missing' })
       updateRow(target, { message: cause instanceof Error ? cause.message : String(cause), messageIsError: true })
     } finally {
       updateRow(target, { saving: false })
@@ -1794,6 +1881,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
 
   const newChannelId = () => `channel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 
+  const persistedChannelIds = (): Set<string> => new Set((snapshot.value?.openaiCompatChannels ?? []).map(entry => entry.id))
+
   const addVideoChannel = (): void => {
     const channel = newChannelId()
     const id = compatChannelRowKey(channel)
@@ -1831,7 +1920,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
 
   const addCompatChannel = (): void => {
     const id = newChannelId()
-    const label = `OpenAI 兼容 ${compatChannels.length + 2}`
+    const label = `OpenAI 兼容 ${compatChannels.filter(channel => channel.id !== MODELGO_CHANNEL_ID).length + 2}`
     const channel: OpenAICompatChannel = {
       id,
       label,
@@ -1869,7 +1958,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     updateRow(target, { saving: true, message: '', messageIsError: false })
     try {
       const nextChannels = compatChannels.filter(entry => entry.id !== channel.id)
-      await saveSetting('openaiCompatChannels', nextChannels)
+      await saveSetting('openaiCompatChannels', channelsToPersist(nextChannels, persistedChannelIds()))
       if (snapshot.value?.openaiCompatActiveChannel === channel.id) await saveSetting('openaiCompatActiveChannel', 'default')
       removed = true
       setCompatChannels(nextChannels)
@@ -1890,6 +1979,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const row = rows[target]!
     if (row.keyInput.trim().length > 0) return t('saveKeyFirst')
+    // The host only knows relay channels that are already in settings.
+    if (channel?.id === MODELGO_CHANNEL_ID && !persistedChannelIds().has(MODELGO_CHANNEL_ID)) return t('saveKeyFirst')
     if (isSubscriptionProvider(provider)) return undefined
     const address = row.baseURL.trim()
     if (address.length === 0) return t('endpointRequired')
@@ -1944,6 +2035,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   /** Pull the provider's image-capable model ids through the host route (Google and the OpenAI family). */
   const fetchProviderModels = async (provider: CloudImageProvider, channel?: OpenAICompatChannel): Promise<void> => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
+    const generation = (modelFetchGenerations.current[target] ?? 0) + 1
+    modelFetchGenerations.current[target] = generation
+    const isCurrentRequest = (): boolean => modelFetchGenerations.current[target] === generation
     const blocked = providerActionBlockMessage(provider, channel)
     if (blocked !== undefined) {
       updateRow(target, { modelFetchMessage: blocked, modelFetchIsError: false })
@@ -1959,6 +2053,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
       const payload = await response.json() as { ok: boolean; models?: unknown; otherModels?: unknown; reason?: string; message?: string }
       if (payload.ok && Array.isArray(payload.models)) {
+        if (!isCurrentRequest()) return
         const models = payload.models.filter((id): id is string => typeof id === 'string')
         const otherModels = Array.isArray(payload.otherModels) ? payload.otherModels.filter((id): id is string => typeof id === 'string') : []
         const found = models.length > 0 ? t('modelsFound', { n: String(models.length) }) : t('modelsNone')
@@ -1969,16 +2064,20 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           modelFetchIsError: models.length === 0 && otherModels.length === 0,
         })
       } else if (payload.reason === 'missing-key') {
+        if (!isCurrentRequest()) return
         updateRow(target, { modelFetchMessage: t('badgeMissing'), modelFetchIsError: true })
       } else if (payload.reason === 'unauthorized') {
+        if (!isCurrentRequest()) return
         updateRow(target, { modelFetchMessage: t('testUnauthorized'), modelFetchIsError: true })
       } else {
+        if (!isCurrentRequest()) return
         updateRow(target, { modelFetchMessage: providerErrorMessage(payload.message), modelFetchIsError: true })
       }
     } catch (cause) {
+      if (!isCurrentRequest()) return
       updateRow(target, { modelFetchMessage: cause instanceof Error ? cause.message : String(cause), modelFetchIsError: true })
     } finally {
-      updateRow(target, { fetchingModels: false })
+      if (isCurrentRequest()) updateRow(target, { fetchingModels: false })
     }
   }
 
@@ -2297,9 +2396,37 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       ...(row.models.length > 0 || row.modelOptions.length > 0 ? [row.model] : []),
     ].map(model => model.trim()).filter(Boolean))]
     const recommendedSeedreamModel = DEFAULT_MODELS.seedream
+    const apiKeyConsoleURL = provider === 'openai-compat'
+      ? matchOpenAICompatPreset(row.baseURL)?.apiKeyConsoleURL
+      : (channel === undefined ? API_KEY_CONSOLE_URLS[provider] : undefined)
     return (
       <div className="dsh-ig-provider-body">
         <form onSubmit={(event) => { event.preventDefault(); void saveProviderRow(provider, channel) }}>
+          {provider === 'openai-compat' && OPENAI_COMPAT_PRESETS.length > 0 ? (
+            <div className="dsh-ig-field">
+              <span className="dsh-ig-label">{t('compatPresets')}</span>
+              <div className="dsh-ig-row-buttons">
+                {OPENAI_COMPAT_PRESETS.map(preset => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="dsh-ig-btn-secondary"
+                    data-compat-preset={preset.id}
+                    disabled={row.saving || row.testing || !settingsWritable}
+                    onClick={() => {
+                      updateCompatEndpoint(target, preset.baseURL)
+                      update({
+                        label: preset.label,
+                        model: preset.defaultModel,
+                        models: [...preset.models],
+                      })
+                    }}
+                  >{preset.label}</button>
+                ))}
+              </div>
+              <span className="dsh-ig-hint">{t('compatPresetHint')}</span>
+            </div>
+          ) : null}
           {provider === 'openai-compat' ? (
             <label className="dsh-ig-field">
               <span className="dsh-ig-label">{t('channelName')}</span>
@@ -2321,18 +2448,26 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               {keyUnavailable ? t('credentialsUnavailable')
                 : keyReadOnly ? t('keyReadOnly', { source: row.keyInfo?.source ?? '' })
                 : t('apiKeyHint', { key: keyRef })}
-              {channel === undefined && API_KEY_CONSOLE_URLS[provider] !== undefined ? (
+              {apiKeyConsoleURL !== undefined ? (
                 <>
                   {' '}
-                  <a className="dsh-ig-link" href={API_KEY_CONSOLE_URLS[provider]} target="_blank" rel="noopener noreferrer">{t('getApiKey')}</a>
+                  <a className="dsh-ig-link" href={apiKeyConsoleURL} target="_blank" rel="noopener noreferrer">{t('getApiKey')}</a>
                 </>
               ) : null}
             </span>
+            {channel?.id === MODELGO_CHANNEL_ID ? (
+              <p className="dsh-ig-sponsor-line">
+                <span className="dsh-ig-sponsor-tag">{t('sponsorTag')}</span>
+                {t('sponsorPitch')}
+                {' '}
+                <a className="dsh-ig-link" href={MODELGO_SPONSOR_URL} target="_blank" rel="noopener noreferrer">{t('getApiKey')}</a>
+              </p>
+            ) : null}
           </label>
           <label className="dsh-ig-field">
             <span className="dsh-ig-label">{t('endpoint')}</span>
             <div className="dsh-ig-input-group">
-              <input className="dsh-ig-input" type="url" value={row.baseURL} onChange={event => { update({ baseURL: event.target.value }) }} required disabled={row.saving || row.testing || !settingsWritable} />
+              <input className="dsh-ig-input" type="url" value={row.baseURL} onChange={event => { updateCompatEndpoint(target, event.target.value) }} required disabled={row.saving || row.testing || !settingsWritable} />
               {provider !== 'openai-compat' ? (
                 <button type="button" className="dsh-ig-btn-reset" title={t('resetTitle')} onClick={() => { update({ baseURL: DEFAULT_BASE_URLS[provider] }) }} disabled={row.saving || row.testing || !settingsWritable}>{t('reset')}</button>
               ) : null}
@@ -2791,17 +2926,18 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     )
   }
 
-  const renderCompatChannelRow = (channel: OpenAICompatChannel) => {
+  const renderCompatChannelRow = (channel: OpenAICompatChannel, builtIn = false) => {
     const target = compatChannelRowKey(channel.id)
     const row = rows[target]!
     const badge = badgeOf('openai-compat', channel)
+    const name = localizeChannelLabel(channel.label, lang === 'en' ? 'en' : 'zh')
     return (
       <div key={target} className="dsh-ig-provider-row dsh-ig-compat-channel-row">
         <div className="dsh-ig-provider-head-row">
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateRow(target, { expanded: !row.expanded }) }}>
-            <span className="dsh-ig-provider-mark" aria-hidden="true">中</span>
+            <span className="dsh-ig-provider-mark" aria-hidden="true">{builtIn ? name.slice(0, 1) : '中'}</span>
             <span className="dsh-ig-provider-main">
-              <span className="dsh-ig-provider-name">{localizeChannelLabel(channel.label, lang === 'en' ? 'en' : 'zh')}</span>
+              <span className="dsh-ig-provider-name">{name}</span>
               <span className="dsh-ig-provider-meta">{rowMeta(row.model, row.baseURL)}</span>
             </span>
             <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
@@ -2809,7 +2945,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4"/></svg>
             </span>
           </button>
-          <button type="button" className="dsh-ig-btn-secondary dsh-ig-btn-danger" disabled={row.saving || !settingsWritable} onClick={() => { void removeCompatChannel(channel) }}>{t('removeChannel')}</button>
+          {builtIn ? null : <button type="button" className="dsh-ig-btn-secondary dsh-ig-btn-danger" disabled={row.saving || !settingsWritable} onClick={() => { void removeCompatChannel(channel) }}>{t('removeChannel')}</button>}
         </div>
         {row.expanded ? renderCloudBody('openai-compat', channel) : null}
       </div>
@@ -2992,12 +3128,20 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     readiness: imageReadiness(provider),
     render: () => renderProviderRow(provider),
   }))
+  const modelgoChannel = compatChannels.find(channel => channel.id === MODELGO_CHANNEL_ID) ?? MODELGO_CHANNEL
+  const modelgoEntry: SettingsChannelEntry = {
+    id: compatChannelRowKey(MODELGO_CHANNEL_ID),
+    readiness: imageReadiness(compatChannelRowKey(MODELGO_CHANNEL_ID)),
+    render: () => renderCompatChannelRow(modelgoChannel, true),
+  }
+  const nativeEntries = imageGroupEntries(CLOUD_IMAGE_PROVIDERS.filter(provider => provider !== 'openai-compat'))
+  nativeEntries.splice(nativeEntries.findIndex(entry => entry.id === 'openai') + 1, 0, modelgoEntry)
   const imageGroups: SettingsChannelGroup[] = [
-    { id: 'native', title: t('imageGroupNative'), entries: imageGroupEntries(CLOUD_IMAGE_PROVIDERS.filter(provider => provider !== 'openai-compat')) },
+    { id: 'native', title: t('imageGroupNative'), entries: nativeEntries },
     {
       id: 'compat', title: t('imageGroupCompat'), entries: [
         { id: 'openai-compat', readiness: imageReadiness('openai-compat'), render: () => renderProviderRow('openai-compat') },
-        ...compatChannels.map(channel => ({ id: compatChannelRowKey(channel.id), readiness: imageReadiness(compatChannelRowKey(channel.id)), render: () => renderCompatChannelRow(channel) })),
+        ...compatChannels.filter(channel => channel.id !== MODELGO_CHANNEL_ID).map(channel => ({ id: compatChannelRowKey(channel.id), readiness: imageReadiness(compatChannelRowKey(channel.id)), render: () => renderCompatChannelRow(channel) })),
       ],
     },
     { id: 'subscription', title: t('imageGroupSubscription'), entries: imageGroupEntries(SUBSCRIPTION_PROVIDERS) },

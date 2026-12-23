@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import type { Config } from './config.js'
 import { VIDEO_RATIOS, VIDEO_PROVIDERS, type VideoAsset, type VideoStudioInput, type VideoStudioTask } from './shared.js'
 import { durationRange, inputError, sameShot, splitDuration, totalSeconds, type VideoPlan } from './video-plan.js'
-import { videoReference } from './video-reference.js'
+import { checkVideoFrames, videoReference } from './video-reference.js'
 import { selectVideoSource } from './video-sources.js'
 import { readVideo } from './video-store.js'
 import { pendingWork } from './video-pending.js'
@@ -83,7 +83,7 @@ async function legacyRetry(original: RecordData): Promise<string | undefined> {
 }
 
 function checked(config: Config, input: VideoStudioInput, model?: string) {
-  if (!input || Object.keys(input).some(k => !['provider','channel','prompt','size','seconds','shots','shotSeconds','workspaceId','reference'].includes(k))
+  if (!input || Object.keys(input).some(k => !['provider','channel','prompt','size','seconds','shots','shotSeconds','workspaceId','reference','firstFrame','lastFrame','shotFrames'].includes(k))
     || !input.provider || !VIDEO_PROVIDERS.includes(input.provider)
     || (input.provider === 'openai-compat' ? typeof input.channel !== 'string' || !input.channel.trim() : input.channel !== undefined)
     || (input.workspaceId !== undefined && (typeof input.workspaceId !== 'string' || !input.workspaceId || input.workspaceId.length > 512))) {
@@ -92,6 +92,7 @@ function checked(config: Config, input: VideoStudioInput, model?: string) {
   const source = selectVideoSource(config, input.provider, input.channel)
   if (source.model !== model) throw new Error('Video model changed. Review the channel before submitting.')
   if (input.reference !== undefined) input.reference = videoReference(input.reference, source.provider, source.model)
+  checkVideoFrames(input, source.provider, source.model)
   const reason = inputError(input, durationRange(source.provider, source.model))
   if (reason) throw new Error('Invalid video draft: ' + reason)
   if ((input.seconds || input.shotSeconds) && ('seconds' in source.extra || 'duration' in source.extra
@@ -301,6 +302,8 @@ export function registerPlanTool(ctx: Context, current: () => Config, plans: Vid
       shot_seconds: { type: 'array', items: { type: 'integer' }, description: 'Optional individual durations, must sum to total_seconds.' },
       size: { type: 'string', enum: [...VIDEO_RATIOS] },
       provider: { type: 'string', enum: [...VIDEO_PROVIDERS] }, channel: { type: 'string' },
+      first_frame: { type: 'object', additionalProperties: true, description: 'Exact first frame: the host image attachment reference of an image already in this conversation. Never a file path or URL. Only for channels that take frames.' },
+      last_frame: { type: 'object', additionalProperties: true, description: 'Exact last frame, with first_frame. Only a single clip can end on one.' },
     },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
@@ -334,6 +337,11 @@ export function registerPlanTool(ctx: Context, current: () => Config, plans: Vid
         const workspaceId = prev?.input.workspaceId ?? workspace?.workspaceId
         const input: VideoStudioInput = {
           ...(prev?.input.reference ? { reference: prev.input.reference } : {}),
+          // Both are validated as host attachment references before anything is sent.
+          ...(args.first_frame !== undefined ? { firstFrame: args.first_frame as unknown as NonNullable<VideoStudioInput['firstFrame']> } : prev?.input.firstFrame ? { firstFrame: prev.input.firstFrame } : {}),
+          ...(args.last_frame !== undefined ? { lastFrame: args.last_frame as unknown as NonNullable<VideoStudioInput['lastFrame']> } : prev?.input.lastFrame ? { lastFrame: prev.input.lastFrame } : {}),
+          // Per-shot frames set in Studio survive a chat edit that keeps the same shots.
+          ...(prev?.input.shotFrames && shots && shots.length === prev.input.shotFrames.length ? { shotFrames: prev.input.shotFrames } : {}),
           prompt: args.prompt ?? prev?.input.prompt ?? '', size: args.size ?? prev?.input.size ?? '9:16',
           provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), ...(workspaceId ? { workspaceId } : {}),
           ...(shots && times ? { shots, shotSeconds: times } : total ? { seconds: String(total) } : {}),
