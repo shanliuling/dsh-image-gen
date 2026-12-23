@@ -125,7 +125,7 @@ function validateProposalSizes(raw: unknown): Record<string, Record<string, stri
     if (tierEntries.length > 6) throw new Error(`sizes["${cleanRatio}"] may define at most 6 resolution tiers`)
     const cleanTiers: Record<string, string> = {}
     for (const [tier, sizeRaw] of tierEntries) {
-      const cleanTier = tier.trim()
+      const cleanTier = tier.trim().toUpperCase()
       if (!TIER_KEY_RE.test(cleanTier)) throw new Error(`sizes["${cleanRatio}"] tier key "${tier}" must look like "1K", "2K", or "4K"`)
       if (typeof sizeRaw !== 'string') throw new Error(`sizes["${cleanRatio}"]["${cleanTier}"] must be a string like "1024x1024"`)
       const cleanSize = sizeRaw.trim()
@@ -284,6 +284,11 @@ export function registerCustomChannelTool(ctx: Context): void {
         description: 'Optional declarative async video JSON template (omit if standard OpenAI /videos applies).',
         properties: {
           submitPath: { type: 'string', description: 'Relative path from base_url for submit POST. Default "videos".' },
+          sizeMap: {
+            type: 'object',
+            additionalProperties: true,
+            description: 'Optional map from aspect ratio ("16:9", "9:16", "1:1") to vendor pixel size or enum (e.g. {"16:9":"1280x720","9:16":"720x1280","1:1":"960x960"}). When set, "{{size}}", "{{width}}", and "{{height}}" resolve from the mapped value while "{{ratio}}" keeps the aspect ratio.',
+          },
           submitBody: {
             type: 'object',
             additionalProperties: true,

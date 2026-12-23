@@ -644,4 +644,12 @@ describe('single-model provider picker filtering (#197)', () => {
     expect(picker.showFilter).toBe(false)
     expect(picker.options).toEqual(zero)
   })
+
+  it('hides non-editable profiles in edit mode even when selected or show-all is checked', () => {
+    const genOnly = { ...profile('openai-compat', 'flux-gen-only', 'custom-no-edit'), supportsEditing: false }
+    const mixed = [...profiles, genOnly]
+    expect(resolveStudioProviderPicker(mixed, 'openai-compat:custom-no-edit', false, 'generate').options.map(item => item.channel)).toContain('custom-no-edit')
+    expect(resolveStudioProviderPicker(mixed, 'openai-compat:custom-no-edit', false, 'edit').options.map(item => item.channel)).not.toContain('custom-no-edit')
+    expect(resolveStudioProviderPicker(mixed, 'openai-compat:custom-no-edit', true, 'edit').options.map(item => item.channel)).not.toContain('custom-no-edit')
+  })
 })

@@ -43,12 +43,13 @@ Keys in `custom_protocol`: `generatePath` (default `"images/generations"`), `gen
 
 Keys in `video_protocol`:
 - `submitPath` (default `"videos"`)
+- `sizeMap` (optional ratio -> vendor pixel size or enum, e.g. `{"16:9":"1280x720","9:16":"720x1280","1:1":"960x960"}`; resolves `"{{size}}"`, `"{{width}}"`, and `"{{height}}"` while `"{{ratio}}"` keeps the aspect ratio)
 - `submitBody` (JSON template supporting `"{{model}}"`, `"{{prompt}}"`, `"{{size}}"`, `"{{ratio}}"`, `"{{width}}"`, `"{{height}}"`, `"{{seconds}}"` (number), `"{{seconds_str}}"` (string), `"{{firstFrame}}"`, `"{{lastFrame}}"`, `"{{reference}}"`, `"{{images}}"`)
 - `taskIdPath` (dot path to task id in submit response, default `"id"`)
 - `pollMethod` (`"GET"` or `"POST"`, default `"GET"`)
 - `pollPath` (default `"videos/{{id}}"`, may contain `{{id}}`)
 - `pollBody` (JSON template for `POST` polling, replaces `"{{id}}"`)
-- `statusPath` (default `"status"`; recognizes `queued`/`pending`/`submitted`, `in_progress`/`inprogress`/`processing`/`running`, `completed`/`succeeded`/`succeed`/`success`/`done`/`finished`, `failed`/`cancelled`/`canceled`/`expired`)
+- `statusPath` (default `"status"`; recognizes `queued`/`pending`/`submitted`/`inqueue`/`in_queue`, `in_progress`/`inprogress`/`processing`/`running`, `completed`/`succeeded`/`succeed`/`success`/`done`/`finished`, `failed`/`cancelled`/`canceled`/`expired`)
 - `errorPath` (optional dot path to error message on failure)
 - `videoUrlPath` (optional dot path to finished video URL, e.g. `"results.videos.0.url"`)
 - `downloadPath` (optional relative path containing `{{id}}` to stream bytes directly)
@@ -98,6 +99,11 @@ Keys in `video_protocol`:
 ```json
 {
   "submitPath": "video/submit",
+  "sizeMap": {
+    "16:9": "1280x720",
+    "9:16": "720x1280",
+    "1:1": "960x960"
+  },
   "submitBody": {
     "model": "{{model}}",
     "prompt": "{{prompt}}",

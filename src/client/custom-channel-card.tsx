@@ -202,8 +202,10 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
   const useImage = hasImage && enableImage
   const useVideo = hasVideo && enableVideo
   const useSharedInput = useImage && useVideo && shareKey
-  const hasEditCapability = Boolean(proposal.customProtocol?.editBody || proposal.editModel)
   const hasImageCustomProtocol = Boolean(proposal.customProtocol && Object.keys(proposal.customProtocol).length > 0)
+  const hasEditCapability = hasImageCustomProtocol
+    ? Boolean(proposal.customProtocol?.editBody)
+    : Boolean(proposal.editModel)
   const hasVideoCustomProtocol = Boolean(proposal.videoProtocol && Object.keys(proposal.videoProtocol).length > 0)
   const videoPollSummary = hasVideoCustomProtocol
     ? `${proposal.videoProtocol?.pollMethod ?? 'GET'} ${proposal.videoProtocol?.pollPath ?? 'videos/{{id}}'}`

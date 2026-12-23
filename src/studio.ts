@@ -737,6 +737,7 @@ function compatibleStudioProfile(config: Config, model: string, configured: bool
     ? config.openaiCompatCustomProtocol
     : undefined
   const includeQuality = customProtocol === undefined
+    || customProtocol.generateBody === undefined
     || customImageProtocolUsesToken(customProtocol.generateBody, '{{quality}}')
     || customImageProtocolUsesToken(customProtocol.editBody, '{{quality}}')
   const supportsEditing = customProtocol === undefined

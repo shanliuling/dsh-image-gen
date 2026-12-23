@@ -68,7 +68,7 @@ export function assertSecureVideoEndpoint(value: string, credentialBearing = tru
 }
 
 const STATUSES: Record<string, VideoState['status'] | 'failed'> = {
-  queued: 'queued', pending: 'queued', submitted: 'queued',
+  queued: 'queued', pending: 'queued', submitted: 'queued', inqueue: 'queued', in_queue: 'queued',
   in_progress: 'processing', inprogress: 'processing', processing: 'processing', running: 'processing',
   completed: 'completed', succeeded: 'completed', succeed: 'completed', success: 'completed', done: 'completed', finished: 'completed',
   failed: 'failed', cancelled: 'failed', canceled: 'failed', expired: 'failed',
@@ -311,8 +311,10 @@ export function customVideoApi(options: VideoApiOptions & { protocol: CustomVide
   return {
     async submit(input, signal) {
       const endpoint = customVideoEndpoint(http.base, protocol.submitPath ?? 'videos')
-      const dims = parseImageDimensions(input.size)
       const ratio = videoRatio(input.size)
+      const mappedSize = ratio !== undefined ? protocol.sizeMap?.[ratio] : undefined
+      const resolvedSize = mappedSize ?? input.size
+      const dims = parseImageDimensions(resolvedSize)
       const parsedSeconds = input.seconds ? Number(input.seconds) : undefined
       const seconds = parsedSeconds !== undefined && Number.isFinite(parsedSeconds) && parsedSeconds > 0
         ? parsedSeconds
@@ -326,7 +328,7 @@ export function customVideoApi(options: VideoApiOptions & { protocol: CustomVide
             ...renderCustomVideoBody(protocol.submitBody, {
               model: input.model,
               prompt: input.prompt,
-              ...(input.size !== undefined ? { size: input.size } : {}),
+              ...(resolvedSize !== undefined ? { size: resolvedSize } : {}),
               ...(ratio !== undefined ? { ratio } : {}),
               ...(dims.width !== undefined ? { width: dims.width } : {}),
               ...(dims.height !== undefined ? { height: dims.height } : {}),

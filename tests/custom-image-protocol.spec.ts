@@ -11,11 +11,13 @@ import {
 import { validateCustomChannelProposalInput } from '../src/custom-channel-tool.js'
 import { editOpenAICompatibleImage, generateOpenAICompatibleImage } from '../src/openai-compatible.js'
 import { studioProfile } from '../src/studio.js'
-import { primeChannelModels, widenProfileModels, withCachedChannelModels } from '../src/channel-model-discovery.js'
+import { forgetDiscoveredChannelModels, primeChannelModels, widenProfileModels, withCachedChannelModels } from '../src/channel-model-discovery.js'
 import type { Config } from '../src/config.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  forgetDiscoveredChannelModels()
 })
 
 const agnesProtocol = {
@@ -225,7 +227,7 @@ describe('custom-image-protocol', () => {
       model: 'agnes-image-2.5-flash',
       sizes: {
         '1:1': { '2K': '2048x2048' },
-        '16:9': { '2K': '2048X1152' },
+        '16:9': { '2k': '2048X1152' },
       },
       custom_protocol: togetherProtocol,
     })
@@ -256,8 +258,16 @@ describe('custom-image-protocol', () => {
           keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY_CUSTOM_NO_EDIT',
           baseURL: 'https://api.together.xyz/v1',
           model: 'flux',
-          sizes: { '1:1': { '2K': '2048x2048' }, '16:9': { '2K': '2048x1152' } },
+          sizes: proposal.sizes,
           customProtocol: togetherProtocol,
+        },
+        {
+          id: 'custom-path-only',
+          label: 'Custom Path Only',
+          keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY_CUSTOM_PATH_ONLY',
+          baseURL: 'https://path-only.example.com/v1',
+          model: 'gpt-image-1.5',
+          customProtocol: { generatePath: 'v2/images/generations' },
         },
         {
           id: 'plain-relay',
@@ -273,7 +283,12 @@ describe('custom-image-protocol', () => {
     expect(customProfile.supportsEditing).toBe(false)
     expect(customProfile.generationQualityOptions).toBeUndefined()
     expect(customProfile.ratioOptions.map(opt => opt.value)).toEqual(['1:1', '16:9'])
+    expect(customProfile.resolutionOptions?.['16:9']?.map(opt => opt.value)).toEqual(['2K'])
     expect(customProfile.watermarkCapabilities?.generate).toEqual({ status: 'unavailable', reason: 'no-api-control' })
+
+    const pathOnlyProfile = studioProfile(config, 'openai-compat', true, 'custom-path-only')
+    expect(pathOnlyProfile.supportsEditing).toBe(false)
+    expect(pathOnlyProfile.generationQualityOptions).toBeDefined()
 
     const plainProfile = studioProfile(config, 'openai-compat', true, 'plain-relay')
     expect(plainProfile.supportsEditing).toBe(true)
@@ -283,9 +298,19 @@ describe('custom-image-protocol', () => {
     const cached = withCachedChannelModels(config)
     expect(cached.pending.map(ch => ch.id)).toEqual(['plain-relay'])
     expect(widenProfileModels(customProfile, config).refresh).toBe(false)
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    const ctxStub = {} as Parameters<typeof primeChannelModels>[0]
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'gpt-image-1.5' }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const ctxStub = {
+      credentials: {
+        resolve: vi.fn(async () => ({ value: 'sk-fixture' })),
+      },
+    } as unknown as Parameters<typeof primeChannelModels>[0]
     expect(await primeChannelModels(ctxStub, config, config.openaiCompatChannels![0]!)).toEqual([])
     expect(fetchSpy).not.toHaveBeenCalled()
+    expect(await primeChannelModels(ctxStub, config, config.openaiCompatChannels![2]!)).toEqual(['gpt-image-1.5'])
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 })

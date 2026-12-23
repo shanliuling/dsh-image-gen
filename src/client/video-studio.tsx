@@ -95,6 +95,8 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const latest = result?.task
   const duplicate = tasks.some(t => running(t) && t.prompt === prompt.trim() && (t.provider ?? 'openai-compat') === current?.provider
     && t.reference?.attachmentId === draft.reference?.attachmentId
+    && t.firstFrame?.attachmentId === draft.firstFrame?.attachmentId
+    && t.lastFrame?.attachmentId === draft.lastFrame?.attachmentId
     && t.channel === current.channel && t.size === size && t.seconds === draft.seconds && JSON.stringify(t.shots) === JSON.stringify(shots)
     && JSON.stringify(t.shotSeconds) === JSON.stringify(shotSeconds))
   const pendingChange = custom !== undefined && Number(custom) !== total
