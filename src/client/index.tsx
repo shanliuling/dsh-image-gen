@@ -2867,7 +2867,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const renderProviderRow = (provider: Provider) => {
     const row = rows[provider]
     const badge = badgeOf(provider)
-    const label = provider === 'openai-compat' && row.label.trim().length > 0 ? row.label.trim() : providerLabels[provider]
+    const label = provider === 'openai-compat' && row.label.trim().length > 0 ? localizeChannelLabel(row.label.trim(), lang) : providerLabels[provider]
     const meta = isSubscriptionProvider(provider)
       ? rowMeta(row.model, '', t('subscriptionChannelMeta'))
       : provider === 'comfyui'
@@ -2977,7 +2977,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       <div key={target} className="dsh-ig-provider-row dsh-ig-compat-channel-row">
         <div className="dsh-ig-provider-head-row">
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateRow(target, { expanded: !row.expanded }) }}>
-            <span className="dsh-ig-provider-mark" aria-hidden="true">{builtIn ? name.slice(0, 1) : '中'}</span>
+            <span className="dsh-ig-provider-mark" aria-hidden="true">{builtIn || lang !== 'zh' ? (name.slice(0, 1) || 'O') : '中'}</span>
             <span className="dsh-ig-provider-main">
               <span className="dsh-ig-provider-name">
                 {name}
