@@ -47,6 +47,7 @@ import {
   fetchOpenAIImageModels,
   probeTarget,
 } from './test-route.js'
+import { hasCustomImageProtocol } from './custom-image-protocol.js'
 
 /** How long one endpoint's catalog answers from cache, success or failure. */
 export const CHANNEL_MODEL_DISCOVERY_TTL_MS = 5 * 60_000
@@ -111,6 +112,7 @@ export function primeChannelModels(
   channel: OpenAICompatChannel,
   now: number = Date.now(),
 ): Promise<readonly string[]> {
+  if (hasCustomImageProtocol(channel.customProtocol)) return Promise.resolve([])
   const baseURL = channel.baseURL.trim()
   if (baseURL.length === 0) return Promise.resolve([])
   const key = cacheKeyFor(baseURL, channel.keyRef, config, 'openai-compat')
@@ -244,6 +246,7 @@ export function withCachedChannelModels(
   const pending: OpenAICompatChannel[] = []
   const widened = new Map<string, string[]>()
   for (const channel of channels) {
+    if (hasCustomImageProtocol(channel.customProtocol)) continue
     const key = relayCacheKey(channel, config)
     if (key === undefined) continue
     const known = agedModels(key)
@@ -349,6 +352,7 @@ function officialLookupKey(provider: CloudImageProvider, config: Config): string
 function profileCacheKey(profile: StudioProviderProfile, config: Config): string | undefined {
   if (profile.provider === 'openai-compat') {
     const channel = resolveOpenAICompatChannel(config, profile.channel)
+    if (hasCustomImageProtocol(channel.customProtocol)) return undefined
     const baseURL = channel.baseURL.trim()
     return baseURL.length === 0 ? undefined : cacheKeyFor(baseURL, channel.keyRef, config, 'openai-compat')
   }

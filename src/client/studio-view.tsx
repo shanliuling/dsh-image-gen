@@ -466,8 +466,8 @@ export const StudioView: FC<{
   const gifAvailable = !comparisonEnabled && (mode === 'edit' ? activeProfile?.supportsGifEditing : activeProfile?.supportsGif)
   const target = studioTargetKey(provider, channel)
   const providerPicker = useMemo(
-    () => resolveStudioProviderPicker(config?.providers ?? [], target, showAllProviders),
-    [config, target, showAllProviders],
+    () => resolveStudioProviderPicker(config?.providers ?? [], target, showAllProviders, mode),
+    [config, target, showAllProviders, mode],
   )
   useEffect(() => {
     if (!providerConfirmed || activeProfile === undefined) return
@@ -866,6 +866,14 @@ export const StudioView: FC<{
     setWatermark(output.watermark)
     setError(null)
   }
+
+  useEffect(() => {
+    if (mode !== 'edit' || activeProfile === undefined || activeProfile.supportsEditing) return
+    const fallback = providerPicker.options.find(item => item.configured) ?? providerPicker.options[0]
+    if (fallback !== undefined) {
+      applyProvider(fallback, providerParamsRef.current[studioTargetKey(fallback.provider, fallback.channel)])
+    }
+  }, [mode, activeProfile, providerPicker.options])
 
   const changeProvider = (value: string, channelId?: string) => {
     const profile = config?.providers.find(item => item.provider === value && (channelId === undefined || item.channel === channelId))

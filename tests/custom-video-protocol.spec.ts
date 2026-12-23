@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   customVideoEndpoint,
+  customVideoProtocolCapabilities,
   renderCustomVideoBody,
   renderCustomVideoPollBody,
   validateCustomVideoProtocol,
 } from '../src/custom-video-protocol.js'
 import { customVideoApi, VideoTaskFailed } from '../src/video-api.js'
 import { validateCustomChannelProposalInput } from '../src/custom-channel-tool.js'
+import { frameProblem, videoCapability } from '../src/video-capabilities.js'
+import { checkVideoFrames } from '../src/video-reference.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -188,5 +191,157 @@ describe('custom-video-protocol', () => {
       label: 'Empty',
       base_url: 'https://api.example.com/v1',
     })).toThrow()
+  })
+
+  it('derives video frame and reference capabilities from custom submitBody placeholders', () => {
+    expect(customVideoProtocolCapabilities(undefined)).toBeUndefined()
+    expect(customVideoProtocolCapabilities({
+      submitBody: { model: '{{model}}', prompt: '{{prompt}}' },
+    })).toBeUndefined()
+    expect(customVideoProtocolCapabilities(siliconFlowVideoProtocol)).toEqual({
+      frames: 'first',
+      reference: false,
+    })
+    expect(customVideoProtocolCapabilities({
+      submitBody: { first: '{{first_frame}}', last: '{{last_frame}}' },
+    })).toEqual({
+      frames: 'first-last',
+      reference: false,
+    })
+    expect(customVideoProtocolCapabilities({
+      submitBody: { ref: '{{reference}}' },
+    })).toEqual({
+      frames: 'none',
+      reference: true,
+    })
+    expect(customVideoProtocolCapabilities({
+      submitBody: { images: '{{images}}' },
+    })).toEqual({
+      frames: 'first-last',
+      reference: true,
+    })
+    // Image placeholders are only substituted when they occupy the entire string value.
+    expect(customVideoProtocolCapabilities({
+      submitBody: { image: 'prefix {{firstFrame}}' },
+    })).toBeUndefined()
+    expect(customVideoProtocolCapabilities({
+      submitBody: { end: 'prefix {{last_frame}}' },
+    })).toBeUndefined()
+    expect(customVideoProtocolCapabilities({
+      submitBody: { ref: 'data:{{reference}}' },
+    })).toBeUndefined()
+    expect(customVideoProtocolCapabilities({
+      submitBody: { imgs: 'wrap {{images}}' },
+    })).toBeUndefined()
+
+    // Without customProtocol, openai-compat keeps frames/reference disabled.
+    expect(videoCapability('openai-compat', 'any-model')).toBeUndefined()
+    expect(frameProblem('openai-compat', 'any-model', { first: true })).toBeDefined()
+
+    // With customProtocol, capability check and checkVideoFrames allow declared slots.
+    const cap = videoCapability('openai-compat', 'any-model', siliconFlowVideoProtocol)
+    expect(cap?.frames).toBe('first')
+    expect(cap?.reference).toBe(false)
+    expect(frameProblem('openai-compat', 'any-model', { first: true }, siliconFlowVideoProtocol)).toBeUndefined()
+    expect(frameProblem('openai-compat', 'any-model', { first: true, last: true }, siliconFlowVideoProtocol)).toBeDefined()
+    expect(frameProblem('openai-compat', 'any-model', { reference: true }, siliconFlowVideoProtocol)).toBeDefined()
+
+    const ref = { attachmentId: 'att-1', mediaType: 'image/png' as const, bytes: 128, width: 512, height: 512 }
+    expect(() => checkVideoFrames({ firstFrame: ref }, 'openai-compat', 'any-model', siliconFlowVideoProtocol)).not.toThrow()
+    expect(() => checkVideoFrames({ firstFrame: ref }, 'openai-compat', 'any-model')).toThrow()
+  })
+
+  it('validates sizeMap, resolves mapped pixel dimensions on submit, and accepts InQueue status', async () => {
+    const protocol = validateCustomVideoProtocol({
+      submitPath: 'video/submit',
+      sizeMap: {
+        '16:9': '1280X720',
+        '9:16': '720x1280',
+        '1:1': '960x960',
+      },
+      submitBody: {
+        model: '{{model}}',
+        prompt: '{{prompt}}',
+        image_size: '{{size}}',
+        ratio: '{{ratio}}',
+        width: '{{width}}',
+        height: '{{height}}',
+      },
+      taskIdPath: 'requestId',
+      pollMethod: 'POST',
+      pollPath: 'video/status',
+      pollBody: { requestId: '{{id}}' },
+      statusPath: 'status',
+      errorPath: 'reason',
+      videoUrlPath: 'results.videos.0.url',
+    })
+    expect(protocol?.sizeMap).toEqual({
+      '16:9': '1280x720',
+      '9:16': '720x1280',
+      '1:1': '960x960',
+    })
+    expect(() => validateCustomVideoProtocol({ sizeMap: { wide: '1280x720' } })).toThrow()
+    expect(() => validateCustomVideoProtocol({ sizeMap: { '16:9': '{{size}}' } })).toThrow()
+
+    let pollCount = 0
+    const recorded: Array<{ url: string; body: Record<string, unknown> }> = []
+    const api = customVideoApi({
+      base: 'https://api.siliconflow.cn/v1',
+      key: 'sk-test',
+      protocol: protocol!,
+      transport: {
+        fetch: async (input, init) => {
+          const url = String(input)
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          recorded.push({ url, body })
+          if (url.endsWith('/video/submit')) {
+            return new Response(JSON.stringify({ requestId: 'req-1', status: 'InQueue' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          }
+          pollCount += 1
+          if (pollCount === 1) {
+            return new Response(JSON.stringify({ status: 'InProgress' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          }
+          return new Response(JSON.stringify({
+            status: 'Succeed',
+            results: { videos: [{ url: 'https://cdn.example.com/out.mp4' }] },
+          }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        },
+      },
+    })
+
+    const signal = new AbortController().signal
+    const submitted = await api.submit({ model: 'Wan-AI/Wan2.2-I2V-A14B', prompt: 'hello', size: '16:9' }, signal)
+    expect(submitted).toEqual({ id: 'req-1', status: 'queued', warnings: [] })
+    expect(recorded[0]).toEqual({
+      url: 'https://api.siliconflow.cn/v1/video/submit',
+      body: {
+        model: 'Wan-AI/Wan2.2-I2V-A14B',
+        prompt: 'hello',
+        image_size: '1280x720',
+        ratio: '16:9',
+        width: 1280,
+        height: 720,
+      },
+    })
+
+    expect(await api.poll('req-1', signal)).toEqual({ status: 'processing', warnings: [] })
+    expect(await api.poll('req-1', signal)).toEqual({
+      status: 'completed',
+      warnings: [],
+      url: 'https://cdn.example.com/out.mp4',
+    })
+    expect(recorded[1]).toEqual({
+      url: 'https://api.siliconflow.cn/v1/video/status',
+      body: { requestId: 'req-1' },
+    })
   })
 })

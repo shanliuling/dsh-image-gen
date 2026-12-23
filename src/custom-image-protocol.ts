@@ -293,3 +293,34 @@ export function extractCustomImage(
   }
   return undefined
 }
+
+function containsToken(value: unknown, token: string): boolean {
+  if (typeof value === 'string') return value.includes(token)
+  if (Array.isArray(value)) return value.some(item => containsToken(item, token))
+  if (isPlainObject(value)) return Object.values(value).some(entry => containsToken(entry, token))
+  return false
+}
+
+/** True when a channel declares at least one non-empty custom image protocol field. */
+export function hasCustomImageProtocol(protocol?: CustomImageProtocol): protocol is CustomImageProtocol {
+  if (!protocol) return false
+  try {
+    return validateCustomImageProtocol(protocol) !== undefined
+  } catch {
+    return false
+  }
+}
+
+/** Check whether a declarative image JSON body template references a placeholder token. */
+export function customImageProtocolUsesToken(
+  body: Record<string, unknown> | undefined,
+  token: string,
+): boolean {
+  if (!body) return false
+  return containsToken(body, token)
+}
+
+/** Editing on a custom-protocol image channel requires an explicit `editBody` template. */
+export function customImageProtocolSupportsEditing(protocol?: CustomImageProtocol): boolean {
+  return protocol?.editBody !== undefined
+}

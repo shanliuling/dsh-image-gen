@@ -5,6 +5,7 @@
 
 export interface CustomVideoProtocol {
   submitPath?: string
+  sizeMap?: Record<string, string>
   submitBody?: Record<string, unknown>
   taskIdPath?: string
   pollMethod?: 'GET' | 'POST'
@@ -33,6 +34,7 @@ export interface CustomVideoTemplateVars {
 
 const ALLOWED_KEYS = new Set([
   'submitPath',
+  'sizeMap',
   'submitBody',
   'taskIdPath',
   'pollMethod',
@@ -147,6 +149,41 @@ function validateBodyTemplate(raw: unknown, field: string): Record<string, unkno
   return JSON.parse(serialized) as Record<string, unknown>
 }
 
+const RATIO_KEY_RE = /^\d+:\d+$/
+const PIXEL_SIZE_RE = /^(\d{2,5})x(\d{2,5})$/i
+const CONTROL_CHAR_RE = /[\r\n\0-\x1f]/
+
+function validateSizeMap(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainObject(raw)) throw new Error('Custom video protocol field "sizeMap" must be a JSON object')
+  const entries = Object.entries(raw)
+  if (entries.length === 0) return undefined
+  if (entries.length > 20) throw new Error('Custom video protocol field "sizeMap" may define at most 20 ratios')
+  const out: Record<string, string> = {}
+  for (const [ratio, valueRaw] of entries) {
+    const cleanRatio = ratio.trim()
+    if (FORBIDDEN_KEYS.has(cleanRatio) || !RATIO_KEY_RE.test(cleanRatio)) {
+      throw new Error(`Custom video protocol sizeMap ratio key "${ratio}" must look like "16:9"`)
+    }
+    if (typeof valueRaw !== 'string') {
+      throw new Error(`Custom video protocol sizeMap["${cleanRatio}"] must be a string`)
+    }
+    const cleanVal = valueRaw.trim()
+    if (
+      cleanVal.length === 0
+      || cleanVal.length > 64
+      || cleanVal.includes('{{')
+      || cleanVal.includes('}}')
+      || CONTROL_CHAR_RE.test(cleanVal)
+    ) {
+      throw new Error(`Custom video protocol sizeMap["${cleanRatio}"] must be a safe non-empty string (1-64 chars) without placeholders`)
+    }
+    const pixelMatch = PIXEL_SIZE_RE.exec(cleanVal)
+    out[cleanRatio] = pixelMatch ? `${pixelMatch[1]!}x${pixelMatch[2]!}` : cleanVal
+  }
+  return Object.keys(out).length === 0 ? undefined : out
+}
+
 /** Validate and normalize a declarative custom async video protocol object. */
 export function validateCustomVideoProtocol(raw: unknown): CustomVideoProtocol | undefined {
   if (raw === undefined || raw === null) return undefined
@@ -159,6 +196,7 @@ export function validateCustomVideoProtocol(raw: unknown): CustomVideoProtocol |
     }
   }
   const submitPath = validateSubmitPath(raw.submitPath, 'submitPath')
+  const sizeMap = validateSizeMap(raw.sizeMap)
   const submitBody = validateBodyTemplate(raw.submitBody, 'submitBody')
   const taskIdPath = validateDotPath(raw.taskIdPath, 'taskIdPath')
   const pollMethod = validatePollMethod(raw.pollMethod)
@@ -171,6 +209,7 @@ export function validateCustomVideoProtocol(raw: unknown): CustomVideoProtocol |
 
   const result: CustomVideoProtocol = {
     ...(submitPath !== undefined ? { submitPath } : {}),
+    ...(sizeMap !== undefined ? { sizeMap } : {}),
     ...(submitBody !== undefined ? { submitBody } : {}),
     ...(taskIdPath !== undefined ? { taskIdPath } : {}),
     ...(pollMethod !== undefined ? { pollMethod } : {}),
@@ -328,4 +367,38 @@ export function readSafeDotPath(root: unknown, dotPath: string): unknown {
     }
   }
   return current
+}
+
+function collectTemplateStrings(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    out.push(value)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectTemplateStrings(item, out)
+    return
+  }
+  if (isPlainObject(value)) {
+    for (const entry of Object.values(value)) collectTemplateStrings(entry, out)
+  }
+}
+
+/**
+ * Derive frame and reference-image capabilities directly from a declarative
+ * custom video submit body so the workbench and validation stay in sync.
+ */
+export function customVideoProtocolCapabilities(
+  protocol?: CustomVideoProtocol,
+): { frames: 'none' | 'first' | 'first-last'; reference: boolean } | undefined {
+  if (!protocol?.submitBody) return undefined
+  const strings: string[] = []
+  collectTemplateStrings(protocol.submitBody, strings)
+  const has = (token: string) => strings.includes(token)
+  const hasImages = has('{{images}}')
+  const hasFirst = has('{{firstFrame}}') || has('{{first_frame}}') || hasImages
+  const hasLast = has('{{lastFrame}}') || has('{{last_frame}}') || hasImages
+  const hasReference = has('{{reference}}') || hasImages
+  const frames: 'none' | 'first' | 'first-last' = hasFirst && hasLast ? 'first-last' : hasFirst ? 'first' : 'none'
+  if (frames === 'none' && !hasReference) return undefined
+  return { frames, reference: hasReference }
 }

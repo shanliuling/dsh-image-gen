@@ -1,4 +1,5 @@
 import type { VideoProvider } from './shared.js'
+import { customVideoProtocolCapabilities, type CustomVideoProtocol } from './custom-video-protocol.js'
 
 /** How a model takes images besides plain text-to-video. */
 export type VideoFrameSupport = 'none' | 'first' | 'first-last'
@@ -54,17 +55,28 @@ const TABLE: readonly Entry[] = [
     duration: { min: 3, max: 15, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG },
 ]
 
-export function videoCapability(provider?: VideoProvider, model = ''): VideoCapability | undefined {
+export function videoCapability(provider?: VideoProvider, model = '', customProtocol?: CustomVideoProtocol): VideoCapability | undefined {
+  if (provider === 'openai-compat' && customProtocol !== undefined) {
+    const derived = customVideoProtocolCapabilities(customProtocol)
+    if (derived !== undefined) {
+      return {
+        duration: { min: 1, max: 99, step: 1 },
+        frames: derived.frames,
+        reference: derived.reference,
+        imageTypes: JPEG_PNG_WEBP,
+      }
+    }
+  }
   const name = model.trim().toLowerCase()
   return TABLE.find(entry => entry.provider === provider && entry.match.test(name))
 }
 
-export function supportsVideoReference(provider?: VideoProvider, model = ''): boolean {
-  return videoCapability(provider, model)?.reference === true
+export function supportsVideoReference(provider?: VideoProvider, model = '', customProtocol?: CustomVideoProtocol): boolean {
+  return videoCapability(provider, model, customProtocol)?.reference === true
 }
 
-export function supportsVideoFrames(provider?: VideoProvider, model = ''): boolean {
-  return (videoCapability(provider, model)?.frames ?? 'none') !== 'none'
+export function supportsVideoFrames(provider?: VideoProvider, model = '', customProtocol?: CustomVideoProtocol): boolean {
+  return (videoCapability(provider, model, customProtocol)?.frames ?? 'none') !== 'none'
 }
 
 export interface FrameSelection {
@@ -77,8 +89,8 @@ export interface FrameSelection {
 }
 
 /** Why this combination of images cannot be sent, or undefined when it can. */
-export function frameProblem(provider: VideoProvider | undefined, model: string, selection: FrameSelection): string | undefined {
-  const capability = videoCapability(provider, model)
+export function frameProblem(provider: VideoProvider | undefined, model: string, selection: FrameSelection, customProtocol?: CustomVideoProtocol): string | undefined {
+  const capability = videoCapability(provider, model, customProtocol)
   if (selection.reference && !capability?.reference) return 'This video channel does not support reference images.'
   const framed = Boolean(selection.first || selection.last || selection.shotFrames)
   if (!framed) return undefined
