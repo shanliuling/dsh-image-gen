@@ -129,7 +129,7 @@ async function card(ctx, provider = 'openai-compat') {
   // The card renders open on the plugin's own page now, so only the provider
   // row still needs a click to expand.
   const rows = () => renderer.root.findAll(node => node.type === 'div' && node.props.className?.startsWith('dsh-ig-provider-row'))
-  const providerLabels = { 'openai-compat': 'OpenAI 兼容', google: 'Google Gemini' }
+  const providerLabels = { 'openai-compat': 'OpenAI Compatible', google: 'Google Gemini' }
   const row = () => rows().find(node => text(node.findByProps({ className: 'dsh-ig-provider-name' })) === providerLabels[provider])
   // Only the relay has a credential in this profile. Use the real filter to
   // reach an unconfigured Google row without changing the credential fixture.
