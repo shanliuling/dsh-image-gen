@@ -174,7 +174,7 @@ export async function generateOpenAICompatibleImage(input: WithProviderTransport
  * additionally switches generation itself to ModelScope's async task flow
  * (#140): submit → poll `/v1/tasks/{id}` → download `output_images`.
  */
-export type CompatEditFormat = 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'xaiJson' | 'qwenJson' | 'modelscopeAsync'
+export type CompatEditFormat = 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'xaiJson' | 'qwenJson' | 'modelscopeAsync' | 'openrouterJson'
 
 export async function editOpenAICompatibleImage(input: WithProviderTransport & {
   apiKey: string
@@ -285,6 +285,28 @@ export async function editOpenAICompatibleImage(input: WithProviderTransport & {
       body: JSON.stringify(body),
     }), input.apiKey)
     return parseImageResponse(response, 'siliconflow', input)
+  }
+  if (input.editFormat === 'openrouterJson') {
+    // OpenRouter's unified Images API does not expose /images/edits; edits
+    // POST JSON to /images/generations with reference images in `input_references`.
+    const body: Record<string, unknown> = {
+      model: input.model,
+      prompt: input.prompt,
+      input_references: input.sourceImages.map(sourceImage => ({
+        type: 'image_url',
+        image_url: { url: toDataUrl(sourceImage) },
+      })),
+      ...(input.size === undefined ? {} : { size: input.size }),
+      ...(input.quality === undefined ? {} : { quality: input.quality }),
+      ...(input.editExtra ?? {}),
+      ...(input.extraBody ?? {}),
+    }
+    const response = await guardedFetch('openrouter image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'generations'), {
+      method: 'POST', redirect: 'error', signal: input.signal,
+      headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }), input.apiKey)
+    return parseImageResponse(response, 'openai-compat', input)
   }
   if (input.editFormat === 'qwenJson') {
     // Qwen's official compatible API edits through images/generations, using image URLs directly.

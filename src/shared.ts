@@ -356,7 +356,7 @@ export interface OpenAICompatChannel {
   extraBody?: Record<string, unknown>
   editSizeMode?: 'auto' | 'selected'
   /** `modelscopeAsync` also switches generation to the async task flow (#140). */
-  editFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync'
+  editFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync' | 'openrouterJson'
   editExtra?: Record<string, unknown>
   sizes?: Record<string, Record<string, string>>
   customProtocol?: CustomImageProtocol
@@ -375,7 +375,7 @@ export interface OpenAICompatChannelSource {
   openaiCompatQualityOptions?: readonly string[]
   openaiCompatExtraBody?: Record<string, unknown>
   openaiCompatEditSizeMode?: 'auto' | 'selected'
-  openaiCompatEditFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync'
+  openaiCompatEditFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync' | 'openrouterJson'
   openaiCompatEditExtra?: Record<string, unknown>
   openaiCompatSizes?: Record<string, Record<string, string>>
   openaiCompatCustomProtocol?: CustomImageProtocol
