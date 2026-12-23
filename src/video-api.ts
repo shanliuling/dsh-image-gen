@@ -3,6 +3,14 @@ import { streamPublicFile } from './public-image-download.js'
 import { assertStrictDownloadTransport, type ProviderTransport } from './provider-transport.js'
 import { redactSecrets } from './redact.js'
 import { videoEndpointProblem } from './video-config.js'
+import { parseImageDimensions } from './custom-image-protocol.js'
+import {
+  customVideoEndpoint,
+  readSafeDotPath,
+  renderCustomVideoBody,
+  renderCustomVideoPollBody,
+  type CustomVideoProtocol,
+} from './custom-video-protocol.js'
 
 export interface VideoImage { data: string; mediaType: string }
 
@@ -61,8 +69,8 @@ export function assertSecureVideoEndpoint(value: string, credentialBearing = tru
 
 const STATUSES: Record<string, VideoState['status'] | 'failed'> = {
   queued: 'queued', pending: 'queued', submitted: 'queued',
-  in_progress: 'processing', processing: 'processing', running: 'processing',
-  completed: 'completed', succeeded: 'completed', success: 'completed', done: 'completed', finished: 'completed',
+  in_progress: 'processing', inprogress: 'processing', processing: 'processing', running: 'processing',
+  completed: 'completed', succeeded: 'completed', succeed: 'completed', success: 'completed', done: 'completed', finished: 'completed',
   failed: 'failed', cancelled: 'failed', canceled: 'failed', expired: 'failed',
 }
 
@@ -248,6 +256,127 @@ export function openaiVideoApi(options: VideoApiOptions): VideoApi {
         if (!url || signal.aborted) throw cause
         return http.fetchUrl(url, signal, headers)
       }
+    },
+  }
+}
+
+/** Async video adapter driven by a validated declarative {@link CustomVideoProtocol}. */
+export function customVideoApi(options: VideoApiOptions & { protocol: CustomVideoProtocol }): VideoApi {
+  const { protocol } = options
+  const http = videoHttp(options)
+  const headers = { authorization: 'Bearer ' + options.key }
+
+  const extractUrl = (data: Json): string | undefined => {
+    if (protocol.videoUrlPath) {
+      const value = readSafeDotPath(data, protocol.videoUrlPath)
+      if (typeof value === 'string' && value.length > 0) return value
+    }
+    return [
+      data.url,
+      data.video_url,
+      record(data.content)?.video_url,
+      record(data.metadata)?.url,
+      ...links(data.unsigned_urls),
+      ...links(data.urls),
+    ].find((link): link is string => typeof link === 'string' && link.length > 0)
+  }
+
+  const extractError = (data: Json): string => {
+    if (protocol.errorPath) {
+      const value = readSafeDotPath(data, protocol.errorPath)
+      if (typeof value === 'string' && value.length > 0) return value
+    }
+    return http.detail(data)
+  }
+
+  const inspectState = (data: Json, allowMissingStatus: boolean): VideoState => {
+    const rawStatus = readSafeDotPath(data, protocol.statusPath ?? 'status')
+    if (rawStatus === undefined && allowMissingStatus) {
+      return { status: 'queued', warnings: [] }
+    }
+    const status = videoStatus(rawStatus)
+    if (status === 'failed') {
+      throw new VideoTaskFailed('Video generation failed: ' + http.clean(extractError(data)))
+    }
+    if (!status) {
+      throw new Error('Unexpected video status: ' + http.clean(String(rawStatus)))
+    }
+    if (status === 'completed') {
+      const url = extractUrl(data)
+      return { status, warnings: [], ...(url ? { url } : {}) }
+    }
+    return { status, warnings: [] }
+  }
+
+  return {
+    async submit(input, signal) {
+      const endpoint = customVideoEndpoint(http.base, protocol.submitPath ?? 'videos')
+      const dims = parseImageDimensions(input.size)
+      const ratio = videoRatio(input.size)
+      const parsedSeconds = input.seconds ? Number(input.seconds) : undefined
+      const seconds = parsedSeconds !== undefined && Number.isFinite(parsedSeconds) && parsedSeconds > 0
+        ? parsedSeconds
+        : undefined
+      const firstFrame = input.firstFrame ? imageDataUrl(input.firstFrame) : undefined
+      const lastFrame = input.lastFrame ? imageDataUrl(input.lastFrame) : undefined
+      const reference = input.reference ? imageDataUrl(input.reference) : undefined
+      const images = [firstFrame ?? reference, lastFrame].filter((item): item is string => item !== undefined)
+      const body: Record<string, unknown> = protocol.submitBody !== undefined
+        ? {
+            ...renderCustomVideoBody(protocol.submitBody, {
+              model: input.model,
+              prompt: input.prompt,
+              ...(input.size !== undefined ? { size: input.size } : {}),
+              ...(ratio !== undefined ? { ratio } : {}),
+              ...(dims.width !== undefined ? { width: dims.width } : {}),
+              ...(dims.height !== undefined ? { height: dims.height } : {}),
+              ...(seconds !== undefined ? { seconds } : {}),
+              ...(input.seconds !== undefined ? { secondsText: input.seconds } : {}),
+              ...(firstFrame !== undefined ? { firstFrame } : {}),
+              ...(lastFrame !== undefined ? { lastFrame } : {}),
+              ...(reference !== undefined ? { reference } : {}),
+              ...(images.length > 0 ? { images } : {}),
+            }),
+            ...(input.extra ?? {}),
+          }
+        : {
+            model: input.model,
+            prompt: input.prompt,
+            ...(input.size !== undefined ? { size: input.size } : {}),
+            ...(input.seconds !== undefined ? { seconds: input.seconds } : {}),
+            ...(input.extra ?? {}),
+          }
+      const data = await http.json('Submit video', endpoint, signal, { headers, body })
+      const rawId = readSafeDotPath(data, protocol.taskIdPath ?? 'id')
+      const id = videoId(rawId)
+      const state = inspectState(data, true)
+      return { ...state, id }
+    },
+    async poll(id, signal) {
+      const method = protocol.pollMethod ?? 'GET'
+      const endpoint = customVideoEndpoint(http.base, protocol.pollPath ?? 'videos/{{id}}', id)
+      const data = method === 'POST'
+        ? await http.json('Poll video', endpoint, signal, {
+            headers,
+            body: protocol.pollBody ? renderCustomVideoPollBody(protocol.pollBody, id) : { id },
+          })
+        : await http.json('Poll video', endpoint, signal, { headers })
+      return inspectState(data, false)
+    },
+    async download(id, signal, url) {
+      if (protocol.downloadPath) {
+        try {
+          const response = await http.send('Download video', customVideoEndpoint(http.base, protocol.downloadPath, id), signal, { headers })
+          if (response.headers.get('content-type')?.includes('json')) {
+            throw new Error('Download video: ' + http.clean(http.detail(await http.read(response))))
+          }
+          return http.stream(response)
+        } catch (cause) {
+          if (!url || signal.aborted) throw cause
+          return http.fetchUrl(url, signal, headers)
+        }
+      }
+      return http.fetchUrl(url, signal, headers)
     },
   }
 }

@@ -3,6 +3,7 @@
 import './tl/css-supports-shim.js'
 import { videoDefinition, VideoResultNode, VideoToolRow, watchVideoJob } from './video-view.js'
 import { videoPlanDefinition, VideoPlanCard } from './video-plan-card.js'
+import { AskAiCompatGroupHeader, customChannelProposalDefinition, CustomChannelProposalCard } from './custom-channel-card.js'
 import { VIDEO_BOARD_STYLE } from './video-board-style.js'
 import { installDatalistScrollFix } from './datalist-scroll-fix.js'
 import { compatEditFormat } from '../watermark.js'
@@ -60,6 +61,8 @@ import {
   VIDEO_PROVIDERS,
   type CloudImageProvider,
   type ComfyUIWorkflowEntry,
+  validateCustomImageProtocol,
+  type CustomImageProtocol,
   type OpenAICompatChannel,
   type ImageProvider,
   type StudioGenerateResponse,
@@ -67,7 +70,7 @@ import {
 } from '../shared.js'
 import {
   DEFAULT_VIDEO_RELAY, VIDEO_ENDPOINTS, assertUniqueVideoCredentialRefs, defaultVideoKeyRef, isLegacyVideoKeyRef,
-  releasableVideoSlot, videoCredentialRefForWrite, videoDisplayLabels, videoEndpointProblem, videoKeyRef, videoLabelKey, videoRows, type VideoChannelSettings,
+  releasableVideoSlot, validateCustomVideoProtocol, videoCredentialRefForWrite, videoDisplayLabels, videoEndpointProblem, videoKeyRef, videoLabelKey, videoRows, type CustomVideoProtocol, type VideoChannelSettings,
 } from '../video-config.js'
 import { inspectVideoWorkflow, usableVideoWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../comfyui-workflow.js'
 import { saveGalleryItem } from './gallery-store.js'
@@ -147,6 +150,7 @@ interface ImageSettings {
   videoChannels?: Record<string, Partial<VideoChannelSettings>>
   videoSource?: string
   openaiCompatSizes?: Record<string, Record<string, string>>
+  openaiCompatCustomProtocol?: CustomImageProtocol
   openaiCompatQuality?: string
   openaiCompatQualityOptions?: string[]
   openaiCompatExtraBody?: Record<string, unknown>
@@ -216,7 +220,7 @@ type SettingsCardProps = PropsRuntime<'settings.plugins.tab'> & InjectFace<Setti
 type SlotInject = (key: string, factory: () => () => void) => void
 
 interface ModernUiConversation {
-  events: { register(definition: ReturnType<typeof createImageResultDefinition> | typeof videoDefinition | typeof videoPlanDefinition): () => void }
+  events: { register(definition: ReturnType<typeof createImageResultDefinition> | typeof videoDefinition | typeof videoPlanDefinition | typeof customChannelProposalDefinition): () => void }
 }
 
 /** Right-sidebar tab-type registration id (DSH 0.1.5 `sidebarRightTabs`). */
@@ -401,6 +405,12 @@ export function apply(ctx: Context): void {
       ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
         name: 'conversation.chat.node', key: videoPlanDefinition.kind, inject: () => ({ locale }),
       }, VideoPlanCard))
+      owner.effect(() => uiConversation.events.register(customChannelProposalDefinition), 'dsh-image-gen: custom channel proposal node')
+      ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
+        name: 'conversation.chat.node',
+        key: customChannelProposalDefinition.kind,
+        inject: () => ({ scope, credentials: credentialsProxy, credentialsAvailable, locale }),
+      }, CustomChannelProposalCard))
       ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
         name: 'conversation.chat.node',
         key: videoDefinition.kind,
@@ -735,6 +745,7 @@ interface ProviderRowState extends ChannelDraft {
   generationQuality: string
   qualityOptionsText: string
   generateExtraText: string
+  customProtocolText: string
   editSizeMode: 'auto' | 'selected'
   /** seedream only: Ark output controls. Other rows keep the defaults. */
   outputFormat: 'png' | 'jpeg'
@@ -755,6 +766,7 @@ interface VideoRowState extends ChannelDraft {
   keyStatus: KeyStatus
   keyInfo: CredentialInfo | undefined
   extraText: string
+  customProtocolText: string
   workflows: ComfyUIWorkflowEntry[]
   timeoutSeconds: number
   expanded: boolean
@@ -815,6 +827,7 @@ function emptyProviderRow(): ProviderRowState {
     generationQuality: '',
     qualityOptionsText: DEFAULT_COMPAT_QUALITIES.join(', '),
     generateExtraText: '',
+    customProtocolText: '',
     editSizeMode: 'auto',
     outputFormat: 'jpeg',
     watermark: true,
@@ -922,6 +935,7 @@ function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState
     generationQuality: channel.quality ?? '',
     qualityOptionsText: (channel.qualityOptions !== undefined && channel.qualityOptions.length > 0 ? channel.qualityOptions : DEFAULT_COMPAT_QUALITIES).join(', '),
     generateExtraText: editExtraTextOf(channel.extraBody),
+    customProtocolText: channel.customProtocol && Object.keys(channel.customProtocol).length > 0 ? JSON.stringify(channel.customProtocol, null, 2) : '',
     editSizeMode: channel.editSizeMode === 'selected' ? 'selected' : 'auto',
   }
 }
@@ -964,7 +978,7 @@ function sameDraftValue(last: unknown, current: unknown): boolean {
   return false
 }
 
-const videoDraftFields = ['label', 'model', 'baseURL', 'extraText', 'workflows', 'timeoutSeconds'] as const
+const videoDraftFields = ['label', 'model', 'baseURL', 'extraText', 'customProtocolText', 'workflows', 'timeoutSeconds'] as const
 
 /** The settings page is an in-app panel. Closing it does not trigger beforeunload. */
 function useChannelLeaveGuard(dirty: boolean, prompt: string): void {
@@ -1040,7 +1054,9 @@ function videoRowsFromSettings(value: ImageSettings | undefined): VideoRows {
     rows[source.id] = {
       id: source.id, provider: source.provider, ...(source.channel === undefined ? {} : { channel: source.channel }), label: source.label,
       model: source.model, baseURL: source.baseURL, keyRef: videoKeyRef(source), keyInput: '', keyStatus: 'checking', keyInfo: undefined,
-      extraText: editExtraTextOf(source.extraBody), workflows,
+      extraText: editExtraTextOf(source.extraBody),
+      customProtocolText: source.customProtocol && Object.keys(source.customProtocol).length > 0 ? JSON.stringify(source.customProtocol, null, 2) : '',
+      workflows,
       timeoutSeconds: Math.max(600, Math.round((source.timeoutMs || DEFAULT_COMFYUI_TIMEOUT_MS) / 1000)), expanded: false, advancedExpanded: false,
       saving: false, message: '', messageIsError: false, testing: false, testResult: undefined,
     }
@@ -1594,6 +1610,14 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       if (channel !== undefined) {
         const label = row.label.trim()
         if (label.length === 0) throw new Error(t('channelNameRequired'))
+        let customProtocol: CustomImageProtocol | undefined
+        if (row.customProtocolText.trim().length > 0) {
+          try {
+            customProtocol = validateCustomImageProtocol(JSON.parse(row.customProtocolText))
+          } catch {
+            throw new Error(t('customProtocolInvalid'))
+          }
+        }
         const updated: OpenAICompatChannel = {
           ...channel,
           label,
@@ -1609,7 +1633,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           editFormat: row.editFormat,
           editExtra: parseExtraFields(row.editExtraText, t('editExtraInvalid')),
           sizes: parseSizeTable(row.sizeTableText, t('sizeTableInvalid')),
+          ...(customProtocol !== undefined ? { customProtocol } : {}),
         }
+        if (customProtocol === undefined) delete updated.customProtocol
         const nextChannels = compatChannels.some(entry => entry.id === channel.id)
           ? compatChannels.map(entry => entry.id === channel.id ? updated : entry)
           : [...compatChannels, updated]
@@ -1637,6 +1663,14 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         const editExtra = provider === 'openai-compat' ? parseExtraFields(row.editExtraText, t('editExtraInvalid')) : {}
         const sizeTable = provider === 'openai' || provider === 'openai-compat' ? parseSizeTable(row.sizeTableText, t('sizeTableInvalid')) : {}
         const generateExtra = provider === 'openai-compat' ? parseExtraFields(row.generateExtraText, t('editExtraInvalid')) : {}
+        let customProtocol: CustomImageProtocol | undefined
+        if (provider === 'openai-compat' && row.customProtocolText.trim().length > 0) {
+          try {
+            customProtocol = validateCustomImageProtocol(JSON.parse(row.customProtocolText))
+          } catch {
+            throw new Error(t('customProtocolInvalid'))
+          }
+        }
         if (provider === 'openai') for (const tiers of Object.values(sizeTable)) for (const size of Object.values(tiers)) validateOfficialSize(row.model, size)
         await saveSetting(modelFieldOf(provider), row.model)
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
@@ -1670,6 +1704,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           await saveSetting('openaiCompatQuality', row.generationQuality.trim())
           await saveSetting('openaiCompatQualityOptions', [...new Set(row.qualityOptionsText.split(',').map(value => value.trim()).filter(Boolean))])
           await saveSetting('openaiCompatExtraBody', generateExtra)
+          await saveSetting('openaiCompatCustomProtocol', customProtocol ?? {})
           await saveSetting('openaiCompatEditSizeMode', row.editSizeMode)
         }
         if (provider === 'seedream') {
@@ -1808,6 +1843,14 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       const endpointProblem = row.baseURL.trim() ? videoEndpointProblem(row.baseURL, row.provider !== 'comfyui') : undefined
       if (endpointProblem !== undefined) throw new Error(t(endpointProblem === 'insecure' ? 'videoEndpointInsecure' : 'videoEndpointInvalid'))
       const extraBody = parseExtraFields(row.extraText, t('editExtraInvalid'))
+      let customProtocol: CustomVideoProtocol | undefined
+      if (row.provider === 'openai-compat' && row.customProtocolText.trim().length > 0) {
+        try {
+          customProtocol = validateCustomVideoProtocol(JSON.parse(row.customProtocolText))
+        } catch {
+          throw new Error(t('videoCustomProtocolInvalid'))
+        }
+      }
       const independentKeyRef = defaultVideoKeyRef(row.provider, row.channel)
       // Keep a legacy image-side reference usable until the user enters a new
       // key or explicitly uses the copy action. Saving an unrelated video
@@ -1823,6 +1866,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         baseURL: row.baseURL.trim(),
         keyRef,
         extraBody,
+        ...(customProtocol !== undefined ? { customProtocol } : {}),
         ...(row.provider === 'comfyui' ? {
           workflows: checkedWorkflows(row.workflows, row.model.trim()),
           timeoutMs: Math.min(3600, Math.max(600, Math.round(row.timeoutSeconds))) * 1000,
@@ -2672,6 +2716,11 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                 <textarea className="dsh-ig-input dsh-ig-textarea" value={row.generateExtraText} onChange={event => { update({ generateExtraText: event.target.value }) }} placeholder={'{"watermark":false}'} rows={2} disabled={row.saving || row.testing || !settingsWritable} />
                 <span className="dsh-ig-hint">{t('generateExtraHint')}</span>
               </label>
+              <label className="dsh-ig-field">
+                <span className="dsh-ig-label">{t('customProtocolLabel')}</span>
+                <textarea className="dsh-ig-input dsh-ig-textarea" value={row.customProtocolText} onChange={event => { update({ customProtocolText: event.target.value }) }} placeholder={'{"generatePath":"images/generations","generateBody":{"model":"{{model}}","prompt":"{{prompt}}","size":"{{size}}"}}'} rows={4} disabled={row.saving || row.testing || !settingsWritable} />
+                <span className="dsh-ig-hint">{t('customProtocolHint')}</span>
+              </label>
             </>
           ) : null}
           {provider === 'openai-compat' && (editFormat === 'jsonImageUrlArray' || editFormat === 'qwenJson' || editFormat === 'siliconflowJson' || editFormat === 'modelscopeAsync') ? (
@@ -2839,7 +2888,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateRow(provider, { expanded: !row.expanded }) }}>
             <span className="dsh-ig-provider-mark" aria-hidden="true">{label.slice(0, 1)}</span>
             <span className="dsh-ig-provider-main">
-              <span className="dsh-ig-provider-name">{label}</span>
+              <span className="dsh-ig-provider-name">
+                {label}
+                {provider === 'openai-compat' && row.customProtocolText.trim().length > 0 ? <span className="dsh-ig-badge dsh-ig-badge-neutral" style={{ marginLeft: 6 }}>{t('customProtocolBadge')}</span> : null}
+              </span>
               <span className="dsh-ig-provider-meta">{meta}</span>
             </span>
             <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
@@ -2936,7 +2988,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateRow(target, { expanded: !row.expanded }) }}>
             <span className="dsh-ig-provider-mark" aria-hidden="true">{builtIn ? name.slice(0, 1) : '中'}</span>
             <span className="dsh-ig-provider-main">
-              <span className="dsh-ig-provider-name">{name}</span>
+              <span className="dsh-ig-provider-name">
+                {name}
+                {channel.customProtocol && Object.keys(channel.customProtocol).length > 0 ? <span className="dsh-ig-badge dsh-ig-badge-neutral" style={{ marginLeft: 6 }}>{t('customProtocolBadge')}</span> : null}
+              </span>
               <span className="dsh-ig-provider-meta">{rowMeta(row.model, row.baseURL)}</span>
             </span>
             <span className={badge.className} title={badge.text}><span className="dsh-ig-badge-dot" aria-hidden="true" />{badge.text}</span>
@@ -2976,7 +3031,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           <button type="button" className="dsh-ig-provider-head" aria-expanded={row.expanded} onClick={() => { updateVideoRow(id, { expanded: !row.expanded }) }}>
             <span className="dsh-ig-provider-mark" aria-hidden="true">{row.label.trim().slice(0, 1) || 'O'}</span>
             <span className="dsh-ig-provider-main">
-              <span className="dsh-ig-provider-name">{label}</span>
+              <span className="dsh-ig-provider-name">
+                {label}
+                {relay && row.customProtocolText.trim().length > 0 ? <span className="dsh-ig-badge dsh-ig-badge-neutral" style={{ marginLeft: 6 }}>{t('customProtocolBadge')}</span> : null}
+              </span>
               <span className="dsh-ig-provider-meta">{meta}</span>
             </span>
             <span className={`dsh-ig-badge ${failed ? 'dsh-ig-badge-missing' : hasChanges(row) || readiness === 'unknown' ? 'dsh-ig-badge-neutral' : readiness === 'configured' ? 'dsh-ig-badge-ok' : 'dsh-ig-badge-missing'}`}><span className="dsh-ig-badge-dot" aria-hidden="true" />{configured}</span>
@@ -3041,11 +3099,20 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                       <span className="dsh-ig-hint">{t('videoTimeoutHint')}</span>
                     </label>
                   ) : (
+                    <>
                     <label className="dsh-ig-field">
                       <span className="dsh-ig-label">{t('videoExtra')}</span>
                       <textarea className="dsh-ig-input dsh-ig-textarea" value={row.extraText} onChange={event => updateVideoRow(id, { extraText: event.target.value })} rows={3} disabled={!settingsWritable || busy} />
                       <span className="dsh-ig-hint">{t(row.provider === 'google' ? 'videoExtraHintOmni' : row.provider === 'seedream' ? 'videoExtraHintSeedance' : row.provider === 'dashscope' ? 'videoExtraHintWan' : row.provider === 'kling' ? 'videoExtraHintKling' : 'videoExtraHintCompat')}</span>
                     </label>
+                    {relay ? (
+                      <label className="dsh-ig-field">
+                        <span className="dsh-ig-label">{t('videoCustomProtocolLabel')}</span>
+                        <textarea className="dsh-ig-input dsh-ig-textarea" value={row.customProtocolText} onChange={event => updateVideoRow(id, { customProtocolText: event.target.value })} placeholder={'{"submitPath":"video/submit","submitBody":{"model":"{{model}}","prompt":"{{prompt}}"},"taskIdPath":"requestId","pollMethod":"POST","pollPath":"video/status","pollBody":{"requestId":"{{id}}"},"statusPath":"status","videoUrlPath":"results.videos.0.url"}'} rows={4} disabled={!settingsWritable || busy} />
+                        <span className="dsh-ig-hint">{t('videoCustomProtocolHint')}</span>
+                      </label>
+                    ) : null}
+                    </>
                   )}
                 </div> : null}
               </div>
@@ -3175,10 +3242,19 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       const entries = visibleEntries(group.entries, filter)
       if (entries.length === 0) return null
       return <section className="dsh-ig-provider-group" key={group.id} data-channel-group={group.id}>
-        <div className="dsh-ig-provider-group-head">
-          <span className="dsh-ig-section-title">{group.title}</span>
-          <span className="dsh-ig-count">{entries.length}</span>
-        </div>
+        {group.id === 'compat' ? (
+          <AskAiCompatGroupHeader
+            title={group.title}
+            count={entries.length}
+            mode={settingsTab === 'video' ? 'video' : 'image'}
+            lang={lang === 'en' ? 'en' : 'zh'}
+          />
+        ) : (
+          <div className="dsh-ig-provider-group-head">
+            <span className="dsh-ig-section-title">{group.title}</span>
+            <span className="dsh-ig-count">{entries.length}</span>
+          </div>
+        )}
         <div className="dsh-ig-providers">{entries.map(entry => <Fragment key={entry.id}>{entry.render()}</Fragment>)}</div>
       </section>
     })

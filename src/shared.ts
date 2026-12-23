@@ -333,6 +333,11 @@ export function resolveOpenAICompatModels(config: {
   return models
 }
 
+import { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
+export { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
+
+export const CUSTOM_CHANNEL_LIVE_TEST_ROUTE = '/api/image-gen/custom-channel/live-test'
+
 export const DEFAULT_OPENAI_COMPAT_CHANNEL_ID = 'default'
 
 export interface OpenAICompatChannel {
@@ -354,6 +359,7 @@ export interface OpenAICompatChannel {
   editFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync'
   editExtra?: Record<string, unknown>
   sizes?: Record<string, Record<string, string>>
+  customProtocol?: CustomImageProtocol
 }
 
 export interface OpenAICompatChannelSource {
@@ -372,8 +378,17 @@ export interface OpenAICompatChannelSource {
   openaiCompatEditFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync'
   openaiCompatEditExtra?: Record<string, unknown>
   openaiCompatSizes?: Record<string, Record<string, string>>
+  openaiCompatCustomProtocol?: CustomImageProtocol
   openaiCompatChannels?: readonly OpenAICompatChannel[]
   openaiCompatActiveChannel?: string
+}
+
+function safeCustomProtocol(raw: unknown): CustomImageProtocol | undefined {
+  try {
+    return validateCustomImageProtocol(raw)
+  } catch {
+    return undefined
+  }
 }
 
 export function openAICompatKeyRef(channelId: string): string {
@@ -402,6 +417,9 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
     editFormat: source.openaiCompatEditFormat ?? 'multipart',
     editExtra: source.openaiCompatEditExtra ?? {},
     sizes: source.openaiCompatSizes ?? {},
+    ...(safeCustomProtocol(source.openaiCompatCustomProtocol) !== undefined
+      ? { customProtocol: safeCustomProtocol(source.openaiCompatCustomProtocol)! }
+      : {}),
   }
   const channels = [legacy]
   const seen = new Set([legacy.id])
@@ -428,6 +446,9 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
       editFormat: entry.editFormat ?? 'multipart',
       editExtra: entry.editExtra ?? {},
       sizes: entry.sizes ?? {},
+      ...(safeCustomProtocol(entry.customProtocol) !== undefined
+        ? { customProtocol: safeCustomProtocol(entry.customProtocol)! }
+        : {}),
     })
   }
   return channels
