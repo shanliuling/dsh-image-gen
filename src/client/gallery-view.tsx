@@ -69,13 +69,13 @@ import { readGifInfo } from '../gif-info.js'
 import { imageVersionKey, originalFromMeta } from './image-result-node.js'
 import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } from '../shared.js'
 
-import { DICT, type DictKey } from './gallery-i18n.js'
+import { galleryT, type DictKey } from './gallery-i18n.js'
 import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBlob, formatStorageBytes, galleryDownloadName, imageMediaTypeOf, persistGalleryRecord, postZipDownload, syncVaultRefs, vaultKeysOf, vaultProfileId, type GalleryStorageStats } from './gallery-media.js'
 import { galleryRows, videoGroupId, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
 import { pushGalleryMirror, readGalleryMirror } from './gallery-sync.js'
 import { GalleryCard, GalleryClipGroup, GalleryVideoCard, type GalleryCardActions } from './gallery-card.js'
 import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPreview } from './gif-gallery.js'
-import { uiLanguage } from './locale-language.js'
+import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.js'
 
 const GALLERY_RENDER_BATCH = 120
 /** Host-provided locale service; `active` may be missing before the locale loads. */
@@ -297,7 +297,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     lastSelectedIndexRef.current = null
   }, [activeTab, mediaFilter, search, selectedProvider, selectedRatio, sortBy, onlyCurrentWorkspace, activeWorkspace?.workspaceId, currentSessionId])
 
-  const [lang, setLang] = useState<'zh' | 'en'>(() => {
+  const [lang, setLang] = useState<UiLanguage>(() => {
     return uiLanguage(locale?.getSnapshot?.()?.active)
   })
 
@@ -313,20 +313,9 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const pendingVideos = videos.tasks.filter(task => running(task) && (!onlyCurrentWorkspace || videoInWorkspace(task, videoWorkspace))).length
   const library = useMemo<GalleryMedia[]>(() => [...items, ...videos.items], [items, videos.items])
   const scopedItems = useMemo(() => activeTab === 'favorites' ? library.filter(i => i.isFavorite) : library, [library, activeTab])
-  const dict = lang === 'en' ? DICT.en : DICT.zh
   const gifPreview = useGalleryGifPreview(previewItem, lang)
   // Stable identity: memoized cards only re-render when their own state changes.
-  const t = useMemo(() => {
-    return (key: DictKey, params?: Record<string, string>): string => {
-      let text: string = dict[key] || DICT.zh[key] || key
-      if (params) {
-        for (const [k, v] of Object.entries(params)) {
-          text = text.replace(`{${k}}`, v)
-        }
-      }
-      return text
-    }
-  }, [dict])
+  const t = useMemo(() => galleryT(lang), [lang])
 
   const showToast = (msg: string) => {
     setToast(msg)
@@ -1053,7 +1042,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           const skipped = typeof data.skipped === 'number' ? data.skipped : 0
           const written = typeof data.written === 'number' ? data.written : count
           showToast(skipped > 0
-            ? (lang === 'zh' ? `已下载 ${written}/${count} 项，跳过 ${skipped} 项` : `Downloaded ${written}/${count}; skipped ${skipped}`)
+            ? pickLocaleText(lang, {
+                zh: `已下载 ${written}/${count} 项，跳过 ${skipped} 项`,
+                en: `Downloaded ${written}/${count}; skipped ${skipped}`,
+                fr: `${written}/${count} téléchargés ; ${skipped} ignorés`,
+                ru: `Скачано ${written}/${count}; пропущено ${skipped}`,
+              })
             : t('batchDownloadComplete', { count: String(count) }))
           setIsDownloadingBatch(false)
           closeZipProgress()
@@ -1373,7 +1367,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         </button>
         <button type="button" className={`dsh-ig-studio-tab-btn ${activeTab === 'video-studio' ? 'is-active' : ''}`} onClick={() => setActiveTab('video-studio')}>
           <Clapperboard size={15} />
-          <span>{lang === 'en' ? 'Video Studio' : '视频工作台'}</span>
+          <span>{pickLocaleText(lang, { zh: '视频工作台', en: 'Video Studio', fr: 'Studio vidéo', ru: 'Видеостудия' })}</span>
         </button>
 
         <button
@@ -1553,7 +1547,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         {videos.error && <div className="dsh-ig-library-note" role="alert">{videos.error}</div>}
         {pendingVideos > 0 && activeTab === 'gallery' && mediaFilter !== 'images' &&
           <button type="button" className="dsh-ig-library-note" onClick={() => setActiveTab('video-studio')}>
-            {lang === 'zh' ? pendingVideos + ' 条视频正在生成，查看进度 →' : pendingVideos + ' videos in progress →'}
+            {pickLocaleText(lang, {
+              zh: `${pendingVideos} 条视频正在生成，查看进度 →`,
+              en: `${pendingVideos} videos in progress →`,
+              fr: `${pendingVideos} vidéos en cours →`,
+              ru: `В процессе видео: ${pendingVideos} →`,
+            })}
           </button>}
       </>}
 
@@ -2099,7 +2098,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
               {gifPreview === undefined && <button type="button" className="dsh-ig-lightbox-btn" onClick={() => openImageInVideo(preview.attachment)}>
                 <Clapperboard size={14} />
-                <span>{lang === 'en' ? 'Use in video' : '用作视频参考图'}</span>
+                <span>{pickLocaleText(lang, { zh: '用作视频参考图', en: 'Use in video', fr: 'Utiliser en vidéo', ru: 'Для видео' })}</span>
               </button>}
 
               {gifPreview !== undefined ? <GalleryGifDownload preview={gifPreview} /> : <button

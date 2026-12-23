@@ -124,7 +124,7 @@ export interface VideoStudioTask extends VideoStudioInput {
 
 export interface VideoStudioState {
   defaultSource?: string
-  channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean }[]
+  channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean; capabilities?: { frames: 'none' | 'first' | 'first-last'; reference: boolean } }[]
   tasks: VideoStudioTask[]
   history: VideoHistoryAsset[]
   /** All process-persisted video metadata used to restore the browser gallery. */
@@ -333,6 +333,11 @@ export function resolveOpenAICompatModels(config: {
   return models
 }
 
+import { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
+export { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
+
+export const CUSTOM_CHANNEL_LIVE_TEST_ROUTE = '/api/image-gen/custom-channel/live-test'
+
 export const DEFAULT_OPENAI_COMPAT_CHANNEL_ID = 'default'
 
 export interface OpenAICompatChannel {
@@ -351,9 +356,10 @@ export interface OpenAICompatChannel {
   extraBody?: Record<string, unknown>
   editSizeMode?: 'auto' | 'selected'
   /** `modelscopeAsync` also switches generation to the async task flow (#140). */
-  editFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync'
+  editFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync' | 'openrouterJson'
   editExtra?: Record<string, unknown>
   sizes?: Record<string, Record<string, string>>
+  customProtocol?: CustomImageProtocol
 }
 
 export interface OpenAICompatChannelSource {
@@ -369,11 +375,20 @@ export interface OpenAICompatChannelSource {
   openaiCompatQualityOptions?: readonly string[]
   openaiCompatExtraBody?: Record<string, unknown>
   openaiCompatEditSizeMode?: 'auto' | 'selected'
-  openaiCompatEditFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync'
+  openaiCompatEditFormat?: 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'modelscopeAsync' | 'openrouterJson'
   openaiCompatEditExtra?: Record<string, unknown>
   openaiCompatSizes?: Record<string, Record<string, string>>
+  openaiCompatCustomProtocol?: CustomImageProtocol
   openaiCompatChannels?: readonly OpenAICompatChannel[]
   openaiCompatActiveChannel?: string
+}
+
+function safeCustomProtocol(raw: unknown): CustomImageProtocol | undefined {
+  try {
+    return validateCustomImageProtocol(raw)
+  } catch {
+    return undefined
+  }
 }
 
 export function openAICompatKeyRef(channelId: string): string {
@@ -402,6 +417,9 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
     editFormat: source.openaiCompatEditFormat ?? 'multipart',
     editExtra: source.openaiCompatEditExtra ?? {},
     sizes: source.openaiCompatSizes ?? {},
+    ...(safeCustomProtocol(source.openaiCompatCustomProtocol) !== undefined
+      ? { customProtocol: safeCustomProtocol(source.openaiCompatCustomProtocol)! }
+      : {}),
   }
   const channels = [legacy]
   const seen = new Set([legacy.id])
@@ -428,6 +446,9 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
       editFormat: entry.editFormat ?? 'multipart',
       editExtra: entry.editExtra ?? {},
       sizes: entry.sizes ?? {},
+      ...(safeCustomProtocol(entry.customProtocol) !== undefined
+        ? { customProtocol: safeCustomProtocol(entry.customProtocol)! }
+        : {}),
     })
   }
   return channels
@@ -565,9 +586,52 @@ export const PROVIDER_ENGLISH_NAMES: Record<ImageProvider, string> = {
 }
 
 /** Default channel names are generated in Chinese; show them in the UI language. Names the user typed pass through. */
-export function localizeChannelLabel(label: string, lang: 'zh' | 'en'): string {
-  const match = lang === 'en' ? /^OpenAI 兼容(?: (\d+))?$/.exec(label) : null
-  return match === null ? label : PROVIDER_ENGLISH_NAMES['openai-compat'] + (match[1] === undefined ? '' : ' ' + match[1])
+const COMPAT_CHANNEL_BASE_LABELS: Record<'en' | 'fr' | 'ru', string> = {
+  en: PROVIDER_ENGLISH_NAMES['openai-compat'],
+  fr: 'Compatible OpenAI',
+  ru: 'OpenAI-совместимый',
+}
+
+export const PROVIDER_LOCALIZED_NAMES: Record<'fr' | 'ru', Record<ImageProvider, string>> = {
+  fr: {
+    google: 'Google Gemini',
+    openai: 'OpenAI',
+    'openai-compat': 'Compatible OpenAI',
+    seedream: 'Seedream',
+    dashscope: 'DashScope',
+    xai: 'xAI Grok',
+    zhipu: 'Zhipu GLM',
+    imagineart: 'ImagineArt',
+    comfyui: 'ComfyUI',
+    'chatgpt-sub': 'Abonnement ChatGPT',
+    'grok-sub': 'Abonnement Grok',
+    'google-sub': 'Abonnement Google',
+  },
+  ru: {
+    google: 'Google Gemini',
+    openai: 'OpenAI',
+    'openai-compat': 'OpenAI-совместимый',
+    seedream: 'Seedream',
+    dashscope: 'DashScope',
+    xai: 'xAI Grok',
+    zhipu: 'Zhipu GLM',
+    imagineart: 'ImagineArt',
+    comfyui: 'ComfyUI',
+    'chatgpt-sub': 'Подписка ChatGPT',
+    'grok-sub': 'Подписка Grok',
+    'google-sub': 'Подписка Google',
+  },
+}
+
+export function providerDisplayName(provider: ImageProvider, lang: 'zh' | 'en' | 'fr' | 'ru'): string {
+  if (lang === 'fr' || lang === 'ru') return PROVIDER_LOCALIZED_NAMES[lang][provider]
+  return PROVIDER_ENGLISH_NAMES[provider]
+}
+
+export function localizeChannelLabel(label: string, lang: 'zh' | 'en' | 'fr' | 'ru'): string {
+  if (lang === 'zh') return label
+  const match = /^OpenAI 兼容(?: (\d+))?$/.exec(label)
+  return match === null ? label : COMPAT_CHANNEL_BASE_LABELS[lang] + (match[1] === undefined ? '' : ' ' + match[1])
 }
 
 /** Display names for the subscription providers, separate from the BYOK table. */
@@ -984,8 +1048,12 @@ export const API_KEY_CONSOLE_URLS: Partial<Record<ImageProvider, string>> = {
 export interface OpenAICompatPreset {
   readonly id: string
   readonly label: string
+  /** Optional Chinese display label; falls back to `label`. */
+  readonly labelZh?: string
   readonly baseURL: string
   readonly defaultModel: string
+  /** Separate image-editing model when the platform splits generation and editing. */
+  readonly defaultEditModel?: string
   readonly models: readonly string[]
   readonly apiKeyConsoleURL: string
 }
@@ -1002,6 +1070,34 @@ export const OPENAI_COMPAT_PRESETS: readonly OpenAICompatPreset[] = [
     defaultModel: 'nano-banana-3',
     models: ['nano-banana-3', 'seedream-5.5', 'gpt-image-2'],
     apiKeyConsoleURL: 'https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef',
+  },
+  {
+    id: 'siliconflow',
+    label: 'SiliconFlow',
+    labelZh: '硅基流动',
+    baseURL: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'Qwen/Qwen-Image',
+    defaultEditModel: 'Qwen/Qwen-Image-Edit-2509',
+    models: ['Qwen/Qwen-Image', 'Kwai-Kolors/Kolors'],
+    apiKeyConsoleURL: 'https://cloud.siliconflow.cn/account/ak',
+  },
+  {
+    id: 'modelscope',
+    label: 'ModelScope',
+    labelZh: '魔搭 ModelScope',
+    baseURL: 'https://api-inference.modelscope.cn/v1',
+    defaultModel: 'MiniMax/MiniMax-H3-Image',
+    models: ['MiniMax/MiniMax-H3-Image', 'Qwen/Qwen-Image'],
+    apiKeyConsoleURL: 'https://modelscope.cn/my/myaccesstoken',
+  },
+  {
+    id: 'sensenova',
+    label: 'SenseNova',
+    labelZh: '商汤日日新',
+    baseURL: 'https://token.sensenova.cn/v1',
+    defaultModel: 'sensenova-u1.5-lite',
+    models: ['sensenova-u1.5-lite'],
+    apiKeyConsoleURL: 'https://platform.sensenova.cn/console/keys',
   },
 ] as const
 

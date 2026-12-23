@@ -260,11 +260,13 @@ export function resolveStudioProviderPicker(
   profiles: readonly StudioProviderProfile[],
   selectedKey: string,
   showAll: boolean,
+  mode: 'generate' | 'edit' = 'generate',
 ): { options: StudioProviderProfile[]; showFilter: boolean } {
-  const showFilter = profiles.some(item => item.configured)
+  const eligible = mode === 'edit' ? profiles.filter(item => item.supportsEditing) : profiles
+  const showFilter = eligible.some(item => item.configured)
   const includeAll = showAll || !showFilter
   return {
-    options: profiles.filter(item => includeAll || item.configured || studioTargetKey(item.provider, item.channel) === selectedKey),
+    options: eligible.filter(item => includeAll || item.configured || studioTargetKey(item.provider, item.channel) === selectedKey),
     showFilter,
   }
 }

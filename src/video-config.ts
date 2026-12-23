@@ -5,6 +5,8 @@ import {
   DEFAULT_SEEDREAM_BASE_URL, VIDEO_PROVIDER_NAMES, resolveComfyUIWorkflows,
   localizeChannelLabel, openAICompatKeyRef, type VideoProvider, type ComfyUIWorkflowEntry,
 } from './shared.js'
+import { validateCustomVideoProtocol, type CustomVideoProtocol } from './custom-video-protocol.js'
+export { validateCustomVideoProtocol, type CustomVideoProtocol } from './custom-video-protocol.js'
 
 const KLING_API_KEY_ENV = 'KLING_API_KEY'
 
@@ -17,6 +19,7 @@ export interface VideoChannelSettings {
   removed?: boolean
   label?: string
   extraBody?: Record<string, unknown>
+  customProtocol?: CustomVideoProtocol
   workflows?: ComfyUIWorkflowEntry[]
   timeoutMs?: number
 }
@@ -132,11 +135,14 @@ export function videoRows(config: Config): VideoRow[] {
   const relay = (channel: string, label: string, model = '', extraBody = {}, legacyBaseURL = '', legacyRef?: string) => {
     const id = 'openai-compat:' + channel
     const entry = saved[id]
+    let customProtocol: CustomVideoProtocol | undefined
+    try { customProtocol = validateCustomVideoProtocol(entry?.customProtocol) } catch { customProtocol = undefined }
     rows.push({
       id, provider: 'openai-compat', channel, label: entry?.label?.trim() || label,
       baseURL: entry?.baseURL?.trim() ?? (model.trim() ? legacyBaseURL.trim() : ''), model: (entry?.model ?? model).trim(),
       extraBody: entry ? entry.extraBody ?? {} : extraBody, needsSetup: false, legacy: entry === undefined,
       keyRef: entry?.keyRef ?? (model.trim() ? legacyRef ?? legacyKeyRef('openai-compat', channel) : defaultVideoKeyRef('openai-compat', channel)),
+      ...(customProtocol !== undefined ? { customProtocol } : {}),
     })
   }
   relay('default', config.openaiCompatVideoModel?.trim() && config.openaiCompatLabel?.trim() || 'OpenAI 兼容',

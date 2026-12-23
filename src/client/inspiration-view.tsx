@@ -22,7 +22,9 @@ import type { LocaleService } from './gallery-view.js'
 import { CharacterReferenceView } from './character-reference-view.js'
 import type { CharacterRecipeSelection } from '../character-reference-contract.js'
 
-type Language = 'zh' | 'en'
+import { pickLocaleText, type UiLanguage } from './locale-language.js'
+
+type Language = UiLanguage
 
 const FAVORITES_STORAGE_KEY = 'dsh-ig-inspiration-favorites'
 
@@ -187,7 +189,8 @@ export const InspirationView: FC<{
   }, [locale])
 
   const t = (key: CopyKey, values?: Record<string, string>) => {
-    let value: string = COPY[language][key] ?? COPY.zh[key]
+    const copy = language === 'zh' ? COPY.zh : COPY.en
+    let value: string = copy[key] ?? COPY.en[key]
     for (const [name, replacement] of Object.entries(values ?? {})) value = value.replace(`{${name}}`, replacement)
     return value
   }
@@ -509,7 +512,7 @@ export const InspirationView: FC<{
               onClick={() => switchSource('character-reference')}
             >
               <Sparkles size={11} />
-              {language === 'zh' ? '角色制作' : 'Character maker'}
+              {pickLocaleText(language, { zh: '角色制作', en: 'Character maker', fr: 'Créateur de personnage', ru: 'Конструктор персонажа' })}
             </button>
           ) : null}
         </div>
@@ -749,7 +752,8 @@ const BaoyuComposerPanel: FC<{
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
   const tr = (key: CopyKey, params?: Record<string, string>): string => {
-    let text: string = COPY[language][key] ?? COPY.zh[key]
+    const copy = language === 'zh' ? COPY.zh : COPY.en
+    let text: string = copy[key] ?? COPY.en[key]
     if (params) {
       for (const [k, v] of Object.entries(params)) {
         text = text.replace(`{${k}}`, v)

@@ -5,7 +5,8 @@ import { providerTransport } from './provider-transport.js'
 import { VIDEO_PROVIDER_NAMES, mergeComfyUIPrompt, type VideoProvider } from './shared.js'
 import { videoCredentialConflictMessage, videoCredentialConflicts, videoDisplayLabels, videoKeyRef, videoRows } from './video-config.js'
 import { usableVideoWorkflow } from './comfyui-workflow.js'
-import { openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
+import { customVideoApi, openaiVideoApi, type VideoApi, type VideoApiOptions } from './video-api.js'
+import type { CustomVideoProtocol } from './custom-video-protocol.js'
 import { comfyVideoApi } from './video-comfyui.js'
 import { klingApi } from './video-kling.js'
 import { omniApi } from './video-omni.js'
@@ -28,6 +29,7 @@ export interface VideoSource {
   ready: boolean
   timeoutMs: number
   extra: Record<string, unknown>
+  customProtocol?: CustomVideoProtocol
   prompt(text: string, model: string): string
   api(key: string, model: string, signal: AbortSignal): VideoApi
 }
@@ -57,6 +59,7 @@ export function videoSources(config: Config): VideoSource[] {
       ...(conflict ? { blocked: videoCredentialConflictMessage(id, conflict) } : {}),
       ready: !conflict && Boolean(baseURL) && (provider !== 'comfyui' || workflows.some(w => w.name === model)),
       timeoutMs: Math.max(VIDEO_TIMEOUT_MS, row.timeoutMs ?? 0), extra: row.extraBody ?? {},
+      ...(row.customProtocol !== undefined ? { customProtocol: row.customProtocol } : {}),
       prompt: (text, name) => provider === 'comfyui' ? mergeComfyUIPrompt(workflow(name).presetPrompt, text) : text,
       api(key, name, signal) {
         const options: VideoApiOptions = {
@@ -64,7 +67,9 @@ export function videoSources(config: Config): VideoSource[] {
           transport: provider === 'kling' ? undefined : providerTransport(config.providerProxies, provider),
         }
         switch (provider) {
-          case 'openai-compat': return openaiVideoApi(options)
+          case 'openai-compat': return row.customProtocol !== undefined
+            ? customVideoApi({ ...options, protocol: row.customProtocol })
+            : openaiVideoApi(options)
           case 'seedream': return seedanceApi(options)
           case 'dashscope': return wanApi(options)
           case 'kling': return klingApi(options)

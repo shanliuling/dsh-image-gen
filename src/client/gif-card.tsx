@@ -4,12 +4,13 @@ import { vaultUrlFor } from '../shared.js'
 import { downloadBlobUrl } from './browser-image-utils.js'
 import { GifPlayerBar } from './gif-controls.js'
 import { gifT, type GifT } from './gif-i18n.js'
+import type { UiLanguage } from './locale-language.js'
 import { GifDownloadMenu, GifSpeedControl, type GifDownloadKind } from './gif-menus.js'
 import { GifStage, gifKeyboardAction, speedSuffix, useGifPlayer, useGifSpeed, useGifStatus, type GifPlayer } from './gif-player.js'
 import { copyImageBlob } from './gallery-view.js'
 
 export interface GifCardInput {
-  lang: 'zh' | 'en'
+  lang: UiLanguage
   /** The vault copy of the version on display, when the host normalized its attachment. */
   original: { key: string; mediaType: string } | undefined
   /** The attachment on display; a GIF attachment is itself the raw file. */

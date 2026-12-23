@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Image as ImageIcon } from 'lucide-react'
 import type { LocaleService } from './gallery-view.js'
-import { uiLanguage } from './locale-language.js'
+import { uiLanguage, type UiLanguage } from './locale-language.js'
 
 /** One open right-sidebar tab as published by DSH's `sidebarRight` inventory. */
 export interface SidebarRightTab {
@@ -55,12 +55,14 @@ function useShortcutVisible(scope: ShortcutVisibilityScope | undefined): boolean
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-const SHORTCUT_TEXT = {
+const SHORTCUT_TEXT: Record<UiLanguage, { readonly open: string; readonly close: string }> = {
   zh: { open: '打开图像工作台', close: '关闭图像工作台' },
   en: { open: 'Open Image Studio', close: 'Close Image Studio' },
-} as const
+  fr: { open: 'Ouvrir le studio d’images', close: 'Fermer le studio d’images' },
+  ru: { open: 'Открыть студию изображений', close: 'Закрыть студию изображений' },
+}
 
-export type ShortcutLang = keyof typeof SHORTCUT_TEXT
+export type ShortcutLang = UiLanguage
 
 export function shortcutLang(locale: LocaleService | undefined): ShortcutLang {
   return uiLanguage(locale?.getSnapshot?.()?.active)

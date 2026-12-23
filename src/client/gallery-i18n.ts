@@ -1,5 +1,9 @@
-/** Gallery copy for the zh/en dictionaries and their key union. */
-export const DICT = {
+import { lookupLocaleText, type LocaleDictionary, type UiLanguage } from './locale-language.js'
+import { galleryFr } from './locales/gallery-fr.js'
+import { galleryRu } from './locales/gallery-ru.js'
+
+/** Gallery copy for the baseline zh/en dictionaries and community overlays. */
+const GALLERY_BASE = {
   zh: {
     // 顶部 Tab
     tabGallery: '素材库',
@@ -274,4 +278,14 @@ export const DICT = {
   },
 } as const
 
-export type DictKey = keyof typeof DICT.zh
+export type DictKey = keyof typeof GALLERY_BASE.zh
+
+export const DICT: LocaleDictionary<DictKey> = {
+  ...GALLERY_BASE,
+  fr: galleryFr,
+  ru: galleryRu,
+}
+
+export function galleryT(lang: UiLanguage): (key: DictKey, values?: Record<string, string>) => string {
+  return (key, values) => lookupLocaleText(DICT, lang, key, values)
+}

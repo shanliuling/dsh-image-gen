@@ -51,6 +51,7 @@ import { keepGeneratedOriginal } from './vault-registry.js'
 import { vaultConfigOf, type VaultConfig } from './vault-store.js'
 import { refreshProfileModels, widenProfileModels, withCachedChannelModels } from './channel-model-discovery.js'
 import { compatEditExtraBody, compatEditFormat, selectedWatermark, watermarkProfile } from './watermark.js'
+import { customImageProtocolSupportsEditing, customImageProtocolUsesToken, hasCustomImageProtocol } from './custom-image-protocol.js'
 
 const LEGACY_OPENAI_TABLE: Record<string, Record<string, string>> = {
   '1:1': { '1K': '1024x1024' },
@@ -407,8 +408,8 @@ export async function generateFromStudio(
       // (and billed) it, so a channel that defaults to SVG is refused up front.
       if (extraBody?.output_format === 'svg') throw new Error('该渠道默认输出 SVG；工作台仅支持位图，请更换渠道或调整渠道输出格式')
       generated = rasterOnly(input.mode === 'edit'
-        ? await editOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, sourceImages, ...(size === undefined ? {} : { size }), maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(quality === undefined ? {} : { quality }), ...(extraBody === undefined ? {} : { extraBody }), ...(p === 'openai-compat' ? { editFormat: wired.editFormat, editExtra: wired.editExtra, editSizeMode: requestConfig.openaiCompatEditSizeMode ?? 'auto' } : p === 'xai' ? { editFormat: 'xaiJson' as const } : {}) })
-        : await generateOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, provider: p, apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, ...(size === undefined ? {} : { size }), maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(quality === undefined ? {} : { quality }), ...(extraBody === undefined ? {} : { extraBody }), // The ModelScope async format also switches generation to the task flow (#140).
+        ? await editOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, sourceImages, ...(size === undefined ? {} : { size }), maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(quality === undefined ? {} : { quality }), ...(extraBody === undefined ? {} : { extraBody }), ...(p === 'openai-compat' ? { editFormat: wired.editFormat, editExtra: wired.editExtra, editSizeMode: requestConfig.openaiCompatEditSizeMode ?? 'auto', ...(wired.customProtocol !== undefined ? { customProtocol: wired.customProtocol } : {}) } : p === 'xai' ? { editFormat: 'xaiJson' as const } : {}) })
+        : await generateOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, provider: p, apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, ...(size === undefined ? {} : { size }), maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(quality === undefined ? {} : { quality }), ...(extraBody === undefined ? {} : { extraBody }), ...(p === 'openai-compat' && wired.customProtocol !== undefined ? { customProtocol: wired.customProtocol } : {}), // The ModelScope async format also switches generation to the task flow (#140).
           ...(p === 'openai-compat' && wired.editFormat === 'modelscopeAsync' ? { asyncImages: true } : {}) }))
       output = size ?? `${input.ratio}, ${input.quality}`
     } else if (wired.provider === 'seedream') {
@@ -743,21 +744,34 @@ function selectedImageModelOptions(config: Config, provider: Exclude<CloudImageP
 function compatibleStudioProfile(config: Config, model: string, configured: boolean): StudioProviderProfile {
   const groups = openAICompatTable(config)
   const modelOptions = resolveOpenAICompatModels({ ...config, openaiCompatModel: model }).map(value => ({ value, label: value }))
+  const customProtocol = hasCustomImageProtocol(config.openaiCompatCustomProtocol)
+    ? config.openaiCompatCustomProtocol
+    : undefined
+  const includeQuality = customProtocol === undefined
+    || customProtocol.generateBody === undefined
+    || customImageProtocolUsesToken(customProtocol.generateBody, '{{quality}}')
+    || customImageProtocolUsesToken(customProtocol.editBody, '{{quality}}')
+  const supportsEditing = customProtocol === undefined
+    ? true
+    : customImageProtocolSupportsEditing(customProtocol)
   const capabilityProfile = {
     modelOptions,
-    generationQualityOptions: compatQualityOptions(config),
-    defaultGenerationQuality: compatRequestQuality(config) ?? PROVIDER_DEFAULT_QUALITY,
+    ...(includeQuality ? {
+      generationQualityOptions: compatQualityOptions(config),
+      defaultGenerationQuality: compatRequestQuality(config) ?? PROVIDER_DEFAULT_QUALITY,
+    } : {}),
     resolutionOptions: Object.fromEntries(groups.map(group => [group.ratio, group.tiers.map(entry => ({ value: entry.tier, label: `${entry.tier} · ${entry.size}` }))])),
   }
   // Empty table keeps the historical resolution value for persisted selections.
   if (config.openaiCompatSizes === undefined || Object.keys(config.openaiCompatSizes).length === 0) {
     return {
       ...profile('openai-compat', model, configured, ['1:1', '3:2', '2:3'].map(option), [{ value: 'standard', label: '标准（推荐）' }], '1:1', 'standard'),
+      supportsEditing,
       ...capabilityProfile,
       resolutionOptions: Object.fromEntries(groups.map(group => [group.ratio, [{ value: 'standard', label: `标准 · ${group.tiers[0]!.size}` }]])),
     }
   }
-  return { ...openAICompatStudioProfile(config, model, configured), ...capabilityProfile }
+  return { ...openAICompatStudioProfile(config, model, configured), supportsEditing, ...capabilityProfile }
 }
 
 function profile(
@@ -828,7 +842,12 @@ function assertAllowed(profile: StudioProviderProfile, input: StudioGenerateRequ
     if (!profile.qualityOptions.some(option => option.value === selectedQuality)) throw new Error('该 Provider 不支持所选清晰度')
     if (input.resolution !== undefined && profile.resolutionOptions !== undefined && !profile.resolutionOptions[input.ratio]?.some(option => option.value === input.resolution)) throw new Error('该比例不支持所选分辨率')
   } else if (input.provider === 'openai' && !profile.qualityOptions.some(option => option.value === selectedQuality)) throw new Error('该 Provider 不支持所选清晰度')
-  if (input.generationQuality !== undefined && input.provider === 'openai-compat' && !profile.generationQualityOptions?.some(option => option.value === input.generationQuality)) throw new Error('该 Provider 不支持所选生成质量')
+  if (
+    input.generationQuality !== undefined
+    && input.provider === 'openai-compat'
+    && !(profile.generationQualityOptions === undefined && input.generationQuality === PROVIDER_DEFAULT_QUALITY)
+    && !profile.generationQualityOptions?.some(option => option.value === input.generationQuality)
+  ) throw new Error('该 Provider 不支持所选生成质量')
   if ((input.resolution !== undefined || input.generationQuality !== undefined) && input.provider !== 'openai' && input.provider !== 'openai-compat') throw new Error('该 Provider 不支持独立的 OpenAI 输出参数')
   if (input.watermark !== undefined && input.watermark !== 'default'
     && studioWatermarkCapability(profile, input.mode).status !== 'supported') throw new Error('该渠道尚未确认当前操作的水印控制，请刷新工作台')

@@ -394,7 +394,7 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
   if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)
-  const frames = await readVideoFrames(ctx, args, source.provider, model)
+  const frames = await readVideoFrames(ctx, args, source.provider, model, source.customProtocol)
   return videoRunner(ctx, config, owner, source, stored, model, args, frames)
 }
 

@@ -1,3 +1,4 @@
+import type { UiLanguage } from './locale-language.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, Clapperboard, Copy, Download, Film, Layers, LoaderCircle, Play, RefreshCw, Sparkles, PanelsTopLeft, ArrowLeft, RotateCw } from 'lucide-react'
 import { IMPORT_ROUTE, imageUrlFor, previewUrlFor, thumbUrlFor, VIDEO_RATIOS, videoUrl, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioTask } from '../shared.js'
@@ -28,7 +29,7 @@ function Elapsed({ task }: { task: VideoStudioTask }) {
 }
 
 interface StudioProps {
-  lang: 'zh' | 'en'
+  lang: UiLanguage
   initialImage?: VideoStudioInput['reference']
   initialPrompt?: string
   initialSource?: { asset: VideoHistoryAsset; parentId?: string }
@@ -95,6 +96,8 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const latest = result?.task
   const duplicate = tasks.some(t => running(t) && t.prompt === prompt.trim() && (t.provider ?? 'openai-compat') === current?.provider
     && t.reference?.attachmentId === draft.reference?.attachmentId
+    && t.firstFrame?.attachmentId === draft.firstFrame?.attachmentId
+    && t.lastFrame?.attachmentId === draft.lastFrame?.attachmentId
     && t.channel === current.channel && t.size === size && t.seconds === draft.seconds && JSON.stringify(t.shots) === JSON.stringify(shots)
     && JSON.stringify(t.shotSeconds) === JSON.stringify(shotSeconds))
   const pendingChange = custom !== undefined && Number(custom) !== total
@@ -104,8 +107,19 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const [pick, setPick] = useState<PickTarget>({ slot: 'reference' })
   const [continuations, setContinuations] = useState<Record<number, string>>({})
   const [mode, setMode] = useState<ModeId>()
-  const slotSupported = (channel: { provider?: VideoStudioInput['provider']; model: string } | undefined, slot: Slot) => {
-    const support = videoCapability(channel?.provider, channel?.model)
+  const channelCapability = (channel: { provider?: VideoStudioInput['provider']; model: string; capabilities?: { frames: 'none' | 'first' | 'first-last'; reference: boolean } } | undefined) => {
+    if (channel?.capabilities) {
+      return {
+        duration: { min: 1, max: 99, step: 1 },
+        frames: channel.capabilities.frames,
+        reference: channel.capabilities.reference,
+        imageTypes: ['image/jpeg', 'image/png', 'image/webp'] as const,
+      }
+    }
+    return videoCapability(channel?.provider, channel?.model)
+  }
+  const slotSupported = (channel: { provider?: VideoStudioInput['provider']; model: string; capabilities?: { frames: 'none' | 'first' | 'first-last'; reference: boolean } } | undefined, slot: Slot) => {
+    const support = channelCapability(channel)
     return slot === 'reference' ? support?.reference === true
       : slot === 'lastFrame' ? support?.frames === 'first-last'
       : support !== undefined && support.frames !== 'none'
@@ -365,7 +379,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
       edit(!!next.input.shots)
     } catch (cause) { setFailure((cause as Error).message) }
   }
-  const support = videoCapability(current?.provider, current?.model)
+  const support = channelCapability(current)
   const modeOptions: { id: ModeId; label: string; enabled: boolean; reason: string }[] = [
     { id: 'text', label: zh ? '文生' : 'Text', enabled: true, reason: '' },
     { id: 'first', label: zh ? '首帧' : 'First frame', enabled: support !== undefined && support.frames !== 'none',

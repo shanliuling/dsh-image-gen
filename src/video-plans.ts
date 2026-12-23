@@ -91,8 +91,8 @@ function checked(config: Config, input: VideoStudioInput, model?: string) {
   }
   const source = selectVideoSource(config, input.provider, input.channel)
   if (source.model !== model) throw new Error('Video model changed. Review the channel before submitting.')
-  if (input.reference !== undefined) input.reference = videoReference(input.reference, source.provider, source.model)
-  checkVideoFrames(input, source.provider, source.model)
+  if (input.reference !== undefined) input.reference = videoReference(input.reference, source.provider, source.model, source.customProtocol)
+  checkVideoFrames(input, source.provider, source.model, source.customProtocol)
   const reason = inputError(input, durationRange(source.provider, source.model))
   if (reason) throw new Error('Invalid video draft: ' + reason)
   if ((input.seconds || input.shotSeconds) && ('seconds' in source.extra || 'duration' in source.extra
