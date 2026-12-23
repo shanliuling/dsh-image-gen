@@ -2368,8 +2368,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
-  const renderCloudBody = (provider: CloudImageProvider, channel?: OpenAICompatChannel) => {
+  const renderCloudBody = (provider: CloudImageProvider, channel?: OpenAICompatChannel, builtIn = false) => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
+    const allowCompatPresets = provider === 'openai-compat' && !builtIn
     const row = rows[target]!
     const update = (patch: Partial<ProviderRowState>): void => { updateRow(target, patch) }
     const officialEditFormat = provider === 'openai-compat'
@@ -2390,33 +2391,37 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       ...(row.models.length > 0 || row.modelOptions.length > 0 ? [row.model] : []),
     ].map(model => model.trim()).filter(Boolean))]
     const recommendedSeedreamModel = DEFAULT_MODELS.seedream
-    const apiKeyConsoleURL = provider === 'openai-compat'
+    const apiKeyConsoleURL = allowCompatPresets
       ? matchOpenAICompatPreset(row.baseURL)?.apiKeyConsoleURL
       : (channel === undefined ? API_KEY_CONSOLE_URLS[provider] : undefined)
     return (
       <div className="dsh-ig-provider-body">
         <form onSubmit={(event) => { event.preventDefault(); void saveProviderRow(provider, channel) }}>
-          {provider === 'openai-compat' && OPENAI_COMPAT_PRESETS.length > 0 ? (
+          {allowCompatPresets && OPENAI_COMPAT_PRESETS.length > 0 ? (
             <div className="dsh-ig-field">
               <span className="dsh-ig-label">{t('compatPresets')}</span>
               <div className="dsh-ig-row-buttons">
-                {OPENAI_COMPAT_PRESETS.map(preset => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="dsh-ig-btn-secondary"
-                    data-compat-preset={preset.id}
-                    disabled={row.saving || row.testing || !settingsWritable}
-                    onClick={() => {
-                      updateCompatEndpoint(target, preset.baseURL)
-                      update({
-                        label: preset.label,
-                        model: preset.defaultModel,
-                        models: [...preset.models],
-                      })
-                    }}
-                  >{preset.label}</button>
-                ))}
+                {OPENAI_COMPAT_PRESETS.map(preset => {
+                  const presetLabel = lang === 'en' ? preset.label : (preset.labelZh ?? preset.label)
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="dsh-ig-btn-secondary"
+                      data-compat-preset={preset.id}
+                      disabled={row.saving || row.testing || !settingsWritable}
+                      onClick={() => {
+                        updateCompatEndpoint(target, preset.baseURL)
+                        update({
+                          label: presetLabel,
+                          model: preset.defaultModel,
+                          models: [...preset.models],
+                          editModel: preset.defaultEditModel ?? '',
+                        })
+                      }}
+                    >{presetLabel}</button>
+                  )
+                })}
               </div>
               <span className="dsh-ig-hint">{t('compatPresetHint')}</span>
             </div>
@@ -2941,7 +2946,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           </button>
           {builtIn ? null : <button type="button" className="dsh-ig-btn-secondary dsh-ig-btn-danger" disabled={row.saving || !settingsWritable} onClick={() => { void removeCompatChannel(channel) }}>{t('removeChannel')}</button>}
         </div>
-        {row.expanded ? renderCloudBody('openai-compat', channel) : null}
+        {row.expanded ? renderCloudBody('openai-compat', channel, builtIn) : null}
       </div>
     )
   }

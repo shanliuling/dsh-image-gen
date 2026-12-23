@@ -953,8 +953,12 @@ export const API_KEY_CONSOLE_URLS: Partial<Record<ImageProvider, string>> = {
 export interface OpenAICompatPreset {
   readonly id: string
   readonly label: string
+  /** Optional Chinese display label; falls back to `label`. */
+  readonly labelZh?: string
   readonly baseURL: string
   readonly defaultModel: string
+  /** Separate image-editing model when the platform splits generation and editing. */
+  readonly defaultEditModel?: string
   readonly models: readonly string[]
   readonly apiKeyConsoleURL: string
 }
@@ -971,6 +975,34 @@ export const OPENAI_COMPAT_PRESETS: readonly OpenAICompatPreset[] = [
     defaultModel: 'nano-banana-3',
     models: ['nano-banana-3', 'seedream-5.5', 'gpt-image-2'],
     apiKeyConsoleURL: 'https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_093&ref=e8f677cf30674cdeb2cebbde5abfcaef',
+  },
+  {
+    id: 'siliconflow',
+    label: 'SiliconFlow',
+    labelZh: '硅基流动',
+    baseURL: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'Qwen/Qwen-Image',
+    defaultEditModel: 'Qwen/Qwen-Image-Edit-2509',
+    models: ['Qwen/Qwen-Image', 'Kwai-Kolors/Kolors'],
+    apiKeyConsoleURL: 'https://cloud.siliconflow.cn/account/ak',
+  },
+  {
+    id: 'modelscope',
+    label: 'ModelScope',
+    labelZh: '魔搭 ModelScope',
+    baseURL: 'https://api-inference.modelscope.cn/v1',
+    defaultModel: 'MiniMax/MiniMax-H3-Image',
+    models: ['MiniMax/MiniMax-H3-Image', 'Qwen/Qwen-Image'],
+    apiKeyConsoleURL: 'https://modelscope.cn/my/myaccesstoken',
+  },
+  {
+    id: 'sensenova',
+    label: 'SenseNova',
+    labelZh: '商汤日日新',
+    baseURL: 'https://token.sensenova.cn/v1',
+    defaultModel: 'sensenova-u1.5-lite',
+    models: ['sensenova-u1.5-lite'],
+    apiKeyConsoleURL: 'https://platform.sensenova.cn/console/keys',
   },
 ] as const
 
