@@ -7,12 +7,9 @@ import { PLUGIN_STYLE } from '../src/client/plugin-style.js'
 import { STUDIO_STYLE } from '../src/client/studio-style.js'
 
 describe('workbench styles (#130)', () => {
-  it('keeps the reduced-motion override off the tldraw canvas', () => {
-    // tldraw moves one shared tooltip anchor between buttons; with its
-    // transitions flattened the tooltip stayed at stale coordinates, often
-    // the window's top-left corner.
+  it('keeps the reduced-motion override off the canvas', () => {
     const rule = /@media\(prefers-reduced-motion:reduce\)\{([^{]+)\{/.exec(STUDIO_STYLE)?.[1]
-    expect(rule).toBe('.dsh-ig-workbench :not(.dsh-ig-tl-canvas,.dsh-ig-tl-canvas *)')
+    expect(rule).toBe('.dsh-ig-workbench :not(.dsh-ig-rf-canvas,.dsh-ig-rf-canvas *)')
   })
 
   it('never wraps a canvas toolbar label, and hides labels in a compact column', () => {

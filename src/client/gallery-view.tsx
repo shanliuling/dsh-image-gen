@@ -54,7 +54,7 @@ import {
   type GalleryItem,
 } from './gallery-store.js'
 import { StudioView } from './studio-view.js'
-import { deselectStudioTlCanvases } from './tl/studio-tl-canvas.js'
+import { deselectStudioCanvases } from './canvas/studio-canvas.js'
 import { galleryLanding } from './tl/gallery-image-transfer.js'
 import { pushTlLandings } from './tl/tl-canvas-bridge.js'
 import { InspirationView } from './inspiration-view.js'
@@ -84,13 +84,13 @@ export interface LocaleService {
   subscribe(fn: () => void): () => void
 }
 
-export type TabKey = 'gallery' | 'studio' | 'inspiration' | 'favorites' | 'video-studio'
+export type TabKey = 'gallery' | 'studio' | 'canvas' | 'inspiration' | 'favorites' | 'video-studio'
 export type SortKey = 'newest' | 'oldest'
 
-function storedGalleryTab(key: string, fallback: TabKey): TabKey {
+export function storedGalleryTab(key: string, fallback: TabKey): TabKey {
   try {
     const value = localStorage.getItem(key)
-    if (value === 'gallery' || value === 'studio' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
+    if (value === 'gallery' || value === 'studio' || value === 'canvas' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
   } catch { /* optional */ }
   return fallback
 }
@@ -118,10 +118,8 @@ export interface GalleryViewTabProps {
    * hidden and the page-level CSS must not scope to the conversation column.
    */
   inSidebar?: boolean
-  /** Sub-tab opened first; the sidebar variant starts on the studio workbench. */
+  /** Sub-tab opened first; the sidebar variant starts on the canvas tab. */
   defaultTab?: TabKey
-  /** Canvas surface the studio opens with; the sidebar variant shows the tldraw infinite canvas directly. */
-  initialCanvasSurface?: 'preview' | 'infinite'
   /**
    * Sidebar tab visibility reader injected by DSH's `sidebar.right.pane.tab`
    * seat (absent on hosts that mount this view elsewhere, e.g. the main-area
@@ -133,8 +131,8 @@ export interface GalleryViewTabProps {
 }
 
 export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
-  const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo, onUseCharacterRecipeToSession } = props
-  const tabStorageKey = `dsh-ig-active-tab-${inSidebar ? 'sidebar' : 'main'}`
+  const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, useTabInfo, onUseCharacterRecipeToSession } = props
+  const tabStorageKey = inSidebar ? 'dsh-ig-active-tab-sidebar-v2' : 'dsh-ig-active-tab-main'
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
@@ -149,8 +147,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
   const [studioReferences, setStudioReferences] = useState<File[] | undefined>(undefined)
   const [characterRecipe, setCharacterRecipe] = useState<CharacterRecipeSelection>({})
-  const [openInfiniteCanvasRequest, setOpenInfiniteCanvasRequest] = useState<number | undefined>(undefined)
-  const openInfiniteCanvasNonceRef = useRef(0)
   const [items, setItems] = useState<GalleryItem[]>([])
   const [openGroup, setOpenGroup] = useState<{ id: string; film: boolean }>()
   const listScroll = useRef(0)
@@ -186,7 +182,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   // sidebar tab hook; the main-area conversation tab passes none.
   const tabVisible = useTabInfo?.().tab?.visible
   useEffect(() => {
-    if (tabVisible === false) deselectStudioTlCanvases()
+    if (tabVisible === false) deselectStudioCanvases()
   }, [tabVisible])
 
   useEffect(() => {
@@ -450,7 +446,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
   const clearStudioDraft = useCallback(() => setStudioDraft(undefined), [])
   const clearStudioReference = useCallback(() => setStudioReference(undefined), [])
-  const clearOpenInfiniteCanvasRequest = useCallback(() => setOpenInfiniteCanvasRequest(undefined), [])
 
   // Hide chat input composer while browsing gallery/studio. Only in the
   // conversation-view variant: the sidebar variant shares the screen with the
@@ -733,9 +728,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     const item = previewItem
     if (item === null) return
     handleClosePreview()
-    setActiveTab('studio')
-    openInfiniteCanvasNonceRef.current += 1
-    setOpenInfiniteCanvasRequest(openInfiniteCanvasNonceRef.current)
+    setActiveTab('canvas')
     pushTlLandings([{ ...galleryLanding(item), focus: true }])
   }
 
@@ -1365,6 +1358,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           <SlidersHorizontal size={15} />
           <span>{t('tabStudio')}</span>
         </button>
+        <button
+          type="button"
+          className={`dsh-ig-studio-tab-btn ${activeTab === 'canvas' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('canvas')}
+        >
+          <Frame size={15} />
+          <span>{t('tabCanvas')}</span>
+        </button>
         <button type="button" className={`dsh-ig-studio-tab-btn ${activeTab === 'video-studio' ? 'is-active' : ''}`} onClick={() => setActiveTab('video-studio')}>
           <Clapperboard size={15} />
           <span>{pickLocaleText(lang, { zh: '视频工作台', en: 'Video Studio', fr: 'Studio vidéo', ru: 'Видеостудия' })}</span>
@@ -1556,7 +1557,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       </>}
 
       {/* 3. Main View Body */}
-      <div ref={bodyRef} className={`dsh-ig-gallery-page-body ${activeTab === 'studio' || activeTab === 'video-studio' ? 'is-workbench' : ''}`}>
+      <div ref={bodyRef} className={`dsh-ig-gallery-page-body ${activeTab === 'studio' || activeTab === 'canvas' || activeTab === 'video-studio' ? 'is-workbench' : ''}`}>
         {gridVisible ? (
           activeTab === 'gallery' && library.length === 0 ? (
             <div className="dsh-ig-gallery-empty">
@@ -1617,8 +1618,40 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             onUseCharacterRecipe={useCharacterRecipe}
             onUseCharacterRecipeToSession={useCharacterRecipeInSession}
           />
+        ) : activeTab === 'canvas' ? (
+          <StudioView
+            key="canvas"
+            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:canvas`}
+            locale={locale}
+            credentialEvents={credentialEvents}
+            workspace={activeWorkspace}
+            initialPrompt={studioDraft}
+            initialReference={studioReference}
+            initialReferences={studioReferences}
+            initialCanvasSurface="infinite"
+            showInfiniteCanvasHint={!inSidebar}
+            onInitialPromptApplied={clearStudioDraft}
+            onInitialReferenceApplied={clearStudioReference}
+            onInitialReferencesApplied={() => setStudioReferences(undefined)}
+            onOpenInspiration={() => setActiveTab('inspiration')}
+          />
         ) : (
-          <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialReferences={studioReferences} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onInitialReferencesApplied={() => setStudioReferences(undefined)} onOpenInspiration={() => setActiveTab('inspiration')} />
+          <StudioView
+            key="studio"
+            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:studio`}
+            locale={locale}
+            credentialEvents={credentialEvents}
+            workspace={activeWorkspace}
+            initialPrompt={studioDraft}
+            initialReference={studioReference}
+            initialReferences={studioReferences}
+            initialCanvasSurface="preview"
+            showInfiniteCanvasHint={false}
+            onInitialPromptApplied={clearStudioDraft}
+            onInitialReferenceApplied={clearStudioReference}
+            onInitialReferencesApplied={() => setStudioReferences(undefined)}
+            onOpenInspiration={() => setActiveTab('inspiration')}
+          />
         )}
       </div>
 

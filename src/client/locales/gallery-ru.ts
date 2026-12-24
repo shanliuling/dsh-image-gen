@@ -4,6 +4,7 @@ import type { DictKey as GalleryDictKey } from '../gallery-i18n.js'
 export const galleryRu: Partial<Record<GalleryDictKey, string>> = {
   tabGallery: "Галерея",
   tabStudio: "Студия",
+  tabCanvas: "Холст",
   tabInspiration: "Вдохновение",
   tabFavorites: "Избранное",
   tabCompare: "Сравнение",

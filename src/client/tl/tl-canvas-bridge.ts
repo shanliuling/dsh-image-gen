@@ -45,6 +45,16 @@ export function sendTlLandingToOpenCanvas(item: TlLandingItem): boolean {
   return true
 }
 
+/** Deliver immediately when a canvas is mounted, or queue until the Canvas tab opens. */
+export function sendTlLanding(item: TlLandingItem): 'live' | 'queued' {
+  if (hasTlLandingConsumer()) {
+    sendTlLandingToOpenCanvas(item)
+    return 'live'
+  }
+  pushTlLandings([item])
+  return 'queued'
+}
+
 /** Invalidates async landings that started before the user cleared the canvas. */
 export function getTlLandingGeneration(): number { return generation }
 

@@ -41,9 +41,8 @@ import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.j
 import { studioT } from './studio-i18n.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
-import { clearStudioTlCanvases, StudioTlCanvas } from './tl/studio-tl-canvas.js'
-import type { CanvasEraseTarget } from './tl/canvas-erase.js'
-import { StudioCanvasGate, studioCanvasLicenseState } from './tl/studio-canvas-gate.js'
+import { clearStudioCanvases, StudioCanvas } from './canvas/studio-canvas.js'
+import type { CanvasEraseTarget } from './canvas/canvas-types.js'
 import { pushTlLandings } from './tl/tl-canvas-bridge.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
 import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
@@ -114,11 +113,11 @@ export const StudioView: FC<{
   initialReference?: File | undefined
   /** Ordered reference images applied once on arrival (e.g. a character recipe). */
   initialReferences?: File[] | undefined
+  /** Unique session key isolating dual-mounted surfaces (main tab vs sidebar). */
+  sessionKey?: string | undefined
   /**
-   * Canvas surface opened first: 'preview' (single-image viewer, the default)
-   * or 'infinite' (the tldraw editor). The right-sidebar variant opens the
-   * infinite canvas directly - mirroring chat-generated images while the
-   * native conversation runs beside it is the point of the split.
+   * Canvas surface rendered by this workbench instance: 'preview' (single-image
+   * viewer, the default) or 'infinite' (the React Flow infinite canvas).
    */
   initialCanvasSurface?: 'preview' | 'infinite' | undefined
   /**
@@ -130,18 +129,14 @@ export const StudioView: FC<{
   onInitialPromptApplied?(): void
   onInitialReferenceApplied?(): void
   onInitialReferencesApplied?(): void
-  /** Nonce asking the workbench to open the infinite canvas once. */
-  openInfiniteCanvasRequest?: number | undefined
-  onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
-}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration }) => {
+}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration }) => {
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
   const [configError, setConfigError] = useState<string | null>(null)
   const [initialConfigSettled, setInitialConfigSettled] = useState(false)
-  // Retrying config must not unmount an open editor before its last edit is persisted.
-  const canvasLicenseState = studioCanvasLicenseState(config, !initialConfigSettled)
+  void initialConfigSettled
   const [items, setItems] = useState<GalleryItem[]>([])
   /** Which rail tab is showing: generation history or the favorites rail. */
   const [railTab, setRailTab] = useState<'recent' | 'favorites'>('recent')
@@ -182,7 +177,7 @@ export const StudioView: FC<{
   }), [])
   // The session outlives this component (#99): a generation keeps running when
   // the user switches views, and the results on screen come back on return.
-  const session = useMemo(() => studioSession(initialCanvasSurface ?? 'preview'), [initialCanvasSurface])
+  const session = useMemo(() => studioSession(sessionKey ?? initialCanvasSurface ?? 'preview'), [sessionKey, initialCanvasSurface])
   const sessionState = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const restoredView = useMemo(() => session.view(), [session])
   const restoredForm = useMemo(() => session.form(), [session])
@@ -260,11 +255,9 @@ export const StudioView: FC<{
   const dragStartRef = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null)
   const hasDraggedRef = useRef(false)
 
-  // Canvas surface: 'preview' keeps the single-image viewer (fake canvas),
-  // 'infinite' mounts the tldraw editor. Defaults to 'preview' so existing
-  // behaviour is untouched until the toggle is clicked; a caller may open the
-  // infinite canvas directly (the right-sidebar studio variant does).
-  const [canvasSurface, setCanvasSurface] = useState<'preview' | 'infinite'>(() => restoredView?.canvasSurface ?? initialCanvasSurface ?? 'preview')
+  // Canvas surface is fixed by the mounting tab ('studio' => 'preview',
+  // 'canvas' => 'infinite').
+  const canvasSurface: 'preview' | 'infinite' = initialCanvasSurface ?? 'preview'
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -274,12 +267,6 @@ export const StudioView: FC<{
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [showClearCanvasModal])
-  /** Generate-panel state from before the infinite canvas was opened, so the
-   *  panel is restored (not just forced open) when returning to preview. */
-  const generatePanelBeforeInfiniteRef = useRef(false)
-  /** Mirrors `canvasSurface` for async reads: a generation started on the
-   *  infinite canvas must land there even if the user flips back to preview
-   *  while the request is in flight. */
   const canvasSurfaceRef = useRef(canvasSurface)
   canvasSurfaceRef.current = canvasSurface
   /** One-time infinite-canvas entry hint, dismissed per-install (localStorage)
@@ -1015,18 +1002,6 @@ export const StudioView: FC<{
     setMode('edit')
     onInitialReferencesApplied?.()
   }, [initialReferences, onInitialReferencesApplied])
-
-  const appliedOpenInfiniteRef = useRef<number | undefined>(undefined)
-  useEffect(() => {
-    if (openInfiniteCanvasRequest === undefined || appliedOpenInfiniteRef.current === openInfiniteCanvasRequest) return
-    appliedOpenInfiniteRef.current = openInfiniteCanvasRequest
-    if (canvasSurface !== 'infinite') {
-      generatePanelBeforeInfiniteRef.current = generateCollapsed
-      setGenerateCollapsed(true)
-      setCanvasSurface('infinite')
-    }
-    onOpenInfiniteCanvasApplied?.()
-  }, [openInfiniteCanvasRequest, canvasSurface, generateCollapsed, onOpenInfiniteCanvasApplied])
 
   const removeReference = (id: string) => {
     const target = referencesRef.current.find(item => item.id === id)
@@ -1833,33 +1808,8 @@ export const StudioView: FC<{
             {/* Canvas-surface toggle sits centered so the entry point to the
              * infinite canvas reads at a glance in both surfaces. */}
             <div className="dsh-ig-canvas-toolbar-center">
-              <button
-                type="button"
-                className={canvasSurface === 'infinite' ? 'is-active' : ''}
-                onClick={() => {
-                  if (canvasSurface === 'infinite') {
-                    // Back to preview: restore the panel exactly as it was
-                    // before the canvas folded it.
-                    setGenerateCollapsed(generatePanelBeforeInfiniteRef.current)
-                    setCanvasSurface('preview')
-                    return
-                  }
-                  // Into the infinite canvas: fold the generate panel so the
-                  // surface gets the full width; reopening restores it.
-                  generatePanelBeforeInfiniteRef.current = generateCollapsed
-                  setGenerateCollapsed(true)
-                  setCanvasSurface('infinite')
-                }}
-                title={t('infiniteCanvas')}
-              >
-                <Frame size={14} />
-                <span>{t('infiniteCanvas')}</span>
-              </button>
-              {/* Preview-only view controls ride the center cluster too, so
-               * fit/zoom live beside the surface toggle instead of being
-               * buried among the right-side actions. */}
+              {/* Preview-only view controls sit centered now that Infinite Canvas is its own top-level tab. */}
               {canvasSurface === 'preview' && (<>
-                <span className="dsh-ig-toolbar-divider" />
                 <button type="button" className={fit ? 'is-active' : ''} onClick={resetFit}>{t('fit')} <ChevronDown size={13} /></button>
                 <button type="button" onClick={() => { setFit(false); setZoom(value => Math.max(25, value - 25)) }} title="Zoom out"><ZoomOut size={16} /></button>
                 <span className="dsh-ig-zoom-display">{fit ? 'AUTO' : `${Math.round(zoom)}%`}</span>
@@ -1903,9 +1853,7 @@ export const StudioView: FC<{
             </div>
           )}
           {canvasSurface === 'infinite' ? (
-            <StudioCanvasGate state={canvasLicenseState} loadingLabel={t('canvasLoading')}>
-              <StudioTlCanvas lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
-            </StudioCanvasGate>
+            <StudioCanvas lang={lang} editTarget={canvasEraseTarget} />
           ) : (
           <div
             className={`dsh-ig-canvas ${isDragging ? 'is-dragging' : ''}`}
@@ -2379,7 +2327,7 @@ export const StudioView: FC<{
               <button autoFocus type="button" className="dsh-ig-workbench-modal-cancel" onClick={() => setShowClearCanvasModal(false)}>{t('cancel')}</button>
               <button type="button" className="dsh-ig-workbench-modal-danger" onClick={() => {
                 try {
-                  if (!clearStudioTlCanvases()) { flash(t('loading')); return }
+                  if (!clearStudioCanvases()) { flash(t('loading')); return }
                   setShowClearCanvasModal(false)
                   flash(t('canvasCleared'))
                 } catch (error) {

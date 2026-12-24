@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { TLAssetId, TLImageShape } from 'tldraw'
-import { canvasCommitBlocker, canvasEditedImageShape, parseCanvasUploadPayload, parseStudioGeneratePayload, waitWithAbort } from '../src/client/tl/canvas-erase.js'
+import {
+  canvasNodeCommitBlocker,
+  parseCanvasUploadPayload,
+  parseStudioGeneratePayload,
+  waitWithAbort,
+} from '../src/client/canvas/canvas-erase-overlay.js'
+import type { CanvasImageNode } from '../src/client/canvas/canvas-types.js'
 
 const attachment = {
   attachmentId: 'sha256:edited',
@@ -47,48 +52,28 @@ describe('waitWithAbort', () => {
   })
 })
 
-describe('canvasCommitBlocker', () => {
-  const shape = { type: 'image', isLocked: false, props: { assetId: 'asset:source' } } as TLImageShape
+describe('canvasNodeCommitBlocker', () => {
+  const node: CanvasImageNode = {
+    id: 'img-1',
+    type: 'image',
+    position: { x: 0, y: 0 },
+    width: 300,
+    height: 200,
+    data: {
+      kind: 'image',
+      attachment,
+      attachmentId: attachment.attachmentId,
+      src: 'data:image/png;base64,AA==',
+      naturalWidth: 32,
+      naturalHeight: 24,
+      locked: false,
+    },
+  }
 
   it('blocks a missing or changed target and a locked target', () => {
-    expect(canvasCommitBlocker(undefined, 'asset:source' as TLAssetId)).toBe('changed')
-    expect(canvasCommitBlocker({ ...shape, props: { ...shape.props, assetId: 'asset:other' as TLAssetId } }, 'asset:source' as TLAssetId)).toBe('changed')
-    expect(canvasCommitBlocker({ ...shape, isLocked: true }, 'asset:source' as TLAssetId)).toBe('locked')
-    expect(canvasCommitBlocker(shape, 'asset:source' as TLAssetId)).toBeNull()
-  })
-})
-
-describe('canvasEditedImageShape', () => {
-  it('derives a landing-style id and preserves the replaced shape geometry and order', () => {
-    const shape = {
-      id: 'shape:ig-original',
-      typeName: 'shape',
-      type: 'image',
-      x: 12.5,
-      y: -40,
-      rotation: 0,
-      parentId: 'page:page',
-      index: 'a2',
-      isLocked: false,
-      props: { assetId: 'asset:ig-original', w: 300, h: 200, crop: null, flipX: false, flipY: false },
-      meta: { galleryId: 'original-gallery', attachmentId: 'sha256:original', prompt: 'source prompt' },
-    } as TLImageShape
-    const replacement = canvasEditedImageShape({
-      shape,
-      galleryId: 'erase-123-abcd',
-      assetId: 'asset:ig-erase-123-abcd',
-      attachmentId: 'sha256:edited',
-      name: 'edited.png',
-    })
-    expect(replacement.id).toBe('shape:ig-erase-123-abcd')
-    expect(replacement).toMatchObject({
-      x: 12.5,
-      y: -40,
-      rotation: 0,
-      parentId: 'page:page',
-      index: 'a2',
-      props: { assetId: 'asset:ig-erase-123-abcd', w: 300, h: 200 },
-      meta: { galleryId: 'erase-123-abcd', attachmentId: 'sha256:edited', name: 'edited.png', prompt: 'source prompt' },
-    })
+    expect(canvasNodeCommitBlocker(undefined, 'sha256:edited')).toBe('changed')
+    expect(canvasNodeCommitBlocker(node, 'sha256:other')).toBe('changed')
+    expect(canvasNodeCommitBlocker({ ...node, data: { ...node.data, locked: true } }, 'sha256:edited')).toBe('locked')
+    expect(canvasNodeCommitBlocker(node, 'sha256:edited')).toBeNull()
   })
 })

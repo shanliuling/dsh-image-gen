@@ -1,6 +1,3 @@
-// Must stay the first import: it makes CSS.supports callable before tldraw's
-// module-scope environment probe runs (#40, #172); see css-supports-shim.ts.
-import './tl/css-supports-shim.js'
 import { videoDefinition, VideoResultNode, VideoToolRow, watchVideoJob } from './video-view.js'
 import { videoPlanDefinition, VideoPlanCard } from './video-plan-card.js'
 import { AskAiCompatGroupHeader, customChannelProposalDefinition, CustomChannelProposalCard } from './custom-channel-card.js'
@@ -83,8 +80,8 @@ import { GIF_STYLE } from './gif-style.js'
 import { pickLocaleText, uiLanguage } from './locale-language.js'
 import { createCanvasSessionSelection, startConversationLandings, type CanvasSessions, type CanvasSessionSelection } from './tl/conversation-landings.js'
 import { STUDIO_STYLE } from './studio-style.js'
-import { TL_CSS } from './tl/tl-css.js'
-import { TL_THEME_CSS } from './tl/tl-theme-css.js'
+import { RF_CSS } from './canvas/rf-css.js'
+import { CANVAS_THEME_CSS } from './canvas/canvas-theme-css.js'
 import { INSPIRATION_STYLE } from './inspiration-style.js'
 import {
   IMAGE_RESULT_NODE_KIND,
@@ -184,7 +181,6 @@ interface ImageSettings {
   saveVideoToWorkspace?: boolean
   workspaceFolder?: string
   showProviderPill?: boolean
-  tldrawLicenseKey?: string
 }
 interface CredentialInfo { configured?: boolean; source?: string; writable?: boolean }
 interface CredentialResult { ok: boolean; value?: Readonly<Record<string, CredentialInfo>> }
@@ -363,7 +359,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.plugin = 'dsh-image-gen'
-    style.textContent = `${PLUGIN_STYLE}\n${GIF_STYLE}\n${STUDIO_STYLE}\n${INSPIRATION_STYLE}\n${PROVIDER_PILL_STYLE}\n${TL_CSS}\n${TL_THEME_CSS}`
+    style.textContent = `${PLUGIN_STYLE}\n${GIF_STYLE}\n${STUDIO_STYLE}\n${INSPIRATION_STYLE}\n${PROVIDER_PILL_STYLE}\n${RF_CSS}\n${CANVAS_THEME_CSS}`
     style.textContent += VIDEO_BOARD_STYLE
     document.head.appendChild(style)
     return () => {
@@ -628,8 +624,7 @@ export function apply(ctx: Context): void {
           selection, credentialEvents,
           onUseCharacterRecipeToSession: useCharacterRecipeInSession,
           inSidebar: true,
-          defaultTab: 'studio',
-          initialCanvasSurface: 'infinite',
+          defaultTab: 'canvas',
         }),
       }, GalleryViewTab))
     },
@@ -1119,16 +1114,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [saveVideoToWorkspace, setSaveVideoToWorkspace] = useState(() => props.scope.getSnapshot().value?.saveVideoToWorkspace ?? true)
   const [workspaceFolder, setWorkspaceFolder] = useState(() => props.scope.getSnapshot().value?.workspaceFolder ?? 'dsh-image-gen')
   const [showPill, setShowPill] = useState(() => props.scope.getSnapshot().value?.showProviderPill === true)
-  const initialTldrawLicenseKey = props.scope.getSnapshot().value?.tldrawLicenseKey ?? ''
-  const [tldrawLicenseKey, setTldrawLicenseKey] = useState(initialTldrawLicenseKey)
-  /** Last value the host accepted (or reported); used to tell drafts from persisted values. */
-  const persistedTldrawLicenseKey = useRef(initialTldrawLicenseKey)
-  /** Save currently in flight; blocks Enter+Blur from writing the same value twice. */
-  const pendingTldrawLicenseSave = useRef<string | null>(null)
   const [uiMessage, setUiMessage] = useState('')
   const [uiMessageIsError, setUiMessageIsError] = useState(false)
-  const [tldrawMessage, setTldrawMessage] = useState('')
-  const [tldrawMessageIsError, setTldrawMessageIsError] = useState(false)
   const [workspaceMessage, setWorkspaceMessage] = useState('')
   const [workspaceMessageIsError, setWorkspaceMessageIsError] = useState(false)
   const [rows, setRows] = useState<ProviderRows>(() => rowsFromSettings(props.scope.getSnapshot().value))
@@ -1357,12 +1344,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     setSaveVideoToWorkspace(value?.saveVideoToWorkspace ?? true)
     setWorkspaceFolder(value?.workspaceFolder ?? 'dsh-image-gen')
     setShowPill(value?.showProviderPill === true)
-    const hostTldrawLicenseKey = value?.tldrawLicenseKey ?? ''
-    const previousTldrawLicenseKey = persistedTldrawLicenseKey.current
-    persistedTldrawLicenseKey.current = hostTldrawLicenseKey
-    // Adopt host changes only while the draft still mirrors the last persisted
-    // value; an in-progress edit (or a newer save) must survive the snapshot.
-    setTldrawLicenseKey(current => current === previousTldrawLicenseKey ? hostTldrawLicenseKey : current)
     // Re-adopt persisted row fields only while the draft still mirrors the last
     // derivation; in-progress edits survive unrelated snapshot changes, while
     // untouched fields keep tracking the host. Runtime row state (status,
@@ -2373,36 +2354,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
-  /** tldraw license key persists on Enter or blur; empty removes the override. */
-  const commitTldrawLicenseKey = (): void => {
-    const submitted = tldrawLicenseKey
-    const next = submitted.trim()
-    if (next === persistedTldrawLicenseKey.current && pendingTldrawLicenseSave.current === null) {
-      setTldrawLicenseKey(current => current === submitted ? next : current)
-      return
-    }
-    // Enter fires before blur for the same edit; one write per value at a time.
-    if (pendingTldrawLicenseSave.current === next) return
-    pendingTldrawLicenseSave.current = next
-    setTldrawMessage(''); setTldrawMessageIsError(false)
-    void saveSetting('tldrawLicenseKey', next).then(() => {
-      // A newer edit or save superseded this request; leave its draft alone.
-      if (pendingTldrawLicenseSave.current !== next) return
-      pendingTldrawLicenseSave.current = null
-      persistedTldrawLicenseKey.current = next
-      // Only normalize the draft this request was sent for; newer input wins.
-      setTldrawLicenseKey(current => current === submitted ? next : current)
-      setTldrawMessage(t('saved'))
-    }).catch((cause: unknown) => {
-      if (pendingTldrawLicenseSave.current !== next) return
-      pendingTldrawLicenseSave.current = null
-      // Roll back only an untouched draft; edits made after the request survive.
-      setTldrawLicenseKey(current => current === submitted ? persistedTldrawLicenseKey.current : current)
-      setTldrawMessage(cause instanceof Error ? cause.message : String(cause))
-      setTldrawMessageIsError(true)
-    })
-  }
-
   const renderCloudBody = (provider: CloudImageProvider, channel?: OpenAICompatChannel, builtIn = false) => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const allowCompatPresets = provider === 'openai-compat' && !builtIn
@@ -3410,32 +3361,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                 </button>
               </div>
               <div id={advancedPanelId} hidden={!advancedExpanded} className="dsh-ig-provider-body">
-                {advancedExpanded ? <>
-                  {renderProxyPanel()}
-                  <div className="dsh-ig-proxy-panel-head">
-                    <span className="dsh-ig-section-title">{t('tldrawSection')}</span>
-                  </div>
-                  <label className="dsh-ig-field">
-                    <span className="dsh-ig-label">{t('tldrawLicenseKey')}</span>
-                    <input
-                      className="dsh-ig-input"
-                      type="text"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={tldrawLicenseKey}
-                      onChange={event => { setTldrawLicenseKey(event.target.value) }}
-                      onBlur={() => { commitTldrawLicenseKey() }}
-                      onKeyDown={event => { if (event.key === 'Enter') commitTldrawLicenseKey() }}
-                      placeholder="tldraw-..."
-                      disabled={!settingsWritable}
-                    />
-                    <span className="dsh-ig-hint">
-                      {t('tldrawLicenseHint')}{' '}
-                      <a className="dsh-ig-link" href="https://tldraw.dev/get-a-license/trial" target="_blank" rel="noopener noreferrer">{t('getTldrawLicense')}</a>
-                    </span>
-                    {tldrawMessage.length > 0 ? <p className={`dsh-ig-status${tldrawMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{tldrawMessage}</p> : null}
-                  </label>
-                </> : null}
+                {advancedExpanded ? renderProxyPanel() : null}
               </div>
             </div>
           </div>

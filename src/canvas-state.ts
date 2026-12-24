@@ -194,7 +194,7 @@ export class CanvasMirror {
     if (entry === undefined) {
       return [
         'Image-gen workbench canvas: not connected.',
-        'No image-gen workbench infinite canvas is open right now. If the user refers to a canvas, drawings, or a sketch, ask them to open the image-gen workbench (gallery tab or right-sidebar studio tab) and switch it to the infinite canvas view.',
+        'No image-gen workbench infinite canvas is open right now. If the user refers to a canvas, drawings, or a sketch, ask them to open the Infinite Canvas tab (in the Visual Studio panel or the right sidebar).',
       ].join(' ')
     }
     const lines: string[] = []

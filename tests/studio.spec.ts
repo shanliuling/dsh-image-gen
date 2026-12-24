@@ -353,14 +353,9 @@ describe('subscription workbench profiles', () => {
 })
 
 describe('workbench configuration projection', () => {
-  it('exposes a trimmed tldraw license key to the browser workbench', async () => {
-    const config = await describeStudio(studioCtx(), { tldrawLicenseKey: '  tldraw-abc123  ' })
-    expect(config.tldrawLicenseKey).toBe('tldraw-abc123')
-  })
-
-  it('omits the tldraw license key when unset or blank', async () => {
+  it('omits deprecated tldraw license keys from workbench projection', async () => {
+    expect(await describeStudio(studioCtx(), { tldrawLicenseKey: '  tldraw-abc123  ' })).not.toHaveProperty('tldrawLicenseKey')
     expect(await describeStudio(studioCtx(), {})).not.toHaveProperty('tldrawLicenseKey')
-    expect(await describeStudio(studioCtx(), { tldrawLicenseKey: '   ' })).not.toHaveProperty('tldrawLicenseKey')
   })
 })
 

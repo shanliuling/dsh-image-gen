@@ -23,6 +23,7 @@ export const galleryFr: Partial<Record<GalleryDictKey, string>> = {
   videoDeleteDesc: "Les vidéos seront retirées de la bibliothèque et des favoris. Les pièces jointes et fichiers de l'espace de travail sont conservés.",
   useVideoPrompt: 'Réutiliser dans le studio vidéo',
   tabStudio: "Studio d'images",
+  tabCanvas: 'Canevas',
   tabInspiration: 'Inspiration',
   tabFavorites: 'Favoris',
   tabCompare: 'Comparer',
