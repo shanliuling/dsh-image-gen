@@ -38,8 +38,11 @@ export const CANVAS_THEME_CSS = `
   box-shadow:0 6px 20px rgba(15,23,42,0.12);
 }
 .dsh-ig-rf-toolbar button{
-  width:32px;
-  height:32px;
+  position:relative;
+  width:36px;
+  height:36px;
+  padding:0 3px 4px 0;
+  box-sizing:border-box;
   display:inline-flex;
   align-items:center;
   justify-content:center;
@@ -50,10 +53,28 @@ export const CANVAS_THEME_CSS = `
   cursor:pointer;
   transition:background .12s,color .12s;
 }
+.dsh-ig-rf-kbd{
+  position:absolute;
+  right:3px;
+  bottom:2px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:8.5px;
+  font-weight:600;
+  line-height:1;
+  letter-spacing:-0.03em;
+  color:var(--dsh-ig-muted,#64748b);
+  opacity:.78;
+  pointer-events:none;
+  user-select:none;
+}
 .dsh-ig-rf-toolbar button:hover:not(:disabled){background:var(--dsh-ig-hover,rgba(15,23,42,0.06))}
 .dsh-ig-rf-toolbar button.is-active{
   background:var(--dsh-ig-accent,#4f6ef7);
   color:#fff;
+}
+.dsh-ig-rf-toolbar button.is-active .dsh-ig-rf-kbd{
+  color:rgba(255,255,255,0.88);
+  opacity:1;
 }
 .dsh-ig-rf-toolbar button:disabled{opacity:.4;cursor:not-allowed}
 .dsh-ig-rf-toolbar-sep{width:20px;height:1px;background:var(--dsh-ig-border,rgba(15,23,42,0.1));margin:2px 0}
@@ -61,7 +82,7 @@ export const CANVAS_THEME_CSS = `
 /* Compact style bar for drawing / framing */
 .dsh-ig-rf-stylebar{
   position:absolute;
-  left:64px;
+  left:68px;
   top:12px;
   z-index:20;
   display:flex;
@@ -338,6 +359,7 @@ export const CANVAS_THEME_CSS = `
     color:#e2e8f0;
   }
   .dsh-ig-rf-toolbar button,.dsh-ig-rf-size-btn,.dsh-ig-rf-node-actions button{color:#e2e8f0}
+  .dsh-ig-rf-kbd{color:#94a3b8}
   .dsh-ig-rf-toolbar button:hover:not(:disabled),.dsh-ig-rf-node-actions button:hover:not(:disabled){background:rgba(148,163,184,0.14)}
 }
 `

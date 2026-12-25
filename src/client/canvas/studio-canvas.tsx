@@ -959,32 +959,41 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
       {/* Left vertical floating toolbar */}
       <div className="dsh-ig-rf-toolbar" role="toolbar" aria-label={pickLocaleText(lang, { zh: '画布工具', en: 'Canvas tools' })}>
         <button type="button" className={tool === 'select' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '选择 (V)', en: 'Select (V)' })} onClick={() => setTool('select')}>
-          <MousePointer2 size={16} />
+          <MousePointer2 size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">V</kbd>
         </button>
         <button type="button" className={tool === 'hand' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '抓手 (H / 空格)', en: 'Hand (H / Space)' })} onClick={() => setTool('hand')}>
-          <Hand size={16} />
+          <Hand size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">H</kbd>
         </button>
         <button type="button" className={tool === 'draw' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '画笔 (D)', en: 'Draw (D)' })} onClick={() => setTool('draw')}>
-          <Pencil size={16} />
+          <Pencil size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">D</kbd>
         </button>
         <button type="button" className={tool === 'eraser' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '橡皮擦 (E)', en: 'Eraser (E)' })} onClick={() => setTool('eraser')}>
-          <Eraser size={16} />
+          <Eraser size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">E</kbd>
         </button>
         <button type="button" className={tool === 'rect' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '矩形框 (R)', en: 'Rectangle (R)' })} onClick={() => setTool('rect')}>
-          <Square size={16} />
+          <Square size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">R</kbd>
         </button>
         <button type="button" title={pickLocaleText(lang, { zh: '便签 (N)', en: 'Note (N)' })} onClick={addNoteAtCenter}>
-          <StickyNote size={16} />
+          <StickyNote size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">N</kbd>
         </button>
         <span className="dsh-ig-rf-toolbar-sep" />
         <button type="button" disabled={!canUndo} title={pickLocaleText(lang, { zh: '撤销 (Ctrl+Z)', en: 'Undo (Ctrl+Z)' })} onClick={undo}>
-          <Undo2 size={16} />
+          <Undo2 size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">^Z</kbd>
         </button>
-        <button type="button" disabled={!canRedo} title={pickLocaleText(lang, { zh: '重做 (Ctrl+Shift+Z)', en: 'Redo (Ctrl+Shift+Z)' })} onClick={redo}>
-          <Redo2 size={16} />
+        <button type="button" disabled={!canRedo} title={pickLocaleText(lang, { zh: '重做 (Ctrl+Y / Ctrl+Shift+Z)', en: 'Redo (Ctrl+Y / Ctrl+Shift+Z)' })} onClick={redo}>
+          <Redo2 size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">^Y</kbd>
         </button>
         <button type="button" title={pickLocaleText(lang, { zh: '适应视图 (F)', en: 'Fit view (F)' })} onClick={() => void reactFlow.fitView({ padding: 0.2, duration: 200 })}>
-          <Maximize2 size={16} />
+          <Maximize2 size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">F</kbd>
         </button>
       </div>
 
