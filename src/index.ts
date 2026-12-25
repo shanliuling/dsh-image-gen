@@ -217,7 +217,7 @@ const gifToolParameters = {
 /** The same GIF parameters on edit_image, which animates the reference images. */
 const editGifToolParameters = {
   ...gifToolParameters,
-  output_format: { type: 'string', enum: ['png', 'gif'], description: 'Optional. Omit (or use png) for an ordinary still edit. gif is only for provider=openai or openai-compat and only when the user asks for an animation; gif animates the reference images into a looping animation, for example a sticker of the same character in motion. Omit size unless the user asks for exact dimensions: all frames are tiled into one sheet whose longest edge must stay at or below 3840 px. Many OpenAI-compatible relays do not implement image edits; if the relay rejects the edit or returns a still image, tell the user instead of retrying or assembling frames yourself.' },
+  output_format: { type: 'string', enum: ['png', 'gif'], description: 'Optional. Omit (or use png) for an ordinary still edit. Use gif only when the user asks for an animation, with provider=openai, openai-compat, or chatgpt-sub (where available); gif animates the reference images into a looping animation, for example a sticker of the same character in motion. Omit size unless the user asks for exact dimensions: all frames are tiled into one sheet whose longest edge must stay at or below 3840 px. Many OpenAI-compatible relays do not implement image edits; if the relay rejects the edit or returns a still image, tell the user instead of retrying or assembling frames yourself.' },
 } as const
 
 /** Output schema node for GeneratedValue.animation; every object node must state additionalProperties. */
@@ -906,8 +906,13 @@ export function apply(ctx: Context, config: Config = {}): void {
       const requestConfig = configForToolCall(current(), providerOverrideOf(cleaned.provider), cleaned.channel)
       const active = resolveProvider(withProviderOverrides(requestConfig, providerOverrideOf(cleaned.provider), cleaned.model, 'edit'))
       const transport = providerTransport(requestConfig.providerProxies, active.provider)
+      // Only Codex edits opt in. Capture explicit frame controls before removing
+      // the placeholder fields models also send with ordinary subscription edits.
+      const editGif = active.provider === 'chatgpt-sub' && cleaned.output_format === 'gif'
+        ? gifRequestFields({ outputFormat: cleaned.output_format, frameCount: cleaned.frame_count, frameDurationMs: cleaned.frame_duration_ms })
+        : undefined
       const args = dropForeignOutputFields(cleaned, active.provider)
-      assertGifProvider(args, active.provider)
+      if (!editGif) assertGifProvider(args, active.provider)
       if (args.background !== undefined) {
         if (args.background !== 'auto' && args.background !== 'opaque' && args.background !== 'transparent') throw new Error('background must be "auto", "opaque" or "transparent"')
         if (active.provider !== 'openai' && active.provider !== 'openai-compat') throw new Error('background is only supported with provider=openai or openai-compat')
@@ -964,11 +969,13 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (active.provider === 'chatgpt-sub' || active.provider === 'grok-sub' || active.provider === 'google-sub') {
         if (sourceImages.length === 0) throw new Error('edit_image requires a reference image')
         const subscriptionParams = subscriptionToolParameters(active.provider, { ...(args.size !== undefined ? { size: args.size } : {}), ...(args.aspect_ratio !== undefined ? { aspectRatio: args.aspect_ratio } : {}), ...(args.image_size !== undefined ? { imageSize: args.image_size } : {}) })
+        if (editGif && subscriptionParams.size !== undefined) validateGifFrameSize(subscriptionParams.size)
         const generated = await generateSubscriptionImage({
           manager: subscriptionManager,
           provider: active.provider,
           prompt: args.prompt,
           sourceImages,
+          ...(editGif && { editGif }),
           ...subscriptionParams,
           maxBytes: ctx.attachments.imageLimits.maxImageBytes,
           signal: exec.signal,

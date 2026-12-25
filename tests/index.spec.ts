@@ -1457,6 +1457,56 @@ describe('GIF output through the conversation tools', () => {
     const formOf = (fetchMock: { mock: { calls: unknown[][] } }, index: number) => (fetchMock.mock.calls[index]?.[1] as RequestInit).body as FormData
     const sourceImage = (ctx: Context) => vi.mocked(ctx.attachments.readImage).mockResolvedValue({ data: new Uint8Array([137, 80, 78, 71]), ref: attachment('source') } as never)
 
+    it('sends explicit ChatGPT GIF edits to Codex with the reference and frame controls, leaving still edits unchanged', async () => {
+      const { ctx, tools } = harnessContext()
+      vi.mocked(ctx.credentials.resolve).mockResolvedValue({ value: JSON.stringify({ accessToken: 'test', accountId: 'test' }) } as never)
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(gifResponse(16)).mockResolvedValueOnce(pngResponse()).mockResolvedValueOnce(pngResponse())
+      vi.stubGlobal('fetch', fetchMock)
+      apply(ctx, { provider: 'chatgpt-sub', saveToWorkspace: false })
+      sourceImage(ctx)
+      const edit = toolByName(tools, 'edit_image')
+      const body = (i: number) => JSON.parse(String(fetchMock.mock.calls[i]?.[1]?.body))
+      const args = { prompt: 'bounce', output_format: 'gif', frame_count: 16, frame_duration_ms: 120 }
+      const value = await edit.execute(args, editExec())
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('https://chatgpt.com/backend-api/codex/images/edits')
+      expect(body(0)).toMatchObject({ ...args, images: [{ image_url: 'data:image/png;base64,iVBORw==' }] })
+      expect(body(0)).not.toHaveProperty('size')
+      expect(value).toMatchObject({ animation: { frames: 16, frameDurationMs: 100, durationMs: 1600 } })
+      expect(renderText(tools, 'edit_image', args, value)).toContain('Requested 120 ms per frame but received 100 ms')
+
+      const defaults = { prompt: 'wave', output_format: 'gif' }
+      const still = await edit.execute(defaults, editExec())
+      expect(body(1)).toMatchObject(defaults)
+      expect(body(1)).not.toHaveProperty('frame_count')
+      expect(body(1)).not.toHaveProperty('frame_duration_ms')
+      expect(renderText(tools, 'edit_image', defaults, still)).toContain(stillNote)
+
+      await edit.execute({ ...args, output_format: 'png' }, editExec())
+      expect(body(2)).not.toHaveProperty('output_format')
+      expect(body(2)).not.toHaveProperty('frame_count')
+      expect(body(2)).not.toHaveProperty('frame_duration_ms')
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('validates ChatGPT GIF edits without enabling GIF generation or other subscription channels', async () => {
+      const { ctx, tools } = harnessContext()
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      apply(ctx, { provider: 'chatgpt-sub', saveToWorkspace: false })
+      sourceImage(ctx)
+      const edit = toolByName(tools, 'edit_image')
+      const args = { prompt: 'bounce', output_format: 'gif' }
+      await expect(edit.execute({ ...args, frame_count: 17 }, editExec())).rejects.toThrow('GIF frame_count')
+      await expect(edit.execute({ ...args, frame_duration_ms: 10 }, editExec())).rejects.toThrow('GIF frame_duration_ms')
+      await expect(edit.execute({ ...args, size: '513x512' }, editExec())).rejects.toThrow('GIF 单帧尺寸')
+      await expect(edit.execute({ ...args, output_format: 'svg' }, editExec())).rejects.toThrow('output_format')
+      for (const provider of ['google-sub', 'grok-sub']) {
+        await expect(edit.execute({ ...args, provider }, editExec())).rejects.toThrow('only supported')
+      }
+      await expect(toolByName(tools, 'generate_image').execute(args, exec())).rejects.toThrow('only supported')
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
     it('animates the reference images: each GIF field reaches the multipart form once, and a GIF without a size sends none', async () => {
       const { ctx, tools } = harnessContext()
       const fetchMock = vi.fn(async () => gifResponse())

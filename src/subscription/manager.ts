@@ -17,6 +17,7 @@
  */
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
+import type { GifRequestFields } from '../openai-output.js'
 import { createPkce, type Pkce } from './oauth.js'
 import { startLoopback } from './loopback.js'
 import { parseBlob, serializeBlob, type SubscriptionBlob } from './blob.js'
@@ -330,6 +331,7 @@ export class SubscriptionManager {
     size?: string
     quality?: string
     referenceImages?: ReadonlyArray<SubscriptionReferenceImage>
+    editGif?: GifRequestFields
     signal?: AbortSignal
   }): Promise<Array<{ b64_json: string; revisedPrompt?: string; reportedQuality?: string }>> {
     const { vendor, prompt } = options
@@ -373,6 +375,11 @@ export class SubscriptionManager {
         prompt: codexPromptWithSize(text, options.size),
         model: CODEX_IMAGE_MODEL,
         ...(references.length > 0 ? { images: references.map(image => ({ image_url: toDataUrl(image) })) } : {}),
+        ...(references.length > 0 && options.editGif?.output_format === 'gif' ? {
+          output_format: 'gif',
+          frame_count: options.editGif.frame_count,
+          frame_duration_ms: options.editGif.frame_duration_ms,
+        } : {}),
         ...(options.size !== undefined && options.size.length > 0 ? { size: options.size } : {}),
         ...(options.quality !== undefined && options.quality.length > 0 ? { quality: options.quality } : {}),
       }

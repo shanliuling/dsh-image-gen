@@ -15,6 +15,7 @@
  */
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { detectImageMediaType } from './reference-image.js'
+import type { GifRequestFields } from './openai-output.js'
 import { SubscriptionManager, vendorOf } from './subscription/manager.js'
 import { SUBSCRIPTION_TIMEOUT_MS, type SubscriptionProvider } from './shared.js'
 import { SUBSCRIPTION_CAPABILITIES } from './capabilities.js'
@@ -76,6 +77,7 @@ export async function generateSubscriptionImage(options: {
   size?: string
   quality?: string
   sourceImages?: ReadonlyArray<{ data: Uint8Array; mediaType: ImageMediaType }>
+  editGif?: GifRequestFields
   maxBytes: number
   signal: AbortSignal
 }): Promise<{ data: Uint8Array; mediaType: ImageMediaType; revisedPrompt?: string; reportedQuality?: string }> {
@@ -90,6 +92,7 @@ export async function generateSubscriptionImage(options: {
       ...(size !== undefined && size.length > 0 ? { size } : {}),
       ...(quality !== undefined && quality.length > 0 ? { quality } : {}),
       ...(sourceImages.length > 0 ? { referenceImages: sourceImages } : {}),
+      ...(options.editGif && { editGif: options.editGif }),
       signal,
     }),
     signal,
