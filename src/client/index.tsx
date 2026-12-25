@@ -286,8 +286,16 @@ function degradedScope<T>(): SettingsScope<T> {
   }
 }
 
+interface PluginNavigationApi {
+  openBundle?(packageName: string): void
+}
+
 /** Mount the settings card, generated-image card, and native conversation gallery view. */
 export function apply(ctx: Context): void {
+  const openPluginSettings = (): void => {
+    const nav = ctx.get('pluginNavigation') as PluginNavigationApi | undefined
+    nav?.openBundle?.('dsh-image-gen')
+  }
   // Probe instead of inject (see `inject`): 0.1.7+ resolves `configForms`,
   // older hosts fall back to `settingsScope`, and `ctx.get` reads undefined for
   // a service the host never declared.
@@ -561,7 +569,7 @@ export function apply(ctx: Context): void {
       const lang = uiLanguage(locale?.getSnapshot?.()?.active)
       return pickLocaleText(lang, { zh: '视觉创作', en: 'Visual Studio', fr: 'Studio visuel', ru: 'Визуальная студия' })
     },
-    inject: () => ({ locale, credentialEvents, selection, onUseCharacterRecipeToSession: useCharacterRecipeInSession }),
+    inject: () => ({ locale, credentialEvents, selection, onUseCharacterRecipeToSession: useCharacterRecipeInSession, onOpenSettings: openPluginSettings }),
   }, GalleryViewTab))
 
   // 4. Global left-sidebar panel (DSH `main` + `sidebar.panellist`). Both
@@ -574,6 +582,7 @@ export function apply(ctx: Context): void {
       locale,
       selection, credentialEvents,
       onUseCharacterRecipeToSession: useCharacterRecipeInSession,
+      onOpenSettings: openPluginSettings,
       inSidebar: false,
       defaultTab: 'gallery',
     }),
@@ -623,6 +632,7 @@ export function apply(ctx: Context): void {
           locale,
           selection, credentialEvents,
           onUseCharacterRecipeToSession: useCharacterRecipeInSession,
+          onOpenSettings: openPluginSettings,
           inSidebar: true,
           defaultTab: 'canvas',
         }),

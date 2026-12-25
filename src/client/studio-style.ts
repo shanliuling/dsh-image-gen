@@ -98,14 +98,16 @@ body[data-ds-dark-theme] .dsh-ig-workbench{--ig-danger:#f08c8c;--ig-warn:#e5b76a
 .dsh-ig-status-list li.is-configured{background:rgba(16,185,129,.05);border:1px solid rgba(16,185,129,.12)}
 .dsh-ig-status-list li.is-missing{background:rgba(239,68,68,.04);border:1px solid rgba(239,68,68,.12);opacity:.75}
 .dsh-ig-status-list li.is-picker-item{padding:0;border:0;background:transparent;opacity:1}
-.dsh-ig-status-item-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;border:1px solid var(--ig-line);background:var(--ig-bg);color:var(--ig-fg);text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
-.dsh-ig-status-item-btn:hover:not(:disabled){border-color:var(--ig-blue-line);background:rgba(47,100,245,.05)}
-.dsh-ig-status-item-btn.is-active{border-color:var(--ig-blue);background:rgba(47,100,245,.09)}
-.dsh-ig-status-item-btn:disabled{opacity:.55;cursor:not-allowed;background:var(--ig-soft)}
+.dsh-ig-canvas-toolbar .dsh-ig-status-item-btn{height:auto;min-width:0;width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:6px;border:1px solid var(--ig-line);background:var(--ig-bg);color:var(--ig-fg);text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
+.dsh-ig-canvas-toolbar .dsh-ig-status-item-btn:hover:not(:disabled){border-color:var(--ig-blue-line);background:rgba(47,100,245,.05);color:var(--ig-fg)}
+.dsh-ig-canvas-toolbar .dsh-ig-status-item-btn.is-active{border-color:var(--ig-blue);background:rgba(47,100,245,.09);color:var(--ig-fg)}
+.dsh-ig-canvas-toolbar .dsh-ig-status-item-btn:disabled{opacity:.55;cursor:not-allowed;background:var(--ig-soft)}
 .dsh-ig-status-item-btn.is-active .dsh-ig-status-item-tag{color:var(--ig-blue);background:rgba(47,100,245,.14)}
-.dsh-ig-status-item-btn.is-no-edit .dsh-ig-status-item-tag{color:var(--ig-fg-3);background:var(--ig-soft)}
-.dsh-ig-status-item-btn.is-missing .dsh-ig-status-item-tag{color:#dc2626;background:rgba(239,68,68,.14)}
-.dsh-ig-status-item-btn.is-configured:not(.is-active):not(.is-no-edit) .dsh-ig-status-item-tag{color:#059669;background:rgba(16,185,129,.14)}
+.dsh-ig-status-item-btn.is-configured:not(.is-active) .dsh-ig-status-item-tag{color:#059669;background:rgba(16,185,129,.14)}
+.dsh-ig-canvas-toolbar .dsh-ig-status-config-link{height:auto;min-width:0;padding:2px 6px;border:0;border-radius:5px;background:transparent;color:var(--ig-blue);font-size:11px;font-weight:550;text-transform:none;letter-spacing:0;cursor:pointer}
+.dsh-ig-canvas-toolbar .dsh-ig-status-config-link:hover{background:rgba(47,100,245,.08);color:var(--ig-blue)}
+.dsh-ig-canvas-toolbar.is-compact .dsh-ig-status-popover button>span{display:inline}
+.dsh-ig-status-empty{padding:12px 8px;text-align:center;font-size:11.5px;color:var(--ig-fg-cap)}
 .dsh-ig-status-item-name{display:flex;flex-direction:column;min-width:0}
 .dsh-ig-status-item-name strong{font-size:11.5px;font-weight:600;color:var(--ig-fg);line-height:16px}
 .dsh-ig-status-item-name small{font-size:9.5px;color:var(--ig-fg-cap);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:145px;line-height:14px}

@@ -130,7 +130,8 @@ export const StudioView: FC<{
   onInitialReferenceApplied?(): void
   onInitialReferencesApplied?(): void
   onOpenInspiration?(): void
-}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration }) => {
+  onOpenSettings?: (() => void) | undefined
+}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings }) => {
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -1826,49 +1827,64 @@ export const StudioView: FC<{
                       </span>
                       <ChevronDown size={11} className="dsh-ig-status-arrow" />
                     </button>
-                    {config !== null && (
-                      <div className="dsh-ig-status-popover is-canvas-picker" role="menu">
-                        <div className="dsh-ig-status-popover-title">
-                          {pickLocaleText(lang, { zh: '擦除 / 重绘模型', en: 'Erase & Redraw Model' })}
-                        </div>
-                        <ul className="dsh-ig-status-list">
-                          {config.providers.map(p => {
-                            const key = studioTargetKey(p.provider, p.channel)
-                            const isActive = activeProfile !== undefined && studioTargetKey(activeProfile.provider, activeProfile.channel) === key
-                            const selectable = p.configured && p.supportsEditing
-                            const tagText = isActive && selectable
-                              ? pickLocaleText(lang, { zh: '当前', en: 'Active' })
-                              : !p.configured
-                                ? t('unconfigured')
-                                : !p.supportsEditing
-                                  ? pickLocaleText(lang, { zh: '不支持编辑', en: 'No edit' })
+                    {config !== null && (() => {
+                      const editableProviders = config.providers.filter(p => p.configured && p.supportsEditing)
+                      return (
+                        <div className="dsh-ig-status-popover is-canvas-picker" role="menu">
+                          <div className="dsh-ig-status-popover-title">
+                            <span>{pickLocaleText(lang, { zh: '擦除 / 重绘模型', en: 'Erase & Redraw Model' })}</span>
+                            {onOpenSettings !== undefined && (
+                              <button
+                                type="button"
+                                className="dsh-ig-status-config-link"
+                                onClick={() => {
+                                  setCanvasProviderOpen(false)
+                                  onOpenSettings()
+                                }}
+                              >
+                                {pickLocaleText(lang, { zh: '去配置模型', en: 'Configure' })}
+                              </button>
+                            )}
+                          </div>
+                          {editableProviders.length === 0 ? (
+                            <div className="dsh-ig-status-empty">
+                              {pickLocaleText(lang, { zh: '暂无已配置的可编辑模型', en: 'No configured editing models' })}
+                            </div>
+                          ) : (
+                            <ul className="dsh-ig-status-list">
+                              {editableProviders.map(p => {
+                                const key = studioTargetKey(p.provider, p.channel)
+                                const isActive = activeProfile !== undefined && studioTargetKey(activeProfile.provider, activeProfile.channel) === key
+                                const tagText = isActive
+                                  ? pickLocaleText(lang, { zh: '当前', en: 'Active' })
                                   : isSubscriptionProvider(p.provider) ? t('subSignedIn') : t('configured')
-                            return (
-                              <li key={key} className="is-picker-item">
-                                <button
-                                  type="button"
-                                  role="menuitemradio"
-                                  aria-checked={isActive}
-                                  disabled={!selectable}
-                                  className={`dsh-ig-status-item-btn${isActive && selectable ? ' is-active' : ''}${!p.configured ? ' is-missing' : !p.supportsEditing ? ' is-no-edit' : ' is-configured'}`}
-                                  onClick={() => {
-                                    applyProvider(p, providerParamsRef.current[key])
-                                    setProviderConfirmed(true)
-                                    setCanvasProviderOpen(false)
-                                  }}
-                                >
-                                  <div className="dsh-ig-status-item-name">
-                                    <strong>{studioProfileLabel(p, lang)}</strong>
-                                    <small>{studioModelForMode(p, 'edit')}</small>
-                                  </div>
-                                  <span className="dsh-ig-status-item-tag">{tagText}</span>
-                                </button>
-                              </li>
-                            )
-                          })}
-                        </ul>
-                      </div>
-                    )}
+                                return (
+                                  <li key={key} className="is-picker-item">
+                                    <button
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={isActive}
+                                      className={`dsh-ig-status-item-btn is-configured${isActive ? ' is-active' : ''}`}
+                                      onClick={() => {
+                                        applyProvider(p, providerParamsRef.current[key])
+                                        setProviderConfirmed(true)
+                                        setCanvasProviderOpen(false)
+                                      }}
+                                    >
+                                      <div className="dsh-ig-status-item-name">
+                                        <strong>{studioProfileLabel(p, lang)}</strong>
+                                        <small>{studioModelForMode(p, 'edit')}</small>
+                                      </div>
+                                      <span className="dsh-ig-status-item-tag">{tagText}</span>
+                                    </button>
+                                  </li>
+                                )
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      )
+                    })()}
                   </>
                 ) : (
                   <>

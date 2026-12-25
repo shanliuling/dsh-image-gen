@@ -128,10 +128,12 @@ export interface GalleryViewTabProps {
   useTabInfo?: (() => { tab?: { visible?: boolean } }) | undefined
   /** Stage a character recipe in the current Conversation composer. */
   onUseCharacterRecipeToSession?: ((sessionId: string, files: File[], prompt: string, inputActions?: GalleryViewTabProps['inputActions'], openView?: GalleryViewTabProps['openView']) => Promise<void>) | undefined
+  /** Jump straight to this plugin's settings page in the Plugins manager. */
+  onOpenSettings?: (() => void) | undefined
 }
 
 export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
-  const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, useTabInfo, onUseCharacterRecipeToSession } = props
+  const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, useTabInfo, onUseCharacterRecipeToSession, onOpenSettings } = props
   const tabStorageKey = inSidebar ? 'dsh-ig-active-tab-sidebar-v2' : 'dsh-ig-active-tab-main'
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
@@ -1634,6 +1636,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             onInitialReferenceApplied={clearStudioReference}
             onInitialReferencesApplied={() => setStudioReferences(undefined)}
             onOpenInspiration={() => setActiveTab('inspiration')}
+            onOpenSettings={onOpenSettings}
           />
         ) : (
           <StudioView
@@ -1651,6 +1654,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             onInitialReferenceApplied={clearStudioReference}
             onInitialReferencesApplied={() => setStudioReferences(undefined)}
             onOpenInspiration={() => setActiveTab('inspiration')}
+            onOpenSettings={onOpenSettings}
           />
         )}
       </div>
