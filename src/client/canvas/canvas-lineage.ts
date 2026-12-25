@@ -6,7 +6,7 @@ import { MarkerType, type Edge } from '@xyflow/react'
 import type { TlLandingItem } from '../tl/tl-canvas-bridge.js'
 import type { CanvasImageNode, CanvasNode } from './canvas-types.js'
 
-const DERIVED_GAP_X = 96
+const DERIVED_GAP_X = 148
 const DERIVED_GAP_Y = 36
 const DEFAULT_SOURCE_WIDTH = 320
 const DEFAULT_MAX_LABEL_CHARS = 18
@@ -22,14 +22,21 @@ export function formatEdgeLabel(label: string | undefined, maxChars = DEFAULT_MA
 }
 
 /** Build a styled smoothstep arrow edge representing an image derivation/reference. */
-export function createDerivationEdge(sourceId: string, targetId: string, label?: string): Edge {
+export function createDerivationEdge(
+  sourceId: string,
+  targetId: string,
+  label?: string,
+  options?: { pending?: boolean },
+): Edge {
   const formatted = formatEdgeLabel(label)
+  const pending = options?.pending === true
   return {
     id: `edge-${sourceId}->${targetId}`,
     source: sourceId,
     target: targetId,
     type: 'smoothstep',
-    className: 'dsh-ig-rf-lineage-edge',
+    animated: pending,
+    className: pending ? 'dsh-ig-rf-lineage-edge is-pending' : 'dsh-ig-rf-lineage-edge',
     markerEnd: {
       type: MarkerType.ArrowClosed,
       width: 16,
@@ -114,20 +121,4 @@ export function buildLineageEdgesForLandedNodes(
     }
   }
   return created
-}
-
-/** Compute a zIndex strictly above or below every other node on the canvas. */
-export function computeNodeLayerZIndex(
-  nodes: readonly CanvasNode[],
-  targetId: string,
-  direction: 'front' | 'back',
-): number {
-  const others = nodes.filter(node => node.id !== targetId)
-  if (others.length === 0) return direction === 'front' ? 1 : -1
-  if (direction === 'front') {
-    const maxZ = others.reduce((max, node) => Math.max(max, node.zIndex ?? 0), 0)
-    return maxZ + 1
-  }
-  const minZ = others.reduce((min, node) => Math.min(min, node.zIndex ?? 0), 0)
-  return minZ - 1
 }

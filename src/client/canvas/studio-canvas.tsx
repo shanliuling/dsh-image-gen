@@ -55,13 +55,20 @@ import {
   registerTlLandingConsumer,
   type TlLandingItem,
 } from '../tl/tl-canvas-bridge.js'
-import { CanvasEraseOverlay, type MaskEditKind } from './canvas-erase-overlay.js'
+import { CanvasEraseOverlay } from './canvas-erase-overlay.js'
 import {
   buildLineageEdgesForLandedNodes,
-  computeNodeLayerZIndex,
   createDerivationEdge,
   nextDerivedPosition,
 } from './canvas-lineage.js'
+import {
+  cancelAllCanvasMaskJobs,
+  cancelCanvasMaskJob,
+  isMaskJobRunning,
+  startCanvasMaskJob,
+  subscribeCanvasMaskJobs,
+  type MaskEditKind,
+} from './canvas-mask-jobs.js'
 import { CANVAS_NODE_TYPES, CanvasNodeActionsContext, type CanvasNodeActions } from './canvas-nodes.js'
 import {
   clearCanvasDocument,
@@ -87,6 +94,7 @@ import type {
   CanvasImageNode,
   CanvasNode,
   CanvasNoteNode,
+  CanvasStroke,
   CanvasTool,
 } from './canvas-types.js'
 
@@ -113,6 +121,7 @@ const mountedControllers = new Set<CanvasControllerHandle>()
 /** Clear every mounted React Flow canvas and its persisted document. */
 export function clearStudioCanvases(): boolean {
   if (mountedControllers.size === 0) return false
+  cancelAllCanvasMaskJobs()
   clearTlLandings()
   for (const controller of mountedControllers) controller.clear()
   clearAttachmentCache()
@@ -391,9 +400,15 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget, onSen
     void loadCanvasDocument().then(doc => {
       if (!active) return
       if (doc !== null) {
+        // Drop stale running placeholders left behind by a hard browser reload.
+        const liveNodes = doc.nodes.filter(node =>
+          !(node.type === 'image' && node.data.pending?.status === 'running' && !isMaskJobRunning(node.data.pending.jobId)),
+        )
+        const liveIds = new Set(liveNodes.map(node => node.id))
+        const liveEdges = doc.edges.filter(edge => liveIds.has(edge.source) && liveIds.has(edge.target))
         suppressBroadcastRef.current = true
-        setNodes(doc.nodes)
-        setEdges(doc.edges)
+        setNodes(liveNodes)
+        setEdges(liveEdges)
         void reactFlow.setViewport(doc.viewport, { duration: 0 })
       }
       loadedRef.current = true
@@ -456,7 +471,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget, onSen
     const handle: CanvasSyncHandle = startCanvasSync({
       id: instanceIdRef.current,
       getNodes: () => nodesRef.current,
-      getSelectedNodes: () => nodesRef.current.filter(node => node.selected),
+      getSelectedNodes: () => nodesRef.current.filter(node => node.selected && !(node.type === 'image' && node.data.pending !== undefined)),
       subscribe: listener => {
         syncListenersRef.current.add(listener)
         return () => { syncListenersRef.current.delete(listener) }
@@ -874,11 +889,64 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget, onSen
     return await response.blob()
   }, [])
 
+  // Receive completion/failure/cancel events from background mask jobs.
+  useEffect(() => {
+    return subscribeCanvasMaskJobs(event => {
+      if (event.type === 'succeeded') {
+        setNodes(prev => prev.map(node => {
+          if (node.id !== event.derivedNodeId || node.type !== 'image') return node
+          const { pending: _pending, ...restData } = node.data
+          return {
+            ...node,
+            data: {
+              ...restData,
+              galleryId: event.galleryId,
+              attachmentId: String(event.attachment.attachmentId),
+              attachment: event.attachment,
+              src: event.src,
+              name: event.name,
+              naturalWidth: event.attachment.width,
+              naturalHeight: event.attachment.height,
+              prompt: event.label,
+            },
+          }
+        }))
+        setEdges(prev => prev.map(edge =>
+          edge.target === event.derivedNodeId
+            ? { ...edge, animated: false, className: 'dsh-ig-rf-lineage-edge' }
+            : edge,
+        ))
+        onToast?.(pickLocaleText(lang, { zh: '改图已完成', en: 'Mask edit finished' }))
+      } else if (event.type === 'failed') {
+        setNodes(prev => prev.map(node => {
+          if (node.id !== event.derivedNodeId || node.type !== 'image' || node.data.pending === undefined) return node
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              pending: { ...node.data.pending, status: 'error', error: event.error },
+            },
+          }
+        }))
+        setEdges(prev => prev.map(edge =>
+          edge.target === event.derivedNodeId
+            ? { ...edge, animated: false, className: 'dsh-ig-rf-lineage-edge' }
+            : edge,
+        ))
+      } else {
+        setNodes(prev => prev.filter(node => node.id !== event.derivedNodeId))
+        setEdges(prev => prev.filter(edge => edge.source !== event.derivedNodeId && edge.target !== event.derivedNodeId))
+      }
+      return true
+    })
+  }, [lang, onToast, setEdges, setNodes])
+
   const nodeActions = useMemo<CanvasNodeActions>(() => ({
     lang,
     editTarget,
     singleSelectedId,
     onStartMaskEdit: (nodeId, kind) => setEraseSession({ nodeId, kind }),
+    onCancelMaskJob: (_nodeId, jobId) => cancelCanvasMaskJob(jobId),
     onSendToVideo: onSendToVideo === undefined ? undefined : nodeId => {
       const node = nodesRef.current.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
       if (node?.data.attachment === undefined) return
@@ -913,19 +981,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget, onSen
         setTimeout(() => URL.revokeObjectURL(url), 10_000)
       }).catch(() => setLandingError(true))
     },
-    onBringToFront: nodeId => {
-      applyNodesWithHistory(prev => {
-        const nextZ = computeNodeLayerZIndex(prev, nodeId, 'front')
-        return prev.map(n => n.id === nodeId ? { ...n, zIndex: nextZ } : n)
-      })
-    },
-    onSendToBack: nodeId => {
-      applyNodesWithHistory(prev => {
-        const nextZ = computeNodeLayerZIndex(prev, nodeId, 'back')
-        return prev.map(n => n.id === nodeId ? { ...n, zIndex: nextZ } : n)
-      })
-    },
     onDeleteNode: nodeId => {
+      const target = nodesRef.current.find(n => n.id === nodeId)
+      if (target?.type === 'image' && target.data.pending?.status === 'running') {
+        cancelCanvasMaskJob(target.data.pending.jobId)
+        return
+      }
       pushHistorySnapshot(nodesRef.current, edgesRef.current)
       setNodes(prev => prev.filter(n => n.id !== nodeId))
       setEdges(prev => prev.filter(e => e.source !== nodeId && e.target !== nodeId))
@@ -933,63 +994,81 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget, onSen
     onUpdateNoteText: (nodeId, text) => {
       setNodes(prev => prev.map(n => n.id === nodeId && n.type === 'note' ? { ...n, data: { ...n.data, text } } : n))
     },
-  }), [applyNodesWithHistory, editTarget, lang, onSendToStudioEdit, onSendToVideo, onToast, pushHistorySnapshot, resolveNodeBlob, setEdges, setNodes, singleSelectedId])
+  }), [editTarget, lang, onSendToStudioEdit, onSendToVideo, onToast, pushHistorySnapshot, resolveNodeBlob, setEdges, setNodes, singleSelectedId])
 
   const activeEraseNode = useMemo(() => {
     if (eraseSession === null) return undefined
     return nodes.find((n): n is CanvasImageNode => n.id === eraseSession.nodeId && n.type === 'image')
   }, [eraseSession, nodes])
 
-  const handleEraseCommit = useCallback((sourceNodeId: string, updated: {
-    galleryId: string
-    attachment: ImageAttachmentRef
-    src: string
-    name: string
+  const handleSubmitMaskJob = useCallback((payload: {
     kind: MaskEditKind
+    strokes: CanvasStroke[]
+    instruction: string
     label: string
   }) => {
+    if (eraseSession === null || editTarget === undefined) return
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
-    const sourceNode = currentNodes.find((n): n is CanvasImageNode => n.id === sourceNodeId && n.type === 'image')
+    const sourceNode = currentNodes.find((n): n is CanvasImageNode => n.id === eraseSession.nodeId && n.type === 'image')
     if (sourceNode === undefined) return
-    const size = imageDisplaySize(updated.attachment.width, updated.attachment.height)
+    const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const galleryId = `${payload.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const derivedId = nextImageNodeId(galleryId)
+    const size = imageDisplaySize(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
     const position = nextDerivedPosition(sourceNode, size, currentEdges, currentNodes)
-    const derivedId = nextImageNodeId(updated.galleryId)
-    const derivedNode: CanvasImageNode = {
+    const placeholderNode: CanvasImageNode = {
       id: derivedId,
       type: 'image',
       position,
       width: size.w,
       height: size.h,
       style: { width: size.w, height: size.h },
-      selected: true,
+      selected: false,
       data: {
         kind: 'image',
-        galleryId: updated.galleryId,
-        attachmentId: String(updated.attachment.attachmentId),
-        attachment: updated.attachment,
-        src: updated.src,
-        name: updated.name,
-        naturalWidth: updated.attachment.width,
-        naturalHeight: updated.attachment.height,
-        prompt: updated.label,
-        ...(sourceNode.data.provider === undefined ? {} : { provider: sourceNode.data.provider }),
-        ...(sourceNode.data.model === undefined ? {} : { model: sourceNode.data.model }),
+        galleryId,
+        src: '',
+        name: payload.label,
+        naturalWidth: sourceNode.data.naturalWidth,
+        naturalHeight: sourceNode.data.naturalHeight,
+        prompt: payload.label,
+        pending: {
+          jobId,
+          kind: payload.kind,
+          startedAt: Date.now(),
+          status: 'running',
+        },
       },
     }
-    const edge = createDerivationEdge(sourceNode.id, derivedId, updated.label)
-    pushHistorySnapshot(currentNodes, currentEdges)
-    setNodes(prev => [...prev.map(n => n.selected ? { ...n, selected: false } : n), derivedNode])
+    const edge = createDerivationEdge(sourceNode.id, derivedId, payload.label, { pending: true })
+    setNodes(prev => [...prev, placeholderNode])
     setEdges(prev => [...prev, edge])
     requestAnimationFrame(() => {
       void reactFlow.fitView({
         nodes: [{ id: sourceNode.id }, { id: derivedId }],
         padding: 0.28,
         maxZoom: 1.4,
-        duration: 260,
+        duration: 240,
       })
     })
-  }, [pushHistorySnapshot, reactFlow, setEdges, setNodes])
+    startCanvasMaskJob({
+      jobId,
+      sourceNodeId: sourceNode.id,
+      derivedNodeId: derivedId,
+      sourceNode,
+      kind: payload.kind,
+      strokes: payload.strokes,
+      instruction: payload.instruction,
+      label: payload.label,
+      lang,
+      editTarget,
+    })
+    onToast?.(pickLocaleText(lang, {
+      zh: '已在后台开始处理，可继续操作画布',
+      en: 'Processing in the background — keep working',
+    }))
+  }, [editTarget, eraseSession, lang, onToast, reactFlow, setEdges, setNodes])
 
   const handleConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return
@@ -1189,15 +1268,14 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget, onSen
         </div>
       )}
 
-      {/* In-place Erase / Local Redraw modal overlay */}
+      {/* In-place Erase / Local Redraw mask painting modal */}
       {eraseSession !== null && activeEraseNode !== undefined && (
         <CanvasEraseOverlay
           node={activeEraseNode}
           kind={eraseSession.kind}
           lang={lang}
           editTarget={editTarget}
-          getLiveNode={id => nodesRef.current.find((n): n is CanvasImageNode => n.id === id && n.type === 'image')}
-          onCommit={handleEraseCommit}
+          onSubmitJob={handleSubmitMaskJob}
           onClose={() => setEraseSession(null)}
         />
       )}

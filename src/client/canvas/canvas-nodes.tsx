@@ -8,8 +8,6 @@
 import { createContext, memo, useContext, useEffect, useState, type FC } from 'react'
 import { Handle, NodeResizer, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import {
-  ArrowDownToLine,
-  ArrowUpToLine,
   Clapperboard,
   Copy,
   Download,
@@ -35,12 +33,11 @@ export interface CanvasNodeActions {
   editTarget?: CanvasEraseTarget | undefined
   singleSelectedId: string | null
   onStartMaskEdit(nodeId: string, kind: MaskEditKind): void
+  onCancelMaskJob(nodeId: string, jobId: string): void
   onSendToVideo?: ((nodeId: string) => void) | undefined
   onSendToStudioEdit?: ((nodeId: string) => void) | undefined
   onCopyImage(nodeId: string): void
   onDownloadImage(nodeId: string): void
-  onBringToFront(nodeId: string): void
-  onSendToBack(nodeId: string): void
   onDeleteNode(nodeId: string): void
   onUpdateNoteText(nodeId: string, text: string): void
 }
@@ -49,13 +46,26 @@ export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
   lang: 'zh',
   singleSelectedId: null,
   onStartMaskEdit: () => {},
+  onCancelMaskJob: () => {},
   onCopyImage: () => {},
   onDownloadImage: () => {},
-  onBringToFront: () => {},
-  onSendToBack: () => {},
   onDeleteNode: () => {},
   onUpdateNoteText: () => {},
 })
+
+const PendingElapsedLabel: FC<{ startedAt: number; kind: 'erase' | 'redraw'; lang: UiLanguage }> = ({ startedAt, kind, lang }) => {
+  const [elapsed, setElapsed] = useState(() => Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+  const label = kind === 'redraw'
+    ? pickLocaleText(lang, { zh: `正在重绘 · ${elapsed} 秒`, en: `Redrawing · ${elapsed}s` })
+    : pickLocaleText(lang, { zh: `正在擦除 · ${elapsed} 秒`, en: `Erasing · ${elapsed}s` })
+  return <span>{label}</span>
+}
 
 const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, selected }) => {
   const {
@@ -63,17 +73,17 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
     editTarget,
     singleSelectedId,
     onStartMaskEdit,
+    onCancelMaskJob,
     onSendToVideo,
     onSendToStudioEdit,
     onCopyImage,
     onDownloadImage,
-    onBringToFront,
-    onSendToBack,
     onDeleteNode,
   } = useContext(CanvasNodeActionsContext)
   const [resolvedSrc, setResolvedSrc] = useState(data.src)
 
   useEffect(() => {
+    if (data.pending !== undefined) return
     if (data.src.length > 0) {
       setResolvedSrc(data.src)
       return
@@ -95,7 +105,43 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
       active = false
       if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl)
     }
-  }, [data.attachment, data.src])
+  }, [data.attachment, data.pending, data.src])
+
+  const pending = data.pending
+  if (pending !== undefined) {
+    return (
+      <div className={`dsh-ig-rf-node dsh-ig-rf-image-node${selected ? ' is-selected' : ''}`}>
+        <Handle type="target" position={Position.Left} className="dsh-ig-rf-handle" />
+        <div
+          className={`dsh-ig-rf-image-pending nodrag${pending.status === 'error' ? ' is-error' : ''}`}
+          onPointerDown={e => e.stopPropagation()}
+        >
+          {pending.status === 'running' ? (
+            <>
+              <div className="dsh-ig-canvas-erase-spinner" />
+              <PendingElapsedLabel startedAt={pending.startedAt} kind={pending.kind} lang={lang} />
+              <button
+                type="button"
+                onClick={() => onCancelMaskJob(id, pending.jobId)}
+              >
+                {pickLocaleText(lang, { zh: '取消', en: 'Cancel' })}
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="dsh-ig-rf-image-pending-err" title={pending.error ?? ''}>
+                {pending.error || pickLocaleText(lang, { zh: '生成失败', en: 'Generation failed' })}
+              </span>
+              <button type="button" onClick={() => onDeleteNode(id)}>
+                {pickLocaleText(lang, { zh: '移除', en: 'Remove' })}
+              </button>
+            </>
+          )}
+        </div>
+        <Handle type="source" position={Position.Right} className="dsh-ig-rf-handle" />
+      </div>
+    )
+  }
 
   const isGif = data.attachment?.mediaType === 'image/gif' || data.src.startsWith('data:image/gif')
   const showActions = selected && singleSelectedId === id && data.locked !== true
@@ -108,8 +154,6 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
   const editStudioLabel = pickLocaleText(lang, { zh: '发去图生图', en: 'Send to Image Edit' })
   const copyLabel = pickLocaleText(lang, { zh: '复制原图', en: 'Copy image' })
   const downloadLabel = pickLocaleText(lang, { zh: '下载原图', en: 'Download image' })
-  const frontLabel = pickLocaleText(lang, { zh: '置顶', en: 'Bring to front' })
-  const backLabel = pickLocaleText(lang, { zh: '置底', en: 'Send to back' })
   const unsupportedTitle = isGif
     ? pickLocaleText(lang, { zh: '暂不支持编辑 GIF', en: 'GIF editing is not supported' })
     : pickLocaleText(lang, {
@@ -181,22 +225,6 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
             onClick={() => onDownloadImage(id)}
           >
             <Download size={12} />
-          </button>
-          <button
-            type="button"
-            title={frontLabel}
-            aria-label={frontLabel}
-            onClick={() => onBringToFront(id)}
-          >
-            <ArrowUpToLine size={12} />
-          </button>
-          <button
-            type="button"
-            title={backLabel}
-            aria-label={backLabel}
-            onClick={() => onSendToBack(id)}
-          >
-            <ArrowDownToLine size={12} />
           </button>
           <button
             type="button"

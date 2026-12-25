@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildLineageEdgesForLandedNodes,
-  computeNodeLayerZIndex,
   createDerivationEdge,
   formatEdgeLabel,
   nextDerivedPosition,
@@ -38,12 +37,12 @@ describe('canvas lineage helpers', () => {
   it('places derived nodes to the right and offsets multiple branches vertically', () => {
     const parent = makeImageNode('p', 100, 50, 'att-p')
     const firstPos = nextDerivedPosition(parent, { w: 300, h: 200 }, [], [parent])
-    expect(firstPos).toEqual({ x: 496, y: 50 })
+    expect(firstPos).toEqual({ x: 548, y: 50 })
 
     const firstChild = makeImageNode('c1', firstPos.x, firstPos.y, 'att-c1')
     const edge1 = createDerivationEdge('p', 'c1', '分支1')
     const secondPos = nextDerivedPosition(parent, { w: 300, h: 200 }, [edge1], [parent, firstChild])
-    expect(secondPos).toEqual({ x: 496, y: 286 })
+    expect(secondPos).toEqual({ x: 548, y: 286 })
   })
 
   it('builds lineage edges for landed images and skips duplicates', () => {
@@ -63,13 +62,12 @@ describe('canvas lineage helpers', () => {
     expect(deduped).toHaveLength(0)
   })
 
-  it('computes front and back zIndex relative to sibling nodes', () => {
-    const nodes = [
-      makeImageNode('a', 0, 0, 'att-a', 'a', 2),
-      makeImageNode('b', 10, 10, 'att-b', 'b', -1),
-      makeImageNode('c', 20, 20, 'att-c', 'c', 0),
-    ]
-    expect(computeNodeLayerZIndex(nodes, 'b', 'front')).toBe(3)
-    expect(computeNodeLayerZIndex(nodes, 'a', 'back')).toBe(-2)
+  it('marks pending derivation edges as animated dashed lines', () => {
+    const edge = createDerivationEdge('a', 'b', '重绘：换成机械臂', { pending: true })
+    expect(edge.animated).toBe(true)
+    expect(edge.className).toBe('dsh-ig-rf-lineage-edge is-pending')
+    const settled = createDerivationEdge('a', 'b', '重绘：换成机械臂')
+    expect(settled.animated).toBe(false)
+    expect(settled.className).toBe('dsh-ig-rf-lineage-edge')
   })
 })

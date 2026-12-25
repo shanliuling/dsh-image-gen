@@ -15,6 +15,14 @@ export interface CanvasStroke {
   size: number
 }
 
+export interface CanvasPendingMaskJob {
+  jobId: string
+  kind: 'erase' | 'redraw'
+  startedAt: number
+  status: 'running' | 'error'
+  error?: string
+}
+
 export interface CanvasImageNodeData extends Record<string, unknown> {
   kind: 'image'
   galleryId?: string
@@ -29,6 +37,8 @@ export interface CanvasImageNodeData extends Record<string, unknown> {
   provider?: string
   model?: string
   locked?: boolean
+  /** Background erase/redraw placeholder metadata while a job is running or failed. */
+  pending?: CanvasPendingMaskJob
 }
 
 export interface CanvasDrawNodeData extends Record<string, unknown> {

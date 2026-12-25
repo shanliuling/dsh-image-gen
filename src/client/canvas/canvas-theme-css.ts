@@ -163,6 +163,52 @@ export const CANVAS_THEME_CSS = `
   background:var(--dsh-ig-surface-alt,#f1f5f9);
   border-radius:8px;
 }
+.dsh-ig-rf-image-pending{
+  width:100%;
+  height:100%;
+  box-sizing:border-box;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  padding:14px;
+  border-radius:8px;
+  border:1.5px dashed rgba(79,110,247,0.55);
+  background:linear-gradient(135deg,rgba(79,110,247,0.08),rgba(99,102,241,0.04));
+  color:var(--dsh-ig-text,#1e293b);
+  font-size:12px;
+  text-align:center;
+  animation:dshIgPendingPulse 1.8s ease-in-out infinite;
+}
+.dsh-ig-rf-image-pending.is-error{
+  animation:none;
+  border-style:solid;
+  border-color:rgba(239,68,68,0.55);
+  background:rgba(239,68,68,0.06);
+  color:#b91c1c;
+}
+.dsh-ig-rf-image-pending-err{
+  max-width:100%;
+  font-size:11.5px;
+  line-height:1.45;
+  display:-webkit-box;
+  -webkit-line-clamp:4;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  word-break:break-word;
+}
+.dsh-ig-rf-image-pending button{
+  border:1px solid var(--dsh-ig-border,rgba(15,23,42,0.18));
+  background:var(--dsh-ig-surface,#ffffff);
+  color:var(--dsh-ig-text,#1e293b);
+  border-radius:6px;
+  padding:3px 11px;
+  font-size:11.5px;
+  cursor:pointer;
+}
+.dsh-ig-rf-image-pending button:hover{border-color:#4f6ef7;color:#4f6ef7}
+@keyframes dshIgPendingPulse{0%,100%{opacity:1}50%{opacity:.78}}
 .dsh-ig-rf-handle{
   width:8px!important;
   height:8px!important;
@@ -215,6 +261,7 @@ export const CANVAS_THEME_CSS = `
 .dsh-ig-rf-actions-sep{width:1px;height:14px;background:var(--dsh-ig-border,rgba(15,23,42,0.14));margin:0 2px;flex-shrink:0}
 
 .dsh-ig-rf-lineage-edge .react-flow__edge-path{stroke:#4f6ef7;stroke-width:2}
+.dsh-ig-rf-lineage-edge.is-pending .react-flow__edge-path{stroke-dasharray:6 4;opacity:.85}
 .dsh-ig-rf-lineage-edge.selected .react-flow__edge-path{stroke:#2563eb;stroke-width:2.5}
 .dsh-ig-rf-canvas .react-flow__edge-textbg{fill:var(--dsh-ig-surface,#ffffff);stroke:var(--dsh-ig-border,rgba(15,23,42,0.12));stroke-width:1}
 .dsh-ig-rf-canvas .react-flow__edge-text{fill:var(--dsh-ig-text,#1e293b);font-size:11px;font-weight:500}
@@ -368,6 +415,9 @@ export const CANVAS_THEME_CSS = `
   .dsh-ig-rf-kbd{color:#94a3b8}
   .dsh-ig-rf-canvas .react-flow__edge-textbg{fill:#1e293b;stroke:rgba(148,163,184,0.28)}
   .dsh-ig-rf-canvas .react-flow__edge-text{fill:#e2e8f0}
+  .dsh-ig-rf-image-pending{color:#e2e8f0;background:rgba(79,110,247,0.14)}
+  .dsh-ig-rf-image-pending.is-error{color:#fca5a5;background:rgba(239,68,68,0.14)}
+  .dsh-ig-rf-image-pending button{background:#1e293b;color:#e2e8f0;border-color:rgba(148,163,184,0.3)}
   .dsh-ig-rf-toolbar button:hover:not(:disabled),.dsh-ig-rf-node-actions button:hover:not(:disabled){background:rgba(148,163,184,0.14)}
 }
 `
