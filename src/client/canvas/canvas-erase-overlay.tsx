@@ -10,7 +10,7 @@ import { CANVAS_ASSET_ROUTE, STUDIO_ROUTE } from '../../shared.js'
 import { blobToDataUrl } from '../browser-image-utils.js'
 import { saveGalleryItem } from '../gallery-store.js'
 import { fetchAttachmentBlob } from '../image-cache.js'
-import type { UiLanguage } from '../locale-language.js'
+import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import {
   blendAlpha,
   checkAspect,
@@ -289,6 +289,8 @@ export interface CanvasEraseOverlayProps {
     attachment: ImageAttachmentRef
     src: string
     name: string
+    kind: MaskEditKind
+    label: string
   }): void
   onClose(): void
 }
@@ -489,11 +491,16 @@ export const CanvasEraseOverlay: FC<CanvasEraseOverlayProps> = ({
       const finalDataUrl = await blobToDataUrl(finalBlob)
       const name = uploaded.attachment.name ?? `${galleryId}.png`
 
+      const edgeLabel = kind === 'redraw'
+        ? pickLocaleText(lang, { zh: `重绘：${trimmed}`, en: `Redraw: ${trimmed}` })
+        : pickLocaleText(lang, { zh: '擦除', en: 'Erase' })
       onCommit(node.id, {
         galleryId,
         attachment: uploaded.attachment,
         src: finalDataUrl,
         name,
+        kind,
+        label: edgeLabel,
       })
 
       const galleryRecord: CanvasGallerySave = {

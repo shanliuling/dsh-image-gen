@@ -1637,6 +1637,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             onInitialReferencesApplied={() => setStudioReferences(undefined)}
             onOpenInspiration={() => setActiveTab('inspiration')}
             onOpenSettings={onOpenSettings}
+            onSendToVideo={attachment => {
+              setVideoImage(attachment)
+              setActiveTab('video-studio')
+            }}
+            onSendToStudioEdit={file => {
+              setStudioReference(file)
+              setActiveTab('studio')
+            }}
           />
         ) : (
           <StudioView

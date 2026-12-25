@@ -212,6 +212,12 @@ export const CANVAS_THEME_CSS = `
 }
 .dsh-ig-rf-node-actions button:hover:not(:disabled){background:var(--dsh-ig-hover,rgba(15,23,42,0.07))}
 .dsh-ig-rf-node-actions button:disabled{opacity:.42;cursor:not-allowed}
+.dsh-ig-rf-actions-sep{width:1px;height:14px;background:var(--dsh-ig-border,rgba(15,23,42,0.14));margin:0 2px;flex-shrink:0}
+
+.dsh-ig-rf-lineage-edge .react-flow__edge-path{stroke:#4f6ef7;stroke-width:2}
+.dsh-ig-rf-lineage-edge.selected .react-flow__edge-path{stroke:#2563eb;stroke-width:2.5}
+.dsh-ig-rf-canvas .react-flow__edge-textbg{fill:var(--dsh-ig-surface,#ffffff);stroke:var(--dsh-ig-border,rgba(15,23,42,0.12));stroke-width:1}
+.dsh-ig-rf-canvas .react-flow__edge-text{fill:var(--dsh-ig-text,#1e293b);font-size:11px;font-weight:500}
 
 .dsh-ig-rf-draw-node{background:transparent;overflow:visible}
 .dsh-ig-rf-draw-svg{width:100%;height:100%;display:block;overflow:visible;pointer-events:none}
@@ -360,6 +366,8 @@ export const CANVAS_THEME_CSS = `
   }
   .dsh-ig-rf-toolbar button,.dsh-ig-rf-size-btn,.dsh-ig-rf-node-actions button{color:#e2e8f0}
   .dsh-ig-rf-kbd{color:#94a3b8}
+  .dsh-ig-rf-canvas .react-flow__edge-textbg{fill:#1e293b;stroke:rgba(148,163,184,0.28)}
+  .dsh-ig-rf-canvas .react-flow__edge-text{fill:#e2e8f0}
   .dsh-ig-rf-toolbar button:hover:not(:disabled),.dsh-ig-rf-node-actions button:hover:not(:disabled){background:rgba(148,163,184,0.14)}
 }
 `

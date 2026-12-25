@@ -24,6 +24,8 @@ export interface TlLandingItem {
   prompt?: string
   provider?: string
   model?: string
+  /** Optional source attachment ids used to rebuild derivation lineage edges on canvas. */
+  sourceAttachmentIds?: readonly string[]
 }
 
 type TlLandingConsumer = (items: readonly TlLandingItem[]) => Promise<boolean>

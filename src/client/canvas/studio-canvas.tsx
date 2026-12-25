@@ -28,6 +28,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  type Connection,
   type Edge,
   type Viewport,
 } from '@xyflow/react'
@@ -44,7 +45,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { CANVAS_MAX_PROMPT_CHARS } from '../../shared.js'
-import { blobToDataUrl } from '../browser-image-utils.js'
+import { blobToDataUrl, copyImageBlob, downloadBlobUrl } from '../browser-image-utils.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { GALLERY_IMAGE_MIME, readGalleryImageDrop } from '../tl/gallery-image-transfer.js'
@@ -55,6 +56,12 @@ import {
   type TlLandingItem,
 } from '../tl/tl-canvas-bridge.js'
 import { CanvasEraseOverlay, type MaskEditKind } from './canvas-erase-overlay.js'
+import {
+  buildLineageEdgesForLandedNodes,
+  computeNodeLayerZIndex,
+  createDerivationEdge,
+  nextDerivedPosition,
+} from './canvas-lineage.js'
 import { CANVAS_NODE_TYPES, CanvasNodeActionsContext, type CanvasNodeActions } from './canvas-nodes.js'
 import {
   clearCanvasDocument,
@@ -264,9 +271,12 @@ function isEditableElement(target: EventTarget | null): boolean {
 interface StudioCanvasProps {
   lang: UiLanguage
   editTarget?: CanvasEraseTarget | undefined
+  onSendToVideo?: ((attachment: ImageAttachmentRef) => void) | undefined
+  onSendToStudioEdit?: ((file: File) => void) | undefined
+  onToast?: ((message: string) => void) | undefined
 }
 
-const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => {
+const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget, onSendToVideo, onSendToStudioEdit, onToast }) => {
   const reactFlow = useReactFlow<CanvasNode, Edge>()
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
@@ -296,7 +306,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
   const syncListenersRef = useRef(new Set<() => void>())
   const retrySyncRef = useRef<() => void>(() => {})
 
-  const historyRef = useRef<{ past: CanvasNode[][]; future: CanvasNode[][] }>({ past: [], future: [] })
+  const historyRef = useRef<{ past: Array<{ nodes: CanvasNode[]; edges: Edge[] }>; future: Array<{ nodes: CanvasNode[]; edges: Edge[] }> }>({ past: [], future: [] })
   const lastStrokeMetaRef = useRef<{ nodeId: string; at: number } | null>(null)
   const drawStartRef = useRef<{ x: number; y: number } | null>(null)
   const erasingRef = useRef(false)
@@ -306,9 +316,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
     for (const listener of syncListenersRef.current) listener()
   }, [])
 
-  const pushHistorySnapshot = useCallback((snapshot: CanvasNode[]) => {
+  const pushHistorySnapshot = useCallback((snapshotNodes: CanvasNode[], snapshotEdges: Edge[] = edgesRef.current) => {
     const past = historyRef.current.past
-    past.push(snapshot.map(node => ({ ...node, selected: false })))
+    past.push({
+      nodes: snapshotNodes.map(node => ({ ...node, selected: false })),
+      edges: snapshotEdges.map(edge => ({ ...edge, selected: false })),
+    })
     if (past.length > MAX_HISTORY) past.shift()
     historyRef.current.future = []
     setCanUndo(past.length > 0)
@@ -316,7 +329,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
   }, [])
 
   const applyNodesWithHistory = useCallback((updater: (prev: CanvasNode[]) => CanvasNode[]) => {
-    pushHistorySnapshot(nodesRef.current)
+    pushHistorySnapshot(nodesRef.current, edgesRef.current)
     setNodes(prev => updater(prev))
   }, [pushHistorySnapshot, setNodes])
 
@@ -324,21 +337,29 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
     const { past, future } = historyRef.current
     const previous = past.pop()
     if (previous === undefined) return
-    future.push(nodesRef.current.map(node => ({ ...node, selected: false })))
-    setNodes(previous)
+    future.push({
+      nodes: nodesRef.current.map(node => ({ ...node, selected: false })),
+      edges: edgesRef.current.map(edge => ({ ...edge, selected: false })),
+    })
+    setNodes(previous.nodes)
+    setEdges(previous.edges)
     setCanUndo(past.length > 0)
     setCanRedo(future.length > 0)
-  }, [setNodes])
+  }, [setEdges, setNodes])
 
   const redo = useCallback(() => {
     const { past, future } = historyRef.current
     const next = future.pop()
     if (next === undefined) return
-    past.push(nodesRef.current.map(node => ({ ...node, selected: false })))
-    setNodes(next)
+    past.push({
+      nodes: nodesRef.current.map(node => ({ ...node, selected: false })),
+      edges: edgesRef.current.map(edge => ({ ...edge, selected: false })),
+    })
+    setNodes(next.nodes)
+    setEdges(next.edges)
     setCanUndo(past.length > 0)
     setCanRedo(future.length > 0)
-  }, [setNodes])
+  }, [setEdges, setNodes])
 
   // Notify host sync & debounce persist to IndexedDB on node/edge changes.
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -469,14 +490,50 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
       if (!active || generation !== getTlLandingGeneration()) return false
       if (added.length > 0 || focusIds.length > 0) {
         setLandingError(false)
+        const itemsByGalleryId = new Map(items.map(item => [item.galleryId, item]))
+        const currentNodes = nodesRef.current
+        const currentEdges = edgesRef.current
+        const byAttachmentId = new Map<string, CanvasImageNode>()
+        for (const n of currentNodes) {
+          if (n.type !== 'image') continue
+          const attId = n.data.attachmentId ?? n.data.attachment?.attachmentId
+          if (attId && !byAttachmentId.has(attId)) byAttachmentId.set(attId, n)
+        }
+        const positionedAdded: CanvasImageNode[] = []
+        const simulatedNodes: CanvasNode[] = [...currentNodes]
+        const simulatedEdges: Edge[] = [...currentEdges]
+        for (const node of added) {
+          const item = node.data.galleryId ? itemsByGalleryId.get(node.data.galleryId) : undefined
+          const firstParent = item?.sourceAttachmentIds?.map(sid => byAttachmentId.get(sid)).find((p): p is CanvasImageNode => p !== undefined)
+          const placed: CanvasImageNode = firstParent
+            ? {
+                ...node,
+                position: nextDerivedPosition(firstParent, { w: node.width ?? 320, h: node.height ?? 320 }, simulatedEdges, simulatedNodes),
+              }
+            : node
+          positionedAdded.push(placed)
+          simulatedNodes.push(placed)
+          const attId = placed.data.attachmentId ?? placed.data.attachment?.attachmentId
+          if (attId && !byAttachmentId.has(attId)) byAttachmentId.set(attId, placed)
+          if (firstParent) {
+            simulatedEdges.push(createDerivationEdge(firstParent.id, placed.id, item?.prompt))
+          }
+        }
+        const newLineageEdges = buildLineageEdgesForLandedNodes(currentNodes, positionedAdded, itemsByGalleryId, currentEdges)
         setNodes(prev => {
           const existingIds = new Set(prev.map(n => n.id))
-          const uniqueAdded = added.filter(n => !existingIds.has(n.id))
+          const uniqueAdded = positionedAdded.filter(n => !existingIds.has(n.id))
           const merged = [...prev, ...uniqueAdded]
           if (focusIds.length === 0) return merged
           const focusSet = new Set(focusIds)
           return merged.map(n => ({ ...n, selected: focusSet.has(n.id) }))
         })
+        if (newLineageEdges.length > 0) {
+          setEdges(prev => {
+            const existingEdgeIds = new Set(prev.map(e => e.id))
+            return [...prev, ...newLineageEdges.filter(e => !existingEdgeIds.has(e.id))]
+          })
+        }
         if (focusIds.length > 0) {
           requestAnimationFrame(() => {
             void reactFlow.fitView({
@@ -490,7 +547,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
       }
       return true
     })
-  }, [getViewportCenter, reactFlow, setNodes])
+  }, [getViewportCenter, reactFlow, setEdges, setNodes])
 
   // Keyboard shortcuts (guarded against editable inputs / note textarea).
   useEffect(() => {
@@ -750,10 +807,23 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
         () => setLandingError(true),
       ).then(({ nodes: added }) => {
         if (added.length > 0) {
-          applyNodesWithHistory(prev => {
+          const newLineageEdges = buildLineageEdgesForLandedNodes(
+            nodesRef.current,
+            added,
+            new Map([[item.galleryId, item]]),
+            edgesRef.current,
+          )
+          pushHistorySnapshot(nodesRef.current, edgesRef.current)
+          setNodes(prev => {
             const existingIds = new Set(prev.map(n => n.id))
             return [...prev, ...added.filter(n => !existingIds.has(n.id))]
           })
+          if (newLineageEdges.length > 0) {
+            setEdges(prev => {
+              const existingEdgeIds = new Set(prev.map(e => e.id))
+              return [...prev, ...newLineageEdges.filter(e => !existingEdgeIds.has(e.id))]
+            })
+          }
         }
       }).catch(() => setLandingError(true))
       return
@@ -795,45 +865,139 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
     return selected.length === 1 ? selected[0]?.id ?? null : null
   }, [nodes])
 
+  const resolveNodeBlob = useCallback(async (node: CanvasImageNode): Promise<Blob> => {
+    if (node.data.attachment !== undefined) {
+      return await fetchAttachmentBlob(node.data.attachment)
+    }
+    const response = await fetch(node.data.src)
+    if (!response.ok) throw new Error('original-unavailable')
+    return await response.blob()
+  }, [])
+
   const nodeActions = useMemo<CanvasNodeActions>(() => ({
     lang,
     editTarget,
     singleSelectedId,
     onStartMaskEdit: (nodeId, kind) => setEraseSession({ nodeId, kind }),
-    onDeleteNode: nodeId => applyNodesWithHistory(prev => prev.filter(n => n.id !== nodeId)),
+    onSendToVideo: onSendToVideo === undefined ? undefined : nodeId => {
+      const node = nodesRef.current.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
+      if (node?.data.attachment === undefined) return
+      onSendToVideo(node.data.attachment)
+    },
+    onSendToStudioEdit: onSendToStudioEdit === undefined ? undefined : nodeId => {
+      const node = nodesRef.current.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
+      if (node === undefined) return
+      void resolveNodeBlob(node).then(blob => {
+        const mime = blob.type || node.data.attachment?.mediaType || 'image/png'
+        const name = node.data.name || 'canvas-image.png'
+        onSendToStudioEdit(new File([blob], name, { type: mime }))
+      }).catch(() => setLandingError(true))
+    },
+    onCopyImage: nodeId => {
+      const node = nodesRef.current.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
+      if (node === undefined) return
+      void resolveNodeBlob(node).then(async blob => {
+        await copyImageBlob(blob)
+        onToast?.(pickLocaleText(lang, { zh: '已复制图片', en: 'Image copied' }))
+      }).catch(() => {
+        onToast?.(pickLocaleText(lang, { zh: '复制失败', en: 'Copy failed' }))
+      })
+    },
+    onDownloadImage: nodeId => {
+      const node = nodesRef.current.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
+      if (node === undefined) return
+      void resolveNodeBlob(node).then(blob => {
+        const url = URL.createObjectURL(blob)
+        const name = node.data.name || `canvas-${node.id}.png`
+        downloadBlobUrl(url, name)
+        setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      }).catch(() => setLandingError(true))
+    },
+    onBringToFront: nodeId => {
+      applyNodesWithHistory(prev => {
+        const nextZ = computeNodeLayerZIndex(prev, nodeId, 'front')
+        return prev.map(n => n.id === nodeId ? { ...n, zIndex: nextZ } : n)
+      })
+    },
+    onSendToBack: nodeId => {
+      applyNodesWithHistory(prev => {
+        const nextZ = computeNodeLayerZIndex(prev, nodeId, 'back')
+        return prev.map(n => n.id === nodeId ? { ...n, zIndex: nextZ } : n)
+      })
+    },
+    onDeleteNode: nodeId => {
+      pushHistorySnapshot(nodesRef.current, edgesRef.current)
+      setNodes(prev => prev.filter(n => n.id !== nodeId))
+      setEdges(prev => prev.filter(e => e.source !== nodeId && e.target !== nodeId))
+    },
     onUpdateNoteText: (nodeId, text) => {
       setNodes(prev => prev.map(n => n.id === nodeId && n.type === 'note' ? { ...n, data: { ...n.data, text } } : n))
     },
-  }), [applyNodesWithHistory, editTarget, lang, setNodes, singleSelectedId])
+  }), [applyNodesWithHistory, editTarget, lang, onSendToStudioEdit, onSendToVideo, onToast, pushHistorySnapshot, resolveNodeBlob, setEdges, setNodes, singleSelectedId])
 
   const activeEraseNode = useMemo(() => {
     if (eraseSession === null) return undefined
     return nodes.find((n): n is CanvasImageNode => n.id === eraseSession.nodeId && n.type === 'image')
   }, [eraseSession, nodes])
 
-  const handleEraseCommit = useCallback((nodeId: string, updated: {
+  const handleEraseCommit = useCallback((sourceNodeId: string, updated: {
     galleryId: string
     attachment: ImageAttachmentRef
     src: string
     name: string
+    kind: MaskEditKind
+    label: string
   }) => {
-    applyNodesWithHistory(prev => prev.map(n => {
-      if (n.id !== nodeId || n.type !== 'image') return n
-      return {
-        ...n,
-        data: {
-          ...n.data,
-          galleryId: updated.galleryId,
-          attachmentId: String(updated.attachment.attachmentId),
-          attachment: updated.attachment,
-          src: updated.src,
-          name: updated.name,
-          naturalWidth: updated.attachment.width,
-          naturalHeight: updated.attachment.height,
-        },
-      }
-    }))
-  }, [applyNodesWithHistory])
+    const currentNodes = nodesRef.current
+    const currentEdges = edgesRef.current
+    const sourceNode = currentNodes.find((n): n is CanvasImageNode => n.id === sourceNodeId && n.type === 'image')
+    if (sourceNode === undefined) return
+    const size = imageDisplaySize(updated.attachment.width, updated.attachment.height)
+    const position = nextDerivedPosition(sourceNode, size, currentEdges, currentNodes)
+    const derivedId = nextImageNodeId(updated.galleryId)
+    const derivedNode: CanvasImageNode = {
+      id: derivedId,
+      type: 'image',
+      position,
+      width: size.w,
+      height: size.h,
+      style: { width: size.w, height: size.h },
+      selected: true,
+      data: {
+        kind: 'image',
+        galleryId: updated.galleryId,
+        attachmentId: String(updated.attachment.attachmentId),
+        attachment: updated.attachment,
+        src: updated.src,
+        name: updated.name,
+        naturalWidth: updated.attachment.width,
+        naturalHeight: updated.attachment.height,
+        prompt: updated.label,
+        ...(sourceNode.data.provider === undefined ? {} : { provider: sourceNode.data.provider }),
+        ...(sourceNode.data.model === undefined ? {} : { model: sourceNode.data.model }),
+      },
+    }
+    const edge = createDerivationEdge(sourceNode.id, derivedId, updated.label)
+    pushHistorySnapshot(currentNodes, currentEdges)
+    setNodes(prev => [...prev.map(n => n.selected ? { ...n, selected: false } : n), derivedNode])
+    setEdges(prev => [...prev, edge])
+    requestAnimationFrame(() => {
+      void reactFlow.fitView({
+        nodes: [{ id: sourceNode.id }, { id: derivedId }],
+        padding: 0.28,
+        maxZoom: 1.4,
+        duration: 260,
+      })
+    })
+  }, [pushHistorySnapshot, reactFlow, setEdges, setNodes])
+
+  const handleConnect = useCallback((connection: Connection) => {
+    if (!connection.source || !connection.target || connection.source === connection.target) return
+    const edge = createDerivationEdge(connection.source, connection.target)
+    if (edgesRef.current.some(e => e.id === edge.id)) return
+    pushHistorySnapshot(nodesRef.current, edgesRef.current)
+    setEdges(prev => [...prev, edge])
+  }, [pushHistorySnapshot, setEdges])
 
   const effectiveTool: CanvasTool = spacePanning ? 'hand' : tool
   const showOverlay = effectiveTool === 'draw' || effectiveTool === 'rect' || effectiveTool === 'eraser'
@@ -913,6 +1077,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({ lang, editTarget }) => 
           nodeTypes={CANVAS_NODE_TYPES}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
+          onConnect={handleConnect}
           panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
           selectionOnDrag={effectiveTool === 'select'}
           selectionMode={SelectionMode.Partial}

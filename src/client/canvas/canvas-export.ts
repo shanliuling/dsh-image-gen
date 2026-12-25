@@ -125,8 +125,10 @@ async function renderSelectionToDataUrl(
   ctx.scale(scale, scale)
   ctx.translate(padding - bounds.minX, padding - bounds.minY)
 
-  // Render in z-order: images & notes first, annotations & freehand strokes on top.
+  // Render in z-order: explicit node zIndex first, then images & notes beneath annotations & strokes.
   const ordered = [...nodes].sort((a, b) => {
+    const zDiff = (a.zIndex ?? 0) - (b.zIndex ?? 0)
+    if (zDiff !== 0) return zDiff
     const rank = (n: CanvasNode): number => n.type === 'image' ? 0 : n.type === 'note' ? 1 : n.type === 'geo' ? 2 : 3
     return rank(a) - rank(b)
   })

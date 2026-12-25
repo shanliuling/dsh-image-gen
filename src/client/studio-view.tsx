@@ -131,7 +131,9 @@ export const StudioView: FC<{
   onInitialReferencesApplied?(): void
   onOpenInspiration?(): void
   onOpenSettings?: (() => void) | undefined
-}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings }) => {
+  onSendToVideo?: ((attachment: ImageAttachmentRef) => void) | undefined
+  onSendToStudioEdit?: ((file: File) => void) | undefined
+}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendToStudioEdit }) => {
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -1975,7 +1977,13 @@ export const StudioView: FC<{
             </div>
           )}
           {canvasSurface === 'infinite' ? (
-            <StudioCanvas lang={lang} editTarget={canvasEraseTarget} />
+            <StudioCanvas
+              lang={lang}
+              editTarget={canvasEraseTarget}
+              onSendToVideo={onSendToVideo}
+              onSendToStudioEdit={onSendToStudioEdit}
+              onToast={flash}
+            />
           ) : (
           <div
             className={`dsh-ig-canvas ${isDragging ? 'is-dragging' : ''}`}

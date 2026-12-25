@@ -7,7 +7,17 @@
  */
 import { createContext, memo, useContext, useEffect, useState, type FC } from 'react'
 import { Handle, NodeResizer, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
-import { Eraser, PencilLine, Trash2 } from 'lucide-react'
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Clapperboard,
+  Copy,
+  Download,
+  Eraser,
+  ImagePlus,
+  PencilLine,
+  Trash2,
+} from 'lucide-react'
 import { fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { renderStrokeSvgPath } from './canvas-stroke.js'
@@ -25,6 +35,12 @@ export interface CanvasNodeActions {
   editTarget?: CanvasEraseTarget | undefined
   singleSelectedId: string | null
   onStartMaskEdit(nodeId: string, kind: MaskEditKind): void
+  onSendToVideo?: ((nodeId: string) => void) | undefined
+  onSendToStudioEdit?: ((nodeId: string) => void) | undefined
+  onCopyImage(nodeId: string): void
+  onDownloadImage(nodeId: string): void
+  onBringToFront(nodeId: string): void
+  onSendToBack(nodeId: string): void
   onDeleteNode(nodeId: string): void
   onUpdateNoteText(nodeId: string, text: string): void
 }
@@ -33,12 +49,28 @@ export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
   lang: 'zh',
   singleSelectedId: null,
   onStartMaskEdit: () => {},
+  onCopyImage: () => {},
+  onDownloadImage: () => {},
+  onBringToFront: () => {},
+  onSendToBack: () => {},
   onDeleteNode: () => {},
   onUpdateNoteText: () => {},
 })
 
 const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, selected }) => {
-  const { lang, editTarget, singleSelectedId, onStartMaskEdit, onDeleteNode } = useContext(CanvasNodeActionsContext)
+  const {
+    lang,
+    editTarget,
+    singleSelectedId,
+    onStartMaskEdit,
+    onSendToVideo,
+    onSendToStudioEdit,
+    onCopyImage,
+    onDownloadImage,
+    onBringToFront,
+    onSendToBack,
+    onDeleteNode,
+  } = useContext(CanvasNodeActionsContext)
   const [resolvedSrc, setResolvedSrc] = useState(data.src)
 
   useEffect(() => {
@@ -66,15 +98,24 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
   }, [data.attachment, data.src])
 
   const isGif = data.attachment?.mediaType === 'image/gif' || data.src.startsWith('data:image/gif')
-  const showActions = selected && singleSelectedId === id && data.locked !== true && !isGif
-  const canEdit = editTarget !== undefined && editTarget.profile.supportsEditing
+  const showActions = selected && singleSelectedId === id && data.locked !== true
+  const canEdit = !isGif && editTarget !== undefined && editTarget.profile.supportsEditing
+  const canSendToVideo = !isGif && data.attachment !== undefined && onSendToVideo !== undefined
 
   const eraseLabel = pickLocaleText(lang, { zh: '擦除', en: 'Erase', fr: 'Effacer', ru: 'Стереть' })
   const redrawLabel = pickLocaleText(lang, { zh: '局部重绘', en: 'Redraw', fr: 'Redessiner', ru: 'Перерисовать' })
-  const unsupportedTitle = pickLocaleText(lang, {
-    zh: '请先在工作台选择支持图生图的渠道',
-    en: 'Select a workbench channel that supports image editing first',
-  })
+  const videoLabel = pickLocaleText(lang, { zh: '转视频', en: 'To Video', fr: 'En vidéo', ru: 'В видео' })
+  const editStudioLabel = pickLocaleText(lang, { zh: '发去图生图', en: 'Send to Image Edit' })
+  const copyLabel = pickLocaleText(lang, { zh: '复制原图', en: 'Copy image' })
+  const downloadLabel = pickLocaleText(lang, { zh: '下载原图', en: 'Download image' })
+  const frontLabel = pickLocaleText(lang, { zh: '置顶', en: 'Bring to front' })
+  const backLabel = pickLocaleText(lang, { zh: '置底', en: 'Send to back' })
+  const unsupportedTitle = isGif
+    ? pickLocaleText(lang, { zh: '暂不支持编辑 GIF', en: 'GIF editing is not supported' })
+    : pickLocaleText(lang, {
+        zh: '请先选择支持图生图的渠道',
+        en: 'Select a channel that supports image editing first',
+      })
   const deleteLabel = pickLocaleText(lang, { zh: '删除', en: 'Delete', fr: 'Supprimer', ru: 'Удалить' })
 
   return (
@@ -104,6 +145,58 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
             onClick={() => onStartMaskEdit(id, 'redraw')}
           >
             <PencilLine size={12} /><span>{redrawLabel}</span>
+          </button>
+          {canSendToVideo && (
+            <button
+              type="button"
+              title={videoLabel}
+              onClick={() => onSendToVideo(id)}
+            >
+              <Clapperboard size={12} /><span>{videoLabel}</span>
+            </button>
+          )}
+          <span className="dsh-ig-rf-actions-sep" />
+          {onSendToStudioEdit !== undefined && !isGif && (
+            <button
+              type="button"
+              title={editStudioLabel}
+              aria-label={editStudioLabel}
+              onClick={() => onSendToStudioEdit(id)}
+            >
+              <ImagePlus size={12} />
+            </button>
+          )}
+          <button
+            type="button"
+            title={copyLabel}
+            aria-label={copyLabel}
+            onClick={() => onCopyImage(id)}
+          >
+            <Copy size={12} />
+          </button>
+          <button
+            type="button"
+            title={downloadLabel}
+            aria-label={downloadLabel}
+            onClick={() => onDownloadImage(id)}
+          >
+            <Download size={12} />
+          </button>
+          <button
+            type="button"
+            title={frontLabel}
+            aria-label={frontLabel}
+            onClick={() => onBringToFront(id)}
+          >
+            <ArrowUpToLine size={12} />
+          </button>
+          <button
+            type="button"
+            title={backLabel}
+            aria-label={backLabel}
+            onClick={() => onSendToBack(id)}
+          >
+            <ArrowDownToLine size={12} />
           </button>
           <button
             type="button"

@@ -97,6 +97,7 @@ export function startConversationLandings(sessions: CanvasSessions, selection?: 
           prompt: result.prompt,
           provider: result.provider,
           model: result.model,
+          ...(result.sourceAttachmentIds === undefined ? {} : { sourceAttachmentIds: result.sourceAttachmentIds }),
         }]))
       }
     })
