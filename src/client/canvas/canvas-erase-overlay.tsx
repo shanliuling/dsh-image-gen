@@ -206,6 +206,39 @@ async function loadImageFromBlob(blob: Blob, signal: AbortSignal): Promise<RgbaI
   }
 }
 
+/**
+ * 校验渠道返回图与原图比例一致后，按原图精确像素尺寸重采样。
+ * 原因：Gemini / 中转渠道常返回同比例但更高分辨率的结果（如 1024→2048），
+ * 而 `matchBoundaryColor` 要求两图宽高完全一致，直接送入会导致合并失败。
+ */
+export async function loadEditedImageFromBlob(
+  blob: Blob,
+  target: { width: number; height: number },
+  signal: AbortSignal,
+): Promise<{ ok: true; image: RgbaImage } | { ok: false; width: number; height: number }> {
+  signal.throwIfAborted()
+  const bitmap = await createImageBitmap(blob)
+  try {
+    signal.throwIfAborted()
+    const aspect = checkAspect(target, { width: bitmap.width, height: bitmap.height })
+    if (!aspect.ok) {
+      return { ok: false, width: bitmap.width, height: bitmap.height }
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = target.width
+    canvas.height = target.height
+    const ctx = canvas.getContext('2d')
+    if (ctx === null) throw new Error('canvas-2d-unavailable')
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(bitmap, 0, 0, target.width, target.height)
+    const imageData = ctx.getImageData(0, 0, target.width, target.height)
+    return { ok: true, image: { width: target.width, height: target.height, data: imageData.data } }
+  } finally {
+    bitmap.close()
+  }
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   const chunk = 0x8000
   const parts: string[] = []
@@ -421,11 +454,11 @@ export const CanvasEraseOverlay: FC<CanvasEraseOverlayProps> = ({
       }
 
       const resultBlob = await waitWithAbort(fetchAttachmentBlob(payload.attachment), controller.signal)
-      const edited = await loadImageFromBlob(resultBlob, controller.signal)
-      const aspect = checkAspect(original, edited)
-      if (!aspect.ok) {
-        throw new Error(copy.aspectMismatch(original.width, original.height, edited.width, edited.height))
+      const loaded = await loadEditedImageFromBlob(resultBlob, original, controller.signal)
+      if (!loaded.ok) {
+        throw new Error(copy.aspectMismatch(original.width, original.height, loaded.width, loaded.height))
       }
+      const edited = loaded.image
 
       const radii = defaultBlendRadii(original.width, original.height)
       const distance = maskDistance(filledMask)

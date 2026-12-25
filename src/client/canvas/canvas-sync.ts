@@ -89,6 +89,32 @@ function selectionKeyOf(selected: readonly CanvasNode[]): string {
   return selected.map(node => node.id).sort().join('|')
 }
 
+/**
+ * 生成选中节点的几何与视觉内容指纹，用于驱动选区预览截图缓存失效。
+ * 原因：`describeNode` 只包含给模型看的文本摘要，不含坐标/尺寸/笔画变化；
+ * 拖动排版或继续涂鸦后必须重新导出 `selectionImage`。
+ */
+function selectionGeometryKeyOf(selected: readonly CanvasNode[]): string {
+  if (selected.length === 0) return ''
+  const sorted = [...selected].sort((a, b) => a.id.localeCompare(b.id))
+  return JSON.stringify(sorted.map(node => {
+    const w = Math.round(node.measured?.width ?? node.width ?? 0)
+    const h = Math.round(node.measured?.height ?? node.height ?? 0)
+    const base = [node.id, node.type, Math.round(node.position.x), Math.round(node.position.y), w, h]
+    if (node.type === 'image') {
+      const srcKey = node.data.attachment?.attachmentId ?? node.data.attachmentId ?? node.data.src.slice(0, 64)
+      return [...base, srcKey, node.data.src.length]
+    }
+    if (node.type === 'draw') {
+      return [...base, node.data.strokes.map(s => [s.id, s.color, s.size, s.points.length])]
+    }
+    if (node.type === 'note') {
+      return [...base, node.data.text, node.data.bgColor ?? '']
+    }
+    return [...base, node.data.shape, node.data.color, node.data.strokeWidth, node.data.label ?? '']
+  }))
+}
+
 interface CanvasSummary {
   nodeCount: number
   nodes: CanvasNodeSummary[]
@@ -106,13 +132,14 @@ function summarize(source: CanvasSyncSource): CanvasSummary {
   const selectionKinds = [...new Set(selected.map(kindOf))].slice(0, CANVAS_MAX_SELECTION_KINDS)
   const selectionItems = selected.slice(0, CANVAS_MAX_SELECTION_ITEMS).map(describeNode)
   const selectionKey = selectionKeyOf(selected)
+  const selectionGeometryKey = selectionGeometryKeyOf(selected)
   return {
     nodeCount: allNodes.length,
     nodes,
     selectionCount: selected.length,
     selectionKinds,
     selectionItems,
-    stateKey: JSON.stringify([allNodes.length, nodes, selectionKinds, selected.length, selectionItems, selectionKey]),
+    stateKey: JSON.stringify([allNodes.length, nodes, selectionKinds, selected.length, selectionItems, selectionKey, selectionGeometryKey]),
     selectionKey,
   }
 }
@@ -279,13 +306,12 @@ export function startCanvasSync(
         }
         items.push(summary)
       }
-      const needsPreview = selected.some(node => node.type !== 'image')
-      const selectionImage = needsPreview ? await exportSelectionPreview(selected, maxBytes, signal) : undefined
+      const selectionImage = await exportSelectionPreview(selected, maxBytes, signal)
       if (disposed || revision !== currentRevision) return
       preparedItems = items
       prepared = {
         selectionStatus: 'ready',
-        ...(selectionImage === undefined ? {} : { selectionImage }),
+        selectionImage,
       }
       lastPushKey = ''
       await pushState(true)

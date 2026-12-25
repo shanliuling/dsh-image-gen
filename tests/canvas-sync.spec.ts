@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { exportSelectionPreview } from '../src/client/canvas/canvas-export.js'
 import { CANVAS_SYNC_HEARTBEAT_MS, startCanvasSync, type CanvasSyncSource } from '../src/client/canvas/canvas-sync.js'
 import type { CanvasImageNode, CanvasNode } from '../src/client/canvas/canvas-types.js'
 import { CANVAS_STATE_ROUTE } from '../src/shared.js'
@@ -109,6 +110,34 @@ describe('React Flow canvas selection sync', () => {
     ])
     await vi.advanceTimersByTimeAsync(2000)
     expect(f.pushes.some(push => push.selectionImage === 'data:image/jpeg;base64,AQID')).toBe(true)
+    stop()
+  })
+
+  it('includes a rendered preview screenshot for image-only selections', async () => {
+    vi.useFakeTimers()
+    const f = fixture(2, 2)
+    const stop = startCanvasSync(f.source)
+    await vi.advanceTimersByTimeAsync(2000)
+    const ready = f.pushes.findLast(p => p.selectionStatus === 'ready')
+    expect(ready?.selectionImage).toBe('data:image/jpeg;base64,AQID')
+    stop()
+  })
+
+  it('re-exports the preview and pushes state when a selected node moves or changes geometry', async () => {
+    vi.useFakeTimers()
+    const previewSpy = vi.mocked(exportSelectionPreview)
+    previewSpy.mockClear()
+    const f = fixture(1, 1)
+    const stop = startCanvasSync(f.source)
+    await vi.advanceTimersByTimeAsync(2000)
+    const callsBefore = previewSpy.mock.calls.length
+    const pushesBefore = f.pushes.length
+    expect(callsBefore).toBe(1)
+
+    f.setNodes([{ ...makeImageNode(0, true), position: { x: 240, y: 120 } }])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(previewSpy.mock.calls.length).toBeGreaterThan(callsBefore)
+    expect(f.pushes.length).toBeGreaterThan(pushesBefore)
     stop()
   })
 
