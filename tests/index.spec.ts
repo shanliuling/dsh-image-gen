@@ -1488,6 +1488,26 @@ describe('GIF output through the conversation tools', () => {
       expect(fetchMock).toHaveBeenCalledTimes(3)
     })
 
+    it('preserves explicit ChatGPT GIF frame dimensions and only derives missing sizes from the ratio', async () => {
+      const { ctx, tools } = harnessContext()
+      vi.mocked(ctx.credentials.resolve).mockResolvedValue({ value: JSON.stringify({ accessToken: 'test', accountId: 'test' }) } as never)
+      const fetchMock = vi.fn<typeof fetch>(async () => pngResponse())
+      vi.stubGlobal('fetch', fetchMock)
+      apply(ctx, { provider: 'chatgpt-sub', saveToWorkspace: false })
+      sourceImage(ctx)
+      const edit = toolByName(tools, 'edit_image')
+      const args = { prompt: 'bounce', output_format: 'gif', aspect_ratio: '1:1' }
+      await expect(edit.execute({ ...args, size: '513x513' }, editExec())).rejects.toThrow('GIF 单帧尺寸')
+      await expect(edit.execute({ ...args, size: '512x256' }, editExec())).rejects.toThrow('只选一个')
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      await edit.execute({ ...args, size: '512x512' }, editExec())
+      await edit.execute(args, editExec())
+      await edit.execute({ ...args, size: '512x512', output_format: 'png' }, editExec())
+      expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).size))
+        .toEqual(['512x512', '1024x1024', '1024x1024'])
+    })
+
     it('validates ChatGPT GIF edits without enabling GIF generation or other subscription channels', async () => {
       const { ctx, tools } = harnessContext()
       const fetchMock = vi.fn()
