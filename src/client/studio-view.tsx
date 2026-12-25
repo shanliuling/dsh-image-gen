@@ -43,9 +43,9 @@ import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions,
 import { WatermarkControl } from './watermark-control.js'
 import { clearStudioCanvases, StudioCanvas } from './canvas/studio-canvas.js'
 import type { CanvasEraseTarget } from './canvas/canvas-types.js'
-import { pushTlLandings } from './tl/tl-canvas-bridge.js'
+import { pushTlLandings, sendTlLanding } from './tl/tl-canvas-bridge.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
-import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
+import { galleryLanding, startGalleryImageDrag } from './tl/gallery-image-transfer.js'
 import type { LocaleService } from './gallery-view.js'
 import {
   BatchCanvasItem,
@@ -258,6 +258,25 @@ export const StudioView: FC<{
   // Canvas surface is fixed by the mounting tab ('studio' => 'preview',
   // 'canvas' => 'infinite').
   const canvasSurface: 'preview' | 'infinite' = initialCanvasSurface ?? 'preview'
+  const effectiveGenerateCollapsed = canvasSurface === 'infinite' || generateCollapsed
+  const [canvasProviderOpen, setCanvasProviderOpen] = useState(false)
+  const statusWrapRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!canvasProviderOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (statusWrapRef.current?.contains(event.target as Node)) return
+      setCanvasProviderOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setCanvasProviderOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [canvasProviderOpen])
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -720,12 +739,13 @@ export const StudioView: FC<{
   const selectedGenerationQuality = activeProfile?.generationQualityOptions?.some(option => option.value === generationQuality) ? generationQuality : activeProfile?.defaultGenerationQuality ?? PROVIDER_DEFAULT_QUALITY
   const canvasEraseTarget = useMemo<CanvasEraseTarget | undefined>(() => {
     if (activeProfile === undefined) return undefined
+    const editModel = activeProfile.editModel ? studioModelForMode(activeProfile, 'edit') : requestModel
     return {
       profile: activeProfile,
       form: {
         provider,
         ...(channel === undefined ? {} : { channel }),
-        model: requestModel,
+        model: editModel,
         quality: selectedQuality,
         resolution: selectedResolution ?? resolution,
         generationQuality: selectedGenerationQuality,
@@ -763,6 +783,16 @@ export const StudioView: FC<{
     setWatermark(output.watermark)
     setError(null)
   }
+
+  // On the standalone infinite canvas, default to the first configured
+  // edit-capable channel so Erase / Redraw work without opening the Studio tab.
+  useEffect(() => {
+    if (canvasSurface !== 'infinite' || config === null || providerConfirmed) return
+    if (activeProfile !== undefined && activeProfile.configured && activeProfile.supportsEditing) return
+    const firstEditable = config.providers.find(p => p.configured && p.supportsEditing)
+    if (firstEditable === undefined) return
+    applyProvider(firstEditable, providerParamsRef.current[studioTargetKey(firstEditable.provider, firstEditable.channel)])
+  }, [canvasSurface, config, activeProfile, providerConfirmed])
 
   useEffect(() => {
     if (mode !== 'edit' || activeProfile === undefined || activeProfile.supportsEditing) return
@@ -815,6 +845,16 @@ export const StudioView: FC<{
   }
 
   const selectItem = (item: GalleryItem) => {
+    if (canvasSurface === 'infinite') {
+      sendTlLanding({ ...galleryLanding(item), focus: true })
+      flash(pickLocaleText(lang, {
+        zh: '已发送到画布',
+        en: 'Sent to canvas',
+        fr: 'Envoyé sur le canevas',
+        ru: 'Отправлено на холст',
+      }))
+      return
+    }
     showView({ selected: item, currentBatch: null, selectedBatchIds: [], batchKind: null })
     // No tab switch: the middle canvas shows the selection; the right panel
     // stays on whatever the user is working in (form or chat).
@@ -1607,7 +1647,7 @@ export const StudioView: FC<{
 
   return (
     <section ref={workbenchRootRef} className="dsh-ig-workbench" aria-label={t('title')}>
-      <div className={`dsh-ig-workbench-grid ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} ${generateCollapsed ? 'is-generate-collapsed' : ''} ${railSlim && !sidebarCollapsed ? 'is-rail-slim' : ''}`}>
+      <div className={`dsh-ig-workbench-grid ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} ${effectiveGenerateCollapsed ? 'is-generate-collapsed' : ''} ${railSlim && !sidebarCollapsed ? 'is-rail-slim' : ''}`}>
         {!sidebarCollapsed && (
           <aside className="dsh-ig-recent-panel">
             <div className="dsh-ig-panel-title">
@@ -1767,41 +1807,107 @@ export const StudioView: FC<{
                   <span>{t('recent')}</span>
                 </button>
               )}
-              <div className="dsh-ig-status-badge-wrap">
-                <div className="dsh-ig-status-badge" title={configuredCount > 0
-                  ? (subscriptionSignedInCount > 0
-                      ? t('configuredSplit', { api: String(apiConfiguredCount), sub: String(subscriptionSignedInCount) })
-                      : t('configuredCount', { count: String(apiConfiguredCount) }))
-                  : t('unconfiguredStatus')}>
-                  <span className={`dsh-ig-status-dot ${configuredCount > 0 ? 'is-ready' : 'is-muted'}`} />
-                  <span className="dsh-ig-status-text">
-                    {configuredCount > 0
+              <div ref={statusWrapRef} className={`dsh-ig-status-badge-wrap${canvasSurface === 'infinite' ? ' is-click-only' : ''}${canvasSurface === 'infinite' && canvasProviderOpen ? ' is-open' : ''}`}>
+                {canvasSurface === 'infinite' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="dsh-ig-status-badge"
+                      aria-expanded={canvasProviderOpen}
+                      aria-haspopup="menu"
+                      title={pickLocaleText(lang, { zh: '选择擦除 / 局部重绘模型', en: 'Choose erase / redraw model' })}
+                      onClick={() => setCanvasProviderOpen(open => !open)}
+                    >
+                      <span className={`dsh-ig-status-dot ${activeProfile?.configured && activeProfile.supportsEditing ? 'is-ready' : 'is-muted'}`} />
+                      <span className="dsh-ig-status-text">
+                        {activeProfile && activeProfile.configured && activeProfile.supportsEditing
+                          ? studioProfileLabel(activeProfile, lang)
+                          : pickLocaleText(lang, { zh: '无可用编辑渠道', en: 'No edit channel' })}
+                      </span>
+                      <ChevronDown size={11} className="dsh-ig-status-arrow" />
+                    </button>
+                    {config !== null && (
+                      <div className="dsh-ig-status-popover is-canvas-picker" role="menu">
+                        <div className="dsh-ig-status-popover-title">
+                          {pickLocaleText(lang, { zh: '擦除 / 重绘模型', en: 'Erase & Redraw Model' })}
+                        </div>
+                        <ul className="dsh-ig-status-list">
+                          {config.providers.map(p => {
+                            const key = studioTargetKey(p.provider, p.channel)
+                            const isActive = activeProfile !== undefined && studioTargetKey(activeProfile.provider, activeProfile.channel) === key
+                            const selectable = p.configured && p.supportsEditing
+                            const tagText = isActive && selectable
+                              ? pickLocaleText(lang, { zh: '当前', en: 'Active' })
+                              : !p.configured
+                                ? t('unconfigured')
+                                : !p.supportsEditing
+                                  ? pickLocaleText(lang, { zh: '不支持编辑', en: 'No edit' })
+                                  : isSubscriptionProvider(p.provider) ? t('subSignedIn') : t('configured')
+                            return (
+                              <li key={key} className="is-picker-item">
+                                <button
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isActive}
+                                  disabled={!selectable}
+                                  className={`dsh-ig-status-item-btn${isActive && selectable ? ' is-active' : ''}${!p.configured ? ' is-missing' : !p.supportsEditing ? ' is-no-edit' : ' is-configured'}`}
+                                  onClick={() => {
+                                    applyProvider(p, providerParamsRef.current[key])
+                                    setProviderConfirmed(true)
+                                    setCanvasProviderOpen(false)
+                                  }}
+                                >
+                                  <div className="dsh-ig-status-item-name">
+                                    <strong>{studioProfileLabel(p, lang)}</strong>
+                                    <small>{studioModelForMode(p, 'edit')}</small>
+                                  </div>
+                                  <span className="dsh-ig-status-item-tag">{tagText}</span>
+                                </button>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="dsh-ig-status-badge" title={configuredCount > 0
                       ? (subscriptionSignedInCount > 0
                           ? t('configuredSplit', { api: String(apiConfiguredCount), sub: String(subscriptionSignedInCount) })
                           : t('configuredCount', { count: String(apiConfiguredCount) }))
-                      : t('unconfiguredStatus')}
-                  </span>
-                  <ChevronDown size={11} className="dsh-ig-status-arrow" />
-                </div>
-                {config !== null && (
-                  <div className="dsh-ig-status-popover">
-                    <div className="dsh-ig-status-popover-title">{t('providerStatus')}</div>
-                    <ul className="dsh-ig-status-list">
-                      {config.providers.map(p => (
-                        <li key={p.provider} className={p.configured ? 'is-configured' : 'is-missing'}>
-                          <div className="dsh-ig-status-item-name">
-                            <strong>{studioProfileLabel(p, lang)}</strong>
-                            <small>{studioModelForMode(p, mode)}</small>
-                          </div>
-                          <span className="dsh-ig-status-item-tag">
-                            {isSubscriptionProvider(p.provider)
-                              ? (p.configured ? t('subSignedIn') : t('subSignedOut'))
-                              : (p.configured ? t('configured') : t('unconfigured'))}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                      : t('unconfiguredStatus')}>
+                      <span className={`dsh-ig-status-dot ${configuredCount > 0 ? 'is-ready' : 'is-muted'}`} />
+                      <span className="dsh-ig-status-text">
+                        {configuredCount > 0
+                          ? (subscriptionSignedInCount > 0
+                              ? t('configuredSplit', { api: String(apiConfiguredCount), sub: String(subscriptionSignedInCount) })
+                              : t('configuredCount', { count: String(apiConfiguredCount) }))
+                          : t('unconfiguredStatus')}
+                      </span>
+                      <ChevronDown size={11} className="dsh-ig-status-arrow" />
+                    </div>
+                    {config !== null && (
+                      <div className="dsh-ig-status-popover">
+                        <div className="dsh-ig-status-popover-title">{t('providerStatus')}</div>
+                        <ul className="dsh-ig-status-list">
+                          {config.providers.map(p => (
+                            <li key={studioTargetKey(p.provider, p.channel)} className={p.configured ? 'is-configured' : 'is-missing'}>
+                              <div className="dsh-ig-status-item-name">
+                                <strong>{studioProfileLabel(p, lang)}</strong>
+                                <small>{studioModelForMode(p, mode)}</small>
+                              </div>
+                              <span className="dsh-ig-status-item-tag">
+                                {isSubscriptionProvider(p.provider)
+                                  ? (p.configured ? t('subSignedIn') : t('subSignedOut'))
+                                  : (p.configured ? t('configured') : t('unconfigured'))}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -1831,7 +1937,7 @@ export const StudioView: FC<{
               {canvasSurface === 'preview' && (
                 <button type="button" onClick={() => setLightboxOpen(true)} title={t('fullscreen')} disabled={selected === null}><Expand size={16} /></button>
               )}
-              {generateCollapsed && (
+              {canvasSurface === 'preview' && generateCollapsed && (
                 <button
                   type="button"
                   onClick={() => { setGenerateCollapsed(false) }}
@@ -1991,7 +2097,7 @@ export const StudioView: FC<{
           </>}
         </main>
 
-        {!generateCollapsed && (
+        {canvasSurface === 'preview' && !generateCollapsed && (
         <aside className="dsh-ig-generate-panel">
           <div className="dsh-ig-panel-title">
             <span>{t('generatePanel')}</span>

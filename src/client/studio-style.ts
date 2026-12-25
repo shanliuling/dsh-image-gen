@@ -15,7 +15,10 @@ body[data-ds-dark-theme] .dsh-ig-workbench{--ig-danger:#f08c8c;--ig-warn:#e5b76a
 .dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-panel .dsh-ig-rail-tabs{display:none}
 .dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-panel .dsh-ig-panel-title{padding:0 4px;justify-content:center}
 .dsh-ig-workbench-grid.is-rail-slim .dsh-ig-load-more{display:none}
-.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-scroll{padding:6px}
+.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-scroll{padding:6px;grid-template-columns:minmax(0,1fr);gap:6px;scrollbar-width:thin}
+.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-item{min-width:0;width:100%}
+.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-send{width:20px;height:20px;right:2px;bottom:2px;border-radius:4px;opacity:0;transition:opacity .12s}
+.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-item:hover .dsh-ig-recent-send,.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-item:focus-within .dsh-ig-recent-send{opacity:1}
 .dsh-ig-recent-panel,.dsh-ig-generate-panel{min-width:0;min-height:0;overflow:hidden;background:var(--ig-bg-panel)}.dsh-ig-recent-panel{display:flex;flex-direction:column;border-right:1px solid var(--ig-line)}
 .dsh-ig-panel-title{height:var(--ig-header-h);flex:0 0 var(--ig-header-h);padding:0 12px 0 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--ig-line);font-size:13px;font-weight:650}
 .dsh-ig-count-badge{font-size:11px;min-width:22px;text-align:center;padding:2px 6px;border-radius:999px;background:var(--ig-soft);color:var(--ig-fg-3);font-weight:500}
@@ -83,14 +86,26 @@ body[data-ds-dark-theme] .dsh-ig-workbench{--ig-danger:#f08c8c;--ig-warn:#e5b76a
 .dsh-ig-status-dot.is-muted{background:#ef4444;box-shadow:0 0 0 2px rgba(239,68,68,.2)}
 .dsh-ig-status-text{font-size:11.5px;font-weight:500;color:var(--ig-fg);line-height:1}
 .dsh-ig-status-arrow{color:var(--ig-fg-cap);transition:transform .15s,color .15s}
-.dsh-ig-status-badge-wrap:hover .dsh-ig-status-arrow{transform:rotate(180deg);color:var(--ig-blue)}
+.dsh-ig-status-badge-wrap:hover .dsh-ig-status-arrow,.dsh-ig-status-badge-wrap.is-open .dsh-ig-status-arrow{transform:rotate(180deg);color:var(--ig-blue)}
 .dsh-ig-status-popover{position:absolute;left:0;top:calc(100% + 6px);width:260px;background:var(--ig-bg);border:1px solid var(--ig-line);border-radius:9px;box-shadow:0 12px 36px rgba(20,28,45,.14);padding:10px 12px;z-index:40;opacity:0;pointer-events:none;transform:translateY(4px);transition:opacity .15s cubic-bezier(.16,1,.3,1),transform .15s cubic-bezier(.16,1,.3,1)}
-.dsh-ig-status-badge-wrap:hover .dsh-ig-status-popover{opacity:1;pointer-events:auto;transform:translateY(0)}
+.dsh-ig-status-badge-wrap:hover .dsh-ig-status-popover,.dsh-ig-status-badge-wrap.is-open .dsh-ig-status-popover{opacity:1;pointer-events:auto;transform:translateY(0)}
+.dsh-ig-status-badge-wrap.is-click-only:hover:not(.is-open) .dsh-ig-status-popover{opacity:0;pointer-events:none;transform:translateY(4px)}
+.dsh-ig-status-badge-wrap.is-click-only:hover:not(.is-open) .dsh-ig-status-arrow{transform:none;color:var(--ig-fg-cap)}
+.dsh-ig-status-popover.is-canvas-picker{max-height:320px;overflow-y:auto;scrollbar-width:thin}
 .dsh-ig-status-popover-title{display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:650;color:var(--ig-fg-cap);margin-bottom:8px;letter-spacing:.02em;text-transform:uppercase}
 .dsh-ig-status-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
 .dsh-ig-status-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;transition:background .12s}
 .dsh-ig-status-list li.is-configured{background:rgba(16,185,129,.05);border:1px solid rgba(16,185,129,.12)}
 .dsh-ig-status-list li.is-missing{background:rgba(239,68,68,.04);border:1px solid rgba(239,68,68,.12);opacity:.75}
+.dsh-ig-status-list li.is-picker-item{padding:0;border:0;background:transparent;opacity:1}
+.dsh-ig-status-item-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;border:1px solid var(--ig-line);background:var(--ig-bg);color:var(--ig-fg);text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
+.dsh-ig-status-item-btn:hover:not(:disabled){border-color:var(--ig-blue-line);background:rgba(47,100,245,.05)}
+.dsh-ig-status-item-btn.is-active{border-color:var(--ig-blue);background:rgba(47,100,245,.09)}
+.dsh-ig-status-item-btn:disabled{opacity:.55;cursor:not-allowed;background:var(--ig-soft)}
+.dsh-ig-status-item-btn.is-active .dsh-ig-status-item-tag{color:var(--ig-blue);background:rgba(47,100,245,.14)}
+.dsh-ig-status-item-btn.is-no-edit .dsh-ig-status-item-tag{color:var(--ig-fg-3);background:var(--ig-soft)}
+.dsh-ig-status-item-btn.is-missing .dsh-ig-status-item-tag{color:#dc2626;background:rgba(239,68,68,.14)}
+.dsh-ig-status-item-btn.is-configured:not(.is-active):not(.is-no-edit) .dsh-ig-status-item-tag{color:#059669;background:rgba(16,185,129,.14)}
 .dsh-ig-status-item-name{display:flex;flex-direction:column;min-width:0}
 .dsh-ig-status-item-name strong{font-size:11.5px;font-weight:600;color:var(--ig-fg);line-height:16px}
 .dsh-ig-status-item-name small{font-size:9.5px;color:var(--ig-fg-cap);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:145px;line-height:14px}
@@ -238,8 +253,8 @@ body[data-ds-dark-theme] .dsh-ig-workbench{--ig-danger:#f08c8c;--ig-warn:#e5b76a
 .dsh-ig-page-in-sidebar .dsh-ig-workbench-grid.is-sidebar-collapsed{grid-template-columns:minmax(0,1fr) minmax(206px,264px)}
 .dsh-ig-page-in-sidebar .dsh-ig-workbench-grid.is-generate-collapsed{grid-template-columns:minmax(150px,190px) minmax(0,1fr)}
 .dsh-ig-page-in-sidebar .dsh-ig-workbench-grid.is-sidebar-collapsed.is-generate-collapsed{grid-template-columns:minmax(0,1fr)}
-.dsh-ig-page-in-sidebar .dsh-ig-workbench-grid.is-rail-slim{grid-template-columns:64px minmax(0,1fr) minmax(206px,264px)}
-.dsh-ig-page-in-sidebar .dsh-ig-workbench-grid.is-rail-slim.is-generate-collapsed{grid-template-columns:64px minmax(0,1fr)}
+.dsh-ig-page-in-sidebar .dsh-ig-workbench-grid.is-rail-slim{grid-template-columns:68px minmax(0,1fr) minmax(206px,264px)}
+.dsh-ig-page-in-sidebar .dsh-ig-workbench-grid.is-rail-slim.is-generate-collapsed{grid-template-columns:68px minmax(0,1fr)}
 .dsh-ig-field-grid.is-output-grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 .dsh-ig-page-in-sidebar .dsh-ig-recent-item{min-width:0}
 .dsh-ig-page-in-sidebar .dsh-ig-generate-panel .dsh-ig-field-grid{grid-template-columns:1fr}

@@ -31,4 +31,8 @@ describe('workbench styles (#130)', () => {
   it('stops only the erase spinner under reduced motion', () => {
     expect(STUDIO_STYLE).toContain('@media(prefers-reduced-motion:reduce){.dsh-ig-canvas-erase-spinner{animation:none}}')
   })
+
+  it('fits slim rail thumbnails inside the narrow column without clipping', () => {
+    expect(STUDIO_STYLE).toContain('.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-scroll{padding:6px;grid-template-columns:minmax(0,1fr);gap:6px;scrollbar-width:thin}')
+  })
 })
