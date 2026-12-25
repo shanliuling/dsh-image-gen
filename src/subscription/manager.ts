@@ -527,7 +527,7 @@ function linkAbort(parent: AbortSignal, child: AbortController): () => void {
 
 function notLoggedInError(vendor: SubscriptionVendor): Error {
   const display = providerNameOf(vendor)
-  return new Error(`${display} 未登录：请到 设置 > 插件 > 图像生成 的订阅区完成登录`)
+  return new Error(`${display} 未登录：请先在「图像生成」插件设置的订阅区完成登录`)
 }
 
 function escapeHtml(value: string): string {

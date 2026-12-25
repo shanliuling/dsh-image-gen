@@ -362,7 +362,7 @@ export function resolveProvider(config: Config):
     case 'openai-compat': {
       const baseURL = config.openaiCompatBaseURL?.trim()
       if (baseURL === undefined || baseURL.length === 0) {
-        throw new Error('OpenAI 兼容 provider requires a base URL; set it in Settings > Plugins > Image generation.')
+        throw new Error('OpenAI 兼容 provider requires a base URL; set it in the Image Generation plugin settings.')
       }
       // An empty model is allowed: a compatible relay that has a server-side
       // default image model can be used without naming one here.
@@ -507,7 +507,7 @@ export function selectComfyUIWorkflow(
   requested?: string,
 ): ComfyUIWorkflowEntry {
   if (active.workflow === undefined) {
-    throw new Error('ComfyUI image generation requires an imported workflow; import one in Settings > Plugins > Image generation.')
+    throw new Error('ComfyUI image generation requires an imported workflow; import one in the Image Generation plugin settings.')
   }
   if (typeof requested !== 'string' || requested.trim().length === 0) return active.workflow
   const name = requested.trim()

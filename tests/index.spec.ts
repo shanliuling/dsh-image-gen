@@ -868,7 +868,7 @@ describe('image tool registration', () => {
     await expect(toolByName(tools, 'generate_image').execute(
       { prompt: 'a portrait' },
       { signal: new AbortController().signal } as never,
-    )).rejects.toThrow('generate_image requires the Google Gemini API key; configure it in Settings > Plugins > Image generation.')
+    )).rejects.toThrow('generate_image requires the Google Gemini API key; configure it in the Image Generation plugin settings.')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -886,7 +886,7 @@ describe('image tool registration', () => {
     await expect(toolByName(tools, 'edit_image').execute(
       { prompt: 'restyle it' },
       execWithUserImages('sha256:source-image'),
-    )).rejects.toThrow('edit_image requires the OpenAI API key; configure it in Settings > Plugins > Image generation.')
+    )).rejects.toThrow('edit_image requires the OpenAI API key; configure it in the Image Generation plugin settings.')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

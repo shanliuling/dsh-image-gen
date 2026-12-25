@@ -103,6 +103,11 @@ export interface StudioWorkspaceProps {
   sessionIds?: readonly string[] | undefined
 }
 
+/** Determine whether a studio error message is actionable in plugin settings (missing key, login, base URL, or workflow). */
+export function isSettingsActionableError(message: string): boolean {
+  return /API\s*Key|尚未配置|未配置|未登录|插件设置|plugin settings|not configured|base URL|imported workflow/i.test(message)
+}
+
 export const StudioView: FC<{
   locale?: LocaleService | undefined
   /** Host credential-change notifier; re-reads provider sign-in state silently. */
@@ -2294,10 +2299,28 @@ export const StudioView: FC<{
                 <div className="dsh-ig-field"><label>{t('count')}</label><div className="dsh-ig-count-row">{[1, 2, 3, 4].map(option => <button key={option} type="button" className={`dsh-ig-count-pill ${count === option ? 'is-active' : ''}`} disabled={useGif && option !== 1} onClick={() => setCount(option)}>{t('countUnit', { n: String(option) })}</button>)}</div></div>
               </>}
             </>}
-            {configuredCount === 0 && config !== null && <div className="dsh-ig-inline-note">{t('noProvider')}</div>}
-            {error !== null && <div className="dsh-ig-form-error">{error}</div>}
+            {configuredCount === 0 && config !== null && (
+              <div className={onOpenSettings !== undefined ? 'dsh-ig-inline-note dsh-ig-inline-note-actionable' : 'dsh-ig-inline-note'}>
+                <span>{t('noProvider')}</span>
+                {onOpenSettings !== undefined && (
+                  <button type="button" className="dsh-ig-inline-note-action" onClick={onOpenSettings}>
+                    {pickLocaleText(lang, { zh: '去配置', en: 'Open Settings', fr: 'Configurer', ru: 'Настроить' })}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="dsh-ig-generate-dock">
+            {error !== null && (
+              <div className="dsh-ig-form-error" role="alert">
+                <span className="dsh-ig-form-error-text">{error}</span>
+                {onOpenSettings !== undefined && isSettingsActionableError(error) && (
+                  <button type="button" className="dsh-ig-form-error-action" onClick={onOpenSettings}>
+                    {pickLocaleText(lang, { zh: '去配置', en: 'Open Settings', fr: 'Configurer', ru: 'Настроить' })}
+                  </button>
+                )}
+              </div>
+            )}
             {isGenerating ? (
               <button type="button" className="dsh-ig-generate-button is-cancel" onClick={cancelGeneration}>
                 <LoaderCircle className="dsh-ig-spin" size={17} />
