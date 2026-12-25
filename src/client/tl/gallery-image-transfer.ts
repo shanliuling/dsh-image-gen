@@ -7,7 +7,14 @@ const EXTENSIONS = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image
 type DragStart = { dataTransfer: DataTransfer | null; preventDefault(): void }
 
 export function galleryLanding(item: GalleryItem): TlLandingItem {
-  return { galleryId: item.id, attachment: item.attachment, prompt: item.prompt.slice(0, CANVAS_MAX_PROMPT_CHARS), provider: item.provider, model: item.model }
+  return {
+    galleryId: item.id,
+    attachment: item.attachment,
+    prompt: item.prompt.slice(0, CANVAS_MAX_PROMPT_CHARS),
+    provider: item.provider,
+    model: item.model,
+    ...(item.sourceAttachmentIds === undefined ? {} : { sourceAttachmentIds: item.sourceAttachmentIds }),
+  }
 }
 
 /** Internal drops resolve the attachment after landing; loaded blobs also support file drag-out. */

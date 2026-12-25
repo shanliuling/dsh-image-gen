@@ -24,6 +24,8 @@ export interface TlLandingItem {
   prompt?: string
   provider?: string
   model?: string
+  /** Optional source attachment ids used to rebuild derivation lineage edges on canvas. */
+  sourceAttachmentIds?: readonly string[]
 }
 
 type TlLandingConsumer = (items: readonly TlLandingItem[]) => Promise<boolean>
@@ -43,6 +45,16 @@ export function sendTlLandingToOpenCanvas(item: TlLandingItem): boolean {
   if (!hasTlLandingConsumer()) return false
   pushTlLandings([{ ...item, onlyWhileCanvasOpen: true }])
   return true
+}
+
+/** Deliver immediately when a canvas is mounted, or queue until the Canvas tab opens. */
+export function sendTlLanding(item: TlLandingItem): 'live' | 'queued' {
+  if (hasTlLandingConsumer()) {
+    sendTlLandingToOpenCanvas(item)
+    return 'live'
+  }
+  pushTlLandings([item])
+  return 'queued'
 }
 
 /** Invalidates async landings that started before the user cleared the canvas. */
