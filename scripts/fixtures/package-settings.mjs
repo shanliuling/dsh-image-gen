@@ -210,7 +210,7 @@ try {
     assert.ok(!form.proxyProviders().includes('openai-compat'))
     assert.ok(!form.proxyProviders().includes('chatgpt-sub'), 'Unknown subscription status is not the same as unconfigured')
     await form.selectProxyFilter('all')
-    assert.equal(form.proxyProviders().length, 11)
+    assert.equal(form.proxyProviders().length, 12)
     assert.equal(form.proxyMode('openai-compat').props.value, 'inherit')
     await form.changeProxyMode('openai-compat', 'proxy')
     await form.changeProxyUrl('openai-compat', 'http://user:pass@127.0.0.1:7890')
