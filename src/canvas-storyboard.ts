@@ -11,7 +11,9 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
   CANVAS_MAX_MUTATION_PROMPT_CHARS,
   CANVAS_MAX_NODE_ID_CHARS,
+  CANVAS_SECTION_COLORS,
   type CanvasMutationOp,
+  type CanvasSectionColor,
 } from './shared.js'
 
 export const STORYBOARD_MAX_CHARACTERS = 8
@@ -49,6 +51,9 @@ export interface StoryboardPlanInput {
   title?: string | undefined
   ratio?: string | undefined
   auto_layout?: boolean | undefined
+  /** Wrap all newly created storyboard nodes in a dedicated workspace section (default true). */
+  wrap_in_section?: boolean | undefined
+  section_color?: CanvasSectionColor | undefined
   characters?: readonly StoryboardCharacterInput[] | undefined
   shots: readonly StoryboardShotInput[]
 }
@@ -62,6 +67,7 @@ export interface StoryboardRefNodeMap {
 
 export interface CompiledStoryboardResult {
   ops: CanvasMutationOp[]
+  sectionNodeId?: string
   nodeIdsByRef: Record<string, StoryboardRefNodeMap>
   createdNodeCount: number
   createdEdgeCount: number
@@ -178,6 +184,25 @@ export function compileStoryboardToMutations(
   let createdNodeCount = 0
   let createdEdgeCount = 0
 
+  const wrapInSection = input.wrap_in_section !== false
+  const sectionColor = input.section_color !== undefined && (CANVAS_SECTION_COLORS as readonly string[]).includes(input.section_color)
+    ? input.section_color
+    : undefined
+  const label = input.title?.trim()
+  let sectionNodeId: string | undefined
+  if (wrapInSection) {
+    sectionNodeId = `agent-sec-${tag}`.slice(0, CANVAS_MAX_NODE_ID_CHARS)
+    focusIds.push(sectionNodeId)
+    createdNodeCount += 1
+    ops.push({
+      op: 'add_node',
+      id: sectionNodeId,
+      nodeType: 'section',
+      title: label && label.length > 0 ? label.slice(0, MAX_TITLE_CHARS) : 'AI 分镜工作区',
+      ...(sectionColor === undefined ? {} : { color: sectionColor }),
+    })
+  }
+
   // 1. Character / Style cards
   for (const [idx, char] of characters.entries()) {
     const refId = assertValidRefId(char.ref_id, 'character', seenRefs)
@@ -202,6 +227,7 @@ export function compileStoryboardToMutations(
       nodeType: 'prompt',
       title,
       prompt,
+      ...(sectionNodeId === undefined ? {} : { sectionId: sectionNodeId }),
       ...(attachment === undefined ? {} : { attachment }),
     })
   }
@@ -278,6 +304,7 @@ export function compileStoryboardToMutations(
         title: `${title} · 首帧`,
         ...(imagePrompt === undefined ? {} : { prompt: imagePrompt }),
         ratio,
+        ...(sectionNodeId === undefined ? {} : { sectionId: sectionNodeId }),
       })
     }
 
@@ -298,6 +325,7 @@ export function compileStoryboardToMutations(
         title: `${title} · 尾帧`,
         prompt: endImagePrompt,
         ratio,
+        ...(sectionNodeId === undefined ? {} : { sectionId: sectionNodeId }),
       })
     }
 
@@ -315,6 +343,7 @@ export function compileStoryboardToMutations(
         ...(videoPrompt === undefined ? {} : { prompt: videoPrompt }),
         ratio,
         seconds,
+        ...(sectionNodeId === undefined ? {} : { sectionId: sectionNodeId }),
       })
     }
 
@@ -382,13 +411,13 @@ export function compileStoryboardToMutations(
     ops.push({ op: 'focus_nodes', nodeIds: focusIds })
   }
 
-  const label = input.title?.trim()
   const summary = label && label.length > 0
     ? `Laid out storyboard "${label}" (${characters.length} style card${characters.length === 1 ? '' : 's'}, ${input.shots.length} shot${input.shots.length === 1 ? '' : 's'})`
     : `Laid out storyboard (${characters.length} style card${characters.length === 1 ? '' : 's'}, ${input.shots.length} shot${input.shots.length === 1 ? '' : 's'})`
 
   return {
     ops,
+    ...(sectionNodeId === undefined ? {} : { sectionNodeId }),
     nodeIdsByRef,
     createdNodeCount,
     createdEdgeCount,

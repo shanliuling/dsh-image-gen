@@ -3,9 +3,9 @@
  */
 import type { Edge, Node, Viewport } from '@xyflow/react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { CanvasEdgeRole, StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider } from '../../shared.js'
+import type { CanvasEdgeRole, CanvasSectionColor, StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider } from '../../shared.js'
 
-export type { CanvasEdgeRole } from '../../shared.js'
+export type { CanvasEdgeRole, CanvasSectionColor } from '../../shared.js'
 
 export type CanvasTool = 'select' | 'hand' | 'draw' | 'eraser' | 'rect' | 'note'
 
@@ -50,6 +50,7 @@ export interface CanvasImageGeneratingState {
 
 export interface CanvasImageNodeData extends Record<string, unknown> {
   kind: 'image'
+  sectionId?: string | undefined
   galleryId?: string | undefined
   attachmentId?: string | undefined
   attachment?: ImageAttachmentRef | undefined
@@ -77,6 +78,7 @@ export interface CanvasImageNodeData extends Record<string, unknown> {
 
 export interface CanvasPromptNodeData extends Record<string, unknown> {
   kind: 'prompt'
+  sectionId?: string | undefined
   title: string
   prompt: string
   imageSrc?: string | undefined
@@ -105,6 +107,7 @@ export interface CanvasVideoVersion {
 
 export interface CanvasVideoNodeData extends Record<string, unknown> {
   kind: 'video'
+  sectionId?: string | undefined
   title: string
   prompt: string
   provider?: VideoProvider | undefined
@@ -128,21 +131,30 @@ export interface CanvasVideoNodeData extends Record<string, unknown> {
 
 export interface CanvasDrawNodeData extends Record<string, unknown> {
   kind: 'draw'
+  sectionId?: string | undefined
   strokes: CanvasStroke[]
 }
 
 export interface CanvasNoteNodeData extends Record<string, unknown> {
   kind: 'note'
+  sectionId?: string | undefined
   text: string
   bgColor?: string
 }
 
 export interface CanvasGeoNodeData extends Record<string, unknown> {
   kind: 'geo'
+  sectionId?: string | undefined
   shape: 'rect' | 'ellipse'
   color: string
   strokeWidth: number
   label?: string
+}
+
+export interface CanvasSectionNodeData extends Record<string, unknown> {
+  kind: 'section'
+  title: string
+  color?: CanvasSectionColor | undefined
 }
 
 export type CanvasImageNode = Node<CanvasImageNodeData, 'image'>
@@ -151,6 +163,7 @@ export type CanvasVideoNode = Node<CanvasVideoNodeData, 'video'>
 export type CanvasDrawNode = Node<CanvasDrawNodeData, 'draw'>
 export type CanvasNoteNode = Node<CanvasNoteNodeData, 'note'>
 export type CanvasGeoNode = Node<CanvasGeoNodeData, 'geo'>
+export type CanvasSectionNode = Node<CanvasSectionNodeData, 'section'>
 
 export type CanvasNode =
   | CanvasImageNode
@@ -159,6 +172,7 @@ export type CanvasNode =
   | CanvasDrawNode
   | CanvasNoteNode
   | CanvasGeoNode
+  | CanvasSectionNode
 
 export interface CanvasDocumentV1 {
   version: 1

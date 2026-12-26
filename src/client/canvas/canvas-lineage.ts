@@ -121,6 +121,7 @@ export function nextDerivedPosition(
   }
   return avoidColumnCollision({ x, y }, childSize, existingNodes, {
     excludeId: source.id,
+    ignoreSectionId: source.type !== 'section' ? source.data.sectionId : undefined,
     gapX: 24,
     gapY: DERIVED_GAP_Y,
   })

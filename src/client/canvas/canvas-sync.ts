@@ -7,6 +7,7 @@ import type { Edge } from '@xyflow/react'
 import {
   CANVAS_EDGE_ROLES,
   CANVAS_MAX_EDGES,
+  CANVAS_MAX_NODE_ID_CHARS,
   CANVAS_MAX_NODES,
   CANVAS_MAX_PROMPT_CHARS,
   CANVAS_MAX_SELECTION_ITEMS,
@@ -23,6 +24,7 @@ import {
 } from '../../shared.js'
 import {
   exportSelectionPreview,
+  imageNodeHasMedia,
   readCanvasImageLimit,
   syncCanvasOriginal,
   type CanvasOriginalCacheEntry,
@@ -67,6 +69,7 @@ function kindOf(node: CanvasNode): CanvasNodeKind {
     case 'image': return 'image'
     case 'video': return 'video'
     case 'prompt': return 'prompt'
+    case 'section': return 'section'
     case 'draw': return 'draw'
     case 'note': return 'note'
     case 'geo': return 'geo'
@@ -81,28 +84,35 @@ function previewOf(text: string | undefined): string | undefined {
 }
 
 function describeNode(node: CanvasNode): CanvasNodeSummary {
-  const summary: CanvasNodeSummary = { id: node.id, kind: kindOf(node) }
-  if (node.type === 'image') {
-    if (node.data.galleryId) summary.galleryId = node.data.galleryId
+  const summary: CanvasNodeSummary = { id: node.id.slice(0, CANVAS_MAX_NODE_ID_CHARS), kind: kindOf(node) }
+  if (node.type !== 'section' && typeof node.data.sectionId === 'string' && node.data.sectionId.length > 0) {
+    summary.sectionId = node.data.sectionId.slice(0, CANVAS_MAX_NODE_ID_CHARS)
+  }
+  if (node.type === 'section') {
+    if (node.data.title) summary.name = node.data.title.slice(0, 128)
+    if (typeof node.width === 'number' && Number.isFinite(node.width)) summary.width = Math.max(0, Math.round(node.width))
+    if (typeof node.height === 'number' && Number.isFinite(node.height)) summary.height = Math.max(0, Math.round(node.height))
+  } else if (node.type === 'image') {
+    if (node.data.galleryId) summary.galleryId = node.data.galleryId.slice(0, 256)
     const attachmentId = node.data.attachmentId ?? node.data.attachment?.attachmentId
-    if (attachmentId) summary.attachmentId = attachmentId
+    if (attachmentId) summary.attachmentId = String(attachmentId).slice(0, 256)
     if (node.data.prompt) {
       summary.prompt = node.data.prompt.replace(/\s+/g, ' ').trim().slice(0, CANVAS_MAX_PROMPT_CHARS)
     }
-    if (node.data.provider) summary.provider = node.data.provider
-    if (node.data.model) summary.model = node.data.model
+    if (node.data.provider) summary.provider = node.data.provider.slice(0, 32)
+    if (node.data.model) summary.model = node.data.model.slice(0, 128)
     const label = node.data.title || node.data.name
     if (label) summary.name = label.slice(0, 128)
     if (node.data.ratio) summary.ratio = node.data.ratio.slice(0, 16)
-    const hasImage = node.data.src.length > 0 || node.data.attachment !== undefined
+    const hasImage = imageNodeHasMedia(node)
     summary.hasImage = hasImage
     summary.status = node.data.generating?.error !== undefined || node.data.pending?.status === 'error'
       ? 'error'
       : node.data.generating !== undefined || node.data.pending?.status === 'running'
         ? 'generating'
         : hasImage ? 'ready' : 'draft'
-    summary.width = Math.round(node.data.naturalWidth > 0 ? node.data.naturalWidth : node.width ?? 0)
-    summary.height = Math.round(node.data.naturalHeight > 0 ? node.data.naturalHeight : node.height ?? 0)
+    summary.width = Math.max(0, Math.round(node.data.naturalWidth > 0 ? node.data.naturalWidth : node.width ?? 0))
+    summary.height = Math.max(0, Math.round(node.data.naturalHeight > 0 ? node.data.naturalHeight : node.height ?? 0))
   } else if (node.type === 'note') {
     const preview = previewOf(node.data.text)
     if (preview !== undefined) summary.text = preview
@@ -116,8 +126,8 @@ function describeNode(node: CanvasNode): CanvasNodeSummary {
     if (node.data.prompt) {
       summary.prompt = node.data.prompt.replace(/\s+/g, ' ').trim().slice(0, CANVAS_MAX_PROMPT_CHARS)
     }
-    if (node.data.model) summary.model = node.data.model
-    summary.status = node.data.status
+    if (node.data.model) summary.model = node.data.model.slice(0, 128)
+    summary.status = node.data.status.slice(0, 32)
     if (node.data.stale === true) summary.stale = true
     if (node.data.size) summary.ratio = node.data.size.slice(0, 16)
     if (node.data.seconds) summary.seconds = node.data.seconds.slice(0, 16)
@@ -129,8 +139,8 @@ function describeNode(node: CanvasNode): CanvasNodeSummary {
     summary.name = node.data.shape
     const preview = previewOf(node.data.label)
     if (preview !== undefined) summary.text = preview
-    if (typeof node.width === 'number') summary.width = Math.round(node.width)
-    if (typeof node.height === 'number') summary.height = Math.round(node.height)
+    if (typeof node.width === 'number' && Number.isFinite(node.width)) summary.width = Math.max(0, Math.round(node.width))
+    if (typeof node.height === 'number' && Number.isFinite(node.height)) summary.height = Math.max(0, Math.round(node.height))
   }
   return summary
 }
@@ -182,8 +192,62 @@ function selectionGeometryKeyOf(selected: readonly CanvasNode[]): string {
     if (node.type === 'video') {
       return [...base, node.data.status, node.data.asset?.id ?? '', node.data.prompt, node.data.stale === true]
     }
+    if (node.type === 'section') {
+      return [...base, node.data.title, node.data.color ?? '']
+    }
     return [...base, node.data.shape, node.data.color, node.data.strokeWidth, node.data.label ?? '']
   }))
+}
+
+const LEGACY_NODE_KINDS: ReadonlySet<CanvasNodeKind> = new Set([
+  'image', 'draw', 'text', 'note', 'geo', 'arrow', 'frame', 'other',
+])
+
+function toLegacyNodeKind(kind: CanvasNodeKind): CanvasNodeKind {
+  if (kind === 'section') return 'frame'
+  return LEGACY_NODE_KINDS.has(kind) ? kind : 'other'
+}
+
+function toLegacyNodeSummary(node: CanvasNodeSummary): CanvasNodeSummary {
+  return {
+    kind: toLegacyNodeKind(node.kind),
+    ...(node.galleryId === undefined ? {} : { galleryId: node.galleryId }),
+    ...(node.attachmentId === undefined ? {} : { attachmentId: node.attachmentId }),
+    ...(node.attachment === undefined ? {} : { attachment: node.attachment }),
+    ...(node.name === undefined ? {} : { name: node.name }),
+    ...(node.width === undefined ? {} : { width: node.width }),
+    ...(node.height === undefined ? {} : { height: node.height }),
+    ...(node.text === undefined ? {} : { text: node.text }),
+    ...(node.prompt === undefined ? {} : { prompt: node.prompt }),
+    ...(node.provider === undefined ? {} : { provider: node.provider }),
+    ...(node.model === undefined ? {} : { model: node.model }),
+  }
+}
+
+/**
+ * 构建向后兼容的 `CanvasStatePush` 载荷。
+ * 原因：当用户在本地重新构建前端静态资源后尚未重启 DSH Node 宿主时，旧宿主内存中的
+ * `parseCanvasStatePush` 会因新增节点类型（如 `section` / `video` / `prompt`）或 `edges` 字段返回 400。
+ * 自动降级重试可保证选区同步平滑可用，不向用户弹出误导性的“原图已失效”报错。
+ */
+function toLegacyCompatiblePush(payload: CanvasStatePush): CanvasStatePush {
+  const { workspaceId: _ws, edgeCount: _ec, edges: _edges, ...rest } = payload
+  return {
+    ...rest,
+    ...(payload.nodes === undefined ? {} : { nodes: payload.nodes.map(toLegacyNodeSummary) }),
+    ...(payload.selection === undefined ? {} : {
+      selection: {
+        count: payload.selection.count,
+        kinds: [...new Set(payload.selection.kinds.map(toLegacyNodeKind))],
+        ...(payload.selection.items === undefined ? {} : { items: payload.selection.items.map(toLegacyNodeSummary) }),
+      },
+    }),
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof Error && error.name === 'AbortError')
+    || (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError')
 }
 
 interface CanvasSummary {
@@ -316,14 +380,28 @@ export function startCanvasSync(
     }
     const requestSequence = sequence
     try {
-      const response = await fetch(CANVAS_STATE_ROUTE, {
+      const postSignal = AbortSignal.any([inFlight.signal, AbortSignal.timeout(30_000)])
+      let response = await fetch(CANVAS_STATE_ROUTE, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.any([inFlight.signal, AbortSignal.timeout(30_000)]),
+        signal: postSignal,
       })
-      if (!response.ok) throw new Error(`state-sync-failed (${response.status})`)
+      if (response.status === 400) {
+        response = await fetch(CANVAS_STATE_ROUTE, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(toLegacyCompatiblePush(payload)),
+          signal: postSignal,
+        })
+      }
+      if (!response.ok) {
+        throw new Error(response.status === 400 || response.status === 404
+          ? `host-unavailable (${response.status})`
+          : `state-sync-failed (${response.status})`)
+      }
       if (disposed || revision !== currentRevision || sequence !== requestSequence) return
       lastPushKey = key
       onStatus({
@@ -332,9 +410,9 @@ export function startCanvasSync(
         ...(payload.selectionError ? { error: payload.selectionError } : {}),
       })
     } catch (error) {
-      if (disposed || revision !== currentRevision || sequence !== requestSequence) return
+      if (disposed || revision !== currentRevision || sequence !== requestSequence || isAbortError(error)) return
       lastPushKey = ''
-      if (summary.selectionCount > 0 && error instanceof Error && error.name !== 'AbortError') {
+      if (summary.selectionCount > 0 && error instanceof Error) {
         onStatus({ phase: 'error', count: summary.selectionCount, error: error.message })
       }
     }
@@ -379,19 +457,21 @@ export function startCanvasSync(
       return
     }
     exporting = true
+    const currentRevision = revision
     try {
-      const currentRevision = revision
       const signal = AbortSignal.any([inFlight.signal, AbortSignal.timeout(30_000)])
       const selected = source.getSelectedNodes()
       if (selected.length === 0) return
-      if (selected.length > CANVAS_MAX_SELECTION_ITEMS) throw new Error('too-many-selected')
       const maxBytes = imageLimit ?? await readCanvasImageLimit(signal)
       imageLimit = maxBytes
+      // Cap itemized originals to CANVAS_MAX_SELECTION_ITEMS (matching summarize())
+      // while still compositing the full visual selection into selectionImage so
+      // large multi-node box selections never fail with too-many-selected.
       const items: CanvasNodeSummary[] = []
-      for (const node of selected) {
+      for (const node of selected.slice(0, CANVAS_MAX_SELECTION_ITEMS)) {
         signal.throwIfAborted()
         const summary = describeNode(node)
-        if (node.type === 'image') {
+        if (node.type === 'image' && imageNodeHasMedia(node)) {
           summary.attachment = await syncCanvasOriginal(node, maxBytes, signal, originalCache)
           summary.attachmentId = summary.attachment.attachmentId
         }
@@ -407,7 +487,7 @@ export function startCanvasSync(
       lastPushKey = ''
       await pushState(true)
     } catch (error) {
-      if (disposed || (error instanceof Error && error.name === 'AbortError')) return
+      if (disposed || revision !== currentRevision || isAbortError(error)) return
       const message = error instanceof Error ? error.message : 'selection-sync-failed'
       preparedItems = undefined
       prepared = { selectionStatus: 'error', selectionError: message }

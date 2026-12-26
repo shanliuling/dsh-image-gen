@@ -196,11 +196,15 @@ export const SUBSCRIPTION_STATUS_ROUTE = pluginRoute('subscription-status')
 export const CANVAS_EDGE_ROLES = ['first', 'last', 'reference', 'style', 'tail', 'derive'] as const
 export type CanvasEdgeRole = typeof CANVAS_EDGE_ROLES[number]
 
+/** Supported visual accent colors for in-canvas workspace sections. */
+export const CANVAS_SECTION_COLORS = ['slate', 'blue', 'violet', 'amber', 'emerald'] as const
+export type CanvasSectionColor = typeof CANVAS_SECTION_COLORS[number]
+
 /** Coarse model-facing kind of one shape on the workbench infinite canvas. */
-export type CanvasNodeKind = 'image' | 'video' | 'prompt' | 'draw' | 'text' | 'note' | 'geo' | 'arrow' | 'frame' | 'other'
+export type CanvasNodeKind = 'image' | 'video' | 'prompt' | 'section' | 'draw' | 'text' | 'note' | 'geo' | 'arrow' | 'frame' | 'other'
 
 /** Every accepted canvas node kind, for validating untrusted pushes. */
-export const CANVAS_NODE_KINDS: readonly CanvasNodeKind[] = ['image', 'video', 'prompt', 'draw', 'text', 'note', 'geo', 'arrow', 'frame', 'other']
+export const CANVAS_NODE_KINDS: readonly CanvasNodeKind[] = ['image', 'video', 'prompt', 'section', 'draw', 'text', 'note', 'geo', 'arrow', 'frame', 'other']
 
 /**
  * Cap on the selection identity list: the client trims `selection.items` to
@@ -275,6 +279,8 @@ export interface CanvasNodeSummary {
   seconds?: string
   /** Whether an image node has media or a prompt/character card has a bound reference image. */
   hasImage?: boolean
+  /** Enclosing workspace section node ID when this shape belongs to a section. */
+  sectionId?: string
 }
 
 /** One workflow edge connecting two canvas nodes. */
@@ -343,7 +349,7 @@ export type CanvasMutationOp =
   | {
       op: 'add_node'
       id: string
-      nodeType: 'prompt' | 'image' | 'video' | 'note'
+      nodeType: 'prompt' | 'image' | 'video' | 'note' | 'section'
       title?: string
       prompt?: string
       text?: string
@@ -351,6 +357,8 @@ export type CanvasMutationOp =
       seconds?: string
       attachment?: ImageAttachmentRef
       bgColor?: string
+      sectionId?: string
+      color?: CanvasSectionColor
     }
   | {
       op: 'update_node'
@@ -360,6 +368,8 @@ export type CanvasMutationOp =
       text?: string
       ratio?: string
       seconds?: string
+      sectionId?: string | null
+      color?: CanvasSectionColor
     }
   | {
       op: 'connect'
@@ -378,7 +388,10 @@ export type CanvasMutationOp =
       nodeIds: readonly string[]
       allowDeleteMedia?: boolean
     }
-  | { op: 'auto_layout' }
+  | {
+      op: 'auto_layout'
+      sectionId?: string
+    }
   | {
       op: 'focus_nodes'
       nodeIds?: readonly string[]
