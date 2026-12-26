@@ -37,12 +37,30 @@ function openDb(): Promise<IDBDatabase> {
 export function sanitizeNodesForStorage(nodes: readonly CanvasNode[]): CanvasNode[] {
   return nodes.map(node => {
     const clean = { ...node, selected: false, dragging: false }
-    if (clean.type === 'image' && clean.data.attachment !== undefined && clean.data.src.startsWith('blob:')) {
+    if (clean.type === 'image') {
+      const stripSrc = clean.data.attachment !== undefined && clean.data.src.startsWith('blob:')
+      const nextVersions = clean.data.versions?.map(ver =>
+        ver.attachment !== undefined && ver.src.startsWith('blob:') ? { ...ver, src: '' } : ver,
+      )
+      const stripGenerating = clean.data.generating !== undefined
+      if (stripSrc || nextVersions !== undefined || stripGenerating) {
+        const { generating: _discardedGenerating, ...restData } = clean.data
+        return {
+          ...clean,
+          data: {
+            ...restData,
+            ...(stripSrc ? { src: '' } : {}),
+            ...(nextVersions !== undefined ? { versions: nextVersions } : {}),
+          },
+        }
+      }
+    }
+    if (clean.type === 'prompt' && clean.data.attachment !== undefined && clean.data.imageSrc?.startsWith('blob:')) {
       return {
         ...clean,
         data: {
           ...clean.data,
-          src: '',
+          imageSrc: '',
         },
       }
     }

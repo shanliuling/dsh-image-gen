@@ -45,7 +45,9 @@ function kindOf(node: CanvasNode): CanvasNodeKind {
   switch (node.type) {
     case 'image': return 'image'
     case 'draw': return 'draw'
-    case 'note': return 'note'
+    case 'note':
+    case 'prompt':
+      return 'note'
     case 'geo': return 'geo'
     default: return 'other'
   }
@@ -74,6 +76,20 @@ function describeNode(node: CanvasNode): CanvasNodeSummary {
   } else if (node.type === 'note') {
     const preview = previewOf(node.data.text)
     if (preview !== undefined) summary.text = preview
+  } else if (node.type === 'prompt') {
+    if (node.data.title) summary.name = node.data.title.slice(0, 128)
+    const preview = previewOf(node.data.prompt)
+    if (preview !== undefined) summary.text = preview
+  } else if (node.type === 'video') {
+    if (node.data.title) summary.name = node.data.title.slice(0, 128)
+    if (node.data.prompt) {
+      summary.prompt = node.data.prompt.replace(/\s+/g, ' ').trim().slice(0, CANVAS_MAX_PROMPT_CHARS)
+    }
+    if (node.data.model) summary.model = node.data.model
+    const w = node.data.asset?.width ?? node.width ?? 0
+    const h = node.data.asset?.height ?? node.height ?? 0
+    if (w > 0) summary.width = Math.round(w)
+    if (h > 0) summary.height = Math.round(h)
   } else if (node.type === 'geo') {
     summary.name = node.data.shape
     const preview = previewOf(node.data.label)
@@ -110,6 +126,13 @@ function selectionGeometryKeyOf(selected: readonly CanvasNode[]): string {
     }
     if (node.type === 'note') {
       return [...base, node.data.text, node.data.bgColor ?? '']
+    }
+    if (node.type === 'prompt') {
+      const imgKey = node.data.attachmentId ?? node.data.attachment?.attachmentId ?? node.data.imageSrc?.slice(0, 32) ?? ''
+      return [...base, node.data.title, node.data.prompt, imgKey]
+    }
+    if (node.type === 'video') {
+      return [...base, node.data.status, node.data.asset?.id ?? '', node.data.prompt, node.data.stale === true]
     }
     return [...base, node.data.shape, node.data.color, node.data.strokeWidth, node.data.label ?? '']
   }))

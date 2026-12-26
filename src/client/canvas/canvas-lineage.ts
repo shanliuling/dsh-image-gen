@@ -4,13 +4,34 @@
  */
 import { MarkerType, type Edge } from '@xyflow/react'
 import type { TlLandingItem } from '../tl/tl-canvas-bridge.js'
-import type { CanvasImageNode, CanvasNode } from './canvas-types.js'
+import { avoidColumnCollision } from './canvas-layout.js'
+import type { CanvasEdgeData, CanvasEdgeRole, CanvasImageNode, CanvasNode } from './canvas-types.js'
 
 const DERIVED_GAP_X = 148
 const DERIVED_GAP_Y = 36
 const DEFAULT_SOURCE_WIDTH = 320
 const DEFAULT_MAX_LABEL_CHARS = 18
 const LINEAGE_EDGE_COLOR = '#4f6ef7'
+const STYLE_EDGE_COLOR = '#d97706'
+const TAIL_EDGE_COLOR = '#10b981'
+const LAST_FRAME_EDGE_COLOR = '#7c3aed'
+
+function edgeStyleForRole(role: CanvasEdgeRole | undefined, pending: boolean): { className: string; color: string } {
+  const pendingCls = pending ? ' is-pending' : ''
+  switch (role) {
+    case 'style':
+      return { className: `dsh-ig-rf-lineage-edge is-style${pendingCls}`, color: STYLE_EDGE_COLOR }
+    case 'tail':
+      return { className: `dsh-ig-rf-lineage-edge is-tail${pendingCls}`, color: TAIL_EDGE_COLOR }
+    case 'last':
+      return { className: `dsh-ig-rf-lineage-edge is-video-link is-last${pendingCls}`, color: LAST_FRAME_EDGE_COLOR }
+    case 'first':
+    case 'reference':
+      return { className: `dsh-ig-rf-lineage-edge is-video-link${pendingCls}`, color: LINEAGE_EDGE_COLOR }
+    default:
+      return { className: `dsh-ig-rf-lineage-edge${pendingCls}`, color: LINEAGE_EDGE_COLOR }
+  }
+}
 
 /** Normalize and truncate an edge label so lineage pills stay compact. */
 export function formatEdgeLabel(label: string | undefined, maxChars = DEFAULT_MAX_LABEL_CHARS): string | undefined {
@@ -21,27 +42,41 @@ export function formatEdgeLabel(label: string | undefined, maxChars = DEFAULT_MA
   return `${collapsed.slice(0, Math.max(1, maxChars - 1))}…`
 }
 
-/** Build a styled smoothstep arrow edge representing an image derivation/reference. */
+/** Build a styled edge representing an image derivation/reference or workflow link. */
 export function createDerivationEdge(
   sourceId: string,
   targetId: string,
   label?: string,
-  options?: { pending?: boolean },
-): Edge {
-  const formatted = formatEdgeLabel(label)
+  options?: { pending?: boolean; role?: CanvasEdgeRole | undefined },
+): Edge<CanvasEdgeData> {
   const pending = options?.pending === true
+  const role = options?.role
+  if (role !== undefined) {
+    // Workflow edges use clean cubic Bezier curves with no flowchart label boxes or arrowheads.
+    return {
+      id: `edge-${sourceId}->${targetId}`,
+      source: sourceId,
+      target: targetId,
+      type: 'default',
+      animated: pending,
+      className: `dsh-ig-rf-lineage-edge is-workflow is-${role}${pending ? ' is-pending' : ''}`,
+      data: { role },
+    }
+  }
+  const formatted = formatEdgeLabel(label)
+  const { className, color } = edgeStyleForRole(role, pending)
   return {
     id: `edge-${sourceId}->${targetId}`,
     source: sourceId,
     target: targetId,
     type: 'smoothstep',
     animated: pending,
-    className: pending ? 'dsh-ig-rf-lineage-edge is-pending' : 'dsh-ig-rf-lineage-edge',
+    className,
     markerEnd: {
       type: MarkerType.ArrowClosed,
       width: 16,
       height: 16,
-      color: LINEAGE_EDGE_COLOR,
+      color,
     },
     ...(formatted === undefined
       ? {}
@@ -70,21 +105,25 @@ export function nextDerivedPosition(
     existingEdges.filter(edge => edge.source === source.id).map(edge => edge.target),
   )
   const branchCount = existingTargets.size
-  if (branchCount === 0) {
-    return { x, y: Math.round(source.position.y) }
+  let y = Math.round(source.position.y)
+  if (branchCount > 0) {
+    const sameColumnBottom = existingNodes
+      .filter(node => existingTargets.has(node.id))
+      .reduce((maxBottom, node) => {
+        const h = node.measured?.height ?? node.height ?? childSize.h
+        return Math.max(maxBottom, node.position.y + h)
+      }, source.position.y - DERIVED_GAP_Y)
+    y = Math.round(
+      sameColumnBottom >= source.position.y
+        ? sameColumnBottom + DERIVED_GAP_Y
+        : source.position.y + branchCount * (childSize.h + DERIVED_GAP_Y),
+    )
   }
-  const sameColumnBottom = existingNodes
-    .filter(node => existingTargets.has(node.id))
-    .reduce((maxBottom, node) => {
-      const h = node.measured?.height ?? node.height ?? childSize.h
-      return Math.max(maxBottom, node.position.y + h)
-    }, source.position.y - DERIVED_GAP_Y)
-  const y = Math.round(
-    sameColumnBottom >= source.position.y
-      ? sameColumnBottom + DERIVED_GAP_Y
-      : source.position.y + branchCount * (childSize.h + DERIVED_GAP_Y),
-  )
-  return { x, y }
+  return avoidColumnCollision({ x, y }, childSize, existingNodes, {
+    excludeId: source.id,
+    gapX: 24,
+    gapY: DERIVED_GAP_Y,
+  })
 }
 
 /** Build missing lineage edges for landed images whose source attachment is already on canvas. */

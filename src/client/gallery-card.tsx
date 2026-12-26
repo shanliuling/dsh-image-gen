@@ -14,7 +14,7 @@ import { thumbUrlFor, videoUrl } from '../shared.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { copyImageBlob, createImageThumbnail, downloadBlobUrl } from './browser-image-utils.js'
 import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
-import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
+import { GalleryCanvasButton, GalleryVideoCanvasButton } from './tl/gallery-canvas-button.js'
 import type { DictKey } from './gallery-i18n.js'
 import type { UiLanguage } from './locale-language.js'
 import { fetchGalleryItemBlob, galleryDownloadName, shouldPrefetchOriginal } from './gallery-media.js'
@@ -367,7 +367,7 @@ export function GalleryClipGroup({ clips, t, onOpen, isManageMode, isSelected, o
 }
 
 export const GalleryVideoCard = memo(function GalleryVideoCard({
-  item, index, isManageMode, isSelected, t, actions, originals, onOpen, position,
+  lang, item, index, isManageMode, isSelected, t, actions, originals, onOpen, position,
 }: GalleryCardProps<GalleryVideo> & { originals?: number; onOpen?: () => void; position?: number }) {
   const [hovered, setHovered] = useState(false)
   const duration = Math.round(item.seconds)
@@ -396,6 +396,7 @@ export const GalleryVideoCard = memo(function GalleryVideoCard({
           {Math.floor(duration / 60)}:{String(duration % 60).padStart(2, '0')}
         </button>
         <div className="dsh-ig-card-toolbar">
+          {!isManageMode && <GalleryVideoCanvasButton item={item} lang={lang} className="dsh-ig-tool-btn" onToast={actions.toast} />}
           <a className="dsh-ig-tool-btn" title={t('downloadVideo')} href={src + '&download=1'} download onClick={e => e.stopPropagation()}>
             <Download size={13} />
           </a>

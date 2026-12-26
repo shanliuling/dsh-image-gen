@@ -1,6 +1,8 @@
 /**
  * React Flow custom node components for the infinite canvas:
- * ImageNode (with attachment rehydration, resize, ports, and erase/redraw actions),
+ * ImageNode (with attachment rehydration, version stack, draft/generating state,
+ * resize, ports, and erase/redraw/video actions),
+ * VideoNode & PromptNode (re-exported from canvas-workflow-nodes.tsx),
  * DrawNode (freehand vector strokes from perfect-freehand),
  * NoteNode (sticky note with inline double-click editing),
  * GeoNode (simple frame/ellipse annotation).
@@ -12,10 +14,14 @@ import {
   Copy,
   Download,
   Eraser,
+  ExternalLink,
   ImagePlus,
+  LoaderCircle,
   PencilLine,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
+import type { VideoAsset } from '../../shared.js'
 import { fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { renderStrokeSvgPath } from './canvas-stroke.js'
@@ -27,6 +33,7 @@ import type {
   CanvasNoteNode,
 } from './canvas-types.js'
 import type { MaskEditKind } from './canvas-erase-overlay.js'
+import { PromptNodeComponent, VideoNodeComponent } from './canvas-workflow-nodes.js'
 
 export interface CanvasNodeActions {
   lang: UiLanguage
@@ -40,6 +47,18 @@ export interface CanvasNodeActions {
   onDownloadImage(nodeId: string): void
   onDeleteNode(nodeId: string): void
   onUpdateNoteText(nodeId: string, text: string): void
+  onSwitchImageVersion(nodeId: string, index: number): void
+  onSwitchVideoVersion(nodeId: string, index: number): void
+  onExtractVideoFrame(nodeId: string, mode: 'tail' | 'current', chainNextVideo: boolean): void
+  onResumeVideo(nodeId: string): void
+  onOpenVideoInStudio?: ((asset: VideoAsset) => void) | undefined
+  onQuickCreateVideoFromImage(nodeId: string): void
+  onUpdatePromptNode(nodeId: string, patch: { title?: string | undefined; prompt?: string | undefined }): void
+  onSetPromptImage(nodeId: string, file: File): void
+  onClearPromptImage(nodeId: string): void
+  onOpenPromptImagePicker(nodeId: string): void
+  onCreatePromptFromImage(nodeId: string): void
+  resolveVideoPreviewFrames(nodeId: string): { firstSrc?: string | undefined; lastSrc?: string | undefined }
 }
 
 export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
@@ -51,6 +70,17 @@ export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
   onDownloadImage: () => {},
   onDeleteNode: () => {},
   onUpdateNoteText: () => {},
+  onSwitchImageVersion: () => {},
+  onSwitchVideoVersion: () => {},
+  onExtractVideoFrame: () => {},
+  onResumeVideo: () => {},
+  onQuickCreateVideoFromImage: () => {},
+  onUpdatePromptNode: () => {},
+  onSetPromptImage: () => {},
+  onClearPromptImage: () => {},
+  onOpenPromptImagePicker: () => {},
+  onCreatePromptFromImage: () => {},
+  resolveVideoPreviewFrames: () => ({}),
 })
 
 const PendingElapsedLabel: FC<{ startedAt: number; kind: 'erase' | 'redraw'; lang: UiLanguage }> = ({ startedAt, kind, lang }) => {
@@ -79,6 +109,9 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
     onCopyImage,
     onDownloadImage,
     onDeleteNode,
+    onSwitchImageVersion,
+    onQuickCreateVideoFromImage,
+    onCreatePromptFromImage,
   } = useContext(CanvasNodeActionsContext)
   const [resolvedSrc, setResolvedSrc] = useState(data.src)
 
@@ -138,19 +171,25 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
             </>
           )}
         </div>
-        <Handle type="source" position={Position.Right} className="dsh-ig-rf-handle" />
+        <Handle type="source" position={Position.Right} className="dsh-ig-rf-handle is-plus" />
       </div>
     )
   }
 
+  const isDraft = resolvedSrc.length === 0 && data.attachment === undefined && data.src.length === 0
+  const isGenerating = data.generating !== undefined && data.generating.error === undefined
   const isGif = data.attachment?.mediaType === 'image/gif' || data.src.startsWith('data:image/gif')
-  const showActions = selected && singleSelectedId === id && data.locked !== true
+  const showActions = selected && singleSelectedId === id && data.locked !== true && !isDraft
   const canEdit = !isGif && editTarget !== undefined && editTarget.profile.supportsEditing
   const canSendToVideo = !isGif && data.attachment !== undefined && onSendToVideo !== undefined
+  const versions = data.versions ?? []
+  const activeVersionIndex = data.activeVersion ?? Math.max(0, versions.length - 1)
+  const displayTitle = data.title ?? data.name
 
   const eraseLabel = pickLocaleText(lang, { zh: '擦除', en: 'Erase', fr: 'Effacer', ru: 'Стереть' })
   const redrawLabel = pickLocaleText(lang, { zh: '局部重绘', en: 'Redraw', fr: 'Redessiner', ru: 'Перерисовать' })
-  const videoLabel = pickLocaleText(lang, { zh: '转视频', en: 'To Video', fr: 'En vidéo', ru: 'В видео' })
+  const videoLabel = pickLocaleText(lang, { zh: '做视频', en: 'To Video', fr: 'En vidéo', ru: 'В видео' })
+  const studioVideoLabel = pickLocaleText(lang, { zh: '去视频工坊', en: 'Video Studio' })
   const editStudioLabel = pickLocaleText(lang, { zh: '发去图生图', en: 'Send to Image Edit' })
   const copyLabel = pickLocaleText(lang, { zh: '复制原图', en: 'Copy image' })
   const downloadLabel = pickLocaleText(lang, { zh: '下载原图', en: 'Download image' })
@@ -163,17 +202,38 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
   const deleteLabel = pickLocaleText(lang, { zh: '删除', en: 'Delete', fr: 'Supprimer', ru: 'Удалить' })
 
   return (
-    <div className={`dsh-ig-rf-node dsh-ig-rf-image-node${selected ? ' is-selected' : ''}`}>
+    <div className={`dsh-ig-rf-node dsh-ig-rf-image-node${selected ? ' is-selected' : ''}${isDraft ? ' is-draft' : ''}`}>
       <NodeResizer isVisible={selected} keepAspectRatio minWidth={48} minHeight={48} lineClassName="dsh-ig-rf-resizer-line" handleClassName="dsh-ig-rf-resizer-handle" />
       <Handle type="target" position={Position.Left} className="dsh-ig-rf-handle" />
-      {resolvedSrc.length > 0 ? (
-        <img src={resolvedSrc} alt={data.name ?? ''} draggable={false} />
-      ) : (
-        <div className="dsh-ig-rf-image-placeholder">{pickLocaleText(lang, { zh: '加载中…', en: 'Loading…' })}</div>
+
+      {/* Minimal top floating meta chip + version pills */}
+      {(displayTitle || versions.length > 1) && (
+        <div className="dsh-ig-rf-node-meta">
+          <div className="dsh-ig-rf-node-meta-left">
+            <span className="dsh-ig-rf-node-title" title={displayTitle ?? ''}>{displayTitle ?? ''}</span>
+          </div>
+          {versions.length > 1 && (
+            <div className="dsh-ig-rf-node-meta-right nodrag nopan" onPointerDown={e => e.stopPropagation()}>
+              <div className="dsh-ig-rf-version-pills">
+                {versions.map((ver, idx) => (
+                  <button
+                    key={`${ver.createdAt}-${idx}`}
+                    type="button"
+                    className={idx === activeVersionIndex ? 'is-active' : ''}
+                    onClick={() => onSwitchImageVersion(id, idx)}
+                  >
+                    v{idx + 1}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
-      <Handle type="source" position={Position.Right} className="dsh-ig-rf-handle" />
+
+      {/* Quick actions bar positioned above the card so it never collides with bottom capsule */}
       {showActions && (
-        <div className="dsh-ig-rf-node-actions nodrag nopan" onPointerDown={e => e.stopPropagation()}>
+        <div className="dsh-ig-rf-node-actions is-above nodrag nopan" onPointerDown={e => e.stopPropagation()}>
           <button
             type="button"
             disabled={!canEdit}
@@ -190,16 +250,35 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
           >
             <PencilLine size={12} /><span>{redrawLabel}</span>
           </button>
-          {canSendToVideo && (
+          {!isGif && (
             <button
               type="button"
-              title={videoLabel}
-              onClick={() => onSendToVideo(id)}
+              title={pickLocaleText(lang, { zh: '设为可复用的角色 / 风格卡', en: 'Use as character / style card' })}
+              onClick={() => onCreatePromptFromImage(id)}
+            >
+              <Sparkles size={12} /><span>{pickLocaleText(lang, { zh: '设为角色卡', en: 'As Card' })}</span>
+            </button>
+          )}
+          {!isGif && (
+            <button
+              type="button"
+              title={pickLocaleText(lang, { zh: '在画布中以此图为首帧创建视频节点', en: 'Create video node with this first frame' })}
+              onClick={() => onQuickCreateVideoFromImage(id)}
             >
               <Clapperboard size={12} /><span>{videoLabel}</span>
             </button>
           )}
           <span className="dsh-ig-rf-actions-sep" />
+          {canSendToVideo && (
+            <button
+              type="button"
+              title={studioVideoLabel}
+              aria-label={studioVideoLabel}
+              onClick={() => onSendToVideo(id)}
+            >
+              <ExternalLink size={12} />
+            </button>
+          )}
           {onSendToStudioEdit !== undefined && !isGif && (
             <button
               type="button"
@@ -236,6 +315,35 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
           </button>
         </div>
       )}
+
+      {isDraft ? (
+        <div className="dsh-ig-rf-image-draft">
+          <ImagePlus size={22} />
+          <span>
+            {data.prompt && data.prompt.trim().length > 0
+              ? data.prompt
+              : pickLocaleText(lang, { zh: '选中后在底部输入提示词生成图片', en: 'Select and enter prompt below' })}
+          </span>
+        </div>
+      ) : resolvedSrc.length > 0 ? (
+        <img src={resolvedSrc} alt={data.name ?? ''} draggable={false} />
+      ) : (
+        <div className="dsh-ig-rf-image-placeholder">{pickLocaleText(lang, { zh: '加载中…', en: 'Loading…' })}</div>
+      )}
+
+      {isGenerating && (
+        <div className="dsh-ig-rf-image-gen-overlay">
+          <LoaderCircle className="dsh-ig-spin" size={20} />
+          <span>{pickLocaleText(lang, { zh: '正在生成…', en: 'Generating…' })}</span>
+        </div>
+      )}
+      {!isGenerating && data.generating?.error !== undefined && (
+        <div className="dsh-ig-rf-image-gen-error" title={data.generating.error}>
+          {data.generating.error}
+        </div>
+      )}
+
+      <Handle type="source" position={Position.Right} className="dsh-ig-rf-handle is-plus" />
     </div>
   )
 })
@@ -305,6 +413,8 @@ const GeoNodeComponent: FC<NodeProps<CanvasGeoNode>> = memo(({ data, selected })
 
 export const CANVAS_NODE_TYPES: NodeTypes = {
   image: ImageNodeComponent,
+  video: VideoNodeComponent,
+  prompt: PromptNodeComponent,
   draw: DrawNodeComponent,
   note: NoteNodeComponent,
   geo: GeoNodeComponent,

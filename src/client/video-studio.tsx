@@ -1,6 +1,6 @@
 import type { UiLanguage } from './locale-language.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, ChevronDown, Clapperboard, Copy, Download, Film, Layers, LoaderCircle, Play, RefreshCw, Sparkles, PanelsTopLeft, ArrowLeft, RotateCw } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clapperboard, Copy, Download, Film, Frame, Layers, LoaderCircle, Play, RefreshCw, Sparkles, PanelsTopLeft, ArrowLeft, RotateCw } from 'lucide-react'
 import { IMPORT_ROUTE, imageUrlFor, previewUrlFor, thumbUrlFor, VIDEO_RATIOS, videoUrl, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioTask } from '../shared.js'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { running, studioEntries, studioSelection, useStudioVideos, planRequest, usePlanStatus, videoInputFromAsset, videoRequest } from './video-studio-state.js'
@@ -12,6 +12,7 @@ import { durationRange, inputError, sameShot, splitDuration, totalSeconds, type 
 import { videoCapability } from '../video-capabilities.js'
 import { lintStoryboard } from '../video-lint.js'
 import { DurationPicker, ShotBoard, repartition, type ShotFrames } from './video-board.js'
+import { buildInitialFramesDraft } from './canvas/canvas-video-workflow.js'
 
 type Slot = 'reference' | 'firstFrame' | 'lastFrame'
 type ModeId = 'text' | 'first' | 'first-last' | 'reference'
@@ -31,11 +32,13 @@ function Elapsed({ task }: { task: VideoStudioTask }) {
 interface StudioProps {
   lang: UiLanguage
   initialImage?: VideoStudioInput['reference']
+  initialFrames?: ImageAttachmentRef[] | undefined
   initialPrompt?: string
   initialSource?: { asset: VideoHistoryAsset; parentId?: string }
   workspaceId?: string | undefined
   initialPlan?: VideoPlan
   onReturn?: ((plan?: VideoPlan) => void) | undefined
+  onSendFrameToCanvas?: ((attachment: ImageAttachmentRef, prompt: string) => void) | undefined
 }
 
 function localDraft(key: string, fallback: VideoStudioInput): VideoStudioInput {
@@ -47,16 +50,18 @@ function localDraft(key: string, fallback: VideoStudioInput): VideoStudioInput {
   return fallback
 }
 
-export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSource, workspaceId, initialPlan, onReturn }: StudioProps) {
+export function VideoStudio({ lang, initialImage, initialFrames, initialPrompt = '', initialSource, workspaceId, initialPlan, onReturn, onSendFrameToCanvas }: StudioProps) {
   const zh = lang === 'zh'
   const { items, tasks, channels, defaultSource, error, reload } = useStudioVideos(zh)
   const storageKey = 'dsh-ig-video-draft:' + (workspaceId ?? 'local')
   const destination = workspaceId ? { workspaceId } : {}
   const empty = { prompt: initialPrompt, size: '9:16', ...destination }
   const [previous, setPrevious] = useState<{ draft: VideoStudioInput; plan?: VideoPlan | undefined } | undefined>(() =>
-    initialSource || initialImage ? { draft: localDraft(storageKey, empty) } : undefined)
+    initialSource || initialImage || (initialFrames && initialFrames.length > 0) ? { draft: localDraft(storageKey, empty) } : undefined)
   const [draft, update] = useState<VideoStudioInput>(() => initialPlan?.input ?? (initialImage
     ? { ...empty, reference: initialImage, provider: 'google', size: initialImage.width >= initialImage.height ? '16:9' : '9:16' }
+    : initialFrames && initialFrames.length > 0
+    ? buildInitialFramesDraft(initialFrames, workspaceId)
     : initialSource
     ? { ...videoInputFromAsset(initialSource.asset), ...destination }
     : initialPrompt || onReturn ? empty : localDraft(storageKey, empty)))
@@ -77,6 +82,7 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
   const draftRef = useRef<VideoStudioInput>(draft)
   const editor = useRef<HTMLTextAreaElement>(null)
   const referenceInput = useRef<HTMLInputElement>(null)
+  const videoElRef = useRef<HTMLVideoElement | null>(null)
   const preferred = draft.provider ? draft.provider === 'openai-compat' ? 'openai-compat:' + draft.channel : draft.provider : defaultSource
   const current = preferred ? channels?.find(c => c.id === preferred) : channels?.length === 1 ? channels[0] : undefined
   const range = durationRange(current?.provider, current?.model)
@@ -476,11 +482,33 @@ export function VideoStudio({ lang, initialImage, initialPrompt = '', initialSou
           {asset && !onReturn ? <button type="button" disabled={submitting} onClick={() => reuseSettings(asset)}>
             <Copy size={14} />{zh ? '复用设置' : 'Reuse settings'}</button>
             : clip && <button type="button" onClick={() => usePrompt(previewPrompt)}><Copy size={14} />{zh ? '复用提示词' : 'Use prompt'}</button>}
+          {asset && onSendFrameToCanvas !== undefined && (
+            <button
+              type="button"
+              disabled={referenceBusy}
+              onClick={() => {
+                if (referenceBusy || lock.current) return
+                lock.current = true
+                setReferenceBusy(true)
+                setFailure('')
+                const atSeconds = videoElRef.current && Number.isFinite(videoElRef.current.currentTime) && videoElRef.current.currentTime > 0.05
+                  ? videoElRef.current.currentTime
+                  : undefined
+                void grabVideoFrame(videoUrl(asset.id), atSeconds)
+                  .then(({ blob }) => uploadImage(new File([blob], `frame-${asset.id}.jpg`, { type: blob.type || 'image/jpeg' })))
+                  .then(attachment => onSendFrameToCanvas(attachment, asset.prompt))
+                  .catch(cause => setFailure(frameFailure(cause)))
+                  .finally(() => { setReferenceBusy(false); lock.current = false })
+              }}
+            >
+              <Frame size={14} />{zh ? '抽帧到画布' : 'Frame to canvas'}
+            </button>
+          )}
           {asset && <a href={videoUrl(asset.id) + '&download=1'} download={'video-' + asset.id + '.mp4'}><Download size={15} />{zh ? '下载' : 'Download'}</a>}
         </header>
         <div className="ig-vs-stage">
           {showReference ? <img key={image!.attachmentId} className="ig-vs-still" src={previewUrlFor(image!)} onError={e => fallbackImage(e.currentTarget)} alt={zh ? '视频参考图' : 'Video reference'} />
-            : asset ? <video key={asset.id} src={videoUrl(asset.id)} controls playsInline preload="metadata" aria-label={asset.prompt} onError={() => setBroken(asset.id)} />
+            : asset ? <video ref={videoElRef} key={asset.id} src={videoUrl(asset.id)} controls playsInline preload="metadata" aria-label={asset.prompt} onError={() => setBroken(asset.id)} />
             : task ? <div className="ig-vs-message" role="status">
               {running(task) ? <LoaderCircle className="ig-vs-spin" size={34} /> : <AlertCircle size={34} />}
               <strong>{states[task.status]} {task.progress !== undefined && task.progress + '%'} · {running(task) ? <Elapsed key={task.task_id} task={task} /> : task.elapsed_seconds + 's'}</strong>

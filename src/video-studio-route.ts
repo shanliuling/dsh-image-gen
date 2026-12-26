@@ -1,15 +1,17 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Config } from './config.js'
 import { redactSecrets } from './redact.js'
-import { VIDEO_PROVIDERS, VIDEO_RATIOS, type VideoProvider, type VideoStudioInput, type VideoStudioTask } from './shared.js'
+import { VIDEO_PROVIDERS, VIDEO_RATIOS, type VideoAsset, type VideoProvider, type VideoStudioInput, type VideoStudioTask } from './shared.js'
 import { json, jsonError, readBody, sameOrigin } from './studio-route.js'
 import { getDshWorkspacesFull } from './workspace-save.js'
 import { selectVideoSource, videoSources, videoKey } from './video-sources.js'
-import { videoGalleryHistory, videoHistory } from './video-store.js'
+import { mergeVideos } from './video-film.js'
+import { readVideo, videoGalleryHistory, videoHistory } from './video-store.js'
 import { listPending, type PendingClip } from './video-pending.js'
 import { customVideoProtocolCapabilities } from './custom-video-protocol.js'
-import { prepareVideo, resumeVideo, snapshot, videoTasks, type VideoTask } from './video-tools.js'
+import { prepareVideo, resumeVideo, snapshot, videoTasks, videoTarget, type VideoTask } from './video-tools.js'
 import { STUDIO_OWNER as OWNER, type VideoPlans, type PlanAction } from './video-plans.js'
 
 
@@ -95,6 +97,71 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
         if (!job) return jsonError(res, 404, 'Nothing is left to finish for this task.')
         return json(res, 202, describe(job))
       } catch (err) { return jsonError(res, 400, redactSecrets((err as Error).message)) }
+    }
+    if (query.has('merge')) {
+      if (req.method !== 'POST') return jsonError(res, 405, 'method-not-allowed')
+      if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') return jsonError(res, 415, 'expected-json')
+      let parsed: { clipIds?: unknown; title?: unknown; workspaceId?: unknown }
+      try {
+        const raw: unknown = JSON.parse(await readBody(req, 64 * 1024))
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid merge payload')
+        parsed = raw as { clipIds?: unknown; title?: unknown; workspaceId?: unknown }
+      } catch {
+        return jsonError(res, 400, 'Invalid merge request')
+      }
+      const idPattern = /^[a-zA-Z0-9_-]{8,128}$/
+      const rawIds = parsed.clipIds
+      if (!Array.isArray(rawIds) || rawIds.length < 2 || rawIds.length > 32) {
+        return jsonError(res, 400, 'Select 2 to 32 videos to merge')
+      }
+      const clipIds: string[] = []
+      for (const value of rawIds) {
+        if (typeof value !== 'string' || !idPattern.test(value)) {
+          return jsonError(res, 400, 'Invalid video clip ID')
+        }
+        clipIds.push(value)
+      }
+      if (new Set(clipIds).size !== clipIds.length) {
+        return jsonError(res, 400, 'Duplicate video clip IDs are not allowed')
+      }
+      const rawTitle = typeof parsed.title === 'string' ? parsed.title.trim() : ''
+      const title = rawTitle.length > 0 ? rawTitle.slice(0, 150) : 'Canvas merged film'
+      if (rawTitle.length > 150) {
+        return jsonError(res, 400, 'Title must be 150 characters or fewer')
+      }
+      const workspaceId = typeof parsed.workspaceId === 'string' && parsed.workspaceId.trim().length > 0
+        ? parsed.workspaceId.trim()
+        : undefined
+      if (workspaceId !== undefined && workspaceId.length > 512) {
+        return jsonError(res, 400, 'Invalid workspace')
+      }
+      const abort = new AbortController()
+      const onClose = (): void => { if (!res.writableEnded) abort.abort() }
+      req.once('close', onClose)
+      try {
+        const workspace = workspaceId
+          ? (await getDshWorkspacesFull()).find(ws => ws.workspaceId === workspaceId)
+          : undefined
+        if (workspaceId && !workspace) return jsonError(res, 400, 'Workspace unavailable. Refresh the workbench.')
+        const clips: VideoAsset[] = []
+        const missing: string[] = []
+        for (const clipId of clipIds) {
+          const stored = await readVideo(clipId)
+          if (stored?.asset) clips.push(stored.asset)
+          else missing.push(clipId)
+        }
+        if (missing.length > 0) {
+          return jsonError(res, 400, `Missing video clips: ${missing.join(', ')}`)
+        }
+        const id = randomUUID()
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)])
+        const record = await mergeVideos(ctx, { id, title }, OWNER, clips, signal, videoTarget(current(), id, workspace?.path))
+        return json(res, 200, { film: record.asset, clips, ...(record.savedTo ? { savedTo: record.savedTo } : {}) })
+      } catch (err) {
+        return jsonError(res, 400, redactSecrets((err as Error).message))
+      } finally {
+        req.off('close', onClose)
+      }
     }
     if (req.method === 'GET') {
       try {
