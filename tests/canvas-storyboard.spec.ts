@@ -56,10 +56,22 @@ describe('compileStoryboardToMutations', () => {
       },
     )
 
-    expect(compiled.createdNodeCount).toBe(6) // 1 style + 2 first frames + 1 end frame + 2 videos
+    expect(compiled.sectionNodeId).toBe('agent-sec-t1')
+    expect(compiled.createdNodeCount).toBe(7) // 1 section + 1 style + 2 first frames + 1 end frame + 2 videos
     expect(compiled.createdEdgeCount).toBe(9) // 1->s1img, 1->s1vid, 1->s2img, 1->s2end, 1->s2vid, s1img->s2img, s1img->s1vid, s2img->s2vid, s2end->s2vid
     expect(compiled.ops.at(-2)).toEqual({ op: 'auto_layout' })
     expect(compiled.ops.at(-1)?.op).toBe('focus_nodes')
+
+    const flat = compileStoryboardToMutations(
+      {
+        title: 'Flat',
+        wrap_in_section: false,
+        shots: [{ ref_id: 's1', title: 'Shot 1', image_prompt: 'sky', video_prompt: 'pan' }],
+      },
+      { idPrefix: 'flat1' },
+    )
+    expect(flat.sectionNodeId).toBeUndefined()
+    expect(flat.createdNodeCount).toBe(2)
   })
 
   it('rejects invalid refs, cycles, missing attachments, and oversized shot lists', () => {
@@ -108,7 +120,7 @@ describe('applyCanvasMutationBatch', () => {
     const result = applyCanvasMutationBatch({ nodes: [], edges: [] }, batch, { lang: 'zh' })
     expect(result.changed).toBe(true)
     expect(result.skippedOps).toEqual([])
-    expect(result.nodes).toHaveLength(5)
+    expect(result.nodes).toHaveLength(6) // 1 section + 1 style + 2 keyframes + 2 videos
     expect(result.edges).toHaveLength(7)
     expect(result.rehydrateNodeIds).toEqual([compiled.nodeIdsByRef.hero?.promptNodeId])
 
@@ -118,10 +130,11 @@ describe('applyCanvasMutationBatch', () => {
       if (node.type === 'image') expect(node.data.generating).toBeUndefined()
     }
 
-    // Auto-layout must leave zero overlapping nodes.
-    for (let i = 0; i < result.nodes.length; i++) {
-      for (let j = i + 1; j < result.nodes.length; j++) {
-        expect(rectsOverlap(nodeLayoutRect(result.nodes[i]!), nodeLayoutRect(result.nodes[j]!), 8, 8)).toBe(false)
+    // Auto-layout must leave zero overlapping non-section nodes, enclosed by the storyboard section.
+    const innerNodes = result.nodes.filter(n => n.type !== 'section')
+    for (let i = 0; i < innerNodes.length; i++) {
+      for (let j = i + 1; j < innerNodes.length; j++) {
+        expect(rectsOverlap(nodeLayoutRect(innerNodes[i]!), nodeLayoutRect(innerNodes[j]!), 8, 8)).toBe(false)
       }
     }
   })

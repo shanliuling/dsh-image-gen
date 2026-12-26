@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { exportSelectionPreview } from '../src/client/canvas/canvas-export.js'
 import { CANVAS_SYNC_HEARTBEAT_MS, startCanvasSync, type CanvasSyncSource } from '../src/client/canvas/canvas-sync.js'
 import type { CanvasImageNode, CanvasNode } from '../src/client/canvas/canvas-types.js'
-import { CANVAS_STATE_ROUTE } from '../src/shared.js'
+import { CANVAS_ASSET_ROUTE, CANVAS_STATE_ROUTE } from '../src/shared.js'
 
 vi.mock('../src/client/canvas/canvas-export.js', async original => ({
   ...await original<typeof import('../src/client/canvas/canvas-export.js')>(),
@@ -218,6 +218,210 @@ describe('React Flow canvas selection sync', () => {
       expect.objectContaining({ id: 'style-1', kind: 'prompt', name: 'Cyber Hero', hasImage: true }),
       expect.objectContaining({ id: 'vid-1', kind: 'video', name: 'Shot 1', status: 'idle', ratio: '16:9', seconds: '5', stale: true }),
     ])
+    stop()
+  })
+
+  it('succeeds without upload errors when selecting empty draft image nodes and section nodes', async () => {
+    vi.useFakeTimers()
+    const nodes: CanvasNode[] = [
+      {
+        id: 'sec-1',
+        type: 'section',
+        position: { x: 0, y: 0 },
+        width: 640,
+        height: 360,
+        selected: true,
+        data: { kind: 'section', title: 'Tokyo Storyboard', color: 'blue' },
+      },
+      {
+        id: 'draft-img-1',
+        type: 'image',
+        position: { x: 40, y: 60 },
+        width: 320,
+        height: 180,
+        selected: true,
+        data: {
+          kind: 'image',
+          sectionId: 'sec-1',
+          src: '',
+          title: 'Shot 1 · First Frame',
+          ratio: '16:9',
+          naturalWidth: 320,
+          naturalHeight: 180,
+          prompt: 'neon street rain',
+        },
+      },
+    ]
+    const statuses: Array<{ phase: string; error?: string }> = []
+    const pushes: Array<Record<string, unknown>> = []
+    let postAssetUploads = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === CANVAS_STATE_ROUTE) {
+        pushes.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return Response.json({ ok: true })
+      }
+      if (url === CANVAS_ASSET_ROUTE && init?.method === 'POST') {
+        postAssetUploads += 1
+        return Response.json({ error: 'should-not-upload-empty-draft' }, { status: 400 })
+      }
+      return Response.json({ maxImageBytes: 5_000_000, known: true })
+    }))
+
+    const stop = startCanvasSync({
+      id: 'rf-draft-sel',
+      getNodes: () => nodes,
+      getSelectedNodes: () => nodes.filter(n => n.selected === true),
+      subscribe: () => () => {},
+    }, status => statuses.push(status))
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(postAssetUploads).toBe(0)
+    expect(statuses.some(s => s.phase === 'error')).toBe(false)
+    const ready = pushes.findLast(p => p.selectionStatus === 'ready')
+    expect(ready).toBeDefined()
+    expect(ready?.selectionImage).toBe('data:image/jpeg;base64,AQID')
+    stop()
+  })
+
+  it('reuses valid host attachment refs directly and falls back to inline data.src if an older attachment 404s', async () => {
+    vi.useFakeTimers()
+    const liveAttachment = {
+      attachmentId: 'sha256:live-host-img',
+      mediaType: 'image/png' as const,
+      bytes: 120,
+      width: 1024,
+      height: 1024,
+    }
+    const staleAttachment = {
+      attachmentId: 'sha256:expired-session-img',
+      mediaType: 'image/png' as const,
+      bytes: 120,
+      width: 1024,
+      height: 1024,
+    }
+    const nodes: CanvasNode[] = [
+      {
+        id: 'img-live',
+        type: 'image',
+        position: { x: 0, y: 0 },
+        width: 320,
+        height: 180,
+        selected: true,
+        data: {
+          kind: 'image',
+          src: 'data:image/png;base64,AQID',
+          attachment: liveAttachment,
+          attachmentId: liveAttachment.attachmentId,
+          naturalWidth: 1024,
+          naturalHeight: 1024,
+        },
+      },
+      {
+        id: 'img-stale-ref',
+        type: 'image',
+        position: { x: 360, y: 0 },
+        width: 320,
+        height: 180,
+        selected: true,
+        data: {
+          kind: 'image',
+          src: 'data:image/png;base64,BAUG',
+          attachment: staleAttachment,
+          attachmentId: staleAttachment.attachmentId,
+          naturalWidth: 1024,
+          naturalHeight: 1024,
+        },
+      },
+    ]
+
+    let postUploads = 0
+    const pushes: Array<{ selectionStatus?: string; selection?: { items?: Array<{ id?: string; attachment?: { attachmentId: string } }> } }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('data:')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { headers: { 'content-type': '' } })
+      }
+      if (url.includes('/image?ref=')) {
+        // First image is alive on host; second image 404s so it must fall back to data.src + /canvas-asset.
+        if (postUploads === 0 && !url.includes('expired')) {
+          // decode base64url to check which attachment is requested
+          const refParam = new URL(url, 'http://localhost').searchParams.get('ref') ?? ''
+          const padded = refParam.replace(/-/g, '+').replace(/_/g, '/')
+          const json = Buffer.from(padded, 'base64').toString('utf8')
+          if (json.includes('sha256:live-host-img')) {
+            return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } })
+          }
+        }
+        return new Response('not found', { status: 404 })
+      }
+      if (url === CANVAS_STATE_ROUTE) {
+        pushes.push(JSON.parse(String(init?.body)) as typeof pushes[number])
+        return Response.json({ ok: true })
+      }
+      if (url === CANVAS_ASSET_ROUTE && init?.method === 'POST') {
+        postUploads += 1
+        return Response.json({
+          attachment: { attachmentId: 'sha256:healed-from-src', mediaType: 'image/png', bytes: 4, width: 1024, height: 1024 },
+        })
+      }
+      return Response.json({ maxImageBytes: 5_000_000, known: true })
+    }))
+
+    const stop = startCanvasSync({
+      id: 'rf-fallback',
+      getNodes: () => nodes,
+      getSelectedNodes: () => nodes,
+      subscribe: () => () => {},
+    })
+    await vi.advanceTimersByTimeAsync(2000)
+    // Only the stale attachment required a POST upload; the live attachment was reused directly!
+    expect(postUploads).toBe(1)
+    const ready = pushes.findLast(p => p.selectionStatus === 'ready')
+    expect(ready?.selection?.items?.map(i => i.attachment?.attachmentId)).toEqual([
+      'sha256:live-host-img',
+      'sha256:healed-from-src',
+    ])
+    stop()
+  })
+
+  it('gracefully falls back to legacy payload shape when an un-restarted host returns HTTP 400', async () => {
+    vi.useFakeTimers()
+    const nodes: CanvasNode[] = [
+      {
+        id: 'vid-1',
+        type: 'video',
+        position: { x: 0, y: 0 },
+        width: 340,
+        height: 208,
+        selected: true,
+        data: { kind: 'video', title: 'Shot 1', prompt: 'pan', size: '16:9', status: 'idle' },
+      },
+    ]
+    const statuses: Array<{ phase: string; error?: string }> = []
+    const postedBodies: Array<Record<string, unknown>> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === CANVAS_STATE_ROUTE && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        postedBodies.push(body)
+        // Simulate older host rejecting new `edges` / `kind: 'video'` fields with 400:
+        if ('edges' in body) return Response.json({ error: 'invalid-canvas-state' }, { status: 400 })
+        return Response.json({ ok: true })
+      }
+      return Response.json({ maxImageBytes: 5_000_000, known: true })
+    }))
+
+    const stop = startCanvasSync({
+      id: 'rf-legacy-host',
+      getNodes: () => nodes,
+      getSelectedNodes: () => nodes,
+      getEdges: () => [],
+      getWorkspaceId: () => 'ws-1',
+      subscribe: () => () => {},
+    }, s => statuses.push(s))
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(statuses.some(s => s.phase === 'error')).toBe(false)
+    expect(statuses.at(-1)?.phase).toBe('ready')
+    expect(postedBodies.some(b => !('edges' in b))).toBe(true)
     stop()
   })
 })

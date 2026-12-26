@@ -31,9 +31,17 @@ import type {
   CanvasGeoNode,
   CanvasImageNode,
   CanvasNoteNode,
+  CanvasSectionColor,
 } from './canvas-types.js'
 import type { MaskEditKind } from './canvas-erase-overlay.js'
+import { SectionNodeComponent } from './canvas-section-node.js'
 import { PromptNodeComponent, VideoNodeComponent } from './canvas-workflow-nodes.js'
+
+export interface CanvasSectionStats {
+  memberCount: number
+  draftImageCount: number
+  readyVideoCount: number
+}
 
 export interface CanvasNodeActions {
   lang: UiLanguage
@@ -59,6 +67,11 @@ export interface CanvasNodeActions {
   onOpenPromptImagePicker(nodeId: string): void
   onCreatePromptFromImage(nodeId: string): void
   resolveVideoPreviewFrames(nodeId: string): { firstSrc?: string | undefined; lastSrc?: string | undefined }
+  getSectionStats(sectionId: string): CanvasSectionStats
+  onUpdateSectionNode(sectionId: string, patch: { title?: string | undefined; color?: CanvasSectionColor | undefined }): void
+  onAutoLayoutSection(sectionId: string): void
+  onOpenSectionBatchModal(sectionId: string, mode: 'images' | 'videos'): void
+  onDissolveSection(sectionId: string): void
 }
 
 export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
@@ -81,6 +94,11 @@ export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
   onOpenPromptImagePicker: () => {},
   onCreatePromptFromImage: () => {},
   resolveVideoPreviewFrames: () => ({}),
+  getSectionStats: () => ({ memberCount: 0, draftImageCount: 0, readyVideoCount: 0 }),
+  onUpdateSectionNode: () => {},
+  onAutoLayoutSection: () => {},
+  onOpenSectionBatchModal: () => {},
+  onDissolveSection: () => {},
 })
 
 const PendingElapsedLabel: FC<{ startedAt: number; kind: 'erase' | 'redraw'; lang: UiLanguage }> = ({ startedAt, kind, lang }) => {
@@ -415,6 +433,7 @@ export const CANVAS_NODE_TYPES: NodeTypes = {
   image: ImageNodeComponent,
   video: VideoNodeComponent,
   prompt: PromptNodeComponent,
+  section: SectionNodeComponent,
   draw: DrawNodeComponent,
   note: NoteNodeComponent,
   geo: GeoNodeComponent,

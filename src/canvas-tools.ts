@@ -17,9 +17,11 @@ import {
   CANVAS_MAX_MUTATION_OPS,
   CANVAS_MAX_MUTATION_PROMPT_CHARS,
   CANVAS_MAX_NODE_ID_CHARS,
+  CANVAS_SECTION_COLORS,
   type CanvasEdgeSummary,
   type CanvasMutationOp,
   type CanvasNodeSummary,
+  type CanvasSectionColor,
 } from './shared.js'
 import type { CanvasMutationQueue } from './canvas-mutations.js'
 import type { CanvasMirror, CanvasMirrorEntry, CanvasSelectionImage } from './canvas-state.js'
@@ -102,6 +104,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
       ratio: { type: 'string' },
       seconds: { type: 'string' },
       hasImage: { type: 'boolean' },
+      sectionId: { type: 'string' },
     },
   } as const
 
@@ -191,9 +194,11 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
     name: 'layout_canvas_storyboard',
     description: 'Lay out a complete DRAFT storyboard directly on the open image-gen workbench infinite canvas: character/style prompt cards, keyframe image drafts (with optional end frames), video shot drafts, semantic workflow edges (style/reference/first/last), and automatic topological layout. STRICTLY DRAFT-ONLY: never triggers paid image or video generation. After laying out, summarize the shots and invite the user to review/edit prompts on the canvas and click generate manually. Requires the Infinite Canvas tab to be open (fails fast if disconnected).',
     parameters: {
-      title: { type: 'string', description: 'Optional storyboard title.' },
+      title: { type: 'string', description: 'Optional storyboard title (also used as the workspace section header).' },
       ratio: { type: 'string', enum: [...SUPPORTED_STORYBOARD_RATIOS], description: 'Default aspect ratio for draft image and video nodes (default 16:9).' },
       auto_layout: { type: 'boolean', description: 'Run topological auto-layout after inserting nodes and edges (default true).' },
+      wrap_in_section: { type: 'boolean', description: 'Wrap the newly created storyboard in a dedicated workspace section so multiple video workflows stay separated on the same canvas (default true).' },
+      section_color: { type: 'string', enum: [...CANVAS_SECTION_COLORS], description: 'Optional visual accent color for the storyboard section.' },
       characters: {
         type: 'array',
         description: 'Optional reusable character/style reference cards (max 8).',
@@ -337,8 +342,8 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
           additionalProperties: false,
           properties: {
             op: { type: 'string', required: true, enum: ['add_node', 'update_node', 'connect', 'disconnect', 'remove_nodes', 'auto_layout', 'focus_nodes'] },
-            temp_id: { type: 'string', description: 'add_node only: local ID usable by later connect/focus ops in the same call.' },
-            node_type: { type: 'string', enum: ['prompt', 'image', 'video', 'note'], description: 'add_node only.' },
+            temp_id: { type: 'string', description: 'add_node only: local ID usable by later connect/focus/section_id ops in the same call.' },
+            node_type: { type: 'string', enum: ['prompt', 'image', 'video', 'note', 'section'], description: 'add_node only.' },
             node_id: { type: 'string', description: 'update_node only: existing node ID from canvas_state.' },
             title: { type: 'string', description: 'add_node / update_node: short node title.' },
             prompt: { type: 'string', description: 'add_node / update_node: prompt text for prompt/image/video nodes.' },
@@ -346,6 +351,8 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
             ratio: { type: 'string', enum: [...SUPPORTED_STORYBOARD_RATIOS], description: 'add_node / update_node: aspect ratio for image/video nodes.' },
             seconds: { type: 'integer', description: 'add_node / update_node: planned duration (1-30) for video nodes.' },
             bg_color: { type: 'string', description: 'add_node (note only): hex background color.' },
+            section_id: { type: 'string', description: 'add_node / update_node / auto_layout: enclosing workspace section ID (or temp_id). Pass empty string on update_node to detach from section.' },
+            color: { type: 'string', enum: [...CANVAS_SECTION_COLORS], description: 'add_node / update_node (section only): section accent color.' },
             source_attachment_id: { type: 'string', description: 'add_node only: bind an existing conversation or canvas image attachment.' },
             source_id: { type: 'string', description: 'connect / disconnect: source node ID (or temp_id).' },
             target_id: { type: 'string', description: 'connect / disconnect: target node ID (or temp_id).' },
@@ -460,7 +467,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
 interface CanvasMutateOpArg {
   op: CanvasMutationOp['op']
   temp_id?: string
-  node_type?: 'prompt' | 'image' | 'video' | 'note'
+  node_type?: 'prompt' | 'image' | 'video' | 'note' | 'section'
   node_id?: string
   title?: string
   prompt?: string
@@ -468,6 +475,8 @@ interface CanvasMutateOpArg {
   ratio?: string
   seconds?: number
   bg_color?: string
+  section_id?: string
+  color?: string
   source_attachment_id?: string
   source_id?: string
   target_id?: string
@@ -504,8 +513,14 @@ export function compileIncrementalOps(
   for (const [idx, raw] of rawOps.entries()) {
     switch (raw.op) {
       case 'add_node': {
-        if (raw.node_type !== 'prompt' && raw.node_type !== 'image' && raw.node_type !== 'video' && raw.node_type !== 'note') {
-          throw new Error(`Operation ${idx}: add_node requires node_type in prompt|image|video|note.`)
+        if (
+          raw.node_type !== 'prompt'
+          && raw.node_type !== 'image'
+          && raw.node_type !== 'video'
+          && raw.node_type !== 'note'
+          && raw.node_type !== 'section'
+        ) {
+          throw new Error(`Operation ${idx}: add_node requires node_type in prompt|image|video|note|section.`)
         }
         const prompt = boundedOptional(raw.prompt, CANVAS_MAX_MUTATION_PROMPT_CHARS, `op[${idx}].prompt`)
         const text = boundedOptional(raw.text, CANVAS_MAX_MUTATION_PROMPT_CHARS, `op[${idx}].text`)
@@ -513,6 +528,9 @@ export function compileIncrementalOps(
         const ratio = boundedRatio(raw.ratio, `op[${idx}].ratio`)
         const seconds = raw.seconds === undefined ? undefined : normalizeSecondsInt(raw.seconds, `op[${idx}].seconds`)
         const bgColor = boundedOptional(raw.bg_color, 32, `op[${idx}].bg_color`)
+        const rawSecId = boundedOptional(raw.section_id, CANVAS_MAX_NODE_ID_CHARS, `op[${idx}].section_id`)
+        const sectionId = rawSecId === undefined || raw.node_type === 'section' ? undefined : mapId(rawSecId)
+        const color = boundedSectionColor(raw.color, `op[${idx}].color`)
         let attachment: ImageAttachmentRef | undefined
         if (typeof raw.source_attachment_id === 'string' && raw.source_attachment_id.trim().length > 0) {
           attachment = resolveAttachment(raw.source_attachment_id)
@@ -536,6 +554,8 @@ export function compileIncrementalOps(
           ...(seconds === undefined ? {} : { seconds }),
           ...(attachment === undefined ? {} : { attachment }),
           ...(bgColor === undefined ? {} : { bgColor }),
+          ...(sectionId === undefined ? {} : { sectionId }),
+          ...(color === undefined ? {} : { color }),
         })
         break
       }
@@ -549,6 +569,15 @@ export function compileIncrementalOps(
         const title = boundedOptional(raw.title, 120, `op[${idx}].title`)
         const ratio = boundedRatio(raw.ratio, `op[${idx}].ratio`)
         const seconds = raw.seconds === undefined ? undefined : normalizeSecondsInt(raw.seconds, `op[${idx}].seconds`)
+        const color = boundedSectionColor(raw.color, `op[${idx}].color`)
+        let sectionId: string | null | undefined
+        if (raw.section_id !== undefined) {
+          const trimmedSec = raw.section_id.trim()
+          if (trimmedSec.length > CANVAS_MAX_NODE_ID_CHARS) {
+            throw new Error(`op[${idx}].section_id exceeds ${CANVAS_MAX_NODE_ID_CHARS} characters.`)
+          }
+          sectionId = trimmedSec.length === 0 ? null : mapId(trimmedSec)
+        }
         ops.push({
           op: 'update_node',
           nodeId: mapId(nodeId),
@@ -557,6 +586,8 @@ export function compileIncrementalOps(
           ...(text === undefined ? {} : { text }),
           ...(ratio === undefined ? {} : { ratio }),
           ...(seconds === undefined ? {} : { seconds }),
+          ...(sectionId === undefined ? {} : { sectionId }),
+          ...(color === undefined ? {} : { color }),
         })
         break
       }
@@ -602,9 +633,14 @@ export function compileIncrementalOps(
         })
         break
       }
-      case 'auto_layout':
-        ops.push({ op: 'auto_layout' })
+      case 'auto_layout': {
+        const secId = boundedOptional(raw.section_id, CANVAS_MAX_NODE_ID_CHARS, `op[${idx}].section_id`)
+        ops.push({
+          op: 'auto_layout',
+          ...(secId === undefined ? {} : { sectionId: mapId(secId) }),
+        })
         break
+      }
       case 'focus_nodes': {
         const nodeIds = (raw.node_ids ?? []).map((id: string) => mapId(id.trim())).filter(Boolean)
         const selectIds = (raw.select_ids ?? []).map((id: string) => mapId(id.trim())).filter(Boolean)
@@ -640,6 +676,16 @@ function boundedRatio(value: string | undefined, label: string): string | undefi
   return trimmed
 }
 
+function boundedSectionColor(value: string | undefined, label: string): CanvasSectionColor | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return undefined
+  if (!(CANVAS_SECTION_COLORS as readonly string[]).includes(trimmed)) {
+    throw new Error(`${label}: unsupported section color "${trimmed}".`)
+  }
+  return trimmed as CanvasSectionColor
+}
+
 function normalizeSecondsInt(value: number, label: string): string {
   if (!Number.isFinite(value) || value < 1 || value > 30) {
     throw new Error(`${label}: expected duration between 1 and 30 seconds.`)
@@ -664,6 +710,7 @@ interface CanvasSchemaNodeSummary {
   ratio?: string
   seconds?: string
   hasImage?: boolean
+  sectionId?: string
 }
 
 interface CanvasSchemaEdgeSummary {
@@ -691,6 +738,7 @@ function toSchemaNodeSummary(node: CanvasNodeSummary): CanvasSchemaNodeSummary {
     ...(node.ratio === undefined ? {} : { ratio: node.ratio }),
     ...(node.seconds === undefined ? {} : { seconds: node.seconds }),
     ...(node.hasImage === undefined ? {} : { hasImage: node.hasImage }),
+    ...(node.sectionId === undefined ? {} : { sectionId: node.sectionId }),
   }
 }
 

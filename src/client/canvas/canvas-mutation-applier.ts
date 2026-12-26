@@ -20,11 +20,22 @@ import type {
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { autoLayoutCanvas, findFreePosition } from './canvas-layout.js'
 import { createDerivationEdge } from './canvas-lineage.js'
+import {
+  fitAllOccupiedSections,
+  nextSectionColor,
+  orderSectionsFirst,
+  pruneOrphanSectionRefs,
+  SECTION_MIN_HEIGHT,
+  SECTION_MIN_WIDTH,
+  SECTION_Z_INDEX,
+  withNodeSectionId,
+} from './canvas-sections.js'
 import type {
   CanvasImageNode,
   CanvasNode,
   CanvasNoteNode,
   CanvasPromptNode,
+  CanvasSectionNode,
   CanvasVideoNode,
 } from './canvas-types.js'
 import {
@@ -119,9 +130,34 @@ function applyAddNode(
   }
   const anchor = options.anchor ?? { x: 0, y: 0 }
 
+  if (op.nodeType === 'section') {
+    const size = { w: SECTION_MIN_WIDTH, h: SECTION_MIN_HEIGHT }
+    const position = findFreePosition(anchor, size, nodes, { gapX: 100, gapY: 100 })
+    const section: CanvasSectionNode = {
+      id: op.id,
+      type: 'section',
+      position,
+      width: size.w,
+      height: size.h,
+      style: { width: size.w, height: size.h },
+      zIndex: SECTION_Z_INDEX,
+      data: {
+        kind: 'section',
+        title: op.title || pickLocaleText(options.lang, { zh: '工作区', en: 'Workspace' }),
+        color: op.color ?? nextSectionColor(nodes),
+      },
+    }
+    return { node: section }
+  }
+
+  const sectionId = op.sectionId && nodes.some(n => n.type === 'section' && n.id === op.sectionId)
+    ? op.sectionId
+    : undefined
+  const findPosOpts = sectionId === undefined ? undefined : { ignoreSectionId: sectionId }
+
   if (op.nodeType === 'prompt') {
     const size = { w: 248, h: 210 }
-    const position = findFreePosition(anchor, size, nodes)
+    const position = findFreePosition(anchor, size, nodes, findPosOpts)
     const node: CanvasPromptNode = {
       id: op.id,
       type: 'prompt',
@@ -131,6 +167,7 @@ function applyAddNode(
       style: { width: size.w, height: size.h },
       data: {
         kind: 'prompt',
+        ...(sectionId === undefined ? {} : { sectionId }),
         title: op.title || pickLocaleText(options.lang, { zh: '角色 / 风格卡', en: 'Character / Style' }),
         prompt: op.prompt ?? '',
         ...(op.attachment === undefined ? {} : {
@@ -147,7 +184,7 @@ function applyAddNode(
   if (op.nodeType === 'image') {
     const ratio = op.ratio || (op.attachment ? inferVideoRatio(op.attachment.width, op.attachment.height) : '16:9')
     const size = draftImageBox(ratio)
-    const position = findFreePosition(anchor, size, nodes)
+    const position = findFreePosition(anchor, size, nodes, findPosOpts)
     const node: CanvasImageNode = {
       id: op.id,
       type: 'image',
@@ -157,6 +194,7 @@ function applyAddNode(
       style: { width: size.w, height: size.h },
       data: {
         kind: 'image',
+        ...(sectionId === undefined ? {} : { sectionId }),
         src: '',
         ...(op.title ? { title: op.title } : {}),
         ratio,
@@ -175,7 +213,7 @@ function applyAddNode(
   if (op.nodeType === 'video') {
     const ratio = op.ratio || '16:9'
     const size = videoNodeDisplaySize(ratio)
-    const position = findFreePosition(anchor, size, nodes)
+    const position = findFreePosition(anchor, size, nodes, findPosOpts)
     const chan = options.defaultVideoChannel
     const node: CanvasVideoNode = {
       id: op.id,
@@ -186,6 +224,7 @@ function applyAddNode(
       style: { width: size.w, height: size.h },
       data: {
         kind: 'video',
+        ...(sectionId === undefined ? {} : { sectionId }),
         title: op.title || pickLocaleText(options.lang, { zh: '视频镜头', en: 'Video shot' }),
         prompt: op.prompt ?? '',
         size: ratio,
@@ -203,7 +242,7 @@ function applyAddNode(
   }
 
   const size = { w: 220, h: 140 }
-  const position = findFreePosition(anchor, size, nodes)
+  const position = findFreePosition(anchor, size, nodes, findPosOpts)
   const note: CanvasNoteNode = {
     id: op.id,
     type: 'note',
@@ -213,6 +252,7 @@ function applyAddNode(
     style: { width: size.w, height: size.h },
     data: {
       kind: 'note',
+      ...(sectionId === undefined ? {} : { sectionId }),
       text: op.text ?? op.prompt ?? op.title ?? '',
       bgColor: op.bgColor || '#fef3c7',
     },
@@ -263,11 +303,29 @@ export function applyCanvasMutationBatch(
           break
         }
         let upstreamChanged = false
+        const targetSectionId = op.sectionId === undefined
+          ? undefined
+          : op.sectionId === null
+            ? null
+            : nodes.some(n => n.type === 'section' && n.id === op.sectionId)
+              ? op.sectionId
+              : undefined
         nodes = nodes.map(node => {
           if (node.id !== op.nodeId) return node
+          if (node.type === 'section') {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                ...(op.title === undefined ? {} : { title: op.title }),
+                ...(op.color === undefined ? {} : { color: op.color }),
+              },
+            }
+          }
+          let updated: CanvasNode = node
           if (node.type === 'prompt') {
             if (op.prompt !== undefined && op.prompt !== node.data.prompt) upstreamChanged = true
-            return {
+            updated = {
               ...node,
               data: {
                 ...node.data,
@@ -275,14 +333,13 @@ export function applyCanvasMutationBatch(
                 ...(op.prompt === undefined ? {} : { prompt: op.prompt }),
               },
             }
-          }
-          if (node.type === 'image') {
+          } else if (node.type === 'image') {
             if (op.prompt !== undefined && op.prompt !== node.data.prompt) upstreamChanged = true
             const nextRatio = op.ratio ?? node.data.ratio
             const nextBox = op.ratio !== undefined && node.data.src.length === 0 && node.data.attachment === undefined
               ? draftImageBox(op.ratio)
               : undefined
-            return {
+            updated = {
               ...node,
               ...(nextBox === undefined ? {} : { width: nextBox.w, height: nextBox.h, style: { width: nextBox.w, height: nextBox.h } }),
               data: {
@@ -292,13 +349,12 @@ export function applyCanvasMutationBatch(
                 ...(nextRatio === undefined ? {} : { ratio: nextRatio }),
               },
             }
-          }
-          if (node.type === 'video') {
+          } else if (node.type === 'video') {
             const nextSize = op.ratio ?? node.data.size
             const nextDim = op.ratio !== undefined && op.ratio !== node.data.size
               ? videoNodeDisplaySize(op.ratio)
               : undefined
-            return {
+            updated = {
               ...node,
               ...(nextDim === undefined ? {} : { width: nextDim.w, height: nextDim.h, style: { width: nextDim.w, height: nextDim.h } }),
               data: {
@@ -309,9 +365,8 @@ export function applyCanvasMutationBatch(
                 ...(op.seconds === undefined ? {} : { seconds: op.seconds }),
               },
             }
-          }
-          if (node.type === 'note') {
-            return {
+          } else if (node.type === 'note') {
+            updated = {
               ...node,
               data: {
                 ...node.data,
@@ -319,9 +374,19 @@ export function applyCanvasMutationBatch(
               },
             }
           }
-          return node
+          if (targetSectionId !== undefined) {
+            updated = withNodeSectionId(updated, targetSectionId === null ? undefined : targetSectionId)
+          }
+          return updated
         })
-        if (target.type !== 'prompt' && target.type !== 'image' && target.type !== 'video' && target.type !== 'note') {
+        if (
+          target.type !== 'prompt'
+          && target.type !== 'image'
+          && target.type !== 'video'
+          && target.type !== 'note'
+          && target.type !== 'section'
+          && targetSectionId === undefined
+        ) {
           skip(index, op.op, 'unsupported-node-type')
           break
         }
@@ -403,7 +468,7 @@ export function applyCanvasMutationBatch(
           removeSet.add(id)
         }
         if (removeSet.size > 0) {
-          nodes = nodes.filter(node => !removeSet.has(node.id))
+          nodes = pruneOrphanSectionRefs(nodes.filter(node => !removeSet.has(node.id)))
           edges = edges.filter(edge => !removeSet.has(edge.source) && !removeSet.has(edge.target))
           removedNodeIds.push(...removeSet)
           changed = true
@@ -413,7 +478,11 @@ export function applyCanvasMutationBatch(
 
       case 'auto_layout': {
         if (nodes.length >= 2) {
-          nodes = autoLayoutCanvas(nodes, edges)
+          nodes = autoLayoutCanvas(
+            nodes,
+            edges,
+            op.sectionId === undefined ? undefined : { onlySectionId: op.sectionId },
+          )
           changed = true
         }
         break
@@ -434,6 +503,11 @@ export function applyCanvasMutationBatch(
         break
       }
     }
+  }
+
+  if (changed && nodes.some(n => n.type === 'section')) {
+    const ranAutoLayout = batch.ops.some(op => op.op === 'auto_layout')
+    nodes = ranAutoLayout ? orderSectionsFirst(nodes) : fitAllOccupiedSections(nodes, { shrink: false })
   }
 
   if (selectNodeIds.length > 0) {

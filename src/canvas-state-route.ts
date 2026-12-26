@@ -244,6 +244,7 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
   const seconds = optionalBoundedString(record.seconds, MAX_SECONDS_CHARS)
   const stale = optionalBoolean(record.stale)
   const hasImage = optionalBoolean(record.hasImage)
+  const sectionId = optionalBoundedString(record.sectionId, CANVAS_MAX_NODE_ID_CHARS)
   const width = optionalDimension(record.width)
   const height = optionalDimension(record.height)
   return {
@@ -264,6 +265,7 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
     ...(ratio === undefined ? {} : { ratio }),
     ...(seconds === undefined ? {} : { seconds }),
     ...(hasImage === undefined ? {} : { hasImage }),
+    ...(sectionId === undefined ? {} : { sectionId }),
   }
 }
 
