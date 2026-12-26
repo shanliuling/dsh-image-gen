@@ -21,12 +21,12 @@ function nodeBox(node: CanvasNode): { x: number; y: number; w: number; h: number
     ? node.measured.width
     : typeof node.width === 'number' && node.width > 0
       ? node.width
-      : node.type === 'note' ? 220 : node.type === 'geo' ? 160 : 256
+      : node.type === 'note' || node.type === 'prompt' ? 220 : node.type === 'video' ? 320 : node.type === 'geo' ? 160 : 256
   const h = typeof node.measured?.height === 'number' && node.measured.height > 0
     ? node.measured.height
     : typeof node.height === 'number' && node.height > 0
       ? node.height
-      : node.type === 'note' ? 140 : node.type === 'geo' ? 120 : 256
+      : node.type === 'note' || node.type === 'prompt' ? 140 : node.type === 'video' ? 200 : node.type === 'geo' ? 120 : 256
   return { x: node.position.x, y: node.position.y, w, h }
 }
 
@@ -129,7 +129,7 @@ async function renderSelectionToDataUrl(
   const ordered = [...nodes].sort((a, b) => {
     const zDiff = (a.zIndex ?? 0) - (b.zIndex ?? 0)
     if (zDiff !== 0) return zDiff
-    const rank = (n: CanvasNode): number => n.type === 'image' ? 0 : n.type === 'note' ? 1 : n.type === 'geo' ? 2 : 3
+    const rank = (n: CanvasNode): number => n.type === 'image' || n.type === 'video' ? 0 : n.type === 'note' || n.type === 'prompt' ? 1 : n.type === 'geo' ? 2 : 3
     return rank(a) - rank(b)
   })
 
@@ -148,6 +148,58 @@ async function renderSelectionToDataUrl(
         ctx.fillRect(box.x, box.y, box.w, box.h)
         ctx.strokeStyle = '#d1d5db'
         ctx.strokeRect(box.x, box.y, box.w, box.h)
+      }
+    } else if (node.type === 'prompt') {
+      ctx.fillStyle = '#fffbeb'
+      ctx.strokeStyle = '#d97706'
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.roundRect(box.x, box.y, box.w, box.h, 10)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#92400e'
+      ctx.font = 'bold 12px system-ui, -apple-system, sans-serif'
+      ctx.textBaseline = 'top'
+      ctx.fillText(node.data.title || 'Style', box.x + 12, box.y + 10)
+      let textTop = box.y + 30
+      if (node.data.imageSrc || node.data.attachment) {
+        try {
+          const blob = node.data.attachment
+            ? await fetchAttachmentBlob(node.data.attachment)
+            : await (await fetch(node.data.imageSrc!, { signal })).blob()
+          signal.throwIfAborted()
+          const bitmap = await loadBitmap(blob)
+          const thumbH = Math.min(82, Math.max(40, box.h - 86))
+          ctx.drawImage(bitmap, box.x + 12, textTop, Math.max(20, box.w - 24), thumbH)
+          if ('close' in bitmap && typeof bitmap.close === 'function') bitmap.close()
+          textTop += thumbH + 8
+        } catch {
+          /* skip broken preview image */
+        }
+      }
+      ctx.fillStyle = '#451a03'
+      ctx.font = '13px system-ui, -apple-system, sans-serif'
+      const availH = Math.max(19, box.y + box.h - textTop - 10)
+      drawWrappedText(ctx, node.data.prompt, box.x + 12, textTop, Math.max(20, box.w - 24), 19, Math.floor(availH / 19))
+    } else if (node.type === 'video') {
+      ctx.fillStyle = '#0f172a'
+      ctx.strokeStyle = node.data.stale ? '#f59e0b' : '#475569'
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.roundRect(box.x, box.y, box.w, box.h, 10)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#f8fafc'
+      ctx.font = 'bold 13px system-ui, -apple-system, sans-serif'
+      ctx.textBaseline = 'top'
+      const badge = `${node.data.title || 'Video'} · ${node.data.size}${node.data.seconds ? ` · ${node.data.seconds}s` : ''}`
+      ctx.fillText(badge, box.x + 12, box.y + 12)
+      ctx.fillStyle = '#cbd5e1'
+      ctx.font = '12px system-ui, -apple-system, sans-serif'
+      const statusText = node.data.status === 'completed' ? 'COMPLETED' : node.data.status.toUpperCase()
+      ctx.fillText(statusText, box.x + 12, box.y + 34)
+      if (node.data.prompt) {
+        drawWrappedText(ctx, node.data.prompt, box.x + 12, box.y + 58, Math.max(20, box.w - 24), 18, Math.max(1, Math.floor((box.h - 70) / 18)))
       }
     } else if (node.type === 'note') {
       ctx.fillStyle = node.data.bgColor ?? '#fef3c7'

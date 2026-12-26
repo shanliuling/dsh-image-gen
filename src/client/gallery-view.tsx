@@ -56,14 +56,14 @@ import {
 import { StudioView } from './studio-view.js'
 import { deselectStudioCanvases } from './canvas/studio-canvas.js'
 import { galleryLanding } from './tl/gallery-image-transfer.js'
-import { pushTlLandings } from './tl/tl-canvas-bridge.js'
+import { pushTlLandings, sendTlInspirationLanding } from './tl/tl-canvas-bridge.js'
 import { InspirationView } from './inspiration-view.js'
 import { fetchCharacterReferenceImage } from './character-reference-cache.js'
 import { buildCharacterReferencePrompt, CHARACTER_REFERENCE_SOURCE_VERSION, type CharacterRecipeSelection } from '../character-reference-contract.js'
 import { evictAttachmentCache, fetchAttachmentBlob } from './image-cache.js'
 import { shouldShowBatchBar } from './gallery-batch-bar.js'
 import { mergeGalleryItems } from './gallery-merge.js'
-import { copyImageBlob, createZipBlob, downloadBlobUrl, type ZipFileInput } from './browser-image-utils.js'
+import { blobToDataUrl, copyImageBlob, createZipBlob, downloadBlobUrl, type ZipFileInput } from './browser-image-utils.js'
 import { conversationRegenerateRequest, gifOutputRequest } from './conversation-regenerate.js'
 import { readGifInfo } from '../gif-info.js'
 import { imageVersionKey, originalFromMeta } from './image-result-node.js'
@@ -139,12 +139,13 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
   const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
+  const [videoFrames, setVideoFrames] = useState<ImageAttachmentRef[]>()
   const [videoSource, setVideoSource] = useState<{ asset: GalleryVideo; parentId?: string }>()
   useEffect(() => {
     try { localStorage.setItem(tabStorageKey, activeTab) } catch { /* optional */ }
   }, [activeTab, tabStorageKey])
   // Consume once on mount, so changing workspaces cannot replay this handoff into another draft.
-  useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined) } }, [activeTab])
+  useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined); setVideoFrames(undefined) } }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
   const [studioReferences, setStudioReferences] = useState<File[] | undefined>(undefined)
@@ -411,6 +412,29 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     setStudioReferences(undefined)
     setActiveTab('studio')
   }, [])
+
+  const sendInspirationToCanvas = useCallback((item: { id: string; title: string; prompt: string; file?: File | undefined; asStyleCard?: boolean | undefined }) => {
+    void (async () => {
+      let imageDataUrl: string | undefined
+      if (item.file !== undefined) {
+        try {
+          imageDataUrl = await blobToDataUrl(item.file)
+        } catch {
+          imageDataUrl = undefined
+        }
+      }
+      sendTlInspirationLanding({
+        id: item.id,
+        title: item.title,
+        prompt: item.prompt,
+        ...(imageDataUrl !== undefined ? { imageDataUrl } : {}),
+        ...(item.asStyleCard !== undefined ? { asStyleCard: item.asStyleCard } : {}),
+        focus: true,
+      })
+      setActiveTab('canvas')
+      showToast(pickLocaleText(lang, { zh: '已发送到无限画布', en: 'Sent to infinite canvas' }))
+    })()
+  }, [lang])
 
   const loadCharacterRecipeFiles = useCallback(async (selection: CharacterRecipeSelection): Promise<File[]> => {
     const ordered: Array<{ kind: 'portrait' | 'costume' | 'pose'; item: NonNullable<CharacterRecipeSelection['portrait']> | NonNullable<CharacterRecipeSelection['costume']> | NonNullable<CharacterRecipeSelection['pose']> }> = []
@@ -1609,12 +1633,26 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         ) : activeTab === 'video-studio' ? (
           <VideoStudio key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
             {...(videoImage ? { initialImage: videoImage } : {})}
-            {...(videoSource ? { initialSource: videoSource } : {})} workspaceId={videoWorkspace?.workspaceId} />
+            {...(videoFrames ? { initialFrames: videoFrames } : {})}
+            {...(videoSource ? { initialSource: videoSource } : {})}
+            workspaceId={videoWorkspace?.workspaceId}
+            onSendFrameToCanvas={(attachment, prompt) => {
+              pushTlLandings([{
+                galleryId: `frame-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                attachment,
+                prompt: prompt.slice(0, 1000),
+                provider: 'import',
+                model: 'video-frame',
+                focus: true,
+              }])
+              setActiveTab('canvas')
+            }} />
         ) : activeTab === 'inspiration' ? (
           <InspirationView
             locale={locale}
             onUsePrompt={useInspirationPrompt}
             onUseReference={useInspirationReference}
+            onSendToCanvas={sendInspirationToCanvas}
             characterRecipe={characterRecipe}
             onCharacterRecipeChange={setCharacterRecipe}
             onUseCharacterRecipe={useCharacterRecipe}
@@ -1639,6 +1677,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             onOpenSettings={onOpenSettings}
             onSendToVideo={attachment => {
               setVideoImage(attachment)
+              setActiveTab('video-studio')
+            }}
+            onSendFramesToVideo={attachments => {
+              setVideoFrames(attachments)
+              setActiveTab('video-studio')
+            }}
+            onOpenVideoInStudio={asset => {
+              setVideoSource({ asset })
               setActiveTab('video-studio')
             }}
             onSendToStudioEdit={file => {

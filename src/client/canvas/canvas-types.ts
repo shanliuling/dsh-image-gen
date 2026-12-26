@@ -3,9 +3,16 @@
  */
 import type { Edge, Node, Viewport } from '@xyflow/react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { StudioProvider, StudioProviderProfile } from '../../shared.js'
+import type { StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider } from '../../shared.js'
 
 export type CanvasTool = 'select' | 'hand' | 'draw' | 'eraser' | 'rect' | 'note'
+
+/** Semantic role carried on workflow edges between canvas nodes. */
+export type CanvasEdgeRole = 'first' | 'last' | 'reference' | 'style' | 'tail' | 'derive'
+
+export interface CanvasEdgeData extends Record<string, unknown> {
+  role?: CanvasEdgeRole | undefined
+}
 
 /** One freehand stroke stored in node-local coordinates with optional pressure. */
 export interface CanvasStroke {
@@ -23,22 +30,101 @@ export interface CanvasPendingMaskJob {
   error?: string
 }
 
+/** One historical generation/version snapshot inside an ImageNode. */
+export interface CanvasImageVersion {
+  src: string
+  attachment?: ImageAttachmentRef | undefined
+  attachmentId?: string | undefined
+  galleryId?: string | undefined
+  prompt?: string | undefined
+  provider?: string | undefined
+  model?: string | undefined
+  naturalWidth?: number | undefined
+  naturalHeight?: number | undefined
+  createdAt: number
+}
+
+export interface CanvasImageGeneratingState {
+  startedAt: number
+  error?: string | undefined
+}
+
 export interface CanvasImageNodeData extends Record<string, unknown> {
   kind: 'image'
-  galleryId?: string
-  attachmentId?: string
-  attachment?: ImageAttachmentRef
+  galleryId?: string | undefined
+  attachmentId?: string | undefined
+  attachment?: ImageAttachmentRef | undefined
   /** Data URL for local imports/pasted files, or cached object/data URL. Empty blob URLs are rehydrated from `attachment`. */
   src: string
-  name?: string
+  name?: string | undefined
+  title?: string | undefined
+  ratio?: string | undefined
+  quality?: string | undefined
+  batchCount?: 1 | 2 | 4 | undefined
   naturalWidth: number
   naturalHeight: number
-  prompt?: string
-  provider?: string
-  model?: string
-  locked?: boolean
+  prompt?: string | undefined
+  provider?: string | undefined
+  model?: string | undefined
+  locked?: boolean | undefined
+  /** Version stack preserved when regenerating inside the same ImageNode. */
+  versions?: CanvasImageVersion[] | undefined
+  activeVersion?: number | undefined
+  /** Inline generation state driven by the floating bottom capsule bar. */
+  generating?: CanvasImageGeneratingState | undefined
   /** Background erase/redraw placeholder metadata while a job is running or failed. */
-  pending?: CanvasPendingMaskJob
+  pending?: CanvasPendingMaskJob | undefined
+}
+
+export interface CanvasPromptNodeData extends Record<string, unknown> {
+  kind: 'prompt'
+  title: string
+  prompt: string
+  imageSrc?: string | undefined
+  attachment?: ImageAttachmentRef | undefined
+  attachmentId?: string | undefined
+  naturalWidth?: number | undefined
+  naturalHeight?: number | undefined
+}
+
+export type CanvasVideoStatus =
+  | 'idle'
+  | 'submitting'
+  | 'processing'
+  | 'downloading'
+  | 'completed'
+  | 'failed'
+  | 'timeout'
+
+/** One generated take preserved inside a unified VideoNode. */
+export interface CanvasVideoVersion {
+  asset: VideoAsset
+  planId?: string | undefined
+  prompt: string
+  createdAt: number
+}
+
+export interface CanvasVideoNodeData extends Record<string, unknown> {
+  kind: 'video'
+  title: string
+  prompt: string
+  provider?: VideoProvider | undefined
+  channel?: string | undefined
+  model?: string | undefined
+  size: string
+  seconds?: string | undefined
+  /** Durable backend plan ID used strictly for read-only polling / resume on reload. */
+  planId?: string | undefined
+  status: CanvasVideoStatus
+  progress?: number | undefined
+  startedAt?: number | undefined
+  error?: string | undefined
+  resumable?: boolean | undefined
+  /** Marked true when an upstream prompt/image changes; never auto-triggers paid generation. */
+  stale?: boolean | undefined
+  asset?: VideoAsset | undefined
+  versions?: CanvasVideoVersion[] | undefined
+  activeVersion?: number | undefined
 }
 
 export interface CanvasDrawNodeData extends Record<string, unknown> {
@@ -61,12 +147,16 @@ export interface CanvasGeoNodeData extends Record<string, unknown> {
 }
 
 export type CanvasImageNode = Node<CanvasImageNodeData, 'image'>
+export type CanvasPromptNode = Node<CanvasPromptNodeData, 'prompt'>
+export type CanvasVideoNode = Node<CanvasVideoNodeData, 'video'>
 export type CanvasDrawNode = Node<CanvasDrawNodeData, 'draw'>
 export type CanvasNoteNode = Node<CanvasNoteNodeData, 'note'>
 export type CanvasGeoNode = Node<CanvasGeoNodeData, 'geo'>
 
 export type CanvasNode =
   | CanvasImageNode
+  | CanvasPromptNode
+  | CanvasVideoNode
   | CanvasDrawNode
   | CanvasNoteNode
   | CanvasGeoNode
