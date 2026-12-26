@@ -34,6 +34,16 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 
 > Note: The OpenDesign Router link above is a partner referral link that helps support ongoing maintenance of this project. You can also configure any other OpenAI-compatible relay or official provider directly.
 
+## MartLLM (OpenAI-Compatible Preset)
+
+[MartLLM](https://martllm.com/docs/quickstart) is a pay-as-you-go API with one key for image, video, music, speech and chat models. Its image endpoints follow OpenAI's: `POST /v1/images/generations` and `POST /v1/images/edits` (multipart), so the default edit format works.
+
+- **Quick setup**: Expand **OpenAI Compatible (relay)** (or click `+` to add a new relay channel), click the **MartLLM** quick preset, paste your API key and save.
+- **Manual values**:
+  - Base URL: `https://api.martllm.com/v1`
+  - Recommended models: `google/nano-banana-3`, `bytedance/seedream-v5-5`, `black-forest-labs/flux-2-dev`; every image model and its price is listed at `https://api.martllm.com/v1/models?type=image` (no key needed)
+  - API key: [MartLLM dashboard](https://martllm.com/signup?ref=agent:dsh-image-gen&next=/dashboard/keys)
+
 ## Video generation
 
 Requires DSH 0.3 with Jobs and file attachments. Each video model lives in its own row on the Video generation settings tab, with a separate video API key and endpoint. Legacy video fields remain readable as migration fallbacks, and the Copy credential from image action is available for migration. Separate charges may apply.
