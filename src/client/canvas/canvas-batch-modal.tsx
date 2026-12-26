@@ -11,11 +11,13 @@ export interface BatchConfirmItem {
   title: string
   subtitle: string
   waveIndex?: number | undefined
+  kind?: 'image' | 'video' | undefined
+  reviewNote?: string | undefined
 }
 
 export interface CanvasBatchConfirmModalProps {
   lang: UiLanguage
-  mode: 'images' | 'videos'
+  mode: 'images' | 'videos' | 'rework'
   items: readonly BatchConfirmItem[]
   waveCount: number
   totalSeconds?: number | undefined
@@ -24,6 +26,12 @@ export interface CanvasBatchConfirmModalProps {
   providerLabel: string
   modelLabel: string
   configured: boolean
+  /** Optional secondary video channel metadata when `mode === 'rework'` includes both images and videos. */
+  videoProviderLabel?: string | undefined
+  videoModelLabel?: string | undefined
+  videoConfigured?: boolean | undefined
+  imageCount?: number | undefined
+  videoCount?: number | undefined
   onOpenSettings?: (() => void) | undefined
   onConfirm(): void
   onCancel(): void
@@ -40,6 +48,11 @@ export const CanvasBatchConfirmModal: FC<CanvasBatchConfirmModalProps> = ({
   providerLabel,
   modelLabel,
   configured,
+  videoProviderLabel,
+  videoModelLabel,
+  videoConfigured,
+  imageCount = 0,
+  videoCount = 0,
   onOpenSettings,
   onConfirm,
   onCancel,
@@ -53,25 +66,42 @@ export const CanvasBatchConfirmModal: FC<CanvasBatchConfirmModalProps> = ({
   }, [onCancel])
 
   const isImages = mode === 'images'
-  const heading = isImages
-    ? pickLocaleText(lang, {
-        zh: `确认批量生成 ${items.length} 张首帧草稿`,
-        en: `Generate ${items.length} draft keyframes?`,
-      })
-    : pickLocaleText(lang, {
-        zh: `确认依次生成 ${items.length} 段视频镜头`,
-        en: `Generate ${items.length} video shots sequentially?`,
-      })
+  const isRework = mode === 'rework'
+  const hasReworkImages = isRework && imageCount > 0
+  const hasReworkVideos = isRework && videoCount > 0
+  const effectiveConfigured = isRework
+    ? (!hasReworkImages || configured) && (!hasReworkVideos || (videoConfigured ?? configured))
+    : configured
 
-  const confirmText = isImages
+  const heading = isRework
     ? pickLocaleText(lang, {
-        zh: `确认生成 ${items.length} 张首帧`,
-        en: `Generate ${items.length} images`,
+        zh: `确认仅重跑已修改的 ${items.length} 个节点`,
+        en: `Rerun ${items.length} AI-modified node${items.length === 1 ? '' : 's'}?`,
       })
-    : pickLocaleText(lang, {
-        zh: `确认生成 ${items.length} 段视频`,
-        en: `Generate ${items.length} videos`,
+    : isImages
+      ? pickLocaleText(lang, {
+          zh: `确认批量生成 ${items.length} 张首帧草稿`,
+          en: `Generate ${items.length} draft keyframes?`,
+        })
+      : pickLocaleText(lang, {
+          zh: `确认依次生成 ${items.length} 段视频镜头`,
+          en: `Generate ${items.length} video shots sequentially?`,
+        })
+
+  const confirmText = isRework
+    ? pickLocaleText(lang, {
+        zh: `确认重跑 ${items.length} 个节点`,
+        en: `Rerun ${items.length} node${items.length === 1 ? '' : 's'}`,
       })
+    : isImages
+      ? pickLocaleText(lang, {
+          zh: `确认生成 ${items.length} 张首帧`,
+          en: `Generate ${items.length} images`,
+        })
+      : pickLocaleText(lang, {
+          zh: `确认生成 ${items.length} 段视频`,
+          en: `Generate ${items.length} videos`,
+        })
 
   return (
     <div
@@ -88,7 +118,7 @@ export const CanvasBatchConfirmModal: FC<CanvasBatchConfirmModalProps> = ({
       >
         <div className="dsh-ig-rf-picker-header">
           <div className="dsh-ig-rf-batch-title">
-            {isImages ? <ImagePlus size={16} /> : <Clapperboard size={16} />}
+            {isRework ? <Sparkles size={16} /> : isImages ? <ImagePlus size={16} /> : <Clapperboard size={16} />}
             <strong>{heading}</strong>
           </div>
           <button
@@ -103,42 +133,75 @@ export const CanvasBatchConfirmModal: FC<CanvasBatchConfirmModalProps> = ({
 
         <div className="dsh-ig-rf-batch-body">
           <div className="dsh-ig-rf-batch-meta">
-            <div>
-              <span className="dsh-ig-rf-batch-meta-label">{pickLocaleText(lang, { zh: '当前渠道', en: 'Provider' })}</span>
-              <span className="dsh-ig-rf-batch-meta-value">
-                {configured
-                  ? `${providerLabel}${modelLabel ? ` · ${modelLabel}` : ''}`
-                  : pickLocaleText(lang, { zh: '尚未配置可用渠道', en: 'No configured channel' })}
-              </span>
-            </div>
+            {(!isRework || hasReworkImages) && (
+              <div>
+                <span className="dsh-ig-rf-batch-meta-label">
+                  {isRework
+                    ? pickLocaleText(lang, { zh: '生图渠道', en: 'Image provider' })
+                    : pickLocaleText(lang, { zh: '当前渠道', en: 'Provider' })}
+                </span>
+                <span className="dsh-ig-rf-batch-meta-value">
+                  {configured
+                    ? `${providerLabel}${modelLabel ? ` · ${modelLabel}` : ''}`
+                    : pickLocaleText(lang, { zh: '尚未配置可用渠道', en: 'No configured channel' })}
+                </span>
+              </div>
+            )}
+            {hasReworkVideos && (
+              <div>
+                <span className="dsh-ig-rf-batch-meta-label">{pickLocaleText(lang, { zh: '视频渠道', en: 'Video channel' })}</span>
+                <span className="dsh-ig-rf-batch-meta-value">
+                  {(videoConfigured ?? configured)
+                    ? `${videoProviderLabel ?? providerLabel}${(videoModelLabel ?? modelLabel) ? ` · ${videoModelLabel ?? modelLabel}` : ''}`
+                    : pickLocaleText(lang, { zh: '尚未配置可用渠道', en: 'No configured channel' })}
+                </span>
+              </div>
+            )}
             <div>
               <span className="dsh-ig-rf-batch-meta-label">{pickLocaleText(lang, { zh: '执行策略', en: 'Schedule' })}</span>
               <span className="dsh-ig-rf-batch-meta-value">
-                {isImages
-                  ? waveCount > 1
+                {isRework
+                  ? hasReworkImages && hasReworkVideos
                     ? pickLocaleText(lang, {
-                        zh: `按 ${waveCount} 轮依赖顺序执行（每轮最多 2 路并发）`,
-                        en: `${waveCount} DAG waves (max 2 concurrent)`,
+                        zh: `先重跑 ${imageCount} 张首帧（${waveCount} 轮），再依次重跑 ${videoCount} 段视频（约 ${totalSeconds ?? 0}s）`,
+                        en: `${imageCount} image(s) first (${waveCount} wave${waveCount === 1 ? '' : 's'}), then ${videoCount} video(s) (~${totalSeconds ?? 0}s)`,
                       })
+                    : hasReworkImages
+                      ? pickLocaleText(lang, {
+                          zh: `定向重跑 ${imageCount} 张首帧 · 旧版本自动保留`,
+                          en: `Rerun ${imageCount} image(s) · previous versions kept`,
+                        })
+                      : pickLocaleText(lang, {
+                          zh: `依次重跑 ${videoCount} 段视频（约 ${totalSeconds ?? 0}s）· 旧版本自动保留`,
+                          en: `Rerun ${videoCount} video(s) (~${totalSeconds ?? 0}s) · previous versions kept`,
+                        })
+                  : isImages
+                    ? waveCount > 1
+                      ? pickLocaleText(lang, {
+                          zh: `按 ${waveCount} 轮依赖顺序执行（每轮最多 2 路并发）`,
+                          en: `${waveCount} DAG waves (max 2 concurrent)`,
+                        })
+                      : pickLocaleText(lang, {
+                          zh: '受控并发（最多 2 路）',
+                          en: 'Max 2 concurrent',
+                        })
                     : pickLocaleText(lang, {
-                        zh: '受控并发（最多 2 路）',
-                        en: 'Max 2 concurrent',
-                      })
-                  : pickLocaleText(lang, {
-                      zh: `串行生成 · 共约 ${totalSeconds ?? 0} 秒`,
-                      en: `Sequential · ~${totalSeconds ?? 0}s total`,
-                    })}
+                        zh: `串行生成 · 共约 ${totalSeconds ?? 0} 秒`,
+                        en: `Sequential · ~${totalSeconds ?? 0}s total`,
+                      })}
               </span>
             </div>
           </div>
 
-          {!configured && (
+          {!effectiveConfigured && (
             <div className="dsh-ig-rf-batch-warn is-error">
               <AlertTriangle size={14} />
               <span>
-                {isImages
-                  ? pickLocaleText(lang, { zh: '请先在插件设置中配置图片生成渠道后再批量运行。', en: 'Configure an image provider in plugin settings first.' })
-                  : pickLocaleText(lang, { zh: '请先在插件设置中配置视频生成渠道后再批量运行。', en: 'Configure a video channel in plugin settings first.' })}
+                {isRework
+                  ? pickLocaleText(lang, { zh: '请先在插件设置中配置对应的图片 / 视频渠道后再重跑。', en: 'Configure the required image/video provider in plugin settings first.' })
+                  : isImages
+                    ? pickLocaleText(lang, { zh: '请先在插件设置中配置图片生成渠道后再批量运行。', en: 'Configure an image provider in plugin settings first.' })
+                    : pickLocaleText(lang, { zh: '请先在插件设置中配置视频生成渠道后再批量运行。', en: 'Configure a video channel in plugin settings first.' })}
               </span>
               {onOpenSettings !== undefined && (
                 <button type="button" onClick={() => { onCancel(); onOpenSettings() }}>
@@ -192,12 +255,24 @@ export const CanvasBatchConfirmModal: FC<CanvasBatchConfirmModalProps> = ({
                 <div className="dsh-ig-rf-batch-item-text">
                   <div className="dsh-ig-rf-batch-item-head">
                     <strong>{item.title}</strong>
-                    {isImages && waveCount > 1 && item.waveIndex !== undefined && (
+                    {isRework && item.kind !== undefined && (
+                      <span className={`dsh-ig-rf-batch-wave-tag${item.kind === 'video' ? ' is-video' : ''}`}>
+                        {item.kind === 'video'
+                          ? pickLocaleText(lang, { zh: '视频', en: 'Video' })
+                          : pickLocaleText(lang, { zh: '首帧', en: 'Keyframe' })}
+                      </span>
+                    )}
+                    {(isImages || isRework) && waveCount > 1 && item.waveIndex !== undefined && (
                       <span className="dsh-ig-rf-batch-wave-tag">
                         {pickLocaleText(lang, { zh: `第 ${item.waveIndex + 1} 轮`, en: `Wave ${item.waveIndex + 1}` })}
                       </span>
                     )}
                   </div>
+                  {item.reviewNote && (
+                    <span className="dsh-ig-rf-batch-review-note">
+                      {pickLocaleText(lang, { zh: `审片理由：${item.reviewNote}`, en: `Review: ${item.reviewNote}` })}
+                    </span>
+                  )}
                   <span className="dsh-ig-rf-batch-item-sub">{item.subtitle}</span>
                 </div>
               </div>
@@ -219,7 +294,7 @@ export const CanvasBatchConfirmModal: FC<CanvasBatchConfirmModalProps> = ({
           <button
             type="button"
             className="dsh-ig-rf-batch-confirm-btn"
-            disabled={!configured || items.length === 0}
+            disabled={!effectiveConfigured || items.length === 0}
             onClick={onConfirm}
           >
             <Sparkles size={13} />

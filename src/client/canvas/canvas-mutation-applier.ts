@@ -66,6 +66,8 @@ export interface ApplyMutationResult {
   appliedNodeIds: string[]
   appliedEdgeIds: string[]
   removedNodeIds: string[]
+  /** Generatable image/video node IDs whose prompt/ratio/seconds were rewritten by update_node. */
+  revisedNodeIds: string[]
   skippedOps: CanvasMutationSkippedOp[]
   focusNodeIds: string[]
   selectNodeIds: string[]
@@ -271,6 +273,7 @@ export function applyCanvasMutationBatch(
   const appliedNodeIds: string[] = []
   const appliedEdgeIds: string[] = []
   const removedNodeIds: string[] = []
+  const revisedNodeIds: string[] = []
   const skippedOps: CanvasMutationSkippedOp[] = []
   const focusNodeIds: string[] = []
   const selectNodeIds: string[] = []
@@ -303,6 +306,7 @@ export function applyCanvasMutationBatch(
           break
         }
         let upstreamChanged = false
+        let nodeRevised = false
         const targetSectionId = op.sectionId === undefined
           ? undefined
           : op.sectionId === null
@@ -334,7 +338,10 @@ export function applyCanvasMutationBatch(
               },
             }
           } else if (node.type === 'image') {
-            if (op.prompt !== undefined && op.prompt !== node.data.prompt) upstreamChanged = true
+            const promptChanged = op.prompt !== undefined && op.prompt !== (node.data.prompt ?? '')
+            const ratioChanged = op.ratio !== undefined && op.ratio !== node.data.ratio
+            if (promptChanged) upstreamChanged = true
+            if (promptChanged || ratioChanged) nodeRevised = true
             const nextRatio = op.ratio ?? node.data.ratio
             const nextBox = op.ratio !== undefined && node.data.src.length === 0 && node.data.attachment === undefined
               ? draftImageBox(op.ratio)
@@ -347,12 +354,26 @@ export function applyCanvasMutationBatch(
                 ...(op.title === undefined ? {} : { title: op.title }),
                 ...(op.prompt === undefined ? {} : { prompt: op.prompt }),
                 ...(nextRatio === undefined ? {} : { ratio: nextRatio }),
+                ...(promptChanged || ratioChanged
+                  ? {
+                      agentRevision: {
+                        updatedAt: Date.now(),
+                        ...(node.data.prompt ? { previousPrompt: node.data.prompt } : {}),
+                        ...(op.reviewNote ? { note: op.reviewNote } : {}),
+                      },
+                    }
+                  : {}),
               },
             }
           } else if (node.type === 'video') {
+            const promptChanged = op.prompt !== undefined && op.prompt !== node.data.prompt
+            const ratioChanged = op.ratio !== undefined && op.ratio !== node.data.size
+            const secondsChanged = op.seconds !== undefined && op.seconds !== node.data.seconds
+            const specChanged = promptChanged || ratioChanged || secondsChanged
+            if (specChanged) nodeRevised = true
             const nextSize = op.ratio ?? node.data.size
-            const nextDim = op.ratio !== undefined && op.ratio !== node.data.size
-              ? videoNodeDisplaySize(op.ratio)
+            const nextDim = ratioChanged
+              ? videoNodeDisplaySize(op.ratio!)
               : undefined
             updated = {
               ...node,
@@ -363,6 +384,16 @@ export function applyCanvasMutationBatch(
                 ...(op.prompt === undefined ? {} : { prompt: op.prompt }),
                 size: nextSize,
                 ...(op.seconds === undefined ? {} : { seconds: op.seconds }),
+                ...(specChanged && node.data.status === 'completed' ? { stale: true } : {}),
+                ...(specChanged
+                  ? {
+                      agentRevision: {
+                        updatedAt: Date.now(),
+                        ...(node.data.prompt ? { previousPrompt: node.data.prompt } : {}),
+                        ...(op.reviewNote ? { note: op.reviewNote } : {}),
+                      },
+                    }
+                  : {}),
               },
             }
           } else if (node.type === 'note') {
@@ -392,6 +423,9 @@ export function applyCanvasMutationBatch(
         }
         if (upstreamChanged) {
           nodes = markDownstreamVideosStale(op.nodeId, nodes, edges)
+        }
+        if (nodeRevised && !revisedNodeIds.includes(op.nodeId)) {
+          revisedNodeIds.push(op.nodeId)
         }
         appliedNodeIds.push(op.nodeId)
         changed = true
@@ -522,6 +556,7 @@ export function applyCanvasMutationBatch(
     appliedNodeIds,
     appliedEdgeIds,
     removedNodeIds,
+    revisedNodeIds,
     skippedOps,
     focusNodeIds,
     selectNodeIds,

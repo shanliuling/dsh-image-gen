@@ -312,7 +312,7 @@ export class CanvasMirror {
       lines.push(screenshot)
       if (entry.selectionImage !== undefined && entry.selectionError !== undefined) lines.push(`The preview is available, but original synchronization failed: ${entry.selectionError}. Editing must not silently omit these references.`)
     }
-    lines.push('Orchestration: use layout_canvas_storyboard or canvas_mutate to lay out or update draft nodes and workflow edges (never auto-triggers paid image/video generation).')
+    lines.push('Orchestration & review: use layout_canvas_storyboard or canvas_mutate to lay out or update draft nodes and workflow edges (never auto-triggers paid image/video generation). When reviewing selected sections, keyframes, or videos, inspect with view_canvas first, then use canvas_mutate(update_node, review_note) to rewrite ONLY problematic nodes so the user can rerun them with one click on the canvas.')
     return lines.join('\n')
   }
 }

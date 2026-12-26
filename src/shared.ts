@@ -229,6 +229,9 @@ export const CANVAS_MAX_MUTATION_OPS = 40
 /** Cap on prompt/text length accepted inside one Agent canvas mutation op. */
 export const CANVAS_MAX_MUTATION_PROMPT_CHARS = 2000
 
+/** Cap on optional review reason attached to one Agent `update_node` op. */
+export const CANVAS_MAX_REVIEW_NOTE_CHARS = 240
+
 /** Cap on React Flow node/edge ID length accepted across canvas routes. */
 export const CANVAS_MAX_NODE_ID_CHARS = 128
 
@@ -370,6 +373,7 @@ export type CanvasMutationOp =
       seconds?: string
       sectionId?: string | null
       color?: CanvasSectionColor
+      reviewNote?: string
     }
   | {
       op: 'connect'

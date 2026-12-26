@@ -41,6 +41,7 @@ export interface CanvasSectionStats {
   memberCount: number
   draftImageCount: number
   readyVideoCount: number
+  completedVideoCount: number
 }
 
 export interface CanvasNodeActions {
@@ -71,6 +72,7 @@ export interface CanvasNodeActions {
   onUpdateSectionNode(sectionId: string, patch: { title?: string | undefined; color?: CanvasSectionColor | undefined }): void
   onAutoLayoutSection(sectionId: string): void
   onOpenSectionBatchModal(sectionId: string, mode: 'images' | 'videos'): void
+  onOpenSectionFilmModal(sectionId: string): void
   onDissolveSection(sectionId: string): void
 }
 
@@ -94,10 +96,11 @@ export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
   onOpenPromptImagePicker: () => {},
   onCreatePromptFromImage: () => {},
   resolveVideoPreviewFrames: () => ({}),
-  getSectionStats: () => ({ memberCount: 0, draftImageCount: 0, readyVideoCount: 0 }),
+  getSectionStats: () => ({ memberCount: 0, draftImageCount: 0, readyVideoCount: 0, completedVideoCount: 0 }),
   onUpdateSectionNode: () => {},
   onAutoLayoutSection: () => {},
   onOpenSectionBatchModal: () => {},
+  onOpenSectionFilmModal: () => {},
   onDissolveSection: () => {},
 })
 
@@ -220,30 +223,49 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
   const deleteLabel = pickLocaleText(lang, { zh: '删除', en: 'Delete', fr: 'Supprimer', ru: 'Удалить' })
 
   return (
-    <div className={`dsh-ig-rf-node dsh-ig-rf-image-node${selected ? ' is-selected' : ''}${isDraft ? ' is-draft' : ''}`}>
+    <div className={`dsh-ig-rf-node dsh-ig-rf-image-node${selected ? ' is-selected' : ''}${isDraft ? ' is-draft' : ''}${data.agentRevision !== undefined ? ' is-agent-revised' : ''}`}>
       <NodeResizer isVisible={selected} keepAspectRatio minWidth={48} minHeight={48} lineClassName="dsh-ig-rf-resizer-line" handleClassName="dsh-ig-rf-resizer-handle" />
       <Handle type="target" position={Position.Left} className="dsh-ig-rf-handle" />
 
-      {/* Minimal top floating meta chip + version pills */}
-      {(displayTitle || versions.length > 1) && (
+      {/* Minimal top floating meta chip + AI revised badge + version pills */}
+      {(displayTitle || versions.length > 1 || data.agentRevision !== undefined) && (
         <div className="dsh-ig-rf-node-meta">
           <div className="dsh-ig-rf-node-meta-left">
             <span className="dsh-ig-rf-node-title" title={displayTitle ?? ''}>{displayTitle ?? ''}</span>
           </div>
-          {versions.length > 1 && (
+          {(versions.length > 1 || data.agentRevision !== undefined) && (
             <div className="dsh-ig-rf-node-meta-right nodrag nopan" onPointerDown={e => e.stopPropagation()}>
-              <div className="dsh-ig-rf-version-pills">
-                {versions.map((ver, idx) => (
-                  <button
-                    key={`${ver.createdAt}-${idx}`}
-                    type="button"
-                    className={idx === activeVersionIndex ? 'is-active' : ''}
-                    onClick={() => onSwitchImageVersion(id, idx)}
-                  >
-                    v{idx + 1}
-                  </button>
-                ))}
-              </div>
+              {data.agentRevision !== undefined && (
+                <span
+                  className="dsh-ig-rf-revised-badge"
+                  title={data.agentRevision.note
+                    ? pickLocaleText(lang, {
+                        zh: `AI 审片已改写：${data.agentRevision.note}`,
+                        en: `Revised by AI review: ${data.agentRevision.note}`,
+                      })
+                    : pickLocaleText(lang, {
+                        zh: 'AI 审片已改写提示词，可点顶部确认条仅重跑已修改节点',
+                        en: 'Prompt revised by AI review; click the rework bar to rerun',
+                      })}
+                >
+                  <Sparkles size={10} />
+                  <span>{pickLocaleText(lang, { zh: 'AI 已改写', en: 'AI revised' })}</span>
+                </span>
+              )}
+              {versions.length > 1 && (
+                <div className="dsh-ig-rf-version-pills">
+                  {versions.map((ver, idx) => (
+                    <button
+                      key={`${ver.createdAt}-${idx}`}
+                      type="button"
+                      className={idx === activeVersionIndex ? 'is-active' : ''}
+                      onClick={() => onSwitchImageVersion(id, idx)}
+                    >
+                      v{idx + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

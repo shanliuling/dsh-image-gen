@@ -8,7 +8,7 @@
  */
 import { memo, useContext, useEffect, useState, type FC } from 'react'
 import { NodeResizer, type NodeProps } from '@xyflow/react'
-import { Clapperboard, LayoutGrid, Pencil, Sparkles, Ungroup } from 'lucide-react'
+import { Clapperboard, Film, LayoutGrid, Pencil, Sparkles, Ungroup } from 'lucide-react'
 import { pickLocaleText } from '../locale-language.js'
 import { CanvasNodeActionsContext } from './canvas-nodes.js'
 import { cycleSectionColor, SECTION_MIN_HEIGHT, SECTION_MIN_WIDTH } from './canvas-sections.js'
@@ -21,6 +21,7 @@ export const SectionNodeComponent: FC<NodeProps<CanvasSectionNode>> = memo(({ id
     onUpdateSectionNode,
     onAutoLayoutSection,
     onOpenSectionBatchModal,
+    onOpenSectionFilmModal,
     onDissolveSection,
   } = useContext(CanvasNodeActionsContext)
 
@@ -133,6 +134,26 @@ export const SectionNodeComponent: FC<NodeProps<CanvasSectionNode>> = memo(({ id
           className="dsh-ig-rf-section-actions nodrag nopan"
           onPointerDown={e => e.stopPropagation()}
         >
+          {stats.completedVideoCount >= 2 && (
+            <button
+              type="button"
+              className="is-accent is-film"
+              title={pickLocaleText(lang, {
+                zh: `编排并合成本区已完成的 ${stats.completedVideoCount} 段视频为成片 MP4`,
+                en: `Assemble ${stats.completedVideoCount} completed clips in this section into an MP4 film`,
+              })}
+              onClick={() => onOpenSectionFilmModal(id)}
+            >
+              <Film size={11} />
+              <span>
+                {pickLocaleText(lang, {
+                  zh: `本区成片 (${stats.completedVideoCount}段)`,
+                  en: `Assemble (${stats.completedVideoCount})`,
+                })}
+              </span>
+            </button>
+          )}
+
           {stats.draftImageCount > 0 ? (
             <button
               type="button"

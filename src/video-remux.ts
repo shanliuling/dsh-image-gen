@@ -28,7 +28,18 @@ function parameterSets(config: VideoDecoderConfig): Buffer {
   return Buffer.concat(sets)
 }
 
-export async function joinMp4(clips: VideoAsset[], load: (id: string) => Promise<Buffer>, signal: AbortSignal) {
+export interface JoinMp4Options {
+  /** Strip audio tracks during remux so noisy clips or mixed audio/silent clips join cleanly. */
+  mute?: boolean
+}
+
+export async function joinMp4(
+  clips: VideoAsset[],
+  load: (id: string) => Promise<Buffer>,
+  signal: AbortSignal,
+  options?: JoinMp4Options,
+) {
+  const mute = options?.mute === true
   const target = new BufferTarget()
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target })
   const video = new EncodedVideoPacketSource('avc')
@@ -41,8 +52,9 @@ export async function joinMp4(clips: VideoAsset[], load: (id: string) => Promise
       signal.throwIfAborted()
       using input = new Input({ formats: [MP4], source: new BufferSource(await load(clip.id)) })
       const [v] = await input.getVideoTracks()
-      const [a] = await input.getAudioTracks()
-      compatible(v && await v.getRotation() === 0 && (await input.getTracks()).length === (a ? 2 : 1) && clip.seconds > 0)
+      const [rawAudio] = await input.getAudioTracks()
+      compatible(v && await v.getRotation() === 0 && (await input.getTracks()).length === (rawAudio ? 2 : 1) && clip.seconds > 0)
+      const a = mute ? undefined : rawAudio
       const vc = await v.getDecoderConfig()
       const ac = await a?.getDecoderConfig()
       compatible(vc && vc.codec.startsWith('avc1.') && (!a || ac?.codec === 'mp4a.40.2'))
