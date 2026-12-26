@@ -32,6 +32,7 @@ import type {
   CanvasImageNode,
   CanvasNoteNode,
   CanvasSectionColor,
+  CanvasTextNode,
 } from './canvas-types.js'
 import type { MaskEditKind } from './canvas-erase-overlay.js'
 import { SectionNodeComponent } from './canvas-section-node.js'
@@ -56,6 +57,7 @@ export interface CanvasNodeActions {
   onDownloadImage(nodeId: string): void
   onDeleteNode(nodeId: string): void
   onUpdateNoteText(nodeId: string, text: string): void
+  onUpdateTextNode(nodeId: string, text: string): void
   onSwitchImageVersion(nodeId: string, index: number): void
   onSwitchVideoVersion(nodeId: string, index: number): void
   onExtractVideoFrame(nodeId: string, mode: 'tail' | 'current', chainNextVideo: boolean): void
@@ -85,6 +87,7 @@ export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
   onDownloadImage: () => {},
   onDeleteNode: () => {},
   onUpdateNoteText: () => {},
+  onUpdateTextNode: () => {},
   onSwitchImageVersion: () => {},
   onSwitchVideoVersion: () => {},
   onExtractVideoFrame: () => {},
@@ -437,6 +440,45 @@ const NoteNodeComponent: FC<NodeProps<CanvasNoteNode>> = memo(({ id, data, selec
   )
 })
 
+const TextNodeComponent: FC<NodeProps<CanvasTextNode>> = memo(({ id, data, selected }) => {
+  const { lang, onUpdateTextNode } = useContext(CanvasNodeActionsContext)
+  const [editing, setEditing] = useState(false)
+  const placeholder = pickLocaleText(lang, { zh: '双击输入文字…', en: 'Double-click to type…' })
+  const fontSize = data.fontSize ?? 18
+
+  return (
+    <div
+      className={`dsh-ig-rf-node dsh-ig-rf-text-node${selected ? ' is-selected' : ''}`}
+      onDoubleClick={e => { e.stopPropagation(); setEditing(true) }}
+    >
+      <NodeResizer isVisible={selected} minWidth={80} minHeight={36} lineClassName="dsh-ig-rf-resizer-line" handleClassName="dsh-ig-rf-resizer-handle" />
+      {editing ? (
+        <textarea
+          className="dsh-ig-rf-text-textarea nodrag nowheel"
+          style={{ fontSize, ...(data.color ? { color: data.color } : {}) }}
+          value={data.text}
+          placeholder={placeholder}
+          autoFocus
+          onPointerDown={e => e.stopPropagation()}
+          onChange={e => onUpdateTextNode(id, e.target.value)}
+          onBlur={() => setEditing(false)}
+          onKeyDown={e => {
+            e.stopPropagation()
+            if (e.key === 'Escape') setEditing(false)
+          }}
+        />
+      ) : (
+        <div
+          className={`dsh-ig-rf-text-content${data.text.length === 0 ? ' is-empty' : ''}`}
+          style={{ fontSize, ...(data.color ? { color: data.color } : {}) }}
+        >
+          {data.text.length > 0 ? data.text : placeholder}
+        </div>
+      )}
+    </div>
+  )
+})
+
 const GeoNodeComponent: FC<NodeProps<CanvasGeoNode>> = memo(({ data, selected }) => {
   return (
     <div className={`dsh-ig-rf-node dsh-ig-rf-geo-node${selected ? ' is-selected' : ''}`}>
@@ -458,5 +500,6 @@ export const CANVAS_NODE_TYPES: NodeTypes = {
   section: SectionNodeComponent,
   draw: DrawNodeComponent,
   note: NoteNodeComponent,
+  text: TextNodeComponent,
   geo: GeoNodeComponent,
 }

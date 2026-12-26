@@ -74,6 +74,7 @@ function kindOf(node: CanvasNode): CanvasNodeKind {
     case 'section': return 'section'
     case 'draw': return 'draw'
     case 'note': return 'note'
+    case 'text': return 'text'
     case 'geo': return 'geo'
     default: return 'other'
   }
@@ -115,7 +116,7 @@ function describeNode(node: CanvasNode): CanvasNodeSummary {
         : hasImage ? 'ready' : 'draft'
     summary.width = Math.max(0, Math.round(node.data.naturalWidth > 0 ? node.data.naturalWidth : node.width ?? 0))
     summary.height = Math.max(0, Math.round(node.data.naturalHeight > 0 ? node.data.naturalHeight : node.height ?? 0))
-  } else if (node.type === 'note') {
+  } else if (node.type === 'note' || node.type === 'text') {
     const preview = previewOf(node.data.text)
     if (preview !== undefined) summary.text = preview
   } else if (node.type === 'prompt') {
@@ -186,6 +187,9 @@ function selectionGeometryKeyOf(selected: readonly CanvasNode[]): string {
     }
     if (node.type === 'note') {
       return [...base, node.data.text, node.data.bgColor ?? '']
+    }
+    if (node.type === 'text') {
+      return [...base, node.data.text, node.data.color ?? '', node.data.fontSize ?? 18]
     }
     if (node.type === 'prompt') {
       const imgKey = node.data.attachmentId ?? node.data.attachment?.attachmentId ?? node.data.imageSrc?.slice(0, 32) ?? ''

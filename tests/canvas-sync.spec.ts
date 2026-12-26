@@ -468,4 +468,40 @@ describe('React Flow canvas selection sync', () => {
     const expanded = expandSelectionForSync(nodes, [nodes[0]!])
     expect(expanded.map(n => n.id)).toEqual(['img-1', 'vid-2', 'sec-1'])
   })
+
+  it('summarizes minimal text label nodes with kind=text and text preview', async () => {
+    vi.useFakeTimers()
+    const nodes: CanvasNode[] = [
+      {
+        id: 'txt-1',
+        type: 'text',
+        position: { x: 20, y: 20 },
+        width: 220,
+        height: 52,
+        selected: true,
+        data: { kind: 'text', text: 'Shot 1 — Face reference', fontSize: 18 },
+      },
+    ]
+    const pushes: Array<{ nodes?: Array<{ id?: string; kind: string; text?: string }> }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === CANVAS_STATE_ROUTE && init?.method === 'POST') {
+        pushes.push(JSON.parse(String(init.body)) as { nodes?: Array<{ id?: string; kind: string; text?: string }> })
+        return Response.json({ ok: true })
+      }
+      return Response.json({ maxImageBytes: 5_000_000, known: true })
+    }))
+
+    const stop = startCanvasSync({
+      id: 'rf-text-node',
+      getNodes: () => nodes,
+      getSelectedNodes: () => nodes,
+      subscribe: () => () => {},
+    })
+
+    await vi.advanceTimersByTimeAsync(700)
+    expect(pushes.at(-1)?.nodes).toEqual([
+      expect.objectContaining({ id: 'txt-1', kind: 'text', text: 'Shot 1 — Face reference' }),
+    ])
+    stop()
+  })
 })

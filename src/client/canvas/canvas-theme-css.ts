@@ -1327,6 +1327,46 @@ export const CANVAS_THEME_CSS = `
   line-height:inherit;
 }
 
+.dsh-ig-rf-text-node{
+  background:transparent;
+  border:1px dashed transparent;
+  border-radius:6px;
+  padding:6px 8px;
+  box-sizing:border-box;
+  overflow:hidden;
+}
+.dsh-ig-rf-text-node:hover,
+.dsh-ig-rf-text-node.is-selected{
+  border-color:rgba(79,110,247,0.45);
+}
+.dsh-ig-rf-text-content{
+  width:100%;
+  height:100%;
+  font-weight:600;
+  line-height:1.35;
+  white-space:pre-wrap;
+  word-break:break-word;
+  color:#0f172a;
+  overflow:hidden;
+}
+.dsh-ig-rf-text-content.is-empty{
+  color:#94a3b8;
+  font-weight:400;
+}
+.dsh-ig-rf-text-textarea{
+  width:100%;
+  height:100%;
+  border:none;
+  outline:none;
+  resize:none;
+  background:transparent;
+  color:#0f172a;
+  font-family:inherit;
+  font-weight:600;
+  line-height:1.35;
+  padding:0;
+}
+
 .dsh-ig-rf-geo-node{background:transparent}
 .dsh-ig-rf-geo-box{
   width:100%;
@@ -1953,5 +1993,7 @@ export const CANVAS_THEME_CSS = `
   .dsh-ig-rf-film-audio-toggle button,.dsh-ig-rf-film-item-actions button{background:#1e293b;border-color:rgba(148,163,184,0.24);color:#e2e8f0}
   .dsh-ig-rf-film-audio-toggle button.is-active{background:#f8fafc;border-color:#f8fafc;color:#0f172a}
   .dsh-ig-rf-film-removed-chips button{border-color:rgba(148,163,184,0.3);color:#cbd5e1}
+  .dsh-ig-rf-text-content,.dsh-ig-rf-text-textarea{color:#f8fafc}
+  .dsh-ig-rf-text-content.is-empty{color:#64748b}
 }
 `
