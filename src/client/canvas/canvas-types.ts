@@ -155,6 +155,14 @@ export interface CanvasNoteNodeData extends Record<string, unknown> {
   bgColor?: string
 }
 
+export interface CanvasTextNodeData extends Record<string, unknown> {
+  kind: 'text'
+  sectionId?: string | undefined
+  text: string
+  color?: string | undefined
+  fontSize?: number | undefined
+}
+
 export interface CanvasGeoNodeData extends Record<string, unknown> {
   kind: 'geo'
   sectionId?: string | undefined
@@ -175,6 +183,7 @@ export type CanvasPromptNode = Node<CanvasPromptNodeData, 'prompt'>
 export type CanvasVideoNode = Node<CanvasVideoNodeData, 'video'>
 export type CanvasDrawNode = Node<CanvasDrawNodeData, 'draw'>
 export type CanvasNoteNode = Node<CanvasNoteNodeData, 'note'>
+export type CanvasTextNode = Node<CanvasTextNodeData, 'text'>
 export type CanvasGeoNode = Node<CanvasGeoNodeData, 'geo'>
 export type CanvasSectionNode = Node<CanvasSectionNodeData, 'section'>
 
@@ -184,6 +193,7 @@ export type CanvasNode =
   | CanvasVideoNode
   | CanvasDrawNode
   | CanvasNoteNode
+  | CanvasTextNode
   | CanvasGeoNode
   | CanvasSectionNode
 

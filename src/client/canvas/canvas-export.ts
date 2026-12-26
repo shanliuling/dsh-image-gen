@@ -96,12 +96,12 @@ function nodeBox(node: CanvasNode): { x: number; y: number; w: number; h: number
     ? node.measured.width
     : typeof node.width === 'number' && node.width > 0
       ? node.width
-      : node.type === 'section' ? 560 : node.type === 'note' || node.type === 'prompt' ? 220 : node.type === 'video' ? 320 : node.type === 'geo' ? 160 : 256
+      : node.type === 'section' ? 560 : node.type === 'note' || node.type === 'prompt' || node.type === 'text' ? 220 : node.type === 'video' ? 320 : node.type === 'geo' ? 160 : 256
   const h = typeof node.measured?.height === 'number' && node.measured.height > 0
     ? node.measured.height
     : typeof node.height === 'number' && node.height > 0
       ? node.height
-      : node.type === 'section' ? 360 : node.type === 'note' || node.type === 'prompt' ? 140 : node.type === 'video' ? 200 : node.type === 'geo' ? 120 : 256
+      : node.type === 'section' ? 360 : node.type === 'note' || node.type === 'prompt' ? 140 : node.type === 'text' ? 52 : node.type === 'video' ? 200 : node.type === 'geo' ? 120 : 256
   return { x: node.position.x, y: node.position.y, w, h }
 }
 
@@ -266,7 +266,7 @@ async function renderSelectionToDataUrl(
     const zDiff = (a.zIndex ?? 0) - (b.zIndex ?? 0)
     if (zDiff !== 0) return zDiff
     const rank = (n: CanvasNode): number =>
-      n.type === 'section' ? -1 : n.type === 'image' || n.type === 'video' ? 0 : n.type === 'note' || n.type === 'prompt' ? 1 : n.type === 'geo' ? 2 : 3
+      n.type === 'section' ? -1 : n.type === 'image' || n.type === 'video' ? 0 : n.type === 'note' || n.type === 'prompt' || n.type === 'text' ? 1 : n.type === 'geo' ? 2 : 3
     return rank(a) - rank(b)
   })
 
@@ -439,6 +439,15 @@ async function renderSelectionToDataUrl(
       ctx.font = '14px system-ui, -apple-system, sans-serif'
       ctx.textBaseline = 'top'
       drawWrappedText(ctx, node.data.text, box.x + 12, box.y + 12, Math.max(20, box.w - 24), 20, Math.floor((box.h - 24) / 20))
+    } else if (node.type === 'text') {
+      const fontSize = node.data.fontSize ?? 18
+      const lineHeight = Math.round(fontSize * 1.35)
+      ctx.fillStyle = node.data.color ?? '#0f172a'
+      ctx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`
+      ctx.textBaseline = 'top'
+      if (node.data.text.length > 0) {
+        drawWrappedText(ctx, node.data.text, box.x + 6, box.y + 6, Math.max(20, box.w - 12), lineHeight, Math.max(1, Math.floor((box.h - 12) / lineHeight)))
+      }
     } else if (node.type === 'geo') {
       ctx.strokeStyle = node.data.color
       ctx.lineWidth = Math.max(1, node.data.strokeWidth)

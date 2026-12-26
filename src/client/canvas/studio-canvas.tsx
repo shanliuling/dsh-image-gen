@@ -14,6 +14,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent as ReactChangeEvent,
   type DragEvent as ReactDragEvent,
   type FC,
   type PointerEvent as ReactPointerEvent,
@@ -52,7 +53,9 @@ import {
   Square,
   StickyNote,
   Square as StopSquare,
+  Type,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react'
 import {
@@ -169,6 +172,7 @@ import type {
   CanvasPromptNode,
   CanvasSectionColor,
   CanvasStroke,
+  CanvasTextNode,
   CanvasTool,
   CanvasVideoNode,
   CanvasVideoNodeData,
@@ -549,6 +553,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const drawStartRef = useRef<{ x: number; y: number } | null>(null)
   const erasingRef = useRef(false)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const localImageInputRef = useRef<HTMLInputElement | null>(null)
 
   const notifySync = useCallback(() => {
     for (const listener of syncListenersRef.current) listener()
@@ -1409,6 +1414,23 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           data: { kind: 'note', text: '', bgColor: '#fef3c7' },
         }
         applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), { ...note, selected: true }])
+        setTool('select')
+      } else if (key === 't') {
+        const center = getViewportCenter()
+        const pos = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
+        const textNode: CanvasTextNode = {
+          id: createId('text'),
+          type: 'text',
+          position: pos,
+          width: 220,
+          height: 52,
+          style: { width: 220, height: 52 },
+          data: { kind: 'text', text: '', fontSize: 18 },
+        }
+        applyNodesWithHistory(prev => {
+          const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
+          return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
+        })
         setTool('select')
       } else if (key === 'l') {
         event.preventDefault()
@@ -2879,6 +2901,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     onUpdateNoteText: (nodeId, text) => {
       setNodes(prev => prev.map(n => n.id === nodeId && n.type === 'note' ? { ...n, data: { ...n.data, text } } : n))
     },
+    onUpdateTextNode: (nodeId, text) => {
+      setNodes(prev => prev.map(n => n.id === nodeId && n.type === 'text' ? { ...n, data: { ...n.data, text } } : n))
+    },
     onSwitchImageVersion: handleSwitchImageVersion,
     onSwitchVideoVersion: handleSwitchVideoVersion,
     onExtractVideoFrame: (nodeId, mode, chainNextVideo) => {
@@ -3997,6 +4022,83 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setTool('select')
   }
 
+  const addTextAtCenter = (): void => {
+    const center = getViewportCenter()
+    const position = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
+    const textNode: CanvasTextNode = {
+      id: createId('text'),
+      type: 'text',
+      position,
+      width: 220,
+      height: 52,
+      style: { width: 220, height: 52 },
+      data: { kind: 'text', text: '', fontSize: 18 },
+    }
+    applyNodesWithHistory(prev => {
+      const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
+      return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
+    })
+    setTool('select')
+  }
+
+  const handleLocalImageFilesChange = useCallback((event: ReactChangeEvent<HTMLInputElement>): void => {
+    const files = [...(event.target.files ?? [])].filter(file => file.type.startsWith('image/'))
+    event.target.value = ''
+    if (files.length === 0) return
+    const center = getViewportCenter()
+    void Promise.all(files.map(file => readFileAsImageData(file).then(info => ({ file, info }))))
+      .then(results => {
+        const freshIds = new Set<string>()
+        applyNodesWithHistory(prev => {
+          const base = prev.map(n => ({ ...n, selected: false }))
+          const added: CanvasImageNode[] = []
+          for (const { file, info } of results) {
+            const size = imageDisplaySize(info.width, info.height)
+            const pos = findFreePosition(
+              { x: Math.round(center.x - size.w / 2), y: Math.round(center.y - size.h / 2) },
+              size,
+              [...base, ...added],
+            )
+            const id = createId('img')
+            freshIds.add(id)
+            added.push({
+              id,
+              type: 'image',
+              position: pos,
+              width: size.w,
+              height: size.h,
+              style: { width: size.w, height: size.h },
+              selected: true,
+              data: {
+                kind: 'image',
+                src: info.src,
+                name: file.name || 'imported-image.png',
+                naturalWidth: info.width,
+                naturalHeight: info.height,
+              },
+            })
+          }
+          return adoptNewNodesIntoSections([...base, ...added], edgesRef.current, freshIds)
+        })
+        setTool('select')
+        onToast?.(pickLocaleText(lang, {
+          zh: `已导入 ${results.length} 张图片到画布`,
+          en: `Imported ${results.length} image${results.length === 1 ? '' : 's'} to canvas`,
+        }))
+        if (freshIds.size > 0) {
+          requestAnimationFrame(() => {
+            void reactFlow.fitView({
+              nodes: [...freshIds].map(id => ({ id })),
+              padding: 0.3,
+              maxZoom: 1.25,
+              duration: 220,
+            })
+          })
+        }
+      })
+      .catch(() => setLandingError(true))
+  }, [applyNodesWithHistory, getViewportCenter, lang, onToast, reactFlow])
+
   const addBlankImageAtCenter = (): void => {
     const center = getViewportCenter()
     const count = nodesRef.current.filter(n => n.type === 'image').length + 1
@@ -4052,6 +4154,14 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       onDragOverCapture={handleDragOverCapture}
       onDropCapture={handleDropCapture}
     >
+      <input
+        ref={localImageInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        style={{ display: 'none' }}
+        onChange={handleLocalImageFilesChange}
+      />
       <CanvasNodeActionsContext.Provider value={nodeActions}>
         <ReactFlow<CanvasNode, Edge>
           nodes={nodes}
@@ -4136,9 +4246,16 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           <StickyNote size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">N</kbd>
         </button>
+        <button type="button" title={pickLocaleText(lang, { zh: '文字标注 (T)', en: 'Text label (T)' })} onClick={addTextAtCenter}>
+          <Type size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">T</kbd>
+        </button>
         <span className="dsh-ig-rf-toolbar-sep" />
         <button type="button" title={pickLocaleText(lang, { zh: '新建图片节点', en: 'New image node' })} onClick={addBlankImageAtCenter}>
           <ImagePlus size={15} />
+        </button>
+        <button type="button" title={pickLocaleText(lang, { zh: '从本地插入图片', en: 'Insert image from disk' })} onClick={() => localImageInputRef.current?.click()}>
+          <Upload size={15} />
         </button>
         <button type="button" title={pickLocaleText(lang, { zh: '新建视频镜头节点', en: 'New video node' })} onClick={addBlankVideoAtCenter}>
           <Clapperboard size={15} />

@@ -25,6 +25,7 @@ const FALLBACK_NODE_SIZES: Record<CanvasNode['type'], { w: number; h: number }> 
   video: { w: 340, h: 208 },
   prompt: { w: 248, h: 210 },
   note: { w: 220, h: 140 },
+  text: { w: 220, h: 52 },
   draw: { w: 200, h: 120 },
   geo: { w: 200, h: 120 },
   section: { w: 560, h: 360 },
