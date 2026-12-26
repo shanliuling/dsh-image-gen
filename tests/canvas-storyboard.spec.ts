@@ -239,6 +239,78 @@ describe('applyCanvasMutationBatch', () => {
     expect(replay.skippedOps).toEqual([{ index: 0, op: 'add_node', reason: 'duplicate-node-id' }])
     expect(replay.changed).toBe(false)
   })
+
+  it('tracks revisedNodeIds, stamps agentRevision, and marks completed videos stale without auto-billing', () => {
+    const imgNode: CanvasImageNode = {
+      id: 'img-1',
+      type: 'image',
+      position: { x: 0, y: 0 },
+      width: 320,
+      height: 180,
+      data: {
+        kind: 'image',
+        src: 'data:image/png;base64,AAA=',
+        attachment: sampleAttachment,
+        attachmentId: sampleAttachment.attachmentId,
+        naturalWidth: 1024,
+        naturalHeight: 576,
+        prompt: 'girl in red coat',
+      },
+    }
+    const vidNode: CanvasVideoNode = {
+      id: 'vid-1',
+      type: 'video',
+      position: { x: 420, y: 0 },
+      width: 340,
+      height: 208,
+      data: {
+        kind: 'video',
+        title: 'Shot 1',
+        prompt: 'camera pans left',
+        size: '16:9',
+        seconds: '5',
+        status: 'completed',
+      },
+    }
+
+    const result = applyCanvasMutationBatch(
+      { nodes: [imgNode, vidNode], edges: [] },
+      {
+        mutationId: 'mut-review',
+        seq: 10,
+        createdAt: Date.now(),
+        ops: [
+          { op: 'update_node', nodeId: 'img-1', prompt: 'girl in navy coat matching shot 1', reviewNote: '统一外套颜色为深蓝色' },
+          { op: 'update_node', nodeId: 'vid-1', prompt: 'slow dolly in without jitter', reviewNote: '修正镜头抖动' },
+        ],
+      },
+      { lang: 'zh' },
+    )
+
+    expect(result.revisedNodeIds).toEqual(['img-1', 'vid-1'])
+    const nextImg = result.nodes.find(n => n.id === 'img-1') as CanvasImageNode
+    const nextVid = result.nodes.find(n => n.id === 'vid-1') as CanvasVideoNode
+    expect(nextImg.data.generating).toBeUndefined()
+    expect(nextImg.data.agentRevision).toMatchObject({
+      note: '统一外套颜色为深蓝色',
+      previousPrompt: 'girl in red coat',
+    })
+    expect(nextVid.data.status).toBe('completed')
+    expect(nextVid.data.stale).toBe(true)
+    expect(nextVid.data.agentRevision).toMatchObject({
+      note: '修正镜头抖动',
+      previousPrompt: 'camera pans left',
+    })
+
+    // Title-only edits should not trigger rework tracking.
+    const titleOnly = applyCanvasMutationBatch(
+      { nodes: [imgNode], edges: [] },
+      { mutationId: 'mut-title', seq: 11, createdAt: Date.now(), ops: [{ op: 'update_node', nodeId: 'img-1', title: 'New Title' }] },
+      { lang: 'zh' },
+    )
+    expect(titleOnly.revisedNodeIds).toEqual([])
+    expect((titleOnly.nodes[0] as CanvasImageNode).data.agentRevision).toBeUndefined()
+  })
 })
 
 describe('canvas orchestration tools', () => {
@@ -332,5 +404,35 @@ describe('canvas orchestration tools', () => {
       expect(connectOp.sourceId).toBe(promptOp.id)
       expect(connectOp.targetId).toBe(imageOp.id)
     }
+  })
+
+  it('compiles review_note on update_node and supports view_canvas node_ids original lookup', async () => {
+    const compiled = compileIncrementalOps(
+      [{ op: 'update_node', node_id: 'img-2', prompt: 'fixed lighting', review_note: '统一暖光色温' }],
+      () => undefined,
+    )
+    expect(compiled.ops).toEqual([
+      { op: 'update_node', nodeId: 'img-2', prompt: 'fixed lighting', reviewNote: '统一暖光色温' },
+    ])
+
+    const { registered, mirror } = setupTools()
+    mirror.apply(parseCanvasStatePush({
+      clientInstance: 'editor-review',
+      connected: true,
+      nodeCount: 2,
+      nodes: [
+        { id: 'img-1', kind: 'image', name: 'Shot 1', attachment: sampleAttachment, attachmentId: sampleAttachment.attachmentId, hasImage: true },
+        { id: 'img-2', kind: 'image', name: 'Shot 2', attachment: sampleAttachment, attachmentId: sampleAttachment.attachmentId, hasImage: true },
+      ],
+      updatedAt: Date.now(),
+    })!, { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' })
+
+    const viewRes = await registered.get('view_canvas')!.execute(
+      { node_ids: ['img-1', 'img-2', 'missing-id'] },
+      { signal: new AbortController().signal },
+    )
+    expect(viewRes.attachment).toBeDefined()
+    expect(viewRes.nodeAttachments).toHaveLength(2)
+    expect((viewRes.nodeAttachments as Array<{ nodeId: string }>).map(x => x.nodeId)).toEqual(['img-1', 'img-2'])
   })
 })

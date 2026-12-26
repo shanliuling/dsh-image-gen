@@ -101,14 +101,18 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
     if (query.has('merge')) {
       if (req.method !== 'POST') return jsonError(res, 405, 'method-not-allowed')
       if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') return jsonError(res, 415, 'expected-json')
-      let parsed: { clipIds?: unknown; title?: unknown; workspaceId?: unknown }
+      let parsed: { clipIds?: unknown; title?: unknown; workspaceId?: unknown; mute?: unknown }
       try {
         const raw: unknown = JSON.parse(await readBody(req, 64 * 1024))
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid merge payload')
-        parsed = raw as { clipIds?: unknown; title?: unknown; workspaceId?: unknown }
+        parsed = raw as { clipIds?: unknown; title?: unknown; workspaceId?: unknown; mute?: unknown }
       } catch {
         return jsonError(res, 400, 'Invalid merge request')
       }
+      if (parsed.mute !== undefined && typeof parsed.mute !== 'boolean') {
+        return jsonError(res, 400, 'Invalid mute option')
+      }
+      const mute = parsed.mute === true
       const idPattern = /^[a-zA-Z0-9_-]{8,128}$/
       const rawIds = parsed.clipIds
       if (!Array.isArray(rawIds) || rawIds.length < 2 || rawIds.length > 32) {
@@ -155,7 +159,15 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
         }
         const id = randomUUID()
         const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)])
-        const record = await mergeVideos(ctx, { id, title }, OWNER, clips, signal, videoTarget(current(), id, workspace?.path))
+        const record = await mergeVideos(
+          ctx,
+          { id, title },
+          OWNER,
+          clips,
+          signal,
+          videoTarget(current(), id, workspace?.path),
+          mute ? { mute: true } : undefined,
+        )
         return json(res, 200, { film: record.asset, clips, ...(record.savedTo ? { savedTo: record.savedTo } : {}) })
       } catch (err) {
         return jsonError(res, 400, redactSecrets((err as Error).message))

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { exportSelectionPreview } from '../src/client/canvas/canvas-export.js'
-import { CANVAS_SYNC_HEARTBEAT_MS, startCanvasSync, type CanvasSyncSource } from '../src/client/canvas/canvas-sync.js'
+import { CANVAS_SYNC_HEARTBEAT_MS, expandSelectionForSync, startCanvasSync, type CanvasSyncSource } from '../src/client/canvas/canvas-sync.js'
 import type { CanvasImageNode, CanvasNode } from '../src/client/canvas/canvas-types.js'
 import { CANVAS_ASSET_ROUTE, CANVAS_STATE_ROUTE } from '../src/shared.js'
 
@@ -423,5 +423,49 @@ describe('React Flow canvas selection sync', () => {
     expect(statuses.at(-1)?.phase).toBe('ready')
     expect(postedBodies.some(b => !('edges' in b))).toBe(true)
     stop()
+  })
+
+  it('expands a selected section frame to include all its member nodes in reading order for AI visual review', () => {
+    const nodes: CanvasNode[] = [
+      {
+        id: 'sec-1',
+        type: 'section',
+        position: { x: 0, y: 0 },
+        width: 900,
+        height: 400,
+        selected: true,
+        data: { kind: 'section', title: 'Neon Story', color: 'blue' },
+      },
+      {
+        id: 'vid-2',
+        type: 'video',
+        position: { x: 420, y: 80 },
+        width: 340,
+        height: 208,
+        selected: false,
+        data: { kind: 'video', sectionId: 'sec-1', title: 'Shot 2', prompt: 'pan', size: '16:9', status: 'completed' },
+      },
+      {
+        id: 'img-1',
+        type: 'image',
+        position: { x: 40, y: 80 },
+        width: 320,
+        height: 180,
+        selected: false,
+        data: { kind: 'image', sectionId: 'sec-1', src: 'data:image/png;base64,AA==', naturalWidth: 1024, naturalHeight: 576 },
+      },
+      {
+        id: 'outside',
+        type: 'note',
+        position: { x: 1200, y: 80 },
+        width: 200,
+        height: 120,
+        selected: false,
+        data: { kind: 'note', text: 'unrelated' },
+      },
+    ]
+
+    const expanded = expandSelectionForSync(nodes, [nodes[0]!])
+    expect(expanded.map(n => n.id)).toEqual(['img-1', 'vid-2', 'sec-1'])
   })
 })

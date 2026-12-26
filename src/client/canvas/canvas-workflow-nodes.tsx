@@ -81,7 +81,7 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
 
   return (
     <div
-      className={`dsh-ig-rf-node dsh-ig-rf-video-node${selected ? ' is-selected' : ''}${data.stale ? ' is-stale' : ''}`}
+      className={`dsh-ig-rf-node dsh-ig-rf-video-node${selected ? ' is-selected' : ''}${data.stale ? ' is-stale' : ''}${data.agentRevision !== undefined ? ' is-agent-revised' : ''}`}
     >
       <NodeResizer
         isVisible={selected}
@@ -158,7 +158,24 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
           {specLabel.length > 0 && <span className="dsh-ig-rf-node-spec">{specLabel}</span>}
         </div>
         <div className="dsh-ig-rf-node-meta-right nodrag nopan" onPointerDown={e => e.stopPropagation()}>
-          {data.stale === true && (
+          {data.agentRevision !== undefined && (
+            <span
+              className="dsh-ig-rf-revised-badge"
+              title={data.agentRevision.note
+                ? pickLocaleText(lang, {
+                    zh: `AI 审片已改写：${data.agentRevision.note}`,
+                    en: `Revised by AI review: ${data.agentRevision.note}`,
+                  })
+                : pickLocaleText(lang, {
+                    zh: 'AI 审片已改写提示词，可点顶部确认条仅重跑已修改节点',
+                    en: 'Prompt revised by AI review; click the rework bar to rerun',
+                  })}
+            >
+              <Sparkles size={10} />
+              <span>{pickLocaleText(lang, { zh: 'AI 已改写', en: 'AI revised' })}</span>
+            </span>
+          )}
+          {data.stale === true && data.agentRevision === undefined && (
             <span className="dsh-ig-rf-stale-badge" title={pickLocaleText(lang, { zh: '上游素材已更新，不会自动扣费；如需应用请在底部点击重新生成', en: 'Upstream changed; click Regenerate to apply' })}>
               <i className="dsh-ig-rf-stale-dot" aria-hidden="true" />
               <span>{pickLocaleText(lang, { zh: '上游已更新', en: 'Stale' })}</span>

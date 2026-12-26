@@ -34,6 +34,13 @@ export interface DraftVideoQueuePlan {
   totalSeconds: number
 }
 
+/** Mixed image + video rework plan targeting specific Agent-modified node IDs. */
+export interface TargetedReworkPlan {
+  images: DraftImageWavePlan
+  videos: DraftVideoQueuePlan
+  totalCount: number
+}
+
 export interface BatchRunProgress {
   total: number
   completed: number
@@ -65,6 +72,7 @@ function isRunnableDraftImage(node: CanvasNode): node is CanvasImageNode {
 
 function isRunnableVideoNode(node: CanvasNode): node is CanvasVideoNode {
   if (node.type !== 'video') return false
+  if (node.data.isFilm === true) return false
   const { status, stale } = node.data
   if (status === 'idle' || status === 'failed' || status === 'timeout') return true
   return status === 'completed' && stale === true
@@ -202,6 +210,148 @@ export function planDraftVideoQueue(
     waitingOnDraftFrames: sortByReadingOrder(waitingOnDraftFrames),
     skippedMissingPrompt,
     totalSeconds,
+  }
+}
+
+function isRunnableImageForRework(node: CanvasNode): node is CanvasImageNode {
+  if (node.type !== 'image') return false
+  if (node.data.pending !== undefined) return false
+  if (node.data.generating !== undefined && node.data.generating.error === undefined) return false
+  return true
+}
+
+function isRunnableVideoForRework(node: CanvasNode): node is CanvasVideoNode {
+  if (node.type !== 'video') return false
+  const { status } = node.data
+  return status !== 'submitting' && status !== 'processing' && status !== 'downloading'
+}
+
+function buildImageWaves(
+  candidates: readonly CanvasImageNode[],
+  edges: readonly Edge[],
+): CanvasImageNode[][] {
+  if (candidates.length === 0) return []
+  const candidateById = new Map<string, CanvasImageNode>()
+  for (const node of candidates) candidateById.set(node.id, node)
+
+  const inDegree = new Map<string, number>()
+  const outgoing = new Map<string, string[]>()
+  for (const node of candidates) {
+    inDegree.set(node.id, 0)
+    outgoing.set(node.id, [])
+  }
+
+  const seenPairs = new Set<string>()
+  for (const edge of edges) {
+    if (edge.source === edge.target) continue
+    const role = getEdgeRole(edge)
+    if (role !== undefined && role !== 'reference' && role !== 'derive') continue
+    if (!candidateById.has(edge.source) || !candidateById.has(edge.target)) continue
+    const pairKey = `${edge.source}->${edge.target}`
+    if (seenPairs.has(pairKey)) continue
+    seenPairs.add(pairKey)
+    inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1)
+    outgoing.get(edge.source)?.push(edge.target)
+  }
+
+  const waves: CanvasImageNode[][] = []
+  const placed = new Set<string>()
+  while (placed.size < candidates.length) {
+    const frontier: CanvasImageNode[] = []
+    for (const node of candidates) {
+      if (placed.has(node.id)) continue
+      if ((inDegree.get(node.id) ?? 0) === 0) frontier.push(node)
+    }
+    if (frontier.length === 0) {
+      const remaining = sortByReadingOrder(candidates.filter(n => !placed.has(n.id)))
+      waves.push(remaining)
+      for (const node of remaining) placed.add(node.id)
+      break
+    }
+    const sortedWave = sortByReadingOrder(frontier)
+    waves.push(sortedWave)
+    for (const node of sortedWave) {
+      placed.add(node.id)
+      for (const nextId of outgoing.get(node.id) ?? []) {
+        inDegree.set(nextId, Math.max(0, (inDegree.get(nextId) ?? 0) - 1))
+      }
+    }
+  }
+  return waves
+}
+
+/**
+ * 为 Agent 审片改写的目标节点集合制定定向返工计划：
+ * 1. 允许重跑已生成过的图片节点（保留原版本栈 `versions[]`），仍按 `reference` 边做波次分层；
+ * 2. 若改写的视频依赖同批次将要重跑的首/尾帧图片，视为本轮就绪（执行顺序严格先图后视频）。
+ */
+export function planTargetedRework(
+  nodes: readonly CanvasNode[],
+  edges: readonly Edge[],
+  targetIds: ReadonlySet<string>,
+): TargetedReworkPlan {
+  const imageCandidates: CanvasImageNode[] = []
+  const skippedImages: CanvasImageNode[] = []
+
+  for (const node of nodes) {
+    if (!targetIds.has(node.id)) continue
+    if (!isRunnableImageForRework(node)) continue
+    const upstream = resolveUpstreamInputs(node.id, nodes, edges)
+    const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, node.data.prompt ?? '')
+    if (effectivePrompt.length === 0) skippedImages.push(node)
+    else imageCandidates.push(node)
+  }
+
+  const imageWaves = buildImageWaves(imageCandidates, edges)
+  const orderedImages = imageWaves.flat()
+  const scheduledImageIds = new Set(orderedImages.map(n => n.id))
+
+  const readyVideosRaw: CanvasVideoNode[] = []
+  const waitingVideosRaw: CanvasVideoNode[] = []
+  const skippedVideos: CanvasVideoNode[] = []
+
+  for (const node of nodes) {
+    if (!targetIds.has(node.id)) continue
+    if (!isRunnableVideoForRework(node)) continue
+    const upstream = resolveUpstreamInputs(node.id, nodes, edges)
+    const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, node.data.prompt)
+    if (effectivePrompt.length === 0) {
+      skippedVideos.push(node)
+      continue
+    }
+    const missingFirst = upstream.firstFrame !== undefined
+      && !imageHasMedia(upstream.firstFrame.node)
+      && !scheduledImageIds.has(upstream.firstFrame.node.id)
+    const missingLast = upstream.lastFrame !== undefined
+      && !imageHasMedia(upstream.lastFrame.node)
+      && !scheduledImageIds.has(upstream.lastFrame.node.id)
+    if (missingFirst || missingLast) {
+      waitingVideosRaw.push(node)
+    } else {
+      readyVideosRaw.push(node)
+    }
+  }
+
+  const readyVideos = sortByReadingOrder(readyVideosRaw)
+  const totalSeconds = readyVideos.reduce((sum, node) => {
+    const parsed = Number(node.data.seconds)
+    const secs = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 5
+    return sum + secs
+  }, 0)
+
+  return {
+    images: {
+      waves: imageWaves,
+      ordered: orderedImages,
+      skippedMissingPrompt: skippedImages,
+    },
+    videos: {
+      ready: readyVideos,
+      waitingOnDraftFrames: sortByReadingOrder(waitingVideosRaw),
+      skippedMissingPrompt: skippedVideos,
+      totalSeconds,
+    },
+    totalCount: orderedImages.length + readyVideos.length,
   }
 }
 

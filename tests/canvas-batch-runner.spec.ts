@@ -4,6 +4,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
   planDraftImageWaves,
   planDraftVideoQueue,
+  planTargetedRework,
   runWavesWithConcurrency,
 } from '../src/client/canvas/canvas-batch-runner.js'
 import type {
@@ -232,5 +233,36 @@ describe('runWavesWithConcurrency', () => {
     expect(summary.completedIds).toEqual(['1'])
     expect(summary.cancelledIds).toEqual(['2', '3'])
     expect(summary.aborted).toBe(true)
+  })
+})
+
+describe('planTargetedRework', () => {
+  it('includes already-generated images in wave order and unlocks videos whose draft frame is in the same rework batch', () => {
+    const plan = planTargetedRework(
+      [
+        makeImage('img-done-1', { prompt: 'revised hero', attachment: sampleAtt, x: 0, y: 0 }),
+        makeImage('img-done-2', { prompt: 'revised shot 2', src: 'data:image/png;base64,AA==', x: 400, y: 0 }),
+        makeImage('img-draft-3', { prompt: 'revised draft 3', x: 800, y: 0 }),
+        makeImage('img-untouched', { prompt: 'keep me', attachment: sampleAtt, x: 0, y: 300 }),
+        makeVideo('vid-done-1', { prompt: 'revised camera pan', status: 'completed', seconds: '6', x: 0, y: 400 }),
+        makeVideo('vid-on-draft-3', { prompt: 'revised shot 3 motion', status: 'idle', seconds: '4', x: 800, y: 400 }),
+        makeVideo('vid-running', { prompt: 'busy', status: 'processing', seconds: '5', x: 1200, y: 400 }),
+      ],
+      [
+        edge('img-done-1', 'img-done-2', 'reference'),
+        edge('img-done-1', 'vid-done-1', 'first'),
+        edge('img-draft-3', 'vid-on-draft-3', 'first'),
+      ],
+      new Set(['img-done-1', 'img-done-2', 'img-draft-3', 'vid-done-1', 'vid-on-draft-3', 'vid-running']),
+    )
+
+    expect(plan.images.waves.map(w => w.map(n => n.id))).toEqual([
+      ['img-done-1', 'img-draft-3'],
+      ['img-done-2'],
+    ])
+    expect(plan.videos.ready.map(v => v.id)).toEqual(['vid-done-1', 'vid-on-draft-3'])
+    expect(plan.videos.waitingOnDraftFrames).toEqual([])
+    expect(plan.videos.totalSeconds).toBe(10)
+    expect(plan.totalCount).toBe(5)
   })
 })

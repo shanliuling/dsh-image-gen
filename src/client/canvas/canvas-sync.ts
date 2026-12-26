@@ -29,7 +29,9 @@ import {
   syncCanvasOriginal,
   type CanvasOriginalCacheEntry,
 } from './canvas-export.js'
+import { getNodeSectionId } from './canvas-sections.js'
 import type { CanvasNode } from './canvas-types.js'
+import { sortByReadingOrder } from './canvas-video-workflow.js'
 
 const STATE_DEBOUNCE_MS = 600
 const SELECTION_EXPORT_DELAY_MS = 1200
@@ -263,13 +265,52 @@ interface CanvasSummary {
   selectionKey: string
 }
 
+/**
+ * 展开选区以支持“点选分区直接审片”。
+ * 原因：用户点击 Section 外框时 React Flow 仅选中外框节点本身；若不展开成员，
+ * 同步给 Agent 的 selection.items 和截图里只有空虚线框，Agent 看不到分区内的首帧与视频。
+ */
+export function expandSelectionForSync(
+  allNodes: readonly CanvasNode[],
+  selectedNodes: readonly CanvasNode[],
+): CanvasNode[] {
+  if (selectedNodes.length === 0) return []
+  const selectedSectionIds = new Set<string>()
+  for (const node of selectedNodes) {
+    if (node.type === 'section') selectedSectionIds.add(node.id)
+  }
+  if (selectedSectionIds.size === 0) return [...selectedNodes]
+
+  const seen = new Set<string>()
+  const members: CanvasNode[] = []
+  const sections: CanvasNode[] = []
+  for (const node of selectedNodes) {
+    if (seen.has(node.id)) continue
+    seen.add(node.id)
+    if (node.type === 'section') sections.push(node)
+    else members.push(node)
+  }
+  for (const node of allNodes) {
+    if (node.type === 'section' || seen.has(node.id)) continue
+    const secId = getNodeSectionId(node)
+    if (secId !== undefined && selectedSectionIds.has(secId)) {
+      seen.add(node.id)
+      members.push(node)
+    }
+  }
+  // Put member content nodes before section frames so CANVAS_MAX_SELECTION_ITEMS
+  // prioritizes keyframes, videos, and prompt cards over container metadata.
+  const orderedMembers = sortByReadingOrder(members)
+  return [...orderedMembers, ...sections]
+}
+
 function summarize(source: CanvasSyncSource): CanvasSummary {
   const workspaceId = source.getWorkspaceId?.()
   const allNodes = source.getNodes()
   const nodes = allNodes.slice(0, CANVAS_MAX_NODES).map(describeNode)
   const allEdges = source.getEdges?.() ?? []
   const edges = allEdges.slice(0, CANVAS_MAX_EDGES).map(summarizeEdge)
-  const selected = source.getSelectedNodes()
+  const selected = expandSelectionForSync(allNodes, source.getSelectedNodes())
   const selectionKinds = [...new Set(selected.map(kindOf))].slice(0, CANVAS_MAX_SELECTION_KINDS)
   const selectionItems = selected.slice(0, CANVAS_MAX_SELECTION_ITEMS).map(describeNode)
   const selectionKey = selectionKeyOf(selected)
@@ -315,12 +356,16 @@ export function startCanvasSync(
 
   const initialSummary = summarize(source)
   lastDocKey = initialSummary.stateKey
-  lastSelectionKey = JSON.stringify([initialSummary.selectionKey, selectionGeometryKeyOf(source.getSelectedNodes())])
+  lastSelectionKey = JSON.stringify([
+    initialSummary.selectionKey,
+    selectionGeometryKeyOf(expandSelectionForSync(source.getNodes(), source.getSelectedNodes())),
+  ])
 
   const stopListening = source.subscribe(() => {
     if (disposed) return
     const nextSummary = summarize(source)
-    const nextSelKey = JSON.stringify([nextSummary.selectionKey, selectionGeometryKeyOf(source.getSelectedNodes())])
+    const expandedSelected = expandSelectionForSync(source.getNodes(), source.getSelectedNodes())
+    const nextSelKey = JSON.stringify([nextSummary.selectionKey, selectionGeometryKeyOf(expandedSelected)])
     if (nextSelKey !== lastSelectionKey) {
       lastSelectionKey = nextSelKey
       lastDocKey = nextSummary.stateKey
@@ -342,7 +387,7 @@ export function startCanvasSync(
     inFlight = new AbortController()
     prepared = {}
     preparedItems = undefined
-    const count = source.getSelectedNodes().length
+    const count = expandSelectionForSync(source.getNodes(), source.getSelectedNodes()).length
     onStatus({ phase: count > 0 ? 'preparing' : 'idle', count })
     if (exportTimer !== undefined) clearTimeout(exportTimer)
     if (count > 0) {
@@ -460,7 +505,7 @@ export function startCanvasSync(
     const currentRevision = revision
     try {
       const signal = AbortSignal.any([inFlight.signal, AbortSignal.timeout(30_000)])
-      const selected = source.getSelectedNodes()
+      const selected = expandSelectionForSync(source.getNodes(), source.getSelectedNodes())
       if (selected.length === 0) return
       const maxBytes = imageLimit ?? await readCanvasImageLimit(signal)
       imageLimit = maxBytes
@@ -503,7 +548,7 @@ export function startCanvasSync(
   }
 
   // Initial sync & periodic heartbeat.
-  const initialSelected = source.getSelectedNodes().length
+  const initialSelected = expandSelectionForSync(source.getNodes(), source.getSelectedNodes()).length
   if (initialSelected > 0) {
     onStatus({ phase: 'preparing', count: initialSelected })
     exportTimer = setTimeout(() => {

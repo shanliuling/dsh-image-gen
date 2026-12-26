@@ -48,6 +48,13 @@ export interface CanvasImageGeneratingState {
   error?: string | undefined
 }
 
+/** Tracks an Agent visual-review prompt rewrite so the canvas can offer targeted rework. */
+export interface CanvasAgentRevision {
+  note?: string | undefined
+  previousPrompt?: string | undefined
+  updatedAt: number
+}
+
 export interface CanvasImageNodeData extends Record<string, unknown> {
   kind: 'image'
   sectionId?: string | undefined
@@ -74,6 +81,8 @@ export interface CanvasImageNodeData extends Record<string, unknown> {
   generating?: CanvasImageGeneratingState | undefined
   /** Background erase/redraw placeholder metadata while a job is running or failed. */
   pending?: CanvasPendingMaskJob | undefined
+  /** Present when Agent review rewrote this node's prompt/ratio via canvas_mutate. */
+  agentRevision?: CanvasAgentRevision | undefined
 }
 
 export interface CanvasPromptNodeData extends Record<string, unknown> {
@@ -124,6 +133,10 @@ export interface CanvasVideoNodeData extends Record<string, unknown> {
   resumable?: boolean | undefined
   /** Marked true when an upstream prompt/image changes; never auto-triggers paid generation. */
   stale?: boolean | undefined
+  /** True for final merged films assembled from multiple shot clips. */
+  isFilm?: boolean | undefined
+  /** Present when Agent review rewrote this node's prompt/ratio/seconds via canvas_mutate. */
+  agentRevision?: CanvasAgentRevision | undefined
   asset?: VideoAsset | undefined
   versions?: CanvasVideoVersion[] | undefined
   activeVersion?: number | undefined

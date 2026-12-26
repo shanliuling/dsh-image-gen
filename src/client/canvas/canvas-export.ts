@@ -4,12 +4,87 @@
  * and free of CORS taint bugs.
  */
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { CANVAS_ASSET_ROUTE } from '../../shared.js'
+import { CANVAS_ASSET_ROUTE, videoUrl } from '../../shared.js'
+import { grabVideoFrame } from '../frame-grab.js'
 import { fetchAttachmentBlob } from '../image-cache.js'
 import { renderStrokeSvgPath } from './canvas-stroke.js'
-import type { CanvasImageNode, CanvasNode } from './canvas-types.js'
+import type { CanvasImageNode, CanvasNode, CanvasVideoNode } from './canvas-types.js'
 
 const VALID_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const MAX_VIDEO_FRAME_CACHE = 32
+
+interface CachedVideoFrames {
+  start?: Blob | undefined
+  end?: Blob | undefined
+}
+
+const videoFrameCache = new Map<string, CachedVideoFrames>()
+
+/**
+ * 抓取已完成视频节点的代表帧（片头 + 片尾）用于选区审片截图。
+ * 使用按 asset.id 的内存缓存避免重复解码；解码失败时返回空对象以便降级到文字卡。
+ */
+async function resolveVideoReviewFrames(
+  node: CanvasVideoNode,
+  signal: AbortSignal,
+): Promise<CachedVideoFrames> {
+  const asset = node.data.asset
+  if (node.data.status !== 'completed' || asset === undefined) return {}
+  if (typeof document === 'undefined' || typeof location === 'undefined') return {}
+  const cached = videoFrameCache.get(asset.id)
+  if (cached !== undefined) return cached
+
+  const url = videoUrl(asset.id)
+  let start: Blob | undefined
+  let end: Blob | undefined
+  try {
+    const startAt = asset.seconds > 0.4 ? 0.15 : 0
+    const first = await grabVideoFrame(url, startAt)
+    signal.throwIfAborted()
+    start = first.blob
+    if (asset.seconds >= 1.5) {
+      try {
+        const tail = await grabVideoFrame(url)
+        signal.throwIfAborted()
+        end = tail.blob
+      } catch {
+        /* single frame fallback is fine */
+      }
+    }
+  } catch {
+    return {}
+  }
+
+  const entry: CachedVideoFrames = { start, end }
+  if (videoFrameCache.size >= MAX_VIDEO_FRAME_CACHE) {
+    const oldest = videoFrameCache.keys().next().value
+    if (oldest !== undefined) videoFrameCache.delete(oldest)
+  }
+  videoFrameCache.set(asset.id, entry)
+  return entry
+}
+
+function drawCardIdPill(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+): void {
+  ctx.save()
+  ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace'
+  const clipped = label.length > 44 ? `${label.slice(0, 43)}…` : label
+  const textWidth = Math.min(Math.max(24, maxWidth - 16), ctx.measureText(clipped).width)
+  const pillW = Math.min(maxWidth - 8, textWidth + 12)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.84)'
+  ctx.beginPath()
+  ctx.roundRect(x + 4, y + 4, pillW, 20, 5)
+  ctx.fill()
+  ctx.fillStyle = '#f8fafc'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(clipped, x + 10, y + 14, pillW - 10)
+  ctx.restore()
+}
 
 export interface CanvasOriginalCacheEntry {
   key: string
@@ -195,6 +270,14 @@ async function renderSelectionToDataUrl(
     return rank(a) - rank(b)
   })
 
+  // Annotate image/video cards with compact `[id] title` pills during multi-shot
+  // or section review so vision models map findings to exact node_ids reliably.
+  // Skip when draw/geo annotations exist so `edit_image(source=canvas_selection)`
+  // never sees artificial ID overlays over annotated sketches.
+  const visualCardCount = ordered.filter(n => n.type === 'image' || n.type === 'video').length
+  const hasSketchOverlay = ordered.some(n => n.type === 'draw' || n.type === 'geo')
+  const showReviewLabels = !hasSketchOverlay && visualCardCount >= 2
+
   for (const node of ordered) {
     signal.throwIfAborted()
     const box = nodeBox(node)
@@ -250,6 +333,10 @@ async function renderSelectionToDataUrl(
           ctx.strokeStyle = '#d1d5db'
           ctx.strokeRect(box.x, box.y, box.w, box.h)
         }
+        if (showReviewLabels) {
+          const title = node.data.title || node.data.name || ''
+          drawCardIdPill(ctx, title ? `[${node.id}] ${title}` : `[${node.id}]`, box.x, box.y, box.w)
+        }
       }
     } else if (node.type === 'prompt') {
       ctx.fillStyle = '#fffbeb'
@@ -291,17 +378,54 @@ async function renderSelectionToDataUrl(
       ctx.roundRect(box.x, box.y, box.w, box.h, 10)
       ctx.fill()
       ctx.stroke()
+
+      const frames = await resolveVideoReviewFrames(node, signal)
+      signal.throwIfAborted()
+      const headerH = 28
+      let drewFrames = false
+      if (frames.start !== undefined) {
+        try {
+          const startBmp = await loadBitmap(frames.start)
+          const endBmp = frames.end !== undefined ? await loadBitmap(frames.end) : undefined
+          const mediaY = box.y + headerH
+          const mediaH = Math.max(24, box.h - headerH - 4)
+          ctx.save()
+          ctx.beginPath()
+          ctx.roundRect(box.x + 2, mediaY, Math.max(20, box.w - 4), mediaH, 6)
+          ctx.clip()
+          if (endBmp !== undefined && box.w >= 200) {
+            const halfW = Math.floor((box.w - 6) / 2)
+            ctx.drawImage(startBmp, box.x + 2, mediaY, halfW, mediaH)
+            ctx.drawImage(endBmp, box.x + 4 + halfW, mediaY, box.w - 6 - halfW, mediaH)
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.7)'
+            ctx.fillRect(box.x + 2 + halfW, mediaY, 2, mediaH)
+          } else {
+            ctx.drawImage(startBmp, box.x + 2, mediaY, Math.max(20, box.w - 4), mediaH)
+          }
+          ctx.restore()
+          if ('close' in startBmp && typeof startBmp.close === 'function') startBmp.close()
+          if (endBmp !== undefined && 'close' in endBmp && typeof endBmp.close === 'function') endBmp.close()
+          drewFrames = true
+        } catch {
+          drewFrames = false
+        }
+      }
+
       ctx.fillStyle = '#f8fafc'
-      ctx.font = 'bold 13px system-ui, -apple-system, sans-serif'
+      ctx.font = 'bold 11px system-ui, -apple-system, sans-serif'
       ctx.textBaseline = 'top'
-      const badge = `${node.data.title || 'Video'} · ${node.data.size}${node.data.seconds ? ` · ${node.data.seconds}s` : ''}`
-      ctx.fillText(badge, box.x + 12, box.y + 12)
-      ctx.fillStyle = '#cbd5e1'
-      ctx.font = '12px system-ui, -apple-system, sans-serif'
-      const statusText = node.data.status === 'completed' ? 'COMPLETED' : node.data.status.toUpperCase()
-      ctx.fillText(statusText, box.x + 12, box.y + 34)
-      if (node.data.prompt) {
-        drawWrappedText(ctx, node.data.prompt, box.x + 12, box.y + 58, Math.max(20, box.w - 24), 18, Math.max(1, Math.floor((box.h - 70) / 18)))
+      const badge = showReviewLabels
+        ? `[${node.id}] ${node.data.title || 'Video'} · ${node.data.size}${node.data.seconds ? ` · ${node.data.seconds}s` : ''}`
+        : `${node.data.title || 'Video'} · ${node.data.size}${node.data.seconds ? ` · ${node.data.seconds}s` : ''}`
+      ctx.fillText(badge, box.x + 10, box.y + 8, Math.max(20, box.w - 20))
+      if (!drewFrames) {
+        ctx.fillStyle = '#cbd5e1'
+        ctx.font = '12px system-ui, -apple-system, sans-serif'
+        const statusText = node.data.status === 'completed' ? 'COMPLETED' : node.data.status.toUpperCase()
+        ctx.fillText(statusText, box.x + 12, box.y + 34)
+        if (node.data.prompt) {
+          drawWrappedText(ctx, node.data.prompt, box.x + 12, box.y + 58, Math.max(20, box.w - 24), 18, Math.max(1, Math.floor((box.h - 70) / 18)))
+        }
       }
     } else if (node.type === 'note') {
       ctx.fillStyle = node.data.bgColor ?? '#fef3c7'

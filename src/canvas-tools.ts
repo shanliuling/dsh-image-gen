@@ -17,6 +17,7 @@ import {
   CANVAS_MAX_MUTATION_OPS,
   CANVAS_MAX_MUTATION_PROMPT_CHARS,
   CANVAS_MAX_NODE_ID_CHARS,
+  CANVAS_MAX_REVIEW_NOTE_CHARS,
   CANVAS_SECTION_COLORS,
   type CanvasEdgeSummary,
   type CanvasMutationOp,
@@ -157,35 +158,96 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
     },
   }))
 
+  const attachmentOutputSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      attachmentId: { type: 'string', required: true },
+      mediaType: { type: 'string', required: true },
+      bytes: { type: 'integer', required: true },
+      width: { type: 'integer', required: true },
+      height: { type: 'integer', required: true },
+      name: { type: 'string' },
+    },
+  } as const
+
   ctx.tools.register(defineTool({
     name: 'view_canvas',
-    description: 'View the current selection on the image-gen workbench infinite canvas as an image (a screenshot the canvas pushed for its selection: hand-drawn sketches, annotated images, or any selected shapes). Call it after canvas_state confirms a selection exists. When nothing is selected, ask the user to select the shapes first. The image becomes part of the conversation, so you can reason about it directly.',
-    parameters: {},
+    description: 'View the current selection on the image-gen workbench infinite canvas as an image (a screenshot the canvas pushed for its selection: selected section members, keyframes, video frames, hand-drawn sketches, or annotated images). Call it after canvas_state confirms a selection exists. Optionally pass node_ids (up to 4 existing image node IDs) to also attach their full-resolution originals for close visual review of faces/details. The image(s) enter the conversation so you can inspect consistency, framing, and composition directly.',
+    parameters: {
+      node_ids: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional: up to 4 existing image node IDs from canvas_state whose full-resolution original attachments should be attached alongside the selection preview for detailed review.',
+      },
+    },
     output: {
       schema: {
         type: 'object', additionalProperties: false, properties: {
           digest: { type: 'string', required: true },
-          attachment: { type: 'object', additionalProperties: false, properties: {
-            attachmentId: { type: 'string', required: true }, mediaType: { type: 'string', required: true }, bytes: { type: 'integer', required: true }, width: { type: 'integer', required: true }, height: { type: 'integer', required: true }, name: { type: 'string' },
-          } },
+          attachment: attachmentOutputSchema,
+          nodeAttachments: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                nodeId: { type: 'string', required: true },
+                label: { type: 'string' },
+                attachment: { ...attachmentOutputSchema, required: true },
+              },
+            },
+          },
         },
       },
       render: (_args: unknown, value: ViewCanvasValue) => {
-        if (value.attachment === undefined) {
+        const blocks: Array<{ type: 'text'; text: string } | { type: 'image'; attachment: ImageAttachmentRef }> = []
+        if (value.attachment === undefined && (value.nodeAttachments === undefined || value.nodeAttachments.length === 0)) {
           return [{ type: 'text' as const, text: value.digest }]
         }
-        return [
-          { type: 'text' as const, text: `${value.digest}\nThe screenshot of the current canvas selection is attached below. Respond to the user without calling read or other tools to locate it.` },
-          { type: 'image' as const, attachment: value.attachment },
-        ]
+        if (value.attachment !== undefined) {
+          blocks.push({ type: 'text' as const, text: `${value.digest}\nThe screenshot of the current canvas selection is attached below. Respond to the user without calling read or other tools to locate it.` })
+          blocks.push({ type: 'image' as const, attachment: value.attachment })
+        } else {
+          blocks.push({ type: 'text' as const, text: value.digest })
+        }
+        if (value.nodeAttachments !== undefined && value.nodeAttachments.length > 0) {
+          for (const item of value.nodeAttachments) {
+            blocks.push({ type: 'text' as const, text: `Original image for node [${item.nodeId}]${item.label ? ` (${item.label})` : ''}:` })
+            blocks.push({ type: 'image' as const, attachment: item.attachment })
+          }
+        }
+        return blocks
       },
     },
-    async execute(): Promise<ViewCanvasValue> {
-      const image = mirror.latestSelectionImage()
+    async execute(rawArgs, exec): Promise<ViewCanvasValue> {
+      const cwd = exec.agent?.session.header.cwd
+      const workspaceId = await deps.resolveWorkspaceId?.(cwd)
+      const entry = mirror.latest(workspaceId)
+      const image = entry?.selectionImage ?? mirror.latestSelectionImage()
       const attachment = image === undefined ? undefined : await deps.persistSelectionImage(image)
+      const args = (rawArgs ?? {}) as { node_ids?: readonly string[] }
+      const requestedIds = Array.isArray(args.node_ids)
+        ? [...new Set(args.node_ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map(id => id.trim()))].slice(0, 4)
+        : []
+      const nodeAttachments: Array<{ nodeId: string; label?: string; attachment: ImageAttachmentRef }> = []
+      if (entry !== undefined && requestedIds.length > 0) {
+        const allItems = [...entry.selectionItems, ...entry.nodes]
+        for (const nodeId of requestedIds) {
+          const found = allItems.find(n => n.id === nodeId && n.attachment !== undefined)
+          if (found?.attachment !== undefined) {
+            nodeAttachments.push({
+              nodeId,
+              ...(found.name === undefined ? {} : { label: found.name }),
+              attachment: attachmentMeta(found.attachment),
+            })
+          }
+        }
+      }
       return {
         digest: mirror.digest(),
         ...(attachment === undefined ? {} : { attachment: attachmentMeta(attachment) }),
+        ...(nodeAttachments.length === 0 ? {} : { nodeAttachments }),
       }
     },
   }))
@@ -330,7 +392,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
 
   ctx.tools.register(defineTool({
     name: 'canvas_mutate',
-    description: 'Apply targeted incremental graph mutations to the open image-gen workbench infinite canvas (add draft node, update prompt/title/ratio/seconds, connect/disconnect workflow edges, remove draft nodes, auto_layout, focus_nodes). STRICTLY DRAFT-ONLY: never triggers paid image or video generation. Existing generated image/video nodes are protected against deletion unless allow_delete_media=true is explicitly requested by the user. Fails fast if the Infinite Canvas tab is not open.',
+    description: 'Apply targeted incremental graph mutations to the open image-gen workbench infinite canvas (add draft node, update prompt/title/ratio/seconds, connect/disconnect workflow edges, remove draft nodes, auto_layout, focus_nodes). Ideal for visual review & targeted rework: after inspecting selected sections/keyframes/videos with view_canvas, use update_node with review_note to rewrite ONLY the problematic nodes so the canvas surfaces a one-click "Rerun N modified nodes" confirmation bar. STRICTLY DRAFT-ONLY: never triggers paid image or video generation. Existing generated image/video nodes are protected against deletion unless allow_delete_media=true is explicitly requested by the user. Fails fast if the Infinite Canvas tab is not open.',
     parameters: {
       summary: { type: 'string', description: 'Optional short human-readable description of this edit batch.' },
       operations: {
@@ -350,6 +412,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
             text: { type: 'string', description: 'add_node / update_node: text body for note nodes.' },
             ratio: { type: 'string', enum: [...SUPPORTED_STORYBOARD_RATIOS], description: 'add_node / update_node: aspect ratio for image/video nodes.' },
             seconds: { type: 'integer', description: 'add_node / update_node: planned duration (1-30) for video nodes.' },
+            review_note: { type: 'string', description: 'update_node only: brief reason for rewriting this node during visual review (shown as a badge on the canvas card and rework bar).' },
             bg_color: { type: 'string', description: 'add_node (note only): hex background color.' },
             section_id: { type: 'string', description: 'add_node / update_node / auto_layout: enclosing workspace section ID (or temp_id). Pass empty string on update_node to detach from section.' },
             color: { type: 'string', enum: [...CANVAS_SECTION_COLORS], description: 'add_node / update_node (section only): section accent color.' },
@@ -474,6 +537,7 @@ interface CanvasMutateOpArg {
   text?: string
   ratio?: string
   seconds?: number
+  review_note?: string
   bg_color?: string
   section_id?: string
   color?: string
@@ -570,6 +634,7 @@ export function compileIncrementalOps(
         const ratio = boundedRatio(raw.ratio, `op[${idx}].ratio`)
         const seconds = raw.seconds === undefined ? undefined : normalizeSecondsInt(raw.seconds, `op[${idx}].seconds`)
         const color = boundedSectionColor(raw.color, `op[${idx}].color`)
+        const reviewNote = boundedOptional(raw.review_note, CANVAS_MAX_REVIEW_NOTE_CHARS, `op[${idx}].review_note`)
         let sectionId: string | null | undefined
         if (raw.section_id !== undefined) {
           const trimmedSec = raw.section_id.trim()
@@ -588,6 +653,7 @@ export function compileIncrementalOps(
           ...(seconds === undefined ? {} : { seconds }),
           ...(sectionId === undefined ? {} : { sectionId }),
           ...(color === undefined ? {} : { color }),
+          ...(reviewNote === undefined ? {} : { reviewNote }),
         })
         break
       }
@@ -766,6 +832,7 @@ interface CanvasStateValue {
 interface ViewCanvasValue {
   digest: string
   attachment?: ImageAttachmentRef
+  nodeAttachments?: Array<{ nodeId: string; label?: string; attachment: ImageAttachmentRef }>
 }
 
 interface CanvasMutationToolValue {
