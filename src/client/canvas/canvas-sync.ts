@@ -3,12 +3,20 @@
  * Preserves the exact `CanvasStatePush` HTTP contract consumed by
  * `canvas-state-route.ts`, `canvas-state.ts`, and `canvas-tools.ts`.
  */
+import type { Edge } from '@xyflow/react'
 import {
+  CANVAS_EDGE_ROLES,
+  CANVAS_MAX_EDGES,
   CANVAS_MAX_NODES,
   CANVAS_MAX_PROMPT_CHARS,
   CANVAS_MAX_SELECTION_ITEMS,
   CANVAS_MAX_SELECTION_KINDS,
+  CANVAS_MUTATIONS_ROUTE,
   CANVAS_STATE_ROUTE,
+  type CanvasEdgeRole,
+  type CanvasEdgeSummary,
+  type CanvasMutationAck,
+  type CanvasMutationBatch,
   type CanvasNodeKind,
   type CanvasNodeSummary,
   type CanvasStatePush,
@@ -36,18 +44,31 @@ export interface CanvasSyncSource {
   readonly id: string
   getNodes(): readonly CanvasNode[]
   getSelectedNodes(): readonly CanvasNode[]
+  getEdges?(): readonly Edge[]
+  getWorkspaceId?(): string | undefined
   subscribe(listener: () => void): () => void
 }
 
-export type CanvasSyncHandle = (() => void) & { retry(): void }
+export interface CanvasSyncOptions {
+  /**
+   * Optional handler enabling host-to-browser mutation long-polling on the
+   * same `clientInstance` identity registered in `CanvasMirror`.
+   */
+  onMutationBatch?: (batch: CanvasMutationBatch) => Promise<CanvasMutationAck> | CanvasMutationAck
+}
+
+export type CanvasSyncHandle = (() => void) & {
+  retry(): void
+  readonly clientInstance: string
+}
 
 function kindOf(node: CanvasNode): CanvasNodeKind {
   switch (node.type) {
     case 'image': return 'image'
+    case 'video': return 'video'
+    case 'prompt': return 'prompt'
     case 'draw': return 'draw'
-    case 'note':
-    case 'prompt':
-      return 'note'
+    case 'note': return 'note'
     case 'geo': return 'geo'
     default: return 'other'
   }
@@ -60,7 +81,7 @@ function previewOf(text: string | undefined): string | undefined {
 }
 
 function describeNode(node: CanvasNode): CanvasNodeSummary {
-  const summary: CanvasNodeSummary = { kind: kindOf(node) }
+  const summary: CanvasNodeSummary = { id: node.id, kind: kindOf(node) }
   if (node.type === 'image') {
     if (node.data.galleryId) summary.galleryId = node.data.galleryId
     const attachmentId = node.data.attachmentId ?? node.data.attachment?.attachmentId
@@ -70,7 +91,16 @@ function describeNode(node: CanvasNode): CanvasNodeSummary {
     }
     if (node.data.provider) summary.provider = node.data.provider
     if (node.data.model) summary.model = node.data.model
-    if (node.data.name) summary.name = node.data.name.slice(0, 128)
+    const label = node.data.title || node.data.name
+    if (label) summary.name = label.slice(0, 128)
+    if (node.data.ratio) summary.ratio = node.data.ratio.slice(0, 16)
+    const hasImage = node.data.src.length > 0 || node.data.attachment !== undefined
+    summary.hasImage = hasImage
+    summary.status = node.data.generating?.error !== undefined || node.data.pending?.status === 'error'
+      ? 'error'
+      : node.data.generating !== undefined || node.data.pending?.status === 'running'
+        ? 'generating'
+        : hasImage ? 'ready' : 'draft'
     summary.width = Math.round(node.data.naturalWidth > 0 ? node.data.naturalWidth : node.width ?? 0)
     summary.height = Math.round(node.data.naturalHeight > 0 ? node.data.naturalHeight : node.height ?? 0)
   } else if (node.type === 'note') {
@@ -80,12 +110,17 @@ function describeNode(node: CanvasNode): CanvasNodeSummary {
     if (node.data.title) summary.name = node.data.title.slice(0, 128)
     const preview = previewOf(node.data.prompt)
     if (preview !== undefined) summary.text = preview
+    summary.hasImage = Boolean((node.data.imageSrc && node.data.imageSrc.length > 0) || node.data.attachment !== undefined)
   } else if (node.type === 'video') {
     if (node.data.title) summary.name = node.data.title.slice(0, 128)
     if (node.data.prompt) {
       summary.prompt = node.data.prompt.replace(/\s+/g, ' ').trim().slice(0, CANVAS_MAX_PROMPT_CHARS)
     }
     if (node.data.model) summary.model = node.data.model
+    summary.status = node.data.status
+    if (node.data.stale === true) summary.stale = true
+    if (node.data.size) summary.ratio = node.data.size.slice(0, 16)
+    if (node.data.seconds) summary.seconds = node.data.seconds.slice(0, 16)
     const w = node.data.asset?.width ?? node.width ?? 0
     const h = node.data.asset?.height ?? node.height ?? 0
     if (w > 0) summary.width = Math.round(w)
@@ -98,6 +133,19 @@ function describeNode(node: CanvasNode): CanvasNodeSummary {
     if (typeof node.height === 'number') summary.height = Math.round(node.height)
   }
   return summary
+}
+
+function summarizeEdge(edge: Edge): CanvasEdgeSummary {
+  const rawRole = (edge.data as { role?: unknown } | undefined)?.role
+  const role = typeof rawRole === 'string' && (CANVAS_EDGE_ROLES as readonly string[]).includes(rawRole)
+    ? rawRole as CanvasEdgeRole
+    : undefined
+  return {
+    id: edge.id.slice(0, 128),
+    source: edge.source.slice(0, 128),
+    target: edge.target.slice(0, 128),
+    ...(role === undefined ? {} : { role }),
+  }
 }
 
 function selectionKeyOf(selected: readonly CanvasNode[]): string {
@@ -139,8 +187,11 @@ function selectionGeometryKeyOf(selected: readonly CanvasNode[]): string {
 }
 
 interface CanvasSummary {
+  workspaceId?: string
   nodeCount: number
   nodes: CanvasNodeSummary[]
+  edgeCount: number
+  edges: CanvasEdgeSummary[]
   selectionCount: number
   selectionKinds: CanvasNodeKind[]
   selectionItems: CanvasNodeSummary[]
@@ -149,20 +200,26 @@ interface CanvasSummary {
 }
 
 function summarize(source: CanvasSyncSource): CanvasSummary {
+  const workspaceId = source.getWorkspaceId?.()
   const allNodes = source.getNodes()
   const nodes = allNodes.slice(0, CANVAS_MAX_NODES).map(describeNode)
+  const allEdges = source.getEdges?.() ?? []
+  const edges = allEdges.slice(0, CANVAS_MAX_EDGES).map(summarizeEdge)
   const selected = source.getSelectedNodes()
   const selectionKinds = [...new Set(selected.map(kindOf))].slice(0, CANVAS_MAX_SELECTION_KINDS)
   const selectionItems = selected.slice(0, CANVAS_MAX_SELECTION_ITEMS).map(describeNode)
   const selectionKey = selectionKeyOf(selected)
   const selectionGeometryKey = selectionGeometryKeyOf(selected)
   return {
+    ...(workspaceId !== undefined && workspaceId.length > 0 ? { workspaceId } : {}),
     nodeCount: allNodes.length,
     nodes,
+    edgeCount: allEdges.length,
+    edges,
     selectionCount: selected.length,
     selectionKinds,
     selectionItems,
-    stateKey: JSON.stringify([allNodes.length, nodes, selectionKinds, selected.length, selectionItems, selectionKey, selectionGeometryKey]),
+    stateKey: JSON.stringify([workspaceId ?? '', allNodes.length, nodes, allEdges.length, edges, selectionKinds, selected.length, selectionItems, selectionKey, selectionGeometryKey]),
     selectionKey,
   }
 }
@@ -170,6 +227,7 @@ function summarize(source: CanvasSyncSource): CanvasSummary {
 export function startCanvasSync(
   source: CanvasSyncSource,
   onStatus: (status: CanvasSyncStatus) => void = () => {},
+  options: CanvasSyncOptions = {},
 ): CanvasSyncHandle {
   const clientInstance = `${source.id.slice(0, 36)}-${Math.random().toString(36).slice(2, 10)}`
   let disposed = false
@@ -177,10 +235,12 @@ export function startCanvasSync(
   let exportTimer: ReturnType<typeof setTimeout> | undefined
   let lastPushKey = ''
   let lastDocKey = ''
+  let lastSelectionKey = ''
   let revision = 0
   let sequence = 0
   let imageLimit: number | undefined
   let inFlight = new AbortController()
+  const pollAbort = new AbortController()
   let exporting = false
   let exportAgain = false
   let activePushes = 0
@@ -189,15 +249,20 @@ export function startCanvasSync(
   let preparedItems: CanvasNodeSummary[] | undefined
   const originalCache = new Map<string, CanvasOriginalCacheEntry>()
 
-  const docKeyOf = (): string => summarize(source).stateKey
-  lastDocKey = docKeyOf()
+  const initialSummary = summarize(source)
+  lastDocKey = initialSummary.stateKey
+  lastSelectionKey = JSON.stringify([initialSummary.selectionKey, selectionGeometryKeyOf(source.getSelectedNodes())])
 
   const stopListening = source.subscribe(() => {
     if (disposed) return
-    const nextKey = docKeyOf()
-    if (nextKey !== lastDocKey) {
-      lastDocKey = nextKey
+    const nextSummary = summarize(source)
+    const nextSelKey = JSON.stringify([nextSummary.selectionKey, selectionGeometryKeyOf(source.getSelectedNodes())])
+    if (nextSelKey !== lastSelectionKey) {
+      lastSelectionKey = nextSelKey
+      lastDocKey = nextSummary.stateKey
       invalidate()
+    } else if (nextSummary.stateKey !== lastDocKey) {
+      lastDocKey = nextSummary.stateKey
     }
     if (stateTimer === undefined) {
       stateTimer = setTimeout(() => {
@@ -232,9 +297,12 @@ export function startCanvasSync(
     if (!force && key === lastPushKey) return
     const payload: CanvasStatePush = {
       clientInstance,
+      ...(summary.workspaceId === undefined ? {} : { workspaceId: summary.workspaceId }),
       connected: true,
       nodeCount: summary.nodeCount,
       nodes: summary.nodes,
+      edgeCount: summary.edgeCount,
+      edges: summary.edges,
       selection: {
         count: summary.selectionCount,
         kinds: summary.selectionKinds,
@@ -369,8 +437,113 @@ export function startCanvasSync(
     void checkHeartbeat()
   }, CANVAS_SYNC_HEARTBEAT_MS)
 
+  // Optional host-to-browser mutation long-poll loop. Only runs when caller
+  // supplies `onMutationBatch`, keeping read-only sync callers isolated.
+  let wakeVisibility: (() => void) | undefined
+  const waitUntilVisible = (): Promise<void> => {
+    if (disposed || typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      return Promise.resolve()
+    }
+    return new Promise(resolve => {
+      const done = (): void => {
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
+        wakeVisibility = undefined
+        resolve()
+      }
+      const onVis = (): void => {
+        if (document.visibilityState !== 'hidden') done()
+      }
+      wakeVisibility = done
+      document.addEventListener('visibilitychange', onVis)
+    })
+  }
+
+  const sleepPoll = (ms: number): Promise<void> => new Promise(resolve => {
+    if (disposed) {
+      resolve()
+      return
+    }
+    const timer = setTimeout(() => {
+      pollAbort.signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    pollAbort.signal.addEventListener('abort', onAbort, { once: true })
+  })
+
+  if (options.onMutationBatch !== undefined) {
+    const applyBatch = options.onMutationBatch
+    const runMutationPoll = async (): Promise<void> => {
+      let afterSeq = 0
+      let backoffMs = 1_000
+      while (!disposed) {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          await waitUntilVisible()
+          if (disposed) break
+        }
+        try {
+          const query = new URLSearchParams({
+            clientInstance,
+            afterSeq: String(afterSeq),
+            waitMs: '20000',
+          }).toString()
+          const response = await fetch(`${CANVAS_MUTATIONS_ROUTE}?${query}`, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            signal: AbortSignal.any([pollAbort.signal, AbortSignal.timeout(30_000)]),
+          })
+          if (!response.ok) throw new Error(`mutation-poll-${response.status}`)
+          const body = await response.json() as { known?: unknown; mutations?: unknown }
+          backoffMs = 1_000
+          if (disposed) break
+          if (body.known === false) {
+            lastPushKey = ''
+            await pushState(true)
+            await sleepPoll(1_000)
+            continue
+          }
+          const batches = Array.isArray(body.mutations) ? body.mutations as CanvasMutationBatch[] : []
+          for (const batch of batches) {
+            if (disposed) break
+            afterSeq = Math.max(afterSeq, batch.seq)
+            let ack: CanvasMutationAck
+            try {
+              ack = await applyBatch(batch)
+            } catch (err) {
+              ack = {
+                clientInstance,
+                mutationId: batch.mutationId,
+                ok: false,
+                appliedNodeIds: [],
+                appliedEdgeIds: [],
+                error: err instanceof Error ? err.message : 'mutation-apply-failed',
+              }
+            }
+            if (disposed) break
+            await fetch(CANVAS_MUTATIONS_ROUTE, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ ...ack, clientInstance }),
+              signal: AbortSignal.any([pollAbort.signal, AbortSignal.timeout(10_000)]),
+            }).catch(() => {})
+          }
+        } catch (error) {
+          if (disposed || (error instanceof Error && error.name === 'AbortError')) break
+          await sleepPoll(backoffMs)
+          backoffMs = Math.min(5_000, backoffMs * 2)
+        }
+      }
+    }
+    void runMutationPoll()
+  }
+
   const onVisibilityChange = (): void => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      wakeVisibility?.()
       void checkHeartbeat()
     }
   }
@@ -386,6 +559,8 @@ export function startCanvasSync(
     if (exportTimer !== undefined) clearTimeout(exportTimer)
     clearInterval(heartbeatTimer)
     inFlight.abort()
+    pollAbort.abort()
+    wakeVisibility?.()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange)
     if (typeof window !== 'undefined') window.removeEventListener('focus', onFocus)
     const disconnect: CanvasStatePush = {
@@ -403,6 +578,8 @@ export function startCanvasSync(
       keepalive: true,
     }).catch(() => {})
   }) as CanvasSyncHandle
+
+  Object.defineProperty(stop, 'clientInstance', { value: clientInstance, enumerable: true })
 
   stop.retry = () => {
     if (disposed) return

@@ -457,4 +457,123 @@ describe('canvas state route', () => {
     expect(huge.status).toBe(400)
     expect(mirror.latest()?.selectionImage).toBeUndefined()
   })
+
+  it('calls onDisconnect hook when a canvas pushes connected=false', async () => {
+    const disconnected: string[] = []
+    mirror = new CanvasMirror()
+    server = createServer((req, res) => {
+      void serveCanvasState(req, res, {
+        ...deps(),
+        onDisconnect: clientInstance => disconnected.push(clientInstance),
+      }).catch(() => { res.statusCode = 500; res.end() })
+    })
+    await new Promise<void>(resolve => {
+      server.listen(0, '127.0.0.1', () => {
+        serverUrl = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`
+        resolve()
+      })
+    })
+    await fetch(serverUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(validPush()),
+    })
+    await fetch(serverUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ clientInstance: 'editor-1', connected: false, nodeCount: 0, updatedAt: Date.now() }),
+    })
+    expect(disconnected).toEqual(['editor-1'])
+  })
+})
+
+describe('canvas DAG topology state and digest', () => {
+  it('validates node IDs, prompt/video kinds, workflow edges, and workspaceId', () => {
+    const push = parseCanvasStatePush({
+      clientInstance: 'editor-dag',
+      workspaceId: 'ws-alpha',
+      connected: true,
+      nodeCount: 3,
+      nodes: [
+        { id: 'style-1', kind: 'prompt', name: 'Hero', text: 'silver armor', hasImage: true },
+        { id: 'img-1', kind: 'image', name: 'Shot 1 · 首帧', status: 'draft', ratio: '16:9', hasImage: false },
+        { id: 'vid-1', kind: 'video', name: 'Shot 1', status: 'idle', ratio: '16:9', seconds: '5', stale: true },
+      ],
+      edgeCount: 2,
+      edges: [
+        { id: 'edge-style-1->img-1', source: 'style-1', target: 'img-1', role: 'style' },
+        { id: 'edge-img-1->vid-1', source: 'img-1', target: 'vid-1', role: 'first' },
+      ],
+      updatedAt: Date.now(),
+    })
+    expect(push).toBeDefined()
+    expect(push?.workspaceId).toBe('ws-alpha')
+    expect(push?.edgeCount).toBe(2)
+    expect(push?.edges?.[1]).toEqual({ id: 'edge-img-1->vid-1', source: 'img-1', target: 'vid-1', role: 'first' })
+
+    // Invalid role or malformed boolean must reject the push
+    expect(parseCanvasStatePush({
+      clientInstance: 'editor-dag',
+      connected: true,
+      nodeCount: 0,
+      edges: [{ id: 'e1', source: 'a', target: 'b', role: 'teleport' }],
+      updatedAt: Date.now(),
+    })).toBeUndefined()
+    expect(parseCanvasStatePush({
+      clientInstance: 'editor-dag',
+      connected: true,
+      nodeCount: 1,
+      nodes: [{ id: 'vid-1', kind: 'video', stale: 'yes' }],
+      updatedAt: Date.now(),
+    })).toBeUndefined()
+  })
+
+  it('renders [nodeId] and Workflow edges in digest() and routes latest(workspaceId)', () => {
+    const mirror = new CanvasMirror()
+    mirror.apply(parseCanvasStatePush({
+      clientInstance: 'editor-ws-a',
+      workspaceId: 'ws-a',
+      connected: true,
+      nodeCount: 2,
+      nodes: [
+        { id: 'style-1', kind: 'prompt', name: 'Hero', text: 'red cape', hasImage: true },
+        { id: 'vid-1', kind: 'video', name: 'Shot 1', status: 'idle', ratio: '16:9', seconds: '5' },
+      ],
+      edgeCount: 1,
+      edges: [{ id: 'edge-style-1->vid-1', source: 'style-1', target: 'vid-1', role: 'style' }],
+      updatedAt: Date.now(),
+    })!)
+    mirror.apply(parseCanvasStatePush({
+      clientInstance: 'editor-ws-b',
+      workspaceId: 'ws-b',
+      connected: true,
+      nodeCount: 0,
+      updatedAt: Date.now(),
+    })!)
+
+    expect(mirror.latest('ws-a')?.clientInstance).toBe('editor-ws-a')
+    expect(mirror.latest('ws-b')?.clientInstance).toBe('editor-ws-b')
+    expect(mirror.latest('ws-unknown')?.clientInstance).toBe('editor-ws-b')
+
+    const digest = mirror.digest()
+    expect(digest).toContain('layout_canvas_storyboard')
+    mirror.apply(parseCanvasStatePush({
+      clientInstance: 'editor-ws-a',
+      workspaceId: 'ws-a',
+      connected: true,
+      nodeCount: 2,
+      nodes: [
+        { id: 'style-1', kind: 'prompt', name: 'Hero', text: 'red cape', hasImage: true },
+        { id: 'vid-1', kind: 'video', name: 'Shot 1', status: 'idle', ratio: '16:9', seconds: '5' },
+      ],
+      edgeCount: 1,
+      edges: [{ id: 'edge-style-1->vid-1', source: 'style-1', target: 'vid-1', role: 'style' }],
+      updatedAt: Date.now(),
+    })!)
+    const dagDigest = mirror.digest()
+    expect(dagDigest).toContain('[style-1] prompt (ref image) "Hero" "red cape"')
+    expect(dagDigest).toContain('[vid-1] video (idle 16:9 5s) "Shot 1"')
+    expect(dagDigest).toContain('Workflow edges (1):')
+    expect(dagDigest).toContain('[style-1] --style--> [vid-1]')
+  })
 })

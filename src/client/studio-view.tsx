@@ -1999,6 +1999,7 @@ export const StudioView: FC<{
               editTarget={canvasEraseTarget}
               studioConfig={config}
               workspaceId={workspace?.workspaceId}
+              workspaceReady={workspace?.workspaceId !== undefined || !configLoading}
               workspacePath={workspace?.path}
               onSendToVideo={onSendToVideo}
               onSendFramesToVideo={onSendFramesToVideo}
@@ -2498,7 +2499,7 @@ export const StudioView: FC<{
               <button autoFocus type="button" className="dsh-ig-workbench-modal-cancel" onClick={() => setShowClearCanvasModal(false)}>{t('cancel')}</button>
               <button type="button" className="dsh-ig-workbench-modal-danger" onClick={() => {
                 try {
-                  if (!clearStudioCanvases()) { flash(t('loading')); return }
+                  if (!clearStudioCanvases(workspace?.workspaceId)) { flash(t('loading')); return }
                   setShowClearCanvasModal(false)
                   flash(t('canvasCleared'))
                 } catch (error) {
