@@ -302,7 +302,7 @@ export const IMAGE_GENERATION_NAMESPACE = 'image-generation'
 export const IMAGE_GENERATION_ENTRY_ID = 'image-gen'
 
 /** Supported providers. */
-export const IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu', 'comfyui', 'chatgpt-sub', 'grok-sub', 'google-sub'] as const
+export const IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu', 'imagineart', 'comfyui', 'chatgpt-sub', 'grok-sub', 'google-sub'] as const
 export type ImageProvider = typeof IMAGE_PROVIDERS[number]
 
 /**
@@ -319,7 +319,7 @@ export function isSubscriptionProvider(provider: string): provider is Subscripti
 }
 
 /** Providers supported by the first browser workbench release. */
-export const CLOUD_IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu'] as const
+export const CLOUD_IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu', 'imagineart'] as const
 export type CloudImageProvider = typeof CLOUD_IMAGE_PROVIDERS[number]
 
 /** Normalize the relay model list while keeping the legacy default model selectable. */
@@ -530,6 +530,8 @@ export const DASHSCOPE_API_KEY_ENV = 'DASHSCOPE_API_KEY'
 export const XAI_API_KEY_ENV = 'XAI_API_KEY'
 /** Zhipu credential reference; matches the official Zhipu SDK environment name. */
 export const ZHIPU_API_KEY_ENV = 'ZHIPUAI_API_KEY'
+/** ImagineArt credential reference. */
+export const IMAGINE_API_KEY_ENV = 'IMAGINE_API_KEY'
 export const KLING_API_KEY_ENV = 'KLING_API_KEY'
 
 /** The credential reference each cloud provider's API key is stored under. */
@@ -541,6 +543,7 @@ export const CLOUD_CREDENTIAL_REFS: Record<CloudImageProvider, string> = {
   dashscope: DASHSCOPE_API_KEY_ENV,
   xai: XAI_API_KEY_ENV,
   zhipu: ZHIPU_API_KEY_ENV,
+  imagineart: IMAGINE_API_KEY_ENV,
 }
 
 /** The credential reference storing this provider's API key, when it uses one. */
@@ -559,6 +562,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<ImageProvider, string> = {
   dashscope: 'DashScope',
   xai: 'xAI Grok',
   zhipu: '智谱 GLM',
+  imagineart: 'ImagineArt',
   comfyui: 'ComfyUI',
   'chatgpt-sub': 'ChatGPT 订阅',
   'grok-sub': 'Grok 订阅',
@@ -574,6 +578,7 @@ export const PROVIDER_ENGLISH_NAMES: Record<ImageProvider, string> = {
   dashscope: 'DashScope',
   xai: 'xAI Grok',
   zhipu: 'Zhipu GLM',
+  imagineart: 'ImagineArt',
   comfyui: 'ComfyUI',
   'chatgpt-sub': 'ChatGPT Subscription',
   'grok-sub': 'Grok Subscription',
@@ -596,6 +601,7 @@ export const PROVIDER_LOCALIZED_NAMES: Record<'fr' | 'ru', Record<ImageProvider,
     dashscope: 'DashScope',
     xai: 'xAI Grok',
     zhipu: 'Zhipu GLM',
+    imagineart: 'ImagineArt',
     comfyui: 'ComfyUI',
     'chatgpt-sub': 'Abonnement ChatGPT',
     'grok-sub': 'Abonnement Grok',
@@ -609,6 +615,7 @@ export const PROVIDER_LOCALIZED_NAMES: Record<'fr' | 'ru', Record<ImageProvider,
     dashscope: 'DashScope',
     xai: 'xAI Grok',
     zhipu: 'Zhipu GLM',
+    imagineart: 'ImagineArt',
     comfyui: 'ComfyUI',
     'chatgpt-sub': 'Подписка ChatGPT',
     'grok-sub': 'Подписка Grok',
@@ -789,6 +796,7 @@ export const DEFAULT_SEEDREAM_BASE_URL = 'https://ark.cn-beijing.volces.com/api/
 export const DEFAULT_DASHSCOPE_ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1'
 export const DEFAULT_XAI_BASE_URL = 'https://api.x.ai/v1'
 export const DEFAULT_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4'
+export const DEFAULT_IMAGINEART_BASE_URL = 'https://api.imagine.art/v1'
 export const DEFAULT_COMFYUI_BASE_URL = 'http://127.0.0.1:8188'
 export const DEFAULT_KLING_BASE_URL = 'https://api-beijing.klingai.com'
 export const DEFAULT_COMFYUI_TIMEOUT_MS = 300_000
@@ -903,6 +911,29 @@ export function isDashScopeWan27ImageModel(model: string): boolean {
 
 export const DEFAULT_XAI_MODEL = 'grok-imagine-image-2.0'
 export const DEFAULT_ZHIPU_MODEL = 'glm-image'
+export const DEFAULT_IMAGINEART_MODEL = 'imagineart-2.0'
+
+/** Aspect ratios imagineart-2.0 (and its edit twin) declare in GET /models. */
+export const IMAGINEART_ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'] as const
+
+/**
+ * Ratios a given ImagineArt model declares. The 1.5 models and z-image-turbo
+ * declare different lists than 2.0 in the public catalog (they add the 1:3
+ * and 3:1 strips 2.0 lacks), so offering them the 2.0 list would both send
+ * ratios they never declared and hide ones they do.
+ */
+export function imagineArtRatiosForModel(model: string): readonly string[] {
+  const base = model.trim().replace(/-edit$/, '')
+  if (base === 'imagineart-1.5' || base === 'imagineart-1.5-pro') return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '1:3', '3:1']
+  if (base === 'z-image-turbo') return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9', '1:3', '3:1']
+  // Partner models on the same key declare narrower lists than 2.0 in the
+  // catalog: GPT Image has no 5:4, Seedream no 4:5/5:4, Grok neither those
+  // nor 21:9. Offering them the 2.0 list would send ratios they reject.
+  if (base.startsWith('gpt-image-')) return ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '16:9', '9:16', '21:9']
+  if (base.startsWith('seedream-')) return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9']
+  if (base.startsWith('grok-imagine-')) return ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16']
+  return IMAGINEART_ASPECT_RATIOS
+}
 
 /** One named ComfyUI API-format workflow imported through settings. */
 export interface ComfyUIWorkflowEntry {
@@ -990,6 +1021,7 @@ export const DEFAULT_MODELS: Record<ImageProvider, string> = {
   dashscope: DEFAULT_DASHSCOPE_MODEL,
   xai: DEFAULT_XAI_MODEL,
   zhipu: DEFAULT_ZHIPU_MODEL,
+  imagineart: DEFAULT_IMAGINEART_MODEL,
   comfyui: DEFAULT_COMFYUI_WORKFLOW_LABEL,
   'chatgpt-sub': DEFAULT_SUBSCRIPTION_MODELS['chatgpt-sub'],
   'grok-sub': DEFAULT_SUBSCRIPTION_MODELS['grok-sub'],
@@ -1008,6 +1040,7 @@ export const API_KEY_CONSOLE_URLS: Partial<Record<ImageProvider, string>> = {
   dashscope: 'https://bailian.console.aliyun.com/',
   xai: 'https://console.x.ai/team/default/api-keys',
   zhipu: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',
+  imagineart: 'https://platform.imagine.art/docs',
 }
 
 export interface OpenAICompatPreset {
@@ -1096,6 +1129,7 @@ export const DEFAULT_BASE_URLS: Record<ImageProvider, string> = {
   dashscope: DEFAULT_DASHSCOPE_ENDPOINT,
   xai: DEFAULT_XAI_BASE_URL,
   zhipu: DEFAULT_ZHIPU_BASE_URL,
+  imagineart: DEFAULT_IMAGINEART_BASE_URL,
   comfyui: DEFAULT_COMFYUI_BASE_URL,
   // Subscription channels call an in-process service, never a URL.
   'chatgpt-sub': '',

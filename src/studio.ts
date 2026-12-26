@@ -14,6 +14,7 @@ import {
 } from './config.js'
 import { providerTransport } from './provider-transport.js'
 import { editDashScopeImage, generateDashScopeImage } from './dashscope.js'
+import { editImagineArtImage, generateImagineArtImage } from './imagineart.js'
 import { requireApiKey, resolveApiKey } from './credentials.js'
 import { editGoogleImage, generateGoogleImage } from './google.js'
 import { editOpenAICompatibleImage, generateOpenAICompatibleImage, rasterOnly } from './openai-compatible.js'
@@ -299,7 +300,9 @@ const SUBSCRIPTION_DISPLAY_LABELS: Record<SubscriptionProvider, string> = {
 
 /** A channel on ModelScope's async task flow (#140) polls for minutes, so it gets the long timeout like a GIF. */
 export function channelPollsTask(config: Config, input: Pick<StudioGenerateRequest, 'provider' | 'channel'>): boolean {
-  return input.provider === 'openai-compat' && compatEditFormat(withOpenAICompatChannel(config, input.channel)) === 'modelscopeAsync'
+  // ImagineArt generations are async tasks too: submit, then poll to completion.
+  return input.provider === 'imagineart'
+    || (input.provider === 'openai-compat' && compatEditFormat(withOpenAICompatChannel(config, input.channel)) === 'modelscopeAsync')
 }
 
 /** A generation on an OpenAI-compatible channel whose extras select GIF is a GIF request even when it carries no `output`. */
@@ -429,6 +432,14 @@ export async function generateFromStudio(
         ? await editDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: wired.endpoint, model: wired.model, prompt: input.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(watermark === undefined ? {} : { watermark }) })
         : await generateDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: wired.endpoint, model: wired.model, prompt: input.prompt, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(watermark === undefined ? {} : { watermark }) })
       output = size
+    } else if (wired.provider === 'imagineart') {
+      if (input.mode === 'edit' && sourceImages.length > 3) {
+        throw new Error('ImagineArt 图生图目前最多支持 3 张参考图，请精简后重试')
+      }
+      generated = input.mode === 'edit'
+        ? await editImagineArtImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, sourceImages, aspectRatio: input.ratio, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal })
+        : await generateImagineArtImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, aspectRatio: input.ratio, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal })
+      output = input.ratio
     } else {
       throw new Error('当前渠道未接入 API 工作台')
     }
@@ -794,6 +805,7 @@ const CLOUD_DISPLAY_LABELS: Record<CloudImageProvider, string> = {
   dashscope: 'DashScope',
   xai: 'xAI Grok',
   zhipu: '智谱 GLM',
+  imagineart: 'ImagineArt',
 }
 
 function option(value: string): StudioOption {

@@ -43,6 +43,7 @@ import {
 } from './shared.js'
 import {
   fetchDashScopeImageModels,
+  fetchImagineArtImageModels,
   fetchGoogleImageModels,
   fetchOpenAIImageModels,
   probeTarget,
@@ -146,7 +147,7 @@ export function primeChannelModels(
 }
 
 /** Official cloud rows that publish an image model list at their own endpoint. */
-const DISCOVERABLE_OFFICIAL = ['google', 'openai', 'seedream', 'dashscope', 'xai', 'zhipu'] as const
+const DISCOVERABLE_OFFICIAL = ['google', 'openai', 'seedream', 'dashscope', 'xai', 'zhipu', 'imagineart'] as const
 
 type DiscoverableOfficial = typeof DISCOVERABLE_OFFICIAL[number]
 
@@ -202,6 +203,8 @@ export async function discoverOfficialModels(
         ? await fetchGoogleImageModels(config, apiKey, combined)
         : provider === 'dashscope'
           ? await fetchDashScopeImageModels(config, apiKey, combined)
+          : provider === 'imagineart'
+            ? await fetchImagineArtImageModels(config, apiKey, combined)
           : await fetchOpenAIImageModels(provider, config, apiKey, combined)
       // Only a parsed, successful catalog replaces the cache; a transport error
       // or an unparsable body keeps the last good list.
