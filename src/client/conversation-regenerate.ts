@@ -7,7 +7,6 @@ import {
   isStudioProvider,
   isSubscriptionProvider,
   type CloudImageProvider,
-  type StudioProvider,
   type GifOutputRequest,
   type StudioGenerateRequest,
   type StudioWatermark,
@@ -63,9 +62,9 @@ export function conversationRegenerateRequest(
   }
 }
 
-/** True when a result provider can be sent back through the shared studio route. */
-export function canRegenerateProvider(provider: string): provider is StudioProvider {
-  return isStudioProvider(provider)
+/** Studio accepts GIF output only on OpenAI routes, even when a subscription can edit a GIF in chat. */
+export function canRegenerateProvider(provider: string, animated = false): boolean {
+  return animated ? provider === 'openai' || provider === 'openai-compat' : isStudioProvider(provider)
 }
 
 function outputSettings(provider: CloudImageProvider, output?: string | undefined, model = ''): { ratio: string; quality: string; resolution?: string; generationQuality?: string; watermark?: StudioWatermark } {

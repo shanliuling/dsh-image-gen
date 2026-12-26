@@ -705,6 +705,15 @@ describe('conversation and gallery image regeneration', () => {
     })
   })
 
+  it('allows subscription stills but limits animated regeneration to Studio GIF providers', () => {
+    for (const provider of ['chatgpt-sub', 'google-sub', 'grok-sub']) {
+      expect(canRegenerateProvider(provider, false)).toBe(true)
+      expect(canRegenerateProvider(provider, true)).toBe(false)
+    }
+    expect(canRegenerateProvider('openai', true)).toBe(true)
+    expect(canRegenerateProvider('openai-compat', true)).toBe(true)
+  })
+
   it('rejects providers not supported by the API workbench', () => {
     expect(canRegenerateProvider('google')).toBe(true)
     expect(canRegenerateProvider('grok-sub')).toBe(true)

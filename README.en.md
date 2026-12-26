@@ -289,9 +289,9 @@ Sketch on an infinite canvas, lay out references, circle what should change, the
 
 With a GIF-capable model such as GPT Image 2.6, just ask for a "GIF" or "animation" in chat to get a looping animation, including animating the character from a reference image. Frame count and timing can be set with `frame_count` (2–16) and `frame_duration_ms` (20–2000 ms).
 
-- When a result is a GIF, the chat card plays it: set the speed (0.2×–2×) from its corner, and the toolbar's download menu saves the GIF at the current or the original speed, or the frame on screen as PNG. The enlarged view adds a play button and a frame timeline (hover to preview a frame, click to stop on it) next to the speed. In the Gallery, GIF tiles carry a badge and play on hover, and the enlarged view plays and downloads them the same way. The GIF file can be dragged straight out, and regenerating keeps it a GIF (the clipboard only takes still images, so copying gives a single frame).
+- When a result is a GIF, the chat card plays it: set the speed (0.2×–2×) from its corner, and the toolbar's download menu saves the GIF at the current or the original speed, or the frame on screen as PNG. The enlarged view adds a play button and a frame timeline (hover to preview a frame, click to stop on it) next to the speed. In the Gallery, GIF tiles carry a badge and play on hover, and the enlarged view plays and downloads them the same way. Drag out the GIF file or copy a single frame to the clipboard. OpenAI and compatible channels can regenerate GIFs. For subscription GIFs, the card and Gallery hide the Regenerate action.
 - A GIF card's **Edit** chip (or **Edit frames** in the enlarged view) takes notes on frames: click a spot on the picture to leave a note, which shows only on its own frame, or switch to **All frames** to see them together; send once to redraw the whole animation from your notes, kept as a new version that plays (OpenAI and compatible channels only, and the relay must support image editing; otherwise one click turns the notes into a plain regeneration).
-- Supported channels: official OpenAI and OpenAI-compatible relays (the model and relay must support GIF). The Codex images endpoint behind the ChatGPT subscription does not offer GIF output upstream yet.
+- Supported channels: official OpenAI and OpenAI-compatible relays (the model and relay must support GIF). ChatGPT subscriptions can also animate reference images with `edit_image` in chat where the account supports it.
 
 #### 🖼️ SVG vector output
 
@@ -410,14 +410,14 @@ Bring private image generation on your local GPU directly into Agent conversatio
 | **xAI Grok Imagine** | ✅ | ✅ | ⚠️ Limited | ✅ | ✅ | — |
 | **Zhipu GLM-Image** | ✅ | ✅ | — | ✅ | ✅ | — |
 | **Local ComfyUI** | ✅ | ✅ | ✅ Multiple | — | — | — |
-| **ChatGPT subscription (key-free)** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
+| **ChatGPT subscription (key-free)** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | Chat edits only |
 | **Grok subscription (key-free)** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
 | **Google subscription (key-free)** | ✅ | ✅ | ✅ Multiple | ✅ | ✅ | — |
 
 > Studio and multi-model comparison currently support cloud Providers only (subscription channels included). Multi-model comparison uses the model configured for each Provider in Settings.
 > Zhipu GLM-Image does not support image-to-image upstream. xAI image editing goes through the OpenAI-compatible protocol (multipart); some gateways may need further adaptation.
 > Subscription channels work through account sign-in (no API key). Edits ride each channel's edit endpoint (up to 5 reference images), with aspect ratio and quality selectable directly in Studio.
-> Chat generation and editing on OpenAI and compatible channels can produce an animated GIF directly, for example animating the character in a reference image (the model and relay must support it; editing also needs the relay to support image edits); frame count and timing options are in the [Provider configuration reference](docs/providers.en.md). The endpoint the ChatGPT subscription uses does not offer GIF output yet.
+> Chat generation and editing on OpenAI and compatible channels can produce an animated GIF directly, for example animating the character in a reference image (the model and relay must support it; editing also needs the relay to support image edits); frame count and timing options are in the [Provider configuration reference](docs/providers.en.md). For ChatGPT subscriptions, GIF requests are limited to chat edits with reference images.
 > The DashScope channel also supports `wan2.7-image` and `wan2.7-image-pro`; Wan 2.7 has a 768×768 minimum, so Studio offers 1K and 2K tiers.
 > The OpenAI Compatible channel includes a built-in **OpenDesign Router** quick preset to prefill `https://amr-link.open-design.ai/v1` and popular multimodal image models; see the [Provider configuration reference](docs/providers.en.md#opendesign-router-openai-compatible-preset).
 
