@@ -452,7 +452,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const [bakingSketch, setBakingSketch] = useState(false)
   const [batchModal, setBatchModal] = useState<{ mode: 'images' | 'videos'; selectedOnly: boolean } | null>(null)
   const [batchRun, setBatchRun] = useState<{ mode: 'images' | 'videos'; progress: BatchRunProgress } | null>(null)
-  const [dismissedDraftHintKey, setDismissedDraftHintKey] = useState('')
+  const [dismissedImageHintKey, setDismissedImageHintKey] = useState('')
+  const [dismissedVideoHintKey, setDismissedVideoHintKey] = useState('')
   const batchAbortRef = useRef<AbortController | null>(null)
   const [promptImagePickerNodeId, setPromptImagePickerNodeId] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState<{
@@ -3143,11 +3144,14 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     [edges, nodes, selectedIdSet],
   )
 
-  const draftHintKey = useMemo(() => {
-    const imgKey = allDraftImagePlan.ordered.map(n => n.id).join(',')
-    const vidKey = allDraftVideoPlan.ready.map(n => n.id).join(',')
-    return `${imgKey}|${vidKey}`
-  }, [allDraftImagePlan.ordered, allDraftVideoPlan.ready])
+  const imageDraftHintKey = useMemo(
+    () => allDraftImagePlan.ordered.map(n => n.id).join(','),
+    [allDraftImagePlan.ordered],
+  )
+  const videoDraftHintKey = useMemo(
+    () => allDraftVideoPlan.ready.map(n => n.id).join(','),
+    [allDraftVideoPlan.ready],
+  )
 
   const activeBatchImageProfile = useMemo(() => {
     const providers = studioConfig?.providers ?? []
@@ -3175,11 +3179,14 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       plan.waves.forEach((wave, waveIndex) => {
         for (const node of wave) {
           const upstream = resolveUpstreamInputs(node.id, nodes, edges)
-          const effective = composeEffectivePrompt(upstream.combinedStylePrefix, node.data.prompt ?? '')
+          const localPrompt = (node.data.prompt ?? '').trim()
+          const preview = localPrompt.length > 0
+            ? localPrompt
+            : composeEffectivePrompt(upstream.combinedStylePrefix, '')
           items.push({
             id: node.id,
             title: node.data.title || node.data.name || node.id,
-            subtitle: `${node.data.ratio || '16:9'} · ${effective.slice(0, 80)}`,
+            subtitle: `${node.data.ratio || '16:9'} · ${preview.slice(0, 80)}`,
             waveIndex,
           })
         }
@@ -3198,11 +3205,14 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const plan = batchModal.selectedOnly ? selectedDraftVideoPlan : allDraftVideoPlan
     const items: BatchConfirmItem[] = plan.ready.map(node => {
       const upstream = resolveUpstreamInputs(node.id, nodes, edges)
-      const effective = composeEffectivePrompt(upstream.combinedStylePrefix, node.data.prompt)
+      const localPrompt = node.data.prompt.trim()
+      const preview = localPrompt.length > 0
+        ? localPrompt
+        : composeEffectivePrompt(upstream.combinedStylePrefix, '')
       return {
         id: node.id,
         title: node.data.title || node.id,
-        subtitle: `${node.data.size || '16:9'} · ${node.data.seconds || '5'}s · ${effective.slice(0, 72)}`,
+        subtitle: `${node.data.size || '16:9'} · ${node.data.seconds || '5'}s · ${preview.slice(0, 72)}`,
       }
     })
     return {
@@ -3646,8 +3656,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         || selectedDraftVideoPlan.ready.length >= 2
         || (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined)
         || (
-          dismissedDraftHintKey !== draftHintKey
-          && (allDraftImagePlan.ordered.length >= 2 || allDraftVideoPlan.ready.length >= 2)
+          (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2)
+          || (dismissedVideoHintKey !== videoDraftHintKey && allDraftVideoPlan.ready.length >= 2)
         )
       ) && (
         <div className="dsh-ig-rf-multi-pill nodrag nopan" onPointerDown={e => e.stopPropagation()}>
@@ -3758,7 +3768,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 <span>{pickLocaleText(lang, { zh: '用选中图片做视频分镜', en: 'Send to Video Storyboard' })}</span>
               </button>
             </>
-          ) : allDraftImagePlan.ordered.length >= 2 ? (
+          ) : (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2) ? (
             <>
               <span>
                 {pickLocaleText(lang, {
@@ -3774,7 +3784,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 type="button"
                 className="dsh-ig-rf-multi-pill-dismiss"
                 aria-label={pickLocaleText(lang, { zh: '隐藏提示', en: 'Dismiss' })}
-                onClick={() => setDismissedDraftHintKey(draftHintKey)}
+                onClick={() => setDismissedImageHintKey(imageDraftHintKey)}
               >
                 <X size={13} />
               </button>
@@ -3795,7 +3805,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 type="button"
                 className="dsh-ig-rf-multi-pill-dismiss"
                 aria-label={pickLocaleText(lang, { zh: '隐藏提示', en: 'Dismiss' })}
-                onClick={() => setDismissedDraftHintKey(draftHintKey)}
+                onClick={() => setDismissedVideoHintKey(videoDraftHintKey)}
               >
                 <X size={13} />
               </button>
