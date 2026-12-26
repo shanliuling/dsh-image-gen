@@ -104,7 +104,9 @@ import {
 } from './canvas-mask-jobs.js'
 import { CANVAS_NODE_TYPES, CanvasNodeActionsContext, type CanvasNodeActions } from './canvas-nodes.js'
 import { CanvasQuickAddMenu, type QuickAddAction } from './canvas-quick-add.js'
+import { applyCanvasMutationBatch, type DefaultVideoChannelHint } from './canvas-mutation-applier.js'
 import {
+  canvasBucketKey,
   clearCanvasDocument,
   loadCanvasDocument,
   openCanvasBroadcast,
@@ -164,6 +166,7 @@ const STROKE_SIZES: readonly { key: string; px: number }[] = [
 ]
 
 interface CanvasControllerHandle {
+  bucketKey(): string
   clear(): void
   deselect(): void
   autoLayout(): void
@@ -171,14 +174,18 @@ interface CanvasControllerHandle {
 
 const mountedControllers = new Set<CanvasControllerHandle>()
 
-/** Clear every mounted React Flow canvas and its persisted document. */
-export function clearStudioCanvases(): boolean {
-  if (mountedControllers.size === 0) return false
+/** Clear mounted React Flow canvases and persisted document for `workspaceId` (or all when omitted). */
+export function clearStudioCanvases(workspaceId?: string): boolean {
+  const targetBucket = workspaceId === undefined ? undefined : canvasBucketKey(workspaceId)
+  const targets = targetBucket === undefined
+    ? [...mountedControllers]
+    : [...mountedControllers].filter(controller => controller.bucketKey() === targetBucket)
+  if (targets.length === 0) return false
   cancelAllCanvasMaskJobs()
   clearTlLandings()
-  for (const controller of mountedControllers) controller.clear()
+  for (const controller of targets) controller.clear()
   clearAttachmentCache()
-  void clearCanvasDocument()
+  void clearCanvasDocument(workspaceId)
   return true
 }
 
@@ -381,6 +388,8 @@ interface StudioCanvasProps {
   editTarget?: CanvasEraseTarget | undefined
   studioConfig?: StudioConfigResponse | null | undefined
   workspaceId?: string | undefined
+  /** False while host workspace list is still loading so legacy migration hits the real bucket. */
+  workspaceReady?: boolean | undefined
   workspacePath?: string | undefined
   onSendToVideo?: ((attachment: ImageAttachmentRef) => void) | undefined
   onSendFramesToVideo?: ((attachments: ImageAttachmentRef[]) => void) | undefined
@@ -395,6 +404,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   editTarget,
   studioConfig = null,
   workspaceId,
+  workspaceReady = true,
   workspacePath,
   onSendToVideo,
   onSendFramesToVideo,
@@ -537,11 +547,45 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setCanRedo(future.length > 0)
   }, [setEdges, setNodes])
 
+  const bucketKey = canvasBucketKey(workspaceId)
+  const workspaceIdRef = useRef<string | undefined>(workspaceId)
+  workspaceIdRef.current = workspaceId
+  const activeBucketRef = useRef<string>(bucketKey)
+  const appliedMutationIdsRef = useRef<string[]>([])
+  const appliedMutationSetRef = useRef<Set<string>>(new Set())
+  const langRef = useRef<UiLanguage>(lang)
+  langRef.current = lang
+  const onToastRef = useRef(onToast)
+  onToastRef.current = onToast
+  const videoChannelsRef = useRef(videoChannels)
+  videoChannelsRef.current = videoChannels
+  const defaultVideoSourceRef = useRef(defaultVideoSource)
+  defaultVideoSourceRef.current = defaultVideoSource
+
   // Notify host sync & debounce persist to IndexedDB on node/edge changes.
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const loadedBucketRef = useRef<string | null>(null)
+  const flushSaveForBucket = useCallback((targetWorkspaceId: string | undefined, targetBucket: string) => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    if (!loadedRef.current || loadedBucketRef.current !== targetBucket) return
+    const doc: CanvasDocumentV1 = {
+      version: 1,
+      nodes: nodesRef.current,
+      edges: edgesRef.current,
+      viewport: reactFlow.getViewport(),
+      updatedAt: Date.now(),
+    }
+    void saveCanvasDocument(doc, targetWorkspaceId)
+  }, [reactFlow])
+
   useEffect(() => {
     notifySync()
-    if (!loadedRef.current) return
+    if (!loadedRef.current || loadedBucketRef.current !== activeBucketRef.current) return
+    const currentWorkspaceId = workspaceIdRef.current
+    const currentBucket = activeBucketRef.current
     if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null
@@ -552,19 +596,80 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         viewport: reactFlow.getViewport(),
         updatedAt: Date.now(),
       }
-      void saveCanvasDocument(doc)
+      void saveCanvasDocument(doc, currentWorkspaceId)
       if (!suppressBroadcastRef.current) {
-        const msg: CanvasBroadcastMessage = { type: 'updated', sender: instanceIdRef.current, document: doc }
+        const msg: CanvasBroadcastMessage = {
+          type: 'updated',
+          sender: instanceIdRef.current,
+          bucketKey: currentBucket,
+          document: doc,
+        }
         try { broadcastRef.current?.postMessage(msg) } catch { /* ignore */ }
       }
       suppressBroadcastRef.current = false
     }, 350)
   }, [edges, nodes, notifySync, reactFlow])
 
-  // Load persisted document + listen to BroadcastChannel updates from sibling tabs.
+  // Listen to BroadcastChannel updates scoped strictly to the active workspace bucket.
   useEffect(() => {
+    const channel = openCanvasBroadcast()
+    broadcastRef.current = channel
+    if (channel !== null) {
+      channel.onmessage = (event: MessageEvent<CanvasBroadcastMessage>) => {
+        const msg = event.data
+        if (msg.sender === instanceIdRef.current) return
+        if (msg.bucketKey !== activeBucketRef.current) return
+        if (msg.type === 'cleared') {
+          suppressBroadcastRef.current = true
+          setNodes([])
+          setEdges([])
+          historyRef.current = { past: [], future: [] }
+          setCanUndo(false)
+          setCanRedo(false)
+        } else if (msg.type === 'updated') {
+          suppressBroadcastRef.current = true
+          setNodes(msg.document.nodes)
+          setEdges(msg.document.edges)
+        }
+      }
+    }
+    return () => {
+      if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current)
+      channel?.close()
+      broadcastRef.current = null
+    }
+  }, [setEdges, setNodes])
+
+  // Load persisted document per workspace bucket once `workspaceReady` is true.
+  // Flush the previous bucket before switching so rapid workspace changes never lose edits.
+  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId)
+  useEffect(() => {
+    if (!workspaceReady) return
+    const previousBucket = activeBucketRef.current
+    const previousWorkspaceId = prevWorkspaceIdRef.current
+    if (loadedBucketRef.current !== null && loadedBucketRef.current !== bucketKey) {
+      flushSaveForBucket(previousWorkspaceId, previousBucket)
+      for (const timer of pollTimersRef.current.values()) clearTimeout(timer)
+      pollTimersRef.current.clear()
+      historyRef.current = { past: [], future: [] }
+      setCanUndo(false)
+      setCanRedo(false)
+      setEraseSession(null)
+      setQuickAdd(null)
+      appliedMutationIdsRef.current = []
+      appliedMutationSetRef.current.clear()
+      loadedRef.current = false
+      setCanvasLoaded(false)
+      suppressBroadcastRef.current = true
+      setNodes([])
+      setEdges([])
+    }
+    activeBucketRef.current = bucketKey
+    prevWorkspaceIdRef.current = workspaceId
+    notifySync()
+
     let active = true
-    void loadCanvasDocument().then(doc => {
+    void loadCanvasDocument(workspaceId).then(doc => {
       if (!active) return
       if (doc !== null) {
         // Drop stale running placeholders left behind by a hard browser reload.
@@ -606,43 +711,21 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           }
         }
       }
+      loadedBucketRef.current = bucketKey
       loadedRef.current = true
       setCanvasLoaded(true)
     })
 
-    const channel = openCanvasBroadcast()
-    broadcastRef.current = channel
-    if (channel !== null) {
-      channel.onmessage = (event: MessageEvent<CanvasBroadcastMessage>) => {
-        const msg = event.data
-        if (msg.sender === instanceIdRef.current) return
-        if (msg.type === 'cleared') {
-          suppressBroadcastRef.current = true
-          setNodes([])
-          setEdges([])
-          historyRef.current = { past: [], future: [] }
-          setCanUndo(false)
-          setCanRedo(false)
-        } else if (msg.type === 'updated') {
-          suppressBroadcastRef.current = true
-          setNodes(msg.document.nodes)
-          setEdges(msg.document.edges)
-        }
-      }
-    }
-
     return () => {
       active = false
-      if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current)
-      channel?.close()
-      broadcastRef.current = null
     }
-  }, [reactFlow, setEdges, setNodes])
+  }, [bucketKey, flushSaveForBucket, notifySync, reactFlow, setEdges, setNodes, workspaceId, workspaceReady])
 
   // Register controller handles for external clear/deselect/layout actions.
   const handleAutoLayoutRef = useRef<() => void>(() => {})
   useEffect(() => {
     const controller: CanvasControllerHandle = {
+      bucketKey: () => activeBucketRef.current,
       clear: () => {
         setLandingError(false)
         setEraseSession(null)
@@ -652,7 +735,11 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         setNodes([])
         setEdges([])
         void reactFlow.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 150 })
-        const msg: CanvasBroadcastMessage = { type: 'cleared', sender: instanceIdRef.current }
+        const msg: CanvasBroadcastMessage = {
+          type: 'cleared',
+          sender: instanceIdRef.current,
+          bucketKey: activeBucketRef.current,
+        }
         try { broadcastRef.current?.postMessage(msg) } catch { /* ignore */ }
       },
       deselect: () => {
@@ -666,23 +753,122 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return () => { mountedControllers.delete(controller) }
   }, [reactFlow, setEdges, setNodes])
 
-  // Register host mirror sync (same HTTP protocol as before).
+  // Register host mirror sync + mutation long-poll channel.
   useEffect(() => {
     const handle: CanvasSyncHandle = startCanvasSync({
       id: instanceIdRef.current,
       getNodes: () => nodesRef.current,
       getSelectedNodes: () => nodesRef.current.filter(node => node.selected && !(node.type === 'image' && node.data.pending !== undefined)),
+      getEdges: () => edgesRef.current,
+      getWorkspaceId: () => workspaceIdRef.current,
       subscribe: listener => {
         syncListenersRef.current.add(listener)
         return () => { syncListenersRef.current.delete(listener) }
       },
-    }, setSyncStatus)
+    }, setSyncStatus, {
+      onMutationBatch: batch => {
+        if (appliedMutationSetRef.current.has(batch.mutationId)) {
+          return {
+            clientInstance: handle.clientInstance,
+            mutationId: batch.mutationId,
+            ok: true,
+            appliedNodeIds: [],
+            appliedEdgeIds: [],
+          }
+        }
+        const channels = videoChannelsRef.current
+        const preferredId = defaultVideoSourceRef.current
+        const defaultChan = (preferredId ? channels?.find(c => c.id === preferredId) : undefined)
+          ?? channels?.find(c => c.configured)
+        const defaultVideoChannel: DefaultVideoChannelHint | undefined = defaultChan === undefined
+          ? undefined
+          : {
+              provider: defaultChan.provider,
+              ...(defaultChan.provider === 'openai-compat' && defaultChan.channel ? { channel: defaultChan.channel } : {}),
+              model: defaultChan.model,
+            }
+        const result = applyCanvasMutationBatch(
+          { nodes: nodesRef.current, edges: edgesRef.current },
+          batch,
+          { lang: langRef.current, defaultVideoChannel },
+        )
+        appliedMutationSetRef.current.add(batch.mutationId)
+        appliedMutationIdsRef.current.push(batch.mutationId)
+        if (appliedMutationIdsRef.current.length > 200) {
+          const evicted = appliedMutationIdsRef.current.shift()
+          if (evicted !== undefined) appliedMutationSetRef.current.delete(evicted)
+        }
+
+        if (result.changed) {
+          pushHistorySnapshot(nodesRef.current, edgesRef.current)
+          nodesRef.current = result.nodes
+          edgesRef.current = result.edges
+          setNodes(result.nodes)
+          setEdges(result.edges)
+          const addedCount = result.appliedNodeIds.length
+          const edgeCount = result.appliedEdgeIds.length
+          const currentLang = langRef.current
+          if (addedCount > 0 || edgeCount > 0) {
+            onToastRef.current?.(pickLocaleText(currentLang, {
+              zh: `AI 已编排画布（${addedCount} 节点 / ${edgeCount} 连线，草稿态，Ctrl+Z 可撤销）`,
+              en: `AI updated canvas (${addedCount} nodes / ${edgeCount} edges, draft only, Ctrl+Z to undo)`,
+            }))
+          }
+          const focusTargets = result.focusNodeIds.length > 0
+            ? result.focusNodeIds.map(id => ({ id }))
+            : undefined
+          requestAnimationFrame(() => {
+            void reactFlow.fitView({
+              ...(focusTargets === undefined ? {} : { nodes: focusTargets }),
+              padding: 0.25,
+              maxZoom: 1.25,
+              duration: 240,
+            })
+          })
+          // Asynchronously populate preview data URLs for any attachment-backed nodes.
+          if (result.rehydrateNodeIds.length > 0) {
+            const addedById = new Map(result.nodes.map(n => [n.id, n]))
+            for (const id of result.rehydrateNodeIds) {
+              const target = addedById.get(id)
+              const attachment = target?.type === 'prompt' || target?.type === 'image' ? target.data.attachment : undefined
+              if (attachment === undefined) continue
+              void fetchAttachmentBlob(attachment)
+                .then(blobToDataUrl)
+                .then(dataUrl => {
+                  if (!mountedRef.current) return
+                  setNodes(prev => prev.map(n => {
+                    if (n.id !== id) return n
+                    if (n.type === 'prompt' && !n.data.imageSrc) {
+                      return { ...n, data: { ...n.data, imageSrc: dataUrl } }
+                    }
+                    if (n.type === 'image' && n.data.src.length === 0) {
+                      return { ...n, data: { ...n.data, src: dataUrl } }
+                    }
+                    return n
+                  }))
+                })
+                .catch(() => { /* fallback keeps attachment ref intact */ })
+            }
+          }
+        }
+
+        return {
+          clientInstance: handle.clientInstance,
+          mutationId: batch.mutationId,
+          ok: true,
+          appliedNodeIds: result.appliedNodeIds,
+          appliedEdgeIds: result.appliedEdgeIds,
+          ...(result.removedNodeIds.length > 0 ? { removedNodeIds: result.removedNodeIds } : {}),
+          ...(result.skippedOps.length > 0 ? { skippedOps: result.skippedOps } : {}),
+        }
+      },
+    })
     retrySyncRef.current = () => handle.retry()
     return () => {
       handle()
       retrySyncRef.current = () => {}
     }
-  }, [])
+  }, [pushHistorySnapshot, reactFlow, setEdges, setNodes])
 
   // Register one-shot landing consumer.
   const getViewportCenter = useCallback((): { x: number; y: number } => {
@@ -2253,6 +2439,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   // Receive completion/failure/cancel events from background mask jobs.
   useEffect(() => {
     return subscribeCanvasMaskJobs(event => {
+      if (canvasBucketKey(event.workspaceId) !== activeBucketRef.current) return false
       if (event.type === 'succeeded') {
         setNodes(prev => prev.map(node => {
           if (node.id !== event.derivedNodeId || node.type !== 'image') return node

@@ -11,7 +11,21 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
-import { CANVAS_MAX_NODES, CANVAS_MAX_PROMPT_CHARS, CANVAS_MAX_SELECTION_ITEMS, CANVAS_MAX_SELECTION_KINDS, CANVAS_NODE_KINDS, type CanvasNodeKind, type CanvasNodeSummary, type CanvasStatePush } from './shared.js'
+import {
+  CANVAS_EDGE_ROLES,
+  CANVAS_MAX_EDGES,
+  CANVAS_MAX_NODE_ID_CHARS,
+  CANVAS_MAX_NODES,
+  CANVAS_MAX_PROMPT_CHARS,
+  CANVAS_MAX_SELECTION_ITEMS,
+  CANVAS_MAX_SELECTION_KINDS,
+  CANVAS_NODE_KINDS,
+  type CanvasEdgeRole,
+  type CanvasEdgeSummary,
+  type CanvasNodeKind,
+  type CanvasNodeSummary,
+  type CanvasStatePush,
+} from './shared.js'
 import type { CanvasMirror } from './canvas-state.js'
 import { parseImageAttachmentRef } from './reference-image.js'
 
@@ -22,16 +36,22 @@ export interface CanvasStateRouteDeps {
   maxBodyBytes: number
   /** Largest accepted selection screenshot in bytes. */
   maxImageBytes: number
+  /** Optional hook invoked when a canvas instance explicitly disconnects. */
+  onDisconnect?: (clientInstance: string) => void
 }
 
 const MAX_CLIENT_INSTANCE_CHARS = 64
 const MAX_NODE_TEXT_CHARS = 200
 const MAX_ID_CHARS = 256
+const MAX_STATUS_CHARS = 32
+const MAX_RATIO_CHARS = 16
+const MAX_SECONDS_CHARS = 16
 /** Provider ids come from the shared enum (longest is "openai-compat"). */
 const MAX_PROVIDER_CHARS = 32
 /** Model ids and ComfyUI workflow labels are user-facing strings. */
 const MAX_MODEL_CHARS = 128
 const MAX_NODE_COUNT = 100_000
+const MAX_EDGE_COUNT = 100_000
 const MAX_SELECTION_COUNT = 1_000
 
 /** Serve one canvas-state push or instance-presence heartbeat. */
@@ -69,6 +89,7 @@ export async function serveCanvasState(req: IncomingMessage, res: ServerResponse
   }
 
   deps.mirror.apply(push, selectionImage)
+  if (!push.connected) deps.onDisconnect?.(push.clientInstance)
   res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(JSON.stringify({ ok: true }))
 }
@@ -96,6 +117,7 @@ function parsePush(value: unknown): CanvasStatePush {
   if (record === undefined) throw new InvalidPush()
   const clientInstance = boundedString(record.clientInstance, 1, MAX_CLIENT_INSTANCE_CHARS)
   if (clientInstance === undefined) throw new InvalidPush()
+  const workspaceId = optionalBoundedString(record.workspaceId, MAX_ID_CHARS)
   if (typeof record.connected !== 'boolean') throw new InvalidPush()
   if (!nonNegativeInteger(record.nodeCount) || record.nodeCount > MAX_NODE_COUNT) throw new InvalidPush()
   if (!nonNegativeInteger(record.updatedAt)) throw new InvalidPush()
@@ -111,6 +133,24 @@ function parsePush(value: unknown): CanvasStatePush {
       parsed.push(node)
     }
     nodes = parsed
+  }
+
+  let edgeCount: number | undefined
+  if (record.edgeCount !== undefined) {
+    if (!nonNegativeInteger(record.edgeCount) || record.edgeCount > MAX_EDGE_COUNT) throw new InvalidPush()
+    edgeCount = record.edgeCount
+  }
+
+  let edges: CanvasEdgeSummary[] | undefined
+  if (record.edges !== undefined) {
+    if (!Array.isArray(record.edges) || record.edges.length > CANVAS_MAX_EDGES) throw new InvalidPush()
+    const parsed: CanvasEdgeSummary[] = []
+    for (const raw of record.edges) {
+      const edge = parseEdgeSummary(raw)
+      if (edge === undefined) throw new InvalidPush()
+      parsed.push(edge)
+    }
+    edges = parsed
   }
 
   let selection: CanvasStatePush['selection'] | undefined
@@ -149,9 +189,12 @@ function parsePush(value: unknown): CanvasStatePush {
 
   return {
     clientInstance,
+    ...(workspaceId === undefined ? {} : { workspaceId }),
     connected: record.connected,
     nodeCount: record.nodeCount,
     ...(nodes === undefined ? {} : { nodes }),
+    ...(edgeCount === undefined ? {} : { edgeCount }),
+    ...(edges === undefined ? {} : { edges }),
     ...(selection === undefined ? {} : { selection }),
     ...(typeof record.selectionImage === 'string' ? { selectionImage: record.selectionImage } : {}),
     ...(selectionRevision === undefined ? {} : { selectionRevision }),
@@ -186,6 +229,7 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
   const record = plainRecord(value)
   if (record === undefined) return undefined
   if (typeof record.kind !== 'string' || !(CANVAS_NODE_KINDS as readonly string[]).includes(record.kind)) return undefined
+  const id = optionalBoundedString(record.id, CANVAS_MAX_NODE_ID_CHARS)
   const galleryId = optionalBoundedString(record.galleryId, MAX_ID_CHARS)
   const attachmentId = optionalBoundedString(record.attachmentId, MAX_ID_CHARS)
   const attachment = record.attachment === undefined ? undefined : parseImageAttachmentRef(record.attachment)
@@ -195,9 +239,15 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
   const prompt = optionalBoundedString(record.prompt, CANVAS_MAX_PROMPT_CHARS)
   const provider = optionalBoundedString(record.provider, MAX_PROVIDER_CHARS)
   const model = optionalBoundedString(record.model, MAX_MODEL_CHARS)
+  const status = optionalBoundedString(record.status, MAX_STATUS_CHARS)
+  const ratio = optionalBoundedString(record.ratio, MAX_RATIO_CHARS)
+  const seconds = optionalBoundedString(record.seconds, MAX_SECONDS_CHARS)
+  const stale = optionalBoolean(record.stale)
+  const hasImage = optionalBoolean(record.hasImage)
   const width = optionalDimension(record.width)
   const height = optionalDimension(record.height)
   return {
+    ...(id === undefined ? {} : { id }),
     kind: record.kind as CanvasNodeKind,
     ...(galleryId === undefined ? {} : { galleryId }),
     ...(attachmentId === undefined ? {} : { attachmentId }),
@@ -209,7 +259,40 @@ function parseNodeSummary(value: unknown): CanvasNodeSummary | undefined {
     ...(prompt === undefined ? {} : { prompt }),
     ...(provider === undefined ? {} : { provider }),
     ...(model === undefined ? {} : { model }),
+    ...(status === undefined ? {} : { status }),
+    ...(stale === undefined ? {} : { stale }),
+    ...(ratio === undefined ? {} : { ratio }),
+    ...(seconds === undefined ? {} : { seconds }),
+    ...(hasImage === undefined ? {} : { hasImage }),
   }
+}
+
+function parseEdgeSummary(value: unknown): CanvasEdgeSummary | undefined {
+  const record = plainRecord(value)
+  if (record === undefined) return undefined
+  const id = boundedString(record.id, 1, CANVAS_MAX_NODE_ID_CHARS)
+  const source = boundedString(record.source, 1, CANVAS_MAX_NODE_ID_CHARS)
+  const target = boundedString(record.target, 1, CANVAS_MAX_NODE_ID_CHARS)
+  if (id === undefined || source === undefined || target === undefined) return undefined
+  let role: CanvasEdgeRole | undefined
+  if (record.role !== undefined) {
+    if (typeof record.role !== 'string' || !(CANVAS_EDGE_ROLES as readonly string[]).includes(record.role)) {
+      throw new InvalidPush()
+    }
+    role = record.role as CanvasEdgeRole
+  }
+  return {
+    id,
+    source,
+    target,
+    ...(role === undefined ? {} : { role }),
+  }
+}
+
+function optionalBoolean(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') throw new InvalidPush()
+  return value
 }
 
 function plainRecord(value: unknown): Record<string, unknown> | undefined {

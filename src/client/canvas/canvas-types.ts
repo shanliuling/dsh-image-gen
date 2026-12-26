@@ -3,12 +3,11 @@
  */
 import type { Edge, Node, Viewport } from '@xyflow/react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider } from '../../shared.js'
+import type { CanvasEdgeRole, StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider } from '../../shared.js'
+
+export type { CanvasEdgeRole } from '../../shared.js'
 
 export type CanvasTool = 'select' | 'hand' | 'draw' | 'eraser' | 'rect' | 'note'
-
-/** Semantic role carried on workflow edges between canvas nodes. */
-export type CanvasEdgeRole = 'first' | 'last' | 'reference' | 'style' | 'tail' | 'derive'
 
 export interface CanvasEdgeData extends Record<string, unknown> {
   role?: CanvasEdgeRole | undefined

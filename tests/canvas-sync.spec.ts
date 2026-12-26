@@ -166,4 +166,58 @@ describe('React Flow canvas selection sync', () => {
     expect(f.pushes).toHaveLength(pushesBefore)
     stop()
   })
+
+  it('reports nodeId, prompt/video kinds, workflow edges, and workspaceId', async () => {
+    vi.useFakeTimers()
+    const nodes: CanvasNode[] = [
+      {
+        id: 'style-1',
+        type: 'prompt',
+        position: { x: 0, y: 0 },
+        width: 248,
+        height: 210,
+        data: { kind: 'prompt', title: 'Cyber Hero', prompt: 'neon jacket', imageSrc: 'data:image/png;base64,AA==' },
+      },
+      {
+        id: 'vid-1',
+        type: 'video',
+        position: { x: 400, y: 0 },
+        width: 340,
+        height: 208,
+        data: { kind: 'video', title: 'Shot 1', prompt: 'camera pans', size: '16:9', seconds: '5', status: 'idle', stale: true },
+      },
+    ]
+    const edges = [{ id: 'e-1', source: 'style-1', target: 'vid-1', data: { role: 'style' } }]
+    const listeners = new Set<() => void>()
+    const pushes: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === CANVAS_STATE_ROUTE) {
+        pushes.push(JSON.parse(String(init?.body)))
+        return Response.json({ ok: true })
+      }
+      return Response.json({ known: true })
+    }))
+
+    const stop = startCanvasSync({
+      id: 'rf-dag',
+      getNodes: () => nodes,
+      getSelectedNodes: () => [],
+      getEdges: () => edges,
+      getWorkspaceId: () => 'ws-studio-1',
+      subscribe: l => {
+        listeners.add(l)
+        return () => { listeners.delete(l) }
+      },
+    })
+    await vi.advanceTimersByTimeAsync(700)
+    const latest = pushes.at(-1)
+    expect(latest.workspaceId).toBe('ws-studio-1')
+    expect(latest.edgeCount).toBe(1)
+    expect(latest.edges).toEqual([{ id: 'e-1', source: 'style-1', target: 'vid-1', role: 'style' }])
+    expect(latest.nodes).toEqual([
+      expect.objectContaining({ id: 'style-1', kind: 'prompt', name: 'Cyber Hero', hasImage: true }),
+      expect.objectContaining({ id: 'vid-1', kind: 'video', name: 'Shot 1', status: 'idle', ratio: '16:9', seconds: '5', stale: true }),
+    ])
+    stop()
+  })
 })

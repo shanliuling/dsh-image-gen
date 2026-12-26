@@ -185,16 +185,22 @@ export interface SettingsHealth {
 }
 /** Browser route the workbench infinite canvas pushes live state through. */
 export const CANVAS_STATE_ROUTE = pluginRoute('canvas-state')
+/** Browser route the workbench infinite canvas long-polls for host-initiated mutations and posts ACKs. */
+export const CANVAS_MUTATIONS_ROUTE = pluginRoute('canvas-mutations')
 /** Upload a selected canvas original to the host attachment store. */
 export const CANVAS_ASSET_ROUTE = pluginRoute('canvas-asset')
 export const SUBSCRIPTION_LOGIN_ROUTE = pluginRoute('subscription-login')
 export const SUBSCRIPTION_STATUS_ROUTE = pluginRoute('subscription-status')
 
+/** Semantic role carried on workflow edges between canvas nodes. */
+export const CANVAS_EDGE_ROLES = ['first', 'last', 'reference', 'style', 'tail', 'derive'] as const
+export type CanvasEdgeRole = typeof CANVAS_EDGE_ROLES[number]
+
 /** Coarse model-facing kind of one shape on the workbench infinite canvas. */
-export type CanvasNodeKind = 'image' | 'draw' | 'text' | 'note' | 'geo' | 'arrow' | 'frame' | 'other'
+export type CanvasNodeKind = 'image' | 'video' | 'prompt' | 'draw' | 'text' | 'note' | 'geo' | 'arrow' | 'frame' | 'other'
 
 /** Every accepted canvas node kind, for validating untrusted pushes. */
-export const CANVAS_NODE_KINDS: readonly CanvasNodeKind[] = ['image', 'draw', 'text', 'note', 'geo', 'arrow', 'frame', 'other']
+export const CANVAS_NODE_KINDS: readonly CanvasNodeKind[] = ['image', 'video', 'prompt', 'draw', 'text', 'note', 'geo', 'arrow', 'frame', 'other']
 
 /**
  * Cap on the selection identity list: the client trims `selection.items` to
@@ -210,6 +216,18 @@ export const CANVAS_MAX_SELECTION_ITEMS = 16
  */
 export const CANVAS_MAX_NODES = 48
 
+/** Cap on the workflow edge inventory reported alongside canvas nodes. */
+export const CANVAS_MAX_EDGES = 128
+
+/** Cap on the number of operations inside one Agent mutation batch. */
+export const CANVAS_MAX_MUTATION_OPS = 40
+
+/** Cap on prompt/text length accepted inside one Agent canvas mutation op. */
+export const CANVAS_MAX_MUTATION_PROMPT_CHARS = 2000
+
+/** Cap on React Flow node/edge ID length accepted across canvas routes. */
+export const CANVAS_MAX_NODE_ID_CHARS = 128
+
 /** Same shared-cap contract as CANVAS_MAX_NODES, for the selection kind list. */
 export const CANVAS_MAX_SELECTION_KINDS = 8
 
@@ -223,6 +241,8 @@ export const CANVAS_MAX_PROMPT_CHARS = 120
 
 /** One shape on the workbench infinite canvas, summarized for the model. */
 export interface CanvasNodeSummary {
+  /** React Flow node ID, enabling targeted incremental edits and edge references. */
+  id?: string
   kind: CanvasNodeKind
   /** Gallery id when the shape is a generated image landed from the bus. */
   galleryId?: string
@@ -245,6 +265,24 @@ export interface CanvasNodeSummary {
   provider?: string
   /** Model (or ComfyUI workflow label) the landed image was generated with. */
   model?: string
+  /** Current workflow status (video: idle/submitting/.../completed; image: draft/ready/generating/error). */
+  status?: string
+  /** True when an upstream edit made a completed video node out of date. */
+  stale?: boolean
+  /** Aspect ratio string such as "16:9". */
+  ratio?: string
+  /** Planned duration in seconds for video shot nodes. */
+  seconds?: string
+  /** Whether an image node has media or a prompt/character card has a bound reference image. */
+  hasImage?: boolean
+}
+
+/** One workflow edge connecting two canvas nodes. */
+export interface CanvasEdgeSummary {
+  id: string
+  source: string
+  target: string
+  role?: CanvasEdgeRole
 }
 
 /** What is currently selected on the canvas. */
@@ -261,19 +299,25 @@ export interface CanvasSelectionSummary {
 }
 
 /**
- * One live state push from a browser tldraw instance of the workbench canvas.
+ * One live state push from a browser canvas instance.
  * The browser owns the canvas; the host keeps only this compact mirror, so
  * the conversation agent can reason about (and look at) what the user sees.
  */
 export interface CanvasStatePush {
-  /** Tldraw editor id; distinguishes simultaneously mounted canvases. */
+  /** Mounted canvas editor id; distinguishes simultaneously mounted canvases. */
   clientInstance: string
+  /** Active workspace ID associated with the canvas bucket, if known. */
+  workspaceId?: string
   /** False on the final push right before a canvas unmounts. */
   connected: boolean
   /** Total shape count on the current page (the node list may be capped). */
   nodeCount: number
   /** Capped shape inventory, capped client-side before transport. */
   nodes?: readonly CanvasNodeSummary[]
+  /** Total workflow edge count on the current canvas. */
+  edgeCount?: number
+  /** Capped workflow edge inventory for DAG topology reasoning. */
+  edges?: readonly CanvasEdgeSummary[]
   selection?: CanvasSelectionSummary
   /**
    * PNG data-URL screenshot of the current selection, pushed whenever a
@@ -289,6 +333,84 @@ export interface CanvasStatePush {
   /** Monotonic per mounted editor, including its final disconnect. */
   sequence?: number
   updatedAt: number
+}
+
+/**
+ * Pure graph mutation operations pushed from Host Agent tools to the browser canvas.
+ * Deliberately excludes any generation/billing triggers or full-canvas clear actions.
+ */
+export type CanvasMutationOp =
+  | {
+      op: 'add_node'
+      id: string
+      nodeType: 'prompt' | 'image' | 'video' | 'note'
+      title?: string
+      prompt?: string
+      text?: string
+      ratio?: string
+      seconds?: string
+      attachment?: ImageAttachmentRef
+      bgColor?: string
+    }
+  | {
+      op: 'update_node'
+      nodeId: string
+      title?: string
+      prompt?: string
+      text?: string
+      ratio?: string
+      seconds?: string
+    }
+  | {
+      op: 'connect'
+      sourceId: string
+      targetId: string
+      role?: 'first' | 'last' | 'reference' | 'style'
+    }
+  | {
+      op: 'disconnect'
+      edgeId?: string
+      sourceId?: string
+      targetId?: string
+    }
+  | {
+      op: 'remove_nodes'
+      nodeIds: readonly string[]
+      allowDeleteMedia?: boolean
+    }
+  | { op: 'auto_layout' }
+  | {
+      op: 'focus_nodes'
+      nodeIds?: readonly string[]
+      selectIds?: readonly string[]
+    }
+
+/** One ordered batch of graph mutations queued for a connected canvas instance. */
+export interface CanvasMutationBatch {
+  mutationId: string
+  seq: number
+  createdAt: number
+  summary?: string
+  ops: readonly CanvasMutationOp[]
+}
+
+/** Diagnostic entry reported when one op in a mutation batch is safely skipped. */
+export interface CanvasMutationSkippedOp {
+  index: number
+  op: CanvasMutationOp['op']
+  reason: string
+}
+
+/** Browser acknowledgement posted back after applying a mutation batch. */
+export interface CanvasMutationAck {
+  clientInstance: string
+  mutationId: string
+  ok: boolean
+  appliedNodeIds: readonly string[]
+  appliedEdgeIds: readonly string[]
+  removedNodeIds?: readonly string[]
+  skippedOps?: readonly CanvasMutationSkippedOp[]
+  error?: string
 }
 
 /** Namespace persisted through DSH Settings. */

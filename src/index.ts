@@ -11,9 +11,11 @@ import { providerTransport } from './provider-transport.js'
 import { withGenerationTimeout } from './generation-timeout.js'
 import { requireApiKey, resolveApiKey } from './credentials.js'
 import { CanvasMirror } from './canvas-state.js'
+import { CanvasMutationQueue } from './canvas-mutations.js'
+import { serveCanvasMutations } from './canvas-mutations-route.js'
 import { serveCanvasState } from './canvas-state-route.js'
 import { serveCanvasAsset } from './canvas-asset-route.js'
-import { CANVAS_ASSET_ROUTE } from './shared.js'
+import { CANVAS_ASSET_ROUTE, CANVAS_MUTATIONS_ROUTE } from './shared.js'
 import { registerCanvasTools, resolveCanvasSelectionReferences } from './canvas-tools.js'
 import { editComfyUIImage, generateComfyUIImage } from './comfyui.js'
 import { assertImageCount, comfyUIRequestedSize, comfyUIWorkflowSlots, COMFYUI_DEFAULT_SIZE, type ComfyUISize } from './comfyui-workflow.js'
@@ -66,7 +68,7 @@ export { IMPORT_ROUTE } from './shared.js'
 export { STUDIO_ROUTE } from './shared.js'
 export { INSPIRATION_ROUTE } from './shared.js'
 export { TEST_CONNECTION_ROUTE } from './shared.js'
-export { CANVAS_STATE_ROUTE } from './shared.js'
+export { CANVAS_STATE_ROUTE, CANVAS_MUTATIONS_ROUTE } from './shared.js'
 
 export const name = 'dsh-image-gen'
 export const inject = ['tools', 'attachments', 'credentials']
@@ -277,6 +279,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   // route, read by the canvas tools, the edit_image canvas_selection source,
   // and the system-prompt context. Session-scratch, never persisted.
   const canvasMirror = new CanvasMirror()
+  // Host-to-browser mutation queue for Agent canvas orchestration. Also
+  // session-scratch: pending batches drop immediately on client disconnect.
+  const canvasMutations = new CanvasMutationQueue()
   // Subscription image accounts: login flows, blob storage, refresh, and the
   // vendor wire calls. One instance per application; tokens stay host-side.
   const subscriptionManager = new SubscriptionManager(ctx, provider => providerTransport(current().providerProxies, provider)?.fetch ?? fetch)
@@ -499,8 +504,17 @@ export function apply(ctx: Context, config: Config = {}): void {
         // Base64 inflates the PNG by ~4/3; the slack covers the JSON envelope.
         maxBodyBytes: Math.ceil(ctx.attachments.imageLimits.maxImageBytes * 1.4) + 256 * 1024,
         maxImageBytes: ctx.attachments.imageLimits.maxImageBytes,
+        onDisconnect: clientInstance => canvasMutations.dropClient(clientInstance),
       }),
     }), 'dsh-image-gen: canvas state route')
+    webCtx.effect(() => register({
+      kind: 'exact', path: CANVAS_MUTATIONS_ROUTE,
+      handler: (req, res) => serveCanvasMutations(req, res, {
+        mirror: canvasMirror,
+        queue: canvasMutations,
+        maxBodyBytes: 128 * 1024,
+      }),
+    }), 'dsh-image-gen: canvas mutations route')
     webCtx.effect(() => register({
       kind: 'exact', path: CANVAS_ASSET_ROUTE,
       handler: (req, res) => serveCanvasAsset(req, res, {
@@ -568,6 +582,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     // model actually views it. The content-addressed store dedupes repeat
     // views, and dead screenshots never reach the disk.
     persistSelectionImage: image => ctx.attachments.saveImage({ data: image.data, mediaType: image.mediaType, name: 'canvas-selection' }),
+    mutations: canvasMutations,
+    resolveWorkspaceId: async cwd => {
+      if (cwd === undefined || cwd.length === 0) return undefined
+      const workspaces = await getDshWorkspacesFull().catch(() => [])
+      const normalized = cwd.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase()
+      return workspaces.find(ws => ws.path.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase() === normalized)?.workspaceId
+    },
   })
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
