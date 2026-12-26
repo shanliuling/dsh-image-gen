@@ -1199,6 +1199,14 @@ export const OPENAI_COMPAT_PRESETS: readonly OpenAICompatPreset[] = [
     models: ['sensenova-u1.5-lite'],
     apiKeyConsoleURL: 'https://platform.sensenova.cn/console/keys',
   },
+  {
+    id: 'martllm',
+    label: 'MartLLM',
+    baseURL: 'https://api.martllm.com/v1',
+    defaultModel: 'google/nano-banana-3',
+    models: ['google/nano-banana-3', 'bytedance/seedream-v5-5', 'black-forest-labs/flux-2-dev'],
+    apiKeyConsoleURL: 'https://martllm.com/signup?ref=agent:dsh-image-gen&next=/dashboard/keys',
+  },
 ] as const
 
 /** Normalize an HTTPS OpenAI-compatible endpoint for stable comparisons. */
