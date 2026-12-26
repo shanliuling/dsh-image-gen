@@ -472,6 +472,12 @@ export function resolveOpenAICompatModels(config: {
   return models
 }
 
+/** Normalize explicit removals, dropping ids that are currently selectable. */
+export function resolveModelExclusions(excluded: readonly string[] | undefined, selectable: readonly string[] | undefined): string[] {
+  const selected = new Set((selectable ?? []).map(model => model.trim()).filter(Boolean))
+  return [...new Set((excluded ?? []).map(model => model.trim()).filter(Boolean))].filter(model => !selected.has(model))
+}
+
 import { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
 export { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
 
@@ -486,6 +492,8 @@ export interface OpenAICompatChannel {
   baseURL: string
   model: string
   models?: string[]
+  /** Models the user removed from the selectable list; discovery must not add them back. */
+  excludedModels?: string[]
   editModel?: string
   videoModel?: string
   videoExtraBody?: Record<string, unknown>
@@ -506,6 +514,8 @@ export interface OpenAICompatChannelSource {
   openaiCompatBaseURL?: string
   openaiCompatModel?: string
   openaiCompatModels?: readonly string[]
+  /** Legacy default channel models the user removed; discovery must not add them back. */
+  openaiCompatExcludedModels?: readonly string[]
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
   openaiCompatVideoModel?: string
@@ -545,6 +555,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
     baseURL: source.openaiCompatBaseURL ?? '',
     model: source.openaiCompatModel ?? '',
     models: [...source.openaiCompatModels ?? []],
+    excludedModels: [...source.openaiCompatExcludedModels ?? []],
     ...(source.openaiCompatSupportsGif ? { supportsGif: true } : {}),
     editModel: source.openaiCompatEditModel ?? '',
     videoModel: source.openaiCompatVideoModel?.trim() ?? '',
@@ -574,6 +585,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
       baseURL: typeof entry.baseURL === 'string' ? entry.baseURL : '',
       model: typeof entry.model === 'string' ? entry.model : '',
       models: Array.isArray(entry.models) ? entry.models.filter((model): model is string => typeof model === 'string') : [],
+      excludedModels: Array.isArray(entry.excludedModels) ? entry.excludedModels.filter((model): model is string => typeof model === 'string') : [],
       ...(entry.supportsGif === true ? { supportsGif: true } : {}),
       editModel: typeof entry.editModel === 'string' ? entry.editModel : '',
       videoModel: typeof entry.videoModel === 'string' ? entry.videoModel.trim() : '',

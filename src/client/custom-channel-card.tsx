@@ -4,6 +4,7 @@ import { Check, ExternalLink, Film, PlugZap, Sparkles, Wrench } from 'lucide-rea
 import {
   CUSTOM_CHANNEL_LIVE_TEST_ROUTE,
   openAICompatKeyRef,
+  resolveModelExclusions,
   type OpenAICompatChannel,
   type CustomImageProtocol,
 } from '../shared.js'
@@ -263,6 +264,8 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
       if (useImage && proposal.model) {
         const currentChannels = currentSnapshot.openaiCompatChannels ?? []
         const previous = currentChannels.find(entry => entry.id === proposal.channelId)
+        const models = [...new Set([proposal.model, ...(proposal.models ?? [])])]
+        const excludedModels = resolveModelExclusions(previous?.excludedModels, models)
         const updatedChannel: OpenAICompatChannel = {
           ...(previous ?? { id: proposal.channelId, label: proposal.label, keyRef: imageKeyRef, baseURL: proposal.baseURL, model: proposal.model }),
           id: proposal.channelId,
@@ -270,12 +273,14 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
           keyRef: imageKeyRef,
           baseURL: proposal.baseURL,
           model: proposal.model,
-          models: [...new Set([proposal.model, ...(proposal.models ?? [])])],
+          models,
           ...(proposal.editModel !== undefined ? { editModel: proposal.editModel } : {}),
           ...(proposal.sizes !== undefined ? { sizes: proposal.sizes } : {}),
           ...(proposal.customProtocol !== undefined ? { customProtocol: proposal.customProtocol } : {}),
         }
         if (proposal.customProtocol === undefined) delete updatedChannel.customProtocol
+        if (excludedModels.length > 0) updatedChannel.excludedModels = excludedModels
+        else delete updatedChannel.excludedModels
         const nextChannels = previous !== undefined
           ? currentChannels.map(entry => entry.id === proposal.channelId ? updatedChannel : entry)
           : [...currentChannels, updatedChannel]
@@ -706,4 +711,3 @@ export function AskAiCompatGroupHeader({
     </>
   )
 }
-

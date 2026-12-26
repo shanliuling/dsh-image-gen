@@ -137,6 +137,19 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
       const option = elements(row()).find(element => element.type === 'button' && element.props.className?.includes('dsh-ig-fetched-model-option') && element.props.title === value)!
       option.props.onClick()
     },
+    selectedModelOptions: () => {
+      return elements(row()).filter(element => element.type === 'button' && element.props.className?.includes('dsh-ig-selected-model-pick')).map(element => ({ value: element.props.title, label: text(element), checked: element.props['aria-pressed'] }))
+    },
+    chooseSelectedModel: (value: string) => {
+      const option = elements(row()).find(element => element.type === 'button' && element.props.className?.includes('dsh-ig-selected-model-pick') && element.props.title === value)!
+      option.props.onClick()
+    },
+    removeSelectedModel: (value: string) => {
+      const wrapper = elements(row()).find(element => element.props.role === 'listitem'
+        && elements(element).some(child => child.props.className?.includes('dsh-ig-selected-model-pick') && child.props.title === value))!
+      const remove = elements(wrapper).find(element => element.props.className?.includes('dsh-ig-selected-model-remove'))!
+      remove.props.onClick()
+    },
     syncScope: () => {
       for (const setup of hooks.scopeEffects.splice(0)) setup()
       // React reruns the field-sync effect when the snapshot state changes.
@@ -316,10 +329,10 @@ describe('settings card credential actions', () => {
   it('shows the first compatible model before blur so Save stays in place during a click', () => {
     const form = formHarness()
     form.field('默认模型', 'first-model')
-    const before = form.fetchedModelOptions()
+    const before = form.selectedModelOptions()
     expect(before).toHaveLength(1)
     form.settingInput('默认模型').props.onBlur()
-    expect(form.fetchedModelOptions()).toEqual(before)
+    expect(form.selectedModelOptions()).toEqual(before)
   })
 
   it('adopts host model-list updates after an unchanged blur rebuilds the models array', async () => {
@@ -485,7 +498,7 @@ describe('settings card credential actions', () => {
     ])
   })
 
-  it('shows fetched official models as clickable default choices', async () => {
+  it('adds fetched official models to the selectable list and switches the default only from there', async () => {
     const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
       ok: true,
       models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare'],
@@ -500,7 +513,12 @@ describe('settings card credential actions', () => {
     ]))
     expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
 
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual([
+      'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare',
+    ])
     form.chooseFetchedModel('gpt-image-2.6-sunburst')
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-flare')
+    form.chooseSelectedModel('gpt-image-2.6-sunburst')
     expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-sunburst')
   })
 
@@ -513,7 +531,7 @@ describe('settings card credential actions', () => {
     const form = formHarness('zh', { openaiModel: 'gpt-image-2.6-flare' }, 'openai')
     form.click('拉取模型')
     await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(2))
-    form.chooseFetchedModel('gpt-image-2.6-sunburst')
+    form.chooseSelectedModel('gpt-image-2.6-sunburst')
     form.save()
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('imageModels', { openai: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'] }))
     expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-sunburst')
@@ -529,7 +547,7 @@ describe('settings card credential actions', () => {
     form.click('拉取模型')
     await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(3))
     expect(form.fetchedModelOptions().find(option => option.value === 'gemini-3.1-flash-image')?.checked).toBe(true)
-    form.chooseFetchedModel('gemini-3-pro-image')
+    form.chooseSelectedModel('gemini-3-pro-image')
     form.save()
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('imageModels', {
       google: ['gemini-3.1-flash-image', 'gemini-3-pro-image', 'gemini-2.5-flash-image'],
@@ -548,11 +566,124 @@ describe('settings card credential actions', () => {
     })
     form.click('拉取模型')
     await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(3))
-    form.chooseFetchedModel('relay-image-b')
+    form.chooseSelectedModel('relay-image-b')
     form.save()
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatModels', [
       'relay-image-a', 'relay-image-b', 'relay-image-c',
     ]))
+  })
+
+  it('adds an unrecognized relay model to the selectable list without making it the default', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true, models: ['image-a'], otherModels: ['krea-3', 'unrecognized-x'],
+    }) }))
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'image-a',
+    })
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(3))
+    expect(form.rowText()).toContain('找到 1 个生图模型，另有 2 个未识别模型')
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['image-a'])
+    expect(form.settingInput('默认模型').props.value).toBe('image-a')
+
+    form.chooseFetchedModel('krea-3')
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['image-a', 'krea-3'])
+    expect(form.settingInput('默认模型').props.value).toBe('image-a')
+    expect(form.fetchedModelOptions().find(option => option.value === 'krea-3')?.checked).toBe(true)
+
+    form.chooseSelectedModel('krea-3')
+    expect(form.settingInput('默认模型').props.value).toBe('krea-3')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatModels', ['image-a', 'krea-3']))
+  })
+
+  it('removes a model from the selectable list and does not auto-add it again after reopening settings', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true, models: ['relay-image-a', 'relay-image-b'],
+    }) }))
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'relay-image-a',
+    })
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.selectedModelOptions()).toHaveLength(2))
+
+    form.removeSelectedModel('relay-image-b')
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-a'])
+    expect(form.fetchedModelOptions().find(option => option.value === 'relay-image-b')?.checked).toBe(false)
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatExcludedModels', ['relay-image-b']))
+    expect(form.setSetting).toHaveBeenCalledWith('openaiCompatModels', ['relay-image-a'])
+  })
+
+  it('advances and then clears the default when the current default model is removed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true, models: ['relay-image-a', 'relay-image-b'],
+    }) })))
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'relay-image-a',
+    })
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.selectedModelOptions()).toHaveLength(2))
+
+    form.removeSelectedModel('relay-image-a')
+    expect(form.settingInput('默认模型').props.value).toBe('relay-image-b')
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-b'])
+
+    form.removeSelectedModel('relay-image-b')
+    expect(form.settingInput('默认模型').props.value).toBe('')
+    expect(form.selectedModelOptions()).toEqual([])
+  })
+
+  it('keeps persisted relay exclusions when fetching models again', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true, models: ['relay-image-a', 'relay-image-b'],
+    }) })))
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'relay-image-a',
+      openaiCompatModels: ['relay-image-a'],
+      openaiCompatExcludedModels: ['relay-image-b'],
+    })
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(2))
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-a'])
+    expect(form.fetchedModelOptions().find(option => option.value === 'relay-image-b')?.checked).toBe(false)
+  })
+
+  it('persists excluded recognized models for an official provider', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true, models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
+    }) }))
+    vi.stubGlobal('fetch', fetch)
+    const form = formHarness('zh', { openaiModel: 'gpt-image-2.6-flare' }, 'openai')
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.selectedModelOptions()).toHaveLength(2))
+
+    form.removeSelectedModel('gpt-image-2.6-sunburst')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('imageModelsExcluded', {
+      openai: ['gpt-image-2.6-sunburst'],
+    }))
+    expect(form.setSetting).toHaveBeenCalledWith('imageModels', { openai: ['gpt-image-2.6-flare'] })
+  })
+
+  it('keeps persisted official exclusions when fetching models again', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      ok: true, models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
+    }) })))
+    const form = formHarness('zh', {
+      openaiModel: 'gpt-image-2.6-flare',
+      imageModelsExcluded: { openai: ['gpt-image-2.6-sunburst'] },
+    }, 'openai')
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(2))
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['gpt-image-2.6-flare'])
+    expect(form.fetchedModelOptions().find(option => option.value === 'gpt-image-2.6-sunburst')?.checked).toBe(false)
   })
 
   it.each(['拉取模型', '测试连接'])('disables saving until the outstanding %s request finishes', async action => {
@@ -778,7 +909,8 @@ describe('settings card endpoint actions', () => {
     form.click('拉取模型')
     await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(2))
     form.typeURL('https://replacement.example/v1')
-    expect(form.fetchedModelOptions().map(option => option.value)).toEqual(['old-image-a'])
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['old-image-a'])
+    expect(form.fetchedModelOptions()).toEqual([])
   })
 
   it('ignores an in-flight model response from the previous relay endpoint', async () => {

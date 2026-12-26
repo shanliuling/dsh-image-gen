@@ -169,6 +169,8 @@ After restarting DSH, click the **Plugins** icon in the left sidebar, then click
 
 Choose a Provider, enter your API key, and adjust the model, Endpoint / Base URL, and workspace-save options as needed. Once the key is stored, click **Test connection** to verify it, or **Fetch models** to pull every image-capable model the provider offers—no manual lookups needed. For ComfyUI, enter an address reachable by the DSH Host and import an **API Format Workflow JSON** file. With several workflows imported, switch between them from the image button next to the chat input.
 
+Recognized image models are added to **Selectable models** automatically. Click a model in **Other models** to add it, then click it again in **Selectable models** to make it the default. After saving, these models appear in the Studio, composer, and multi-model comparison pickers. Use `×` to remove a model (removing the current default advances the default to the next selectable model); later fetches or automatic discovery will not add it back.
+
 Already paying for ChatGPT, Grok, or Google? No API key needed: expand the matching subscription Provider row, click **Sign in** and complete the authorization in your browser, then start generating (and editing) right away.
 
 <div align="center">

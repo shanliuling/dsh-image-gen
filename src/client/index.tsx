@@ -53,6 +53,7 @@ import {
   resolveComfyUIWorkflows,
   resolveOpenAICompatChannels,
   resolveOpenAICompatModels,
+  resolveModelExclusions,
   uniqueComfyUIWorkflowName,
   localizeChannelLabel,
   VIDEO_PROVIDERS,
@@ -135,11 +136,13 @@ interface ImageSettings {
   openaiBaseURL?: string
   openaiModel?: string
   imageModels?: Partial<Record<CloudImageProvider, string[]>>
+  imageModelsExcluded?: Partial<Record<CloudImageProvider, string[]>>
   openaiSizes?: Record<string, Record<string, string>>
   openaiCompatLabel?: string
   openaiCompatBaseURL?: string
   openaiCompatModel?: string
   openaiCompatModels?: string[]
+  openaiCompatExcludedModels?: string[]
   openaiCompatChannels?: OpenAICompatChannel[]
   openaiCompatActiveChannel?: string
   openaiCompatSupportsGif?: boolean
@@ -721,6 +724,7 @@ interface ProviderRowState extends ChannelDraft {
   label: string
   model: string
   models: string[]
+  excludedModels: string[]
   supportsGif: boolean
   editModel: string
   baseURL: string
@@ -806,6 +810,7 @@ function emptyProviderRow(): ProviderRowState {
     label: '',
     model: '',
     models: [],
+    excludedModels: [],
     supportsGif: false,
     editModel: '',
     baseURL: '',
@@ -838,6 +843,31 @@ function emptyProviderRow(): ProviderRowState {
     watermark: true,
     background: 'opaque',
   }
+}
+
+/** The models a provider row offers to the workbench, with its default always included. */
+function selectableModelsOf(row: { model?: string; models?: readonly string[] }): string[] {
+  return resolveOpenAICompatModels({
+    ...(row.model === undefined ? {} : { openaiCompatModel: row.model }),
+    ...(row.models === undefined ? {} : { openaiCompatModels: row.models }),
+  })
+}
+
+/** Bring the selectable-model section, or one of its models, into view after a discovery click. */
+function revealModelSelection(target: ProviderRowTarget, id?: string): void {
+  if (typeof document === 'undefined') return
+  const reveal = (): void => {
+    const section = document.querySelector(`[data-model-selection="${target}"]`)
+    if (!(section instanceof HTMLElement)) return
+    const wanted = id?.trim()
+    const chip = wanted === undefined
+      ? undefined
+      : [...section.querySelectorAll<HTMLElement>('[data-selected-model]')].find(element => element.dataset.selectedModel === wanted)
+    const targetElement = chip ?? section
+    targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reveal)
+  else setTimeout(reveal, 0)
 }
 
 /** Settings field each cloud provider persists its model under. */
@@ -927,10 +957,12 @@ function channelsToPersist(channels: OpenAICompatChannel[], persistedIds: Readon
 }
 
 function compatRowFields(channel: OpenAICompatChannel): Partial<ProviderRowState> {
+  const models = selectableModelsOf(channel)
   return {
     label: channel.label,
     model: channel.model,
-    models: resolveOpenAICompatModels({ openaiCompatModel: channel.model, openaiCompatModels: channel.models ?? [] }),
+    models,
+    excludedModels: resolveModelExclusions(channel.excludedModels, models),
     supportsGif: channel.supportsGif === true,
     editModel: channel.editModel ?? '',
     baseURL: channel.baseURL,
@@ -954,6 +986,8 @@ function persistedRowFields(value: ImageSettings | undefined, provider: Provider
     ...(provider === 'openai' ? { sizeTableText: editExtraTextOf(value?.openaiSizes) } : {}),
     ...(provider !== 'openai-compat' && !isSubscriptionProvider(provider) && provider !== 'comfyui'
       ? { models: value?.imageModels?.[provider] ?? [] } : {}),
+    ...(provider !== 'openai-compat' && !isSubscriptionProvider(provider) && provider !== 'comfyui'
+      ? { excludedModels: resolveModelExclusions(value?.imageModelsExcluded?.[provider], resolveOpenAICompatModels({ openaiCompatModel: modelOf(provider, value), openaiCompatModels: value?.imageModels?.[provider] ?? [] })) } : {}),
     ...(provider === 'openai-compat' ? compatRowFields(resolveOpenAICompatChannels(value ?? {})[0]!) : {}),
     ...(provider === 'comfyui' ? {
       workflows: resolveComfyUIWorkflows(value ?? {}),
@@ -1029,6 +1063,8 @@ function rowsFromSettings(value: ImageSettings | undefined): ProviderRows {
       baseURL: baseURLOf(provider, value),
       ...(provider !== 'openai-compat' && !isSubscriptionProvider(provider) && provider !== 'comfyui'
         ? { models: value?.imageModels?.[provider] ?? [] } : {}),
+      ...(provider !== 'openai-compat' && !isSubscriptionProvider(provider) && provider !== 'comfyui'
+        ? { excludedModels: resolveModelExclusions(value?.imageModelsExcluded?.[provider], resolveOpenAICompatModels({ openaiCompatModel: modelOf(provider, value), openaiCompatModels: value?.imageModels?.[provider] ?? [] })) } : {}),
       ...(provider === 'google' ? { googleNative: value?.googleNative === true } : {}),
       ...(provider === 'openai' ? { sizeTableText: editExtraTextOf(value?.openaiSizes) } : {}),
       ...(provider === 'comfyui' ? {
@@ -1460,10 +1496,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return () => { active = false }
   }, [credentials, credentialsAvailable, keyTick, videoCredentialSignature])
 
-  const updateRow = (target: ProviderRowTarget, patch: Partial<ProviderRowState>): void => {
+  const updateRow = (
+    target: ProviderRowTarget,
+    patchOrUpdate: Partial<ProviderRowState> | ((row: ProviderRowState) => Partial<ProviderRowState>),
+  ): void => {
     setRows(current => {
       const row = current[target]
       if (!row) return current
+      const patch = typeof patchOrUpdate === 'function' ? patchOrUpdate(row) : patchOrUpdate
+      if (Object.keys(patch).length === 0) return current
       const baseline = persistedRows.current[target]
       const edited = Object.keys(patch).some(key => (key === 'keyInput' || key in (baseline ?? persistedRows.current['openai-compat'] ?? {}))
         && !sameDraftValue(row[key as keyof ProviderRowState], patch[key as keyof ProviderRowState]))
@@ -1473,7 +1514,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         next.message = patch.message ?? ''
         next.messageIsError = patch.messageIsError ?? false
         next.testResult = undefined
-        if (!next.modelFetchIsError) next.modelFetchMessage = ''
+        if (!next.modelFetchIsError && patch.modelFetchMessage === undefined) next.modelFetchMessage = ''
       }
       return { ...current, [target]: next }
     })
@@ -1481,14 +1522,55 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
 
   const updateCompatEndpoint = (target: ProviderRowTarget, baseURL: string): void => {
     modelFetchGenerations.current[target] = (modelFetchGenerations.current[target] ?? 0) + 1
+    const compatTarget = target === 'openai-compat' || target.startsWith('openai-compat:')
     updateRow(target, {
       baseURL,
       fetchingModels: false,
-      models: [],
+      ...(compatTarget ? {
+        models: [],
+        excludedModels: [],
+      } : {}),
       modelOptions: [],
       otherModelOptions: [],
       modelFetchMessage: '',
       modelFetchIsError: false,
+    })
+  }
+
+  /** Make an already selectable model the row's default. */
+  const selectModelAsDefault = (target: ProviderRowTarget, id: string): void => {
+    const model = id.trim()
+    if (model.length === 0) return
+    updateRow(target, row => ({
+      model,
+      models: resolveOpenAICompatModels({ openaiCompatModel: model, openaiCompatModels: row.models }),
+      excludedModels: row.excludedModels.filter(value => value.trim() !== model),
+    }))
+  }
+
+  /** Add a discovered model to the selectable list without changing the default. */
+  const addSelectableModel = (target: ProviderRowTarget, id: string): void => {
+    const model = id.trim()
+    if (model.length === 0) return
+    updateRow(target, row => ({
+      models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, model] }),
+      excludedModels: row.excludedModels.filter(value => value.trim() !== model),
+    }))
+    revealModelSelection(target, model)
+  }
+
+  /** Remove a model from the selectable list, advancing the default when needed. */
+  const removeSelectableModel = (target: ProviderRowTarget, id: string): void => {
+    const model = id.trim()
+    if (model.length === 0) return
+    updateRow(target, row => {
+      const remaining = selectableModelsOf(row).filter(value => value !== model)
+      const removedDefault = row.model.trim() === model
+      return {
+        models: remaining,
+        ...(removedDefault ? { model: remaining[0] ?? '' } : {}),
+        excludedModels: resolveModelExclusions([...row.excludedModels, model], remaining),
+      }
     })
   }
 
@@ -1600,12 +1682,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             throw new Error(t('customProtocolInvalid'))
           }
         }
+        const selectedModels = selectableModelsOf(row)
+        const excludedModels = resolveModelExclusions(row.excludedModels, selectedModels)
         const updated: OpenAICompatChannel = {
           ...channel,
           label,
           baseURL: row.baseURL.trim(),
           model: row.model.trim(),
-          models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, ...row.modelOptions] }),
+          models: selectedModels,
+          excludedModels,
           supportsGif: row.supportsGif,
           editModel: row.editModel.trim(),
           quality: row.generationQuality.trim(),
@@ -1618,6 +1703,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
           ...(customProtocol !== undefined ? { customProtocol } : {}),
         }
         if (customProtocol === undefined) delete updated.customProtocol
+        if (excludedModels.length === 0) delete updated.excludedModels
         const nextChannels = compatChannels.some(entry => entry.id === channel.id)
           ? compatChannels.map(entry => entry.id === channel.id ? updated : entry)
           : [...compatChannels, updated]
@@ -1656,19 +1742,20 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         if (provider === 'openai') for (const tiers of Object.values(sizeTable)) for (const size of Object.values(tiers)) validateOfficialSize(row.model, size)
         await saveSetting(modelFieldOf(provider), row.model)
         await saveSetting(baseURLFieldOf(provider), row.baseURL)
+        const selectedModels = selectableModelsOf(row)
+        const excludedModels = resolveModelExclusions(row.excludedModels, selectedModels)
         if (provider !== 'openai-compat' && !isSubscriptionProvider(provider)) {
           const operation = imageModelWrites.current.then(async () => {
             const latest = props.scope.getSnapshot().value?.imageModels ?? {}
             const imageModels = { ...latest }
-            const selected = [...new Set([
-              ...(imageModels[provider] ?? []),
-              ...row.models,
-              ...row.modelOptions,
-              row.model,
-            ].map(model => model.trim()).filter(Boolean))]
-            if (selected.length > 0) imageModels[provider] = selected
+            if (selectedModels.length > 0) imageModels[provider] = selectedModels
             else delete imageModels[provider]
             await saveSetting('imageModels', imageModels)
+            const latestExcluded = props.scope.getSnapshot().value?.imageModelsExcluded ?? {}
+            const imageModelsExcluded = { ...latestExcluded }
+            if (excludedModels.length > 0) imageModelsExcluded[provider] = excludedModels
+            else delete imageModelsExcluded[provider]
+            await saveSetting('imageModelsExcluded', imageModelsExcluded)
           })
           imageModelWrites.current = operation.catch(() => {})
           await operation
@@ -1677,7 +1764,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         if (provider === 'openai') await saveSetting('openaiSizes', sizeTable)
         if (provider === 'openai-compat') {
           await saveSetting('openaiCompatLabel', row.label.trim())
-          await saveSetting('openaiCompatModels', resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: [...row.models, ...row.modelOptions] }))
+          await saveSetting('openaiCompatModels', selectedModels)
+          await saveSetting('openaiCompatExcludedModels', excludedModels)
           await saveSetting('openaiCompatSupportsGif', row.supportsGif)
           await saveSetting('openaiCompatEditModel', row.editModel.trim())
           await saveSetting('openaiCompatEditFormat', row.editFormat)
@@ -2077,11 +2165,18 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         const models = payload.models.filter((id): id is string => typeof id === 'string')
         const otherModels = Array.isArray(payload.otherModels) ? payload.otherModels.filter((id): id is string => typeof id === 'string') : []
         const found = models.length > 0 ? t('modelsFound', { n: String(models.length) }) : t('modelsNone')
-        updateRow(target, {
-          modelOptions: models,
-          otherModelOptions: otherModels,
-          modelFetchMessage: otherModels.length > 0 ? found + t('otherModelsFound', { n: String(otherModels.length) }) : found,
-          modelFetchIsError: models.length === 0 && otherModels.length === 0,
+        updateRow(target, current => {
+          const excluded = new Set(current.excludedModels.map(id => id.trim()))
+          return {
+            modelOptions: models,
+            otherModelOptions: otherModels,
+            models: resolveOpenAICompatModels({
+              openaiCompatModel: current.model,
+              openaiCompatModels: [...current.models, ...models.filter(id => !excluded.has(id.trim()))],
+            }),
+            modelFetchMessage: otherModels.length > 0 ? found + t('otherModelsFound', { n: String(otherModels.length) }) : found,
+            modelFetchIsError: models.length === 0 && otherModels.length === 0,
+          }
         })
       } else if (payload.reason === 'missing-key') {
         if (!isCurrentRequest()) return
@@ -2377,15 +2472,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const keyReadOnly = row.keyInfo?.writable === false
     const keyUnavailable = !credentialsAvailable()
     const providerLabel = provider === 'openai-compat' && row.label.trim().length > 0 ? row.label.trim() : providerLabels[provider]
-    // Preview the manual model before blur. Otherwise the picker first appears
-    // between pointer-down and click and moves the Save button out of reach.
-    const modelChoices = [...new Set([
-      ...(provider === 'openai-compat'
-        ? resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models })
-        : row.models),
-      ...row.modelOptions,
-      ...(row.models.length > 0 || row.modelOptions.length > 0 ? [row.model] : []),
-    ].map(model => model.trim()).filter(Boolean))]
+    // The selectable list is the row's draft list plus its default. Recognized
+    // discoveries are merged into row.models when a fetch lands.
+    const selectableModels = selectableModelsOf(row)
     const recommendedSeedreamModel = DEFAULT_MODELS.seedream
     const apiKeyConsoleURL = allowCompatPresets
       ? matchOpenAICompatPreset(row.baseURL)?.apiKeyConsoleURL
@@ -2478,7 +2567,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                   value={row.model}
                   onChange={event => { update({ model: event.target.value }) }}
                   onBlur={() => {
-                    if (provider === 'openai-compat') update({ models: resolveOpenAICompatModels({ openaiCompatModel: row.model, openaiCompatModels: row.models }) })
+                    if (provider === 'openai-compat') {
+                      updateRow(target, current => {
+                        const model = current.model.trim()
+                        return {
+                          models: resolveOpenAICompatModels({ openaiCompatModel: model, openaiCompatModels: current.models }),
+                          excludedModels: current.excludedModels.filter(value => value.trim() !== model),
+                        }
+                      })
+                    }
                   }}
                   required={provider !== 'openai-compat'}
                   disabled={row.saving || row.testing || !settingsWritable}
@@ -2510,16 +2607,61 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               )
             ) : null}
           </label>
-          {modelChoices.length > 0 ? (
+          {selectableModels.length > 0 ? (
+            <div className="dsh-ig-field" data-model-selection={target}>
+              <span className="dsh-ig-label">{t('selectedModels', { n: String(selectableModels.length) })}</span>
+              <div className="dsh-ig-fetched-model-picker" role="list">
+                {selectableModels.map(id => {
+                  const isDefault = row.model.trim() === id
+                  return (
+                    <span className={`dsh-ig-selected-model${isDefault ? ' is-active' : ''}`} key={id} role="listitem" data-selected-model={id}>
+                      <button
+                        type="button"
+                        className="dsh-ig-selected-model-pick"
+                        title={id}
+                        aria-pressed={isDefault}
+                        disabled={row.saving || row.testing || !settingsWritable}
+                        onClick={() => { selectModelAsDefault(target, id) }}
+                      >
+                        <span>{id}</span>
+                        {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
+                      </button>
+                      <button
+                        type="button"
+                        className="dsh-ig-selected-model-remove"
+                        title={t('removeModelTitle')}
+                        aria-label={`${t('removeModelTitle')} ${id}`}
+                        disabled={row.saving || row.testing || !settingsWritable}
+                        onClick={() => { removeSelectableModel(target, id) }}
+                      >×</button>
+                    </span>
+                  )
+                })}
+              </div>
+              <span className="dsh-ig-hint">{t('selectedModelsHint')}</span>
+            </div>
+          ) : null}
+          {row.modelOptions.length > 0 ? (
             <div className="dsh-ig-field">
               <span className="dsh-ig-label">{t('fetchedModels')}</span>
               <div className="dsh-ig-fetched-model-picker" role="list">
-                {modelChoices.map(id => {
-                  const isDefault = row.model.trim() === id
+                {row.modelOptions.map(id => {
+                  const isSelected = selectableModels.includes(id.trim())
                   return (
-                    <button type="button" className={`dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id} aria-pressed={isDefault} disabled={row.saving || row.testing || !settingsWritable} onClick={() => { update({ model: id }) }}>
+                    <button
+                      type="button"
+                      className="dsh-ig-fetched-model-option"
+                      key={id}
+                      title={id}
+                      aria-pressed={isSelected}
+                      disabled={row.saving || row.testing || !settingsWritable}
+                      onClick={() => {
+                        if (isSelected) revealModelSelection(target, id.trim())
+                        else addSelectableModel(target, id)
+                      }}
+                    >
                       <span>{id}</span>
-                      {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
+                      {isSelected ? <span className="dsh-ig-model-default">{t('modelAddedTag')}</span> : null}
                     </button>
                   )
                 })}
@@ -2532,11 +2674,22 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               <summary className="dsh-ig-label">{t('otherModels', { n: String(row.otherModelOptions.length) })}</summary>
               <div className="dsh-ig-fetched-model-picker" role="list">
                 {row.otherModelOptions.map(id => {
-                  const isDefault = row.model.trim() === id
+                  const isSelected = selectableModels.includes(id.trim())
                   return (
-                    <button type="button" className={`dsh-ig-fetched-model-option${isDefault ? ' is-active' : ''}`} key={id} title={id} aria-pressed={isDefault} disabled={row.saving || row.testing || !settingsWritable} onClick={() => { update({ model: id }) }}>
+                    <button
+                      type="button"
+                      className="dsh-ig-fetched-model-option"
+                      key={id}
+                      title={id}
+                      aria-pressed={isSelected}
+                      disabled={row.saving || row.testing || !settingsWritable}
+                      onClick={() => {
+                        if (isSelected) revealModelSelection(target, id.trim())
+                        else addSelectableModel(target, id)
+                      }}
+                    >
                       <span>{id}</span>
-                      {isDefault ? <span className="dsh-ig-model-default">{t('defaultModelTag')}</span> : null}
+                      {isSelected ? <span className="dsh-ig-model-default">{t('modelAddedTag')}</span> : null}
                     </button>
                   )
                 })}

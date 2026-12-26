@@ -724,13 +724,21 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
 function selectedImageModelOptions(config: Config, provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): StudioOption[] | undefined {
   const selected = config.imageModels?.[provider]
   if (selected === undefined || selected.length === 0) return undefined
-  return resolveOpenAICompatModels({ openaiCompatModel: model, openaiCompatModels: selected }).map(value => ({ value, label: value }))
+  const excluded = new Set((config.imageModelsExcluded?.[provider] ?? []).map(value => value.trim()).filter(Boolean))
+  const allowed = selected.filter(value => !excluded.has(value.trim()))
+  if (allowed.length === 0) return undefined
+  return resolveOpenAICompatModels({ openaiCompatModel: model, openaiCompatModels: allowed }).map(value => ({ value, label: value }))
 }
 
 /** Output capabilities remain visible before credentials, address or model are configured. */
 function compatibleStudioProfile(config: Config, model: string, configured: boolean): StudioProviderProfile {
   const groups = openAICompatTable(config)
-  const modelOptions = resolveOpenAICompatModels({ ...config, openaiCompatModel: model }).map(value => ({ value, label: value }))
+  const excluded = new Set((config.openaiCompatExcludedModels ?? []).map(value => value.trim()).filter(Boolean))
+  const modelOptions = resolveOpenAICompatModels({
+    ...config,
+    openaiCompatModel: model,
+    openaiCompatModels: (config.openaiCompatModels ?? []).filter(value => !excluded.has(value.trim())),
+  }).map(value => ({ value, label: value }))
   const customProtocol = hasCustomImageProtocol(config.openaiCompatCustomProtocol)
     ? config.openaiCompatCustomProtocol
     : undefined

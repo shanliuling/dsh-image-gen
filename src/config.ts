@@ -114,6 +114,8 @@ export interface Config extends VideoSettings {
   openaiModel?: string
   /** Official image models selected for the workbench model picker. */
   imageModels?: Partial<Record<Exclude<ImageProvider, 'openai-compat' | 'comfyui' | 'chatgpt-sub' | 'grok-sub' | 'google-sub'>, string[]>>
+  /** Official image models the user removed; live discovery must not add them back. */
+  imageModelsExcluded?: Partial<Record<Exclude<ImageProvider, 'openai-compat' | 'comfyui' | 'chatgpt-sub' | 'grok-sub' | 'google-sub'>, string[]>>
   /** Official model size table: ratio -> resolution tier -> pixels. Empty uses model presets. */
   openaiSizes?: Record<string, Record<string, string>>
   /** OpenAI-compatible relay settings; independent from the official OpenAI row. */
@@ -122,6 +124,8 @@ export interface Config extends VideoSettings {
   openaiCompatModel?: string
   /** Models offered by the workbench for the legacy default channel. */
   openaiCompatModels?: string[]
+  /** Legacy default channel models the user removed; live discovery must not add them back. */
+  openaiCompatExcludedModels?: string[]
   /** Additional named relay channels; the flat fields above remain the default channel. */
   openaiCompatChannels?: OpenAICompatChannel[]
   openaiCompatActiveChannel?: string
@@ -257,11 +261,13 @@ export const Config = z.object({
   openaiBaseURL: volatile(z.string().default(DEFAULT_OPENAI_BASE_URL)),
   openaiModel: volatile(z.string().default(DEFAULT_OPENAI_MODEL)),
   imageModels: volatile(z.dict(z.array(z.string())).default({})),
+  imageModelsExcluded: volatile(z.dict(z.array(z.string())).default({})),
   openaiSizes: volatile(z.dict(z.dict(z.string())).default({})),
   openaiCompatLabel: volatile(z.string().default('')),
   openaiCompatBaseURL: volatile(z.string().default('')),
   openaiCompatModel: volatile(z.string().default('')),
   openaiCompatModels: volatile(z.array(z.string()).default([])),
+  openaiCompatExcludedModels: volatile(z.array(z.string()).default([])),
   openaiCompatChannels: volatile(z.array(z.object({
     id: z.string(),
     label: z.string().default(''),
@@ -269,6 +275,7 @@ export const Config = z.object({
     baseURL: z.string().default(''),
     model: z.string().default(''),
     models: z.array(z.string()).default([]),
+    excludedModels: z.array(z.string()).default([]),
     supportsGif: z.boolean().default(false),
     editModel: z.string().default(''),
     videoModel: z.string().default(''),
@@ -430,6 +437,7 @@ export function withOpenAICompatChannel(config: Config, channelId?: string): Con
     openaiCompatBaseURL: channel.baseURL,
     openaiCompatModel: channel.model,
     openaiCompatModels: channel.models ?? [],
+    openaiCompatExcludedModels: channel.excludedModels ?? [],
     openaiCompatSupportsGif: channel.supportsGif === true,
     openaiCompatEditModel: channel.editModel ?? '',
     openaiCompatVideoModel: channel.videoModel ?? '',
