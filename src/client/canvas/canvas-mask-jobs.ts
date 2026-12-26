@@ -28,7 +28,7 @@ import {
   redrawPrompt,
 } from '../mask-edit.js'
 import { encodeRgbaPng } from '../png-encode.js'
-import { loadCanvasDocument, openCanvasBroadcast, saveCanvasDocument } from './canvas-storage.js'
+import { canvasBucketKey, loadCanvasDocument, openCanvasBroadcast, saveCanvasDocument } from './canvas-storage.js'
 import { renderStrokeSvgPath } from './canvas-stroke.js'
 import type { CanvasEraseTarget, CanvasImageNode, CanvasStroke } from './canvas-types.js'
 
@@ -206,22 +206,25 @@ export type CanvasMaskJobEvent =
       src: string
       name: string
       label: string
+      workspaceId?: string | undefined
     }
   | {
       type: 'failed'
       jobId: string
       derivedNodeId: string
       error: string
+      workspaceId?: string | undefined
     }
   | {
       type: 'cancelled'
       jobId: string
       derivedNodeId: string
+      workspaceId?: string | undefined
     }
 
 type CanvasMaskJobListener = (event: CanvasMaskJobEvent) => boolean
 
-const runningJobs = new Map<string, { controller: AbortController; derivedNodeId: string }>()
+const runningJobs = new Map<string, { controller: AbortController; derivedNodeId: string; workspaceId?: string | undefined }>()
 const listeners = new Set<CanvasMaskJobListener>()
 
 function jobCopy(lang: UiLanguage) {
@@ -263,7 +266,7 @@ export function subscribeCanvasMaskJobs(listener: CanvasMaskJobListener): () => 
 }
 
 async function patchPersistedCanvasForJob(event: CanvasMaskJobEvent): Promise<void> {
-  const doc = await loadCanvasDocument()
+  const doc = await loadCanvasDocument(event.workspaceId, { migrateLegacy: false })
   if (doc === null) return
   let nextNodes = doc.nodes
   let nextEdges = doc.edges
@@ -312,11 +315,16 @@ async function patchPersistedCanvasForJob(event: CanvasMaskJobEvent): Promise<vo
     nextEdges = doc.edges.filter(edge => edge.source !== event.derivedNodeId && edge.target !== event.derivedNodeId)
   }
   const updatedDoc = { ...doc, nodes: nextNodes, edges: nextEdges, updatedAt: Date.now() }
-  await saveCanvasDocument(updatedDoc)
+  await saveCanvasDocument(updatedDoc, event.workspaceId)
   const channel = openCanvasBroadcast()
   if (channel !== null) {
     try {
-      channel.postMessage({ type: 'updated', sender: `mask-job-${event.jobId}`, document: updatedDoc })
+      channel.postMessage({
+        type: 'updated',
+        sender: `mask-job-${event.jobId}`,
+        bucketKey: canvasBucketKey(event.workspaceId),
+        document: updatedDoc,
+      })
     } catch { /* ignore */ }
     channel.close()
   }
@@ -338,7 +346,7 @@ export function cancelCanvasMaskJob(jobId: string): void {
   if (entry === undefined) return
   runningJobs.delete(jobId)
   entry.controller.abort()
-  emitJobEvent({ type: 'cancelled', jobId, derivedNodeId: entry.derivedNodeId })
+  emitJobEvent({ type: 'cancelled', jobId, derivedNodeId: entry.derivedNodeId, workspaceId: entry.workspaceId })
 }
 
 /** Abort every running background mask job (used when clearing the canvas). */
@@ -347,14 +355,14 @@ export function cancelAllCanvasMaskJobs(): void {
   runningJobs.clear()
   for (const [jobId, entry] of entries) {
     entry.controller.abort()
-    emitJobEvent({ type: 'cancelled', jobId, derivedNodeId: entry.derivedNodeId })
+    emitJobEvent({ type: 'cancelled', jobId, derivedNodeId: entry.derivedNodeId, workspaceId: entry.workspaceId })
   }
 }
 
 /** Launch one erase/redraw job in the background; survives tab switches and unmounts. */
 export function startCanvasMaskJob(req: CanvasMaskJobRequest): void {
   const controller = new AbortController()
-  runningJobs.set(req.jobId, { controller, derivedNodeId: req.derivedNodeId })
+  runningJobs.set(req.jobId, { controller, derivedNodeId: req.derivedNodeId, workspaceId: req.editTarget.workspaceId })
   const copy = jobCopy(req.lang)
 
   void (async () => {
@@ -456,6 +464,7 @@ export function startCanvasMaskJob(req: CanvasMaskJobRequest): void {
         src: finalDataUrl,
         name,
         label: req.label,
+        workspaceId: req.editTarget.workspaceId,
       })
     } catch (error) {
       if (controller.signal.aborted || !runningJobs.has(req.jobId)) return
@@ -466,6 +475,7 @@ export function startCanvasMaskJob(req: CanvasMaskJobRequest): void {
         jobId: req.jobId,
         derivedNodeId: req.derivedNodeId,
         error: isSafetyRejection(message) ? copy.safetyRejected : message,
+        workspaceId: req.editTarget.workspaceId,
       })
     }
   })()

@@ -16,6 +16,7 @@ import {
   Heart,
   ImagePlus,
   Info,
+  LayoutGrid,
   LoaderCircle,
   PanelLeft,
   PanelRight,
@@ -31,7 +32,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark } from '../shared.js'
+import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
@@ -41,7 +42,7 @@ import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.j
 import { studioT } from './studio-i18n.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
-import { clearStudioCanvases, StudioCanvas } from './canvas/studio-canvas.js'
+import { autoLayoutStudioCanvases, clearStudioCanvases, StudioCanvas } from './canvas/studio-canvas.js'
 import type { CanvasEraseTarget } from './canvas/canvas-types.js'
 import { pushTlLandings, sendTlLanding } from './tl/tl-canvas-bridge.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
@@ -137,8 +138,10 @@ export const StudioView: FC<{
   onOpenInspiration?(): void
   onOpenSettings?: (() => void) | undefined
   onSendToVideo?: ((attachment: ImageAttachmentRef) => void) | undefined
+  onSendFramesToVideo?: ((attachments: ImageAttachmentRef[]) => void) | undefined
+  onOpenVideoInStudio?: ((asset: VideoAsset) => void) | undefined
   onSendToStudioEdit?: ((file: File) => void) | undefined
-}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendToStudioEdit }) => {
+}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendFramesToVideo, onOpenVideoInStudio, onSendToStudioEdit }) => {
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -1947,9 +1950,18 @@ export const StudioView: FC<{
             </div>
             <div className="dsh-ig-canvas-toolbar-right">
               {canvasSurface === 'infinite' && (
-                <button type="button" onClick={() => setShowClearCanvasModal(true)} title={t('clearCanvas')}>
-                  <Trash2 size={14} /><span>{t('clearCanvas')}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => { autoLayoutStudioCanvases() }}
+                    title={pickLocaleText(lang, { zh: '自动整理排版 (L)', en: 'Auto layout (L)' })}
+                  >
+                    <LayoutGrid size={14} /><span>{pickLocaleText(lang, { zh: '整理排版', en: 'Auto layout' })}</span>
+                  </button>
+                  <button type="button" onClick={() => setShowClearCanvasModal(true)} title={t('clearCanvas')}>
+                    <Trash2 size={14} /><span>{t('clearCanvas')}</span>
+                  </button>
+                </>
               )}
               {canvasSurface === 'preview' && selected !== null && (
                 <button type="button" onClick={startNew} title={t('newGeneration')}>
@@ -1985,8 +1997,15 @@ export const StudioView: FC<{
             <StudioCanvas
               lang={lang}
               editTarget={canvasEraseTarget}
+              studioConfig={config}
+              workspaceId={workspace?.workspaceId}
+              workspaceReady={workspace?.workspaceId !== undefined || !configLoading}
+              workspacePath={workspace?.path}
               onSendToVideo={onSendToVideo}
+              onSendFramesToVideo={onSendFramesToVideo}
+              onOpenVideoInStudio={onOpenVideoInStudio}
               onSendToStudioEdit={onSendToStudioEdit}
+              onOpenSettings={onOpenSettings}
               onToast={flash}
             />
           ) : (
@@ -2480,7 +2499,7 @@ export const StudioView: FC<{
               <button autoFocus type="button" className="dsh-ig-workbench-modal-cancel" onClick={() => setShowClearCanvasModal(false)}>{t('cancel')}</button>
               <button type="button" className="dsh-ig-workbench-modal-danger" onClick={() => {
                 try {
-                  if (!clearStudioCanvases()) { flash(t('loading')); return }
+                  if (!clearStudioCanvases(workspace?.workspaceId)) { flash(t('loading')); return }
                   setShowClearCanvasModal(false)
                   flash(t('canvasCleared'))
                 } catch (error) {
@@ -2521,7 +2540,7 @@ export const StudioView: FC<{
       )}
 
       {/* Unified Floating Toast */}
-      {notice !== null && <div className="dsh-ig-workbench-toast">{notice}</div>}
+      {notice !== null && <div className={`dsh-ig-workbench-toast${canvasSurface === 'infinite' ? ' is-canvas' : ''}`}>{notice}</div>}
     </section>
   )
 }
