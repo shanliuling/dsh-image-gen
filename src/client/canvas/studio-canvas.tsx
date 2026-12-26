@@ -48,7 +48,9 @@ import {
   Sparkles,
   Square,
   StickyNote,
+  Square as StopSquare,
   Undo2,
+  X,
 } from 'lucide-react'
 import {
   CANVAS_MAX_PROMPT_CHARS,
@@ -73,6 +75,7 @@ import { grabVideoFrame } from '../frame-grab.js'
 import { saveGalleryItem } from '../gallery-store.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
+import { studioProfileLabel } from '../studio-helpers.js'
 import { GALLERY_IMAGE_MIME, readGalleryImageDrop } from '../tl/gallery-image-transfer.js'
 import {
   clearTlLandings,
@@ -84,6 +87,13 @@ import {
 } from '../tl/tl-canvas-bridge.js'
 import { planRequest, running as isVideoTaskRunning } from '../video-studio-state.js'
 import { videoCapability } from '../../video-capabilities.js'
+import { CanvasBatchConfirmModal, type BatchConfirmItem } from './canvas-batch-modal.js'
+import {
+  planDraftImageWaves,
+  planDraftVideoQueue,
+  runWavesWithConcurrency,
+  type BatchRunProgress,
+} from './canvas-batch-runner.js'
 import { CanvasCapsule } from './canvas-capsule.js'
 import { CanvasEraseOverlay } from './canvas-erase-overlay.js'
 import { exportSelectionPreview } from './canvas-export.js'
@@ -440,6 +450,11 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const [capsuleFocusTrigger, setCapsuleFocusTrigger] = useState(0)
   const [mergingVideos, setMergingVideos] = useState(false)
   const [bakingSketch, setBakingSketch] = useState(false)
+  const [batchModal, setBatchModal] = useState<{ mode: 'images' | 'videos'; selectedOnly: boolean } | null>(null)
+  const [batchRun, setBatchRun] = useState<{ mode: 'images' | 'videos'; progress: BatchRunProgress } | null>(null)
+  const [dismissedImageHintKey, setDismissedImageHintKey] = useState('')
+  const [dismissedVideoHintKey, setDismissedVideoHintKey] = useState('')
+  const batchAbortRef = useRef<AbortController | null>(null)
   const [promptImagePickerNodeId, setPromptImagePickerNodeId] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState<{
     sourceNodeId: string
@@ -455,6 +470,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      batchAbortRef.current?.abort()
       for (const timer of pollTimersRef.current.values()) clearTimeout(timer)
       pollTimersRef.current.clear()
     }
@@ -649,6 +665,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const previousWorkspaceId = prevWorkspaceIdRef.current
     if (loadedBucketRef.current !== null && loadedBucketRef.current !== bucketKey) {
       flushSaveForBucket(previousWorkspaceId, previousBucket)
+      batchAbortRef.current?.abort()
+      batchAbortRef.current = null
+      setBatchRun(null)
+      setBatchModal(null)
       for (const timer of pollTimersRef.current.values()) clearTimeout(timer)
       pollTimersRef.current.clear()
       historyRef.current = { past: [], future: [] }
@@ -1872,14 +1892,14 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleGenerateImage = useCallback(async (
     nodeId: string,
     options: { provider: StudioProvider; channel?: string | undefined; model: string; ratio: string; quality?: string | undefined; count?: 1 | 2 | 4 | undefined },
-  ) => {
+  ): Promise<boolean> => {
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
     const target = currentNodes.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
-    if (target === undefined) return
+    if (target === undefined) return false
     const upstream = resolveUpstreamInputs(nodeId, currentNodes, currentEdges)
     const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt ?? '')
-    if (effectivePrompt.length === 0) return
+    if (effectivePrompt.length === 0) return false
 
     const profile = studioConfig?.providers.find(p => p.provider === options.provider && p.channel === options.channel)
     const quality = options.quality || profile?.defaultQuality || profile?.qualityOptions?.[0]?.value || '1K'
@@ -2053,7 +2073,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }
       }
 
-      setNodes(prev => {
+      const applyImageResult = (prev: CanvasNode[]): CanvasNode[] => {
         const updated = prev.map(n => {
           if (n.id !== nodeId || n.type !== 'image') return n
           const prevVersions: CanvasImageVersion[] = n.data.versions !== undefined
@@ -2110,9 +2130,15 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           }
         })
         return markDownstreamVideosStale(nodeId, [...updated, ...siblingNodes], [...edgesRef.current, ...siblingEdges])
-      })
+      }
+      // Update ref synchronously so subsequent DAG batch waves immediately see the generated reference image.
+      const nextNodes = applyImageResult(nodesRef.current)
+      nodesRef.current = nextNodes
+      setNodes(nextNodes)
       if (siblingEdges.length > 0) {
-        setEdges(prev => [...prev, ...siblingEdges])
+        const nextEdges = [...edgesRef.current, ...siblingEdges]
+        edgesRef.current = nextEdges
+        setEdges(nextEdges)
       }
       const failedSuffix = (payload.failedCount ?? 0) > 0
         ? pickLocaleText(lang, { zh: `（${payload.failedCount} 张失败）`, en: ` (${payload.failedCount} failed)` })
@@ -2122,6 +2148,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           ? pickLocaleText(lang, { zh: `已生成 ${resolvedItems.length} 张图片${failedSuffix}`, en: `Generated ${resolvedItems.length} images${failedSuffix}` })
           : pickLocaleText(lang, { zh: `图片已生成${failedSuffix}`, en: `Image generated${failedSuffix}` }),
       )
+      return true
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Generation failed'
       setNodes(prev => prev.map(n =>
@@ -2130,17 +2157,18 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           : n,
       ))
       onToast?.(message)
+      return false
     }
   }, [lang, onToast, resolveNodeBlob, setEdges, setNodes, studioConfig, workspaceId, workspacePath])
 
-  const handleGenerateVideo = useCallback(async (nodeId: string) => {
+  const submitVideoPlan = useCallback(async (nodeId: string): Promise<string | undefined> => {
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
     const target = currentNodes.find((n): n is CanvasVideoNode => n.id === nodeId && n.type === 'video')
-    if (target === undefined) return
+    if (target === undefined) return undefined
     const upstream = resolveUpstreamInputs(nodeId, currentNodes, currentEdges)
     const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt)
-    if (effectivePrompt.length === 0) return
+    if (effectivePrompt.length === 0) return undefined
 
     const preferredId = target.data.provider
       ? target.data.provider === 'openai-compat'
@@ -2151,7 +2179,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       ?? videoChannels?.find(c => c.configured)
     if (activeChannel === undefined || !activeChannel.configured) {
       onToast?.(pickLocaleText(lang, { zh: '请先在插件设置中配置视频渠道', en: 'Configure a video channel first' }))
-      return
+      return undefined
     }
 
     const planId = crypto.randomUUID()
@@ -2219,7 +2247,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       })
       const created = await planRequest(saved.id, { action: 'generate', revision: saved.revision })
       applyPlanUpdate(nodeId, saved.id, created)
-      startPlanPoll(nodeId, saved.id)
+      return saved.id
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Video generation failed'
       setNodes(prev => prev.map(n =>
@@ -2228,8 +2256,63 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           : n,
       ))
       onToast?.(message)
+      return undefined
     }
-  }, [applyPlanUpdate, defaultVideoSource, ensureImageAttachment, lang, onToast, setNodes, startPlanPoll, videoChannels, workspaceId])
+  }, [applyPlanUpdate, defaultVideoSource, ensureImageAttachment, lang, onToast, setNodes, videoChannels, workspaceId])
+
+  const handleGenerateVideo = useCallback(async (nodeId: string) => {
+    const planId = await submitVideoPlan(nodeId)
+    if (planId !== undefined) startPlanPoll(nodeId, planId)
+  }, [startPlanPoll, submitVideoPlan])
+
+  /** Submit one video node and wait for completion without losing paid work if batch is cancelled. */
+  const handleGenerateVideoAndWait = useCallback(async (nodeId: string, signal: AbortSignal): Promise<boolean> => {
+    stopPlanPoll(nodeId)
+    const planId = await submitVideoPlan(nodeId)
+    if (planId === undefined) return false
+    while (mountedRef.current) {
+      if (signal.aborted) {
+        // Never abandon an already-submitted paid task: hand it over to normal background polling.
+        startPlanPoll(nodeId, planId)
+        return false
+      }
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort)
+          resolve()
+        }, 2200)
+        const onAbort = (): void => {
+          clearTimeout(timer)
+          resolve()
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
+      if (!mountedRef.current) return false
+      if (signal.aborted) {
+        startPlanPoll(nodeId, planId)
+        return false
+      }
+      try {
+        const plan = await planRequest(planId, { action: 'read' })
+        if (!mountedRef.current) return false
+        applyPlanUpdate(nodeId, planId, plan)
+        const task = plan.task
+        if (task !== undefined && !isVideoTaskRunning(task)) {
+          return task.status === 'completed'
+        }
+      } catch (err) {
+        if (!mountedRef.current) return false
+        const message = err instanceof Error ? err.message : 'Poll failed'
+        setNodes(prev => prev.map(n =>
+          n.id === nodeId && n.type === 'video'
+            ? { ...n, data: { ...n.data, status: 'failed', error: message } }
+            : n,
+        ))
+        return false
+      }
+    }
+    return false
+  }, [applyPlanUpdate, setNodes, startPlanPoll, stopPlanPoll])
 
   const handleResumeVideo = useCallback(async (nodeId: string) => {
     const target = nodesRef.current.find((n): n is CanvasVideoNode => n.id === nodeId && n.type === 'video')
@@ -3036,6 +3119,227 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     [nodes],
   )
 
+  const selectedIdSet = useMemo(() => {
+    const set = new Set<string>()
+    for (const node of nodes) {
+      if (node.selected === true) set.add(node.id)
+    }
+    return set
+  }, [nodes])
+
+  const allDraftImagePlan = useMemo(
+    () => planDraftImageWaves(nodes, edges),
+    [edges, nodes],
+  )
+  const selectedDraftImagePlan = useMemo(
+    () => (selectedIdSet.size >= 2 ? planDraftImageWaves(nodes, edges, selectedIdSet) : { waves: [], ordered: [], skippedMissingPrompt: [] }),
+    [edges, nodes, selectedIdSet],
+  )
+  const allDraftVideoPlan = useMemo(
+    () => planDraftVideoQueue(nodes, edges),
+    [edges, nodes],
+  )
+  const selectedDraftVideoPlan = useMemo(
+    () => (selectedIdSet.size >= 2 ? planDraftVideoQueue(nodes, edges, selectedIdSet) : { ready: [], waitingOnDraftFrames: [], skippedMissingPrompt: [], totalSeconds: 0 }),
+    [edges, nodes, selectedIdSet],
+  )
+
+  const imageDraftHintKey = useMemo(
+    () => allDraftImagePlan.ordered.map(n => n.id).join(','),
+    [allDraftImagePlan.ordered],
+  )
+  const videoDraftHintKey = useMemo(
+    () => allDraftVideoPlan.ready.map(n => n.id).join(','),
+    [allDraftVideoPlan.ready],
+  )
+
+  const activeBatchImageProfile = useMemo(() => {
+    const providers = studioConfig?.providers ?? []
+    if (selectedImageTarget.length > 0) {
+      const picked = providers.find(p => studioTargetKey(p.provider, p.channel) === selectedImageTarget)
+      if (picked !== undefined) return picked
+    }
+    return providers.find(p => p.configured) ?? providers[0]
+  }, [selectedImageTarget, studioConfig?.providers])
+
+  const activeBatchVideoChannel = useMemo(() => {
+    const channels = videoChannels ?? []
+    if (defaultVideoSource) {
+      const preferred = channels.find(c => c.id === defaultVideoSource)
+      if (preferred !== undefined) return preferred
+    }
+    return channels.find(c => c.configured) ?? channels[0]
+  }, [defaultVideoSource, videoChannels])
+
+  const activeBatchModalData = useMemo(() => {
+    if (batchModal === null) return null
+    if (batchModal.mode === 'images') {
+      const plan = batchModal.selectedOnly ? selectedDraftImagePlan : allDraftImagePlan
+      const items: BatchConfirmItem[] = []
+      plan.waves.forEach((wave, waveIndex) => {
+        for (const node of wave) {
+          const upstream = resolveUpstreamInputs(node.id, nodes, edges)
+          const localPrompt = (node.data.prompt ?? '').trim()
+          const preview = localPrompt.length > 0
+            ? localPrompt
+            : composeEffectivePrompt(upstream.combinedStylePrefix, '')
+          items.push({
+            id: node.id,
+            title: node.data.title || node.data.name || node.id,
+            subtitle: `${node.data.ratio || '16:9'} · ${preview.slice(0, 80)}`,
+            waveIndex,
+          })
+        }
+      })
+      return {
+        mode: 'images' as const,
+        plan,
+        items,
+        waveCount: plan.waves.length,
+        providerLabel: activeBatchImageProfile ? studioProfileLabel(activeBatchImageProfile, lang) : '',
+        modelLabel: activeBatchImageProfile?.model ?? '',
+        configured: activeBatchImageProfile?.configured === true,
+        skippedMissingPromptCount: plan.skippedMissingPrompt.length,
+      }
+    }
+    const plan = batchModal.selectedOnly ? selectedDraftVideoPlan : allDraftVideoPlan
+    const items: BatchConfirmItem[] = plan.ready.map(node => {
+      const upstream = resolveUpstreamInputs(node.id, nodes, edges)
+      const localPrompt = node.data.prompt.trim()
+      const preview = localPrompt.length > 0
+        ? localPrompt
+        : composeEffectivePrompt(upstream.combinedStylePrefix, '')
+      return {
+        id: node.id,
+        title: node.data.title || node.id,
+        subtitle: `${node.data.size || '16:9'} · ${node.data.seconds || '5'}s · ${preview.slice(0, 72)}`,
+      }
+    })
+    return {
+      mode: 'videos' as const,
+      plan,
+      items,
+      waveCount: 1,
+      totalSeconds: plan.totalSeconds,
+      waitingCount: plan.waitingOnDraftFrames.length,
+      providerLabel: activeBatchVideoChannel?.label ?? '',
+      modelLabel: activeBatchVideoChannel?.model ?? '',
+      configured: activeBatchVideoChannel?.configured === true,
+      skippedMissingPromptCount: plan.skippedMissingPrompt.length,
+    }
+  }, [
+    activeBatchImageProfile,
+    activeBatchVideoChannel,
+    allDraftImagePlan,
+    allDraftVideoPlan,
+    batchModal,
+    edges,
+    lang,
+    nodes,
+    selectedDraftImagePlan,
+    selectedDraftVideoPlan,
+  ])
+
+  const handleConfirmBatchRun = useCallback(() => {
+    if (activeBatchModalData === null || batchRun !== null) return
+    const modalData = activeBatchModalData
+    setBatchModal(null)
+    const controller = new AbortController()
+    batchAbortRef.current = controller
+
+    if (modalData.mode === 'images') {
+      const profile = activeBatchImageProfile
+      if (profile === undefined || !profile.configured) return
+      const plan = modalData.plan
+      setBatchRun({
+        mode: 'images',
+        progress: { total: plan.ordered.length, completed: 0, failed: 0, cancelled: 0, running: 0 },
+      })
+      void runWavesWithConcurrency(
+        plan.waves,
+        2,
+        node => handleGenerateImage(node.id, {
+          provider: profile.provider,
+          ...(profile.channel === undefined ? {} : { channel: profile.channel }),
+          model: profile.model,
+          ratio: node.data.ratio || '16:9',
+          quality: node.data.quality || profile.defaultQuality,
+          count: 1,
+        }),
+        {
+          signal: controller.signal,
+          labelOf: node => node.data.title || node.data.name || node.id,
+          onProgress: progress => {
+            if (mountedRef.current) setBatchRun({ mode: 'images', progress })
+          },
+        },
+      ).then(summary => {
+        if (batchAbortRef.current === controller) batchAbortRef.current = null
+        if (!mountedRef.current) return
+        setBatchRun(null)
+        onToast?.(pickLocaleText(lang, {
+          zh: `批量首帧完成：成功 ${summary.completedIds.length}/${summary.total}${summary.failedIds.length > 0 ? `，失败 ${summary.failedIds.length}` : ''}${summary.cancelledIds.length > 0 ? `，已停止 ${summary.cancelledIds.length}` : ''}`,
+          en: `Batch keyframes done: ${summary.completedIds.length}/${summary.total} ok${summary.failedIds.length > 0 ? `, ${summary.failedIds.length} failed` : ''}${summary.cancelledIds.length > 0 ? `, ${summary.cancelledIds.length} stopped` : ''}`,
+        }))
+      })
+      return
+    }
+
+    const plan = modalData.plan
+    if (activeBatchVideoChannel === undefined || !activeBatchVideoChannel.configured) return
+    setBatchRun({
+      mode: 'videos',
+      progress: { total: plan.ready.length, completed: 0, failed: 0, cancelled: 0, running: 0 },
+    })
+    void runWavesWithConcurrency(
+      plan.ready.map(node => [node]),
+      1,
+      (node, signal) => handleGenerateVideoAndWait(node.id, signal),
+      {
+        signal: controller.signal,
+        labelOf: node => node.data.title || node.id,
+        onProgress: progress => {
+          if (mountedRef.current) setBatchRun({ mode: 'videos', progress })
+        },
+      },
+    ).then(summary => {
+      if (batchAbortRef.current === controller) batchAbortRef.current = null
+      if (!mountedRef.current) return
+      setBatchRun(null)
+      if (summary.completedIds.length >= 2) {
+        const completedSet = new Set(summary.completedIds)
+        setNodes(prev => prev.map(n => ({ ...n, selected: completedSet.has(n.id) })))
+        onToast?.(pickLocaleText(lang, {
+          zh: `已完成 ${summary.completedIds.length} 段视频，可直接点击顶部「拼接为成片 MP4」`,
+          en: `Completed ${summary.completedIds.length} videos — click "Merge into MP4" above`,
+        }))
+      } else {
+        onToast?.(pickLocaleText(lang, {
+          zh: `批量视频完成：成功 ${summary.completedIds.length}/${summary.total}${summary.failedIds.length > 0 ? `，失败 ${summary.failedIds.length}` : ''}${summary.cancelledIds.length > 0 ? `，已停止 ${summary.cancelledIds.length}` : ''}`,
+          en: `Batch videos done: ${summary.completedIds.length}/${summary.total} ok${summary.failedIds.length > 0 ? `, ${summary.failedIds.length} failed` : ''}${summary.cancelledIds.length > 0 ? `, ${summary.cancelledIds.length} stopped` : ''}`,
+        }))
+      }
+    })
+  }, [
+    activeBatchImageProfile,
+    activeBatchModalData,
+    activeBatchVideoChannel,
+    batchRun,
+    handleGenerateImage,
+    handleGenerateVideoAndWait,
+    lang,
+    onToast,
+    setNodes,
+  ])
+
+  const handleStopBatchRun = useCallback(() => {
+    batchAbortRef.current?.abort()
+    onToast?.(pickLocaleText(lang, {
+      zh: '已停止后续排队任务（已提交的任务会继续完成）',
+      en: 'Stopped remaining queued items (in-flight jobs will finish)',
+    }))
+  }, [lang, onToast])
+
   // Upgrade workflow edges to smooth Bezier curves without flowchart boxes/arrows,
   // and hide character/style broadcast edges unless either endpoint is selected (Focus-Reveal).
   const renderedEdges = useMemo<Edge[]>(() => {
@@ -3343,10 +3647,44 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         </div>
       )}
 
-      {/* Top-center floating multi-select pill for merging videos, multi-frame handoff, or sketch-to-image */}
-      {(selectedCompletedVideos.length >= 2 || (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined) || selectedSketchNodes.length > 0) && (
+      {/* Top-center floating action pill: batch progress, merge videos, sketch-to-image, or batch draft generation */}
+      {(
+        batchRun !== null
+        || selectedCompletedVideos.length >= 2
+        || selectedSketchNodes.length > 0
+        || selectedDraftImagePlan.ordered.length >= 2
+        || selectedDraftVideoPlan.ready.length >= 2
+        || (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined)
+        || (
+          (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2)
+          || (dismissedVideoHintKey !== videoDraftHintKey && allDraftVideoPlan.ready.length >= 2)
+        )
+      ) && (
         <div className="dsh-ig-rf-multi-pill nodrag nopan" onPointerDown={e => e.stopPropagation()}>
-          {selectedCompletedVideos.length >= 2 ? (
+          {batchRun !== null ? (
+            <>
+              <LoaderCircle size={13} className="dsh-ig-spin" />
+              <span>
+                {batchRun.mode === 'images'
+                  ? pickLocaleText(lang, {
+                      zh: `批量生成首帧 ${batchRun.progress.completed + batchRun.progress.failed}/${batchRun.progress.total}${batchRun.progress.activeLabel ? ` · ${batchRun.progress.activeLabel}` : ''}`,
+                      en: `Keyframes ${batchRun.progress.completed + batchRun.progress.failed}/${batchRun.progress.total}${batchRun.progress.activeLabel ? ` · ${batchRun.progress.activeLabel}` : ''}`,
+                    })
+                  : pickLocaleText(lang, {
+                      zh: `依次生成视频 ${batchRun.progress.completed + batchRun.progress.failed}/${batchRun.progress.total}${batchRun.progress.activeLabel ? ` · ${batchRun.progress.activeLabel}` : ''}`,
+                      en: `Videos ${batchRun.progress.completed + batchRun.progress.failed}/${batchRun.progress.total}${batchRun.progress.activeLabel ? ` · ${batchRun.progress.activeLabel}` : ''}`,
+                    })}
+              </span>
+              <button
+                type="button"
+                className="dsh-ig-rf-multi-pill-stop"
+                onClick={handleStopBatchRun}
+              >
+                <StopSquare size={11} />
+                <span>{pickLocaleText(lang, { zh: '停止剩余', en: 'Stop queue' })}</span>
+              </button>
+            </>
+          ) : selectedCompletedVideos.length >= 2 ? (
             <>
               <span>
                 {pickLocaleText(lang, {
@@ -3388,7 +3726,33 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 </span>
               </button>
             </>
-          ) : (
+          ) : selectedDraftImagePlan.ordered.length >= 2 ? (
+            <>
+              <span>
+                {pickLocaleText(lang, {
+                  zh: `已选中 ${selectedDraftImagePlan.ordered.length} 张首帧草稿`,
+                  en: `${selectedDraftImagePlan.ordered.length} draft keyframes selected`,
+                })}
+              </span>
+              <button type="button" onClick={() => setBatchModal({ mode: 'images', selectedOnly: true })}>
+                <Sparkles size={13} />
+                <span>{pickLocaleText(lang, { zh: '批量生成首帧', en: 'Generate keyframes' })}</span>
+              </button>
+            </>
+          ) : selectedDraftVideoPlan.ready.length >= 2 ? (
+            <>
+              <span>
+                {pickLocaleText(lang, {
+                  zh: `已选中 ${selectedDraftVideoPlan.ready.length} 段视频草稿（约 ${selectedDraftVideoPlan.totalSeconds}s）`,
+                  en: `${selectedDraftVideoPlan.ready.length} video drafts (~${selectedDraftVideoPlan.totalSeconds}s)`,
+                })}
+              </span>
+              <button type="button" onClick={() => setBatchModal({ mode: 'videos', selectedOnly: true })}>
+                <Clapperboard size={13} />
+                <span>{pickLocaleText(lang, { zh: '依次生成视频', en: 'Generate videos' })}</span>
+              </button>
+            </>
+          ) : (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined) ? (
             <>
               <span>
                 {pickLocaleText(lang, {
@@ -3402,6 +3766,48 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               >
                 <Clapperboard size={13} />
                 <span>{pickLocaleText(lang, { zh: '用选中图片做视频分镜', en: 'Send to Video Storyboard' })}</span>
+              </button>
+            </>
+          ) : (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2) ? (
+            <>
+              <span>
+                {pickLocaleText(lang, {
+                  zh: `画布上有 ${allDraftImagePlan.ordered.length} 张待生成首帧`,
+                  en: `${allDraftImagePlan.ordered.length} draft keyframes ready`,
+                })}
+              </span>
+              <button type="button" onClick={() => setBatchModal({ mode: 'images', selectedOnly: false })}>
+                <Sparkles size={13} />
+                <span>{pickLocaleText(lang, { zh: '批量生成首帧', en: 'Generate all' })}</span>
+              </button>
+              <button
+                type="button"
+                className="dsh-ig-rf-multi-pill-dismiss"
+                aria-label={pickLocaleText(lang, { zh: '隐藏提示', en: 'Dismiss' })}
+                onClick={() => setDismissedImageHintKey(imageDraftHintKey)}
+              >
+                <X size={13} />
+              </button>
+            </>
+          ) : (
+            <>
+              <span>
+                {pickLocaleText(lang, {
+                  zh: `${allDraftVideoPlan.ready.length} 段视频草稿已就绪（约 ${allDraftVideoPlan.totalSeconds}s）`,
+                  en: `${allDraftVideoPlan.ready.length} video drafts ready (~${allDraftVideoPlan.totalSeconds}s)`,
+                })}
+              </span>
+              <button type="button" onClick={() => setBatchModal({ mode: 'videos', selectedOnly: false })}>
+                <Clapperboard size={13} />
+                <span>{pickLocaleText(lang, { zh: '依次生成视频', en: 'Generate all' })}</span>
+              </button>
+              <button
+                type="button"
+                className="dsh-ig-rf-multi-pill-dismiss"
+                aria-label={pickLocaleText(lang, { zh: '隐藏提示', en: 'Dismiss' })}
+                onClick={() => setDismissedVideoHintKey(videoDraftHintKey)}
+              >
+                <X size={13} />
               </button>
             </>
           )}
@@ -3448,6 +3854,25 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onQuickCreateVideoFromImage={handleQuickCreateVideoFromImage}
           onExtractVideoFrame={(nodeId, mode, chainNextVideo) => { void handleExtractVideoFrame(nodeId, mode, chainNextVideo) }}
           onOpenSettings={onOpenSettings}
+        />
+      )}
+
+      {/* Explicit cost-confirmation modal for batch image/video generation */}
+      {activeBatchModalData !== null && (
+        <CanvasBatchConfirmModal
+          lang={lang}
+          mode={activeBatchModalData.mode}
+          items={activeBatchModalData.items}
+          waveCount={activeBatchModalData.waveCount}
+          totalSeconds={activeBatchModalData.mode === 'videos' ? activeBatchModalData.totalSeconds : undefined}
+          waitingCount={activeBatchModalData.mode === 'videos' ? activeBatchModalData.waitingCount : undefined}
+          skippedMissingPromptCount={activeBatchModalData.skippedMissingPromptCount}
+          providerLabel={activeBatchModalData.providerLabel}
+          modelLabel={activeBatchModalData.modelLabel}
+          configured={activeBatchModalData.configured}
+          onOpenSettings={onOpenSettings}
+          onConfirm={handleConfirmBatchRun}
+          onCancel={() => setBatchModal(null)}
         />
       )}
 
