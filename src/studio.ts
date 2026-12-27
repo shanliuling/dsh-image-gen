@@ -732,7 +732,8 @@ function officialModelExclusions(config: Config, provider: OfficialImageProvider
 /** Saved official choices that are still selectable. */
 function allowedOfficialModels(config: Config, provider: OfficialImageProvider): string[] {
   const excluded = officialModelExclusions(config, provider)
-  return (config.imageModels?.[provider] ?? []).filter(value => !excluded.has(value.trim()))
+  return resolveOpenAICompatModels({ openaiCompatModels: config.imageModels?.[provider] ?? [] })
+    .filter(value => !excluded.has(value))
 }
 
 /** Keep a stored default while it is allowed; otherwise use the first selected model. */
@@ -762,7 +763,8 @@ function selectedImageModelOptions(config: Config, provider: Exclude<CloudImageP
 function compatibleStudioProfile(config: Config, model: string, configured: boolean): StudioProviderProfile {
   const groups = openAICompatTable(config)
   const excluded = new Set((config.openaiCompatExcludedModels ?? []).map(value => value.trim()).filter(Boolean))
-  const allowed = (config.openaiCompatModels ?? []).filter(value => !excluded.has(value.trim()))
+  const allowed = resolveOpenAICompatModels({ openaiCompatModels: config.openaiCompatModels ?? [] })
+    .filter(value => !excluded.has(value))
   const effectiveModel = studioModelPick(model, excluded, allowed)
   const profileConfigured = configured && effectiveModel.length > 0
   const modelOptions = resolveOpenAICompatModels({

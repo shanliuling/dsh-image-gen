@@ -1430,6 +1430,23 @@ describe('model selection fallback', () => {
     expect(seedream).toMatchObject({ configured: true, model: 'doubao-seedream-5-0-flash-260915' })
     expect(studioModelOptionsForMode(seedream, 'generate').map(option => option.value)).toEqual(['doubao-seedream-5-0-flash-260915'])
   })
+
+  it('normalizes blank model-list entries before choosing a fallback', () => {
+    const relay = studioProfile({
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: '',
+      openaiCompatModels: ['', '   ', 'image-a'],
+    }, 'openai-compat', true)
+    expect(relay).toMatchObject({ configured: true, model: 'image-a' })
+    expect(studioModelOptionsForMode(relay, 'generate').map(option => option.value)).toEqual(['image-a'])
+
+    const google = studioProfile({
+      googleModel: '',
+      imageModels: { google: ['', '   ', 'gemini-3-pro-image'] },
+    }, 'google', true)
+    expect(google).toMatchObject({ configured: true, model: 'gemini-3-pro-image' })
+    expect(studioModelOptionsForMode(google, 'generate').map(option => option.value)).toEqual(['gemini-3-pro-image'])
+  })
 })
 
 describe('openai-compat named channels', () => {

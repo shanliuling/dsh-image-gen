@@ -283,6 +283,7 @@ export const pluginFr: Partial<Record<PluginDictKey, string>> = {
   selectedModelsHint: 'Après l’enregistrement, ces modèles apparaissent dans les sélecteurs Studio et du composeur. Cliquez sur un modèle pour le définir par défaut ; × le retire de la liste et fait passer le modèle par défaut au prochain modèle sélectionnable si nécessaire.',
   modelAddedTag: 'Ajouté',
   removeModelTitle: 'Retirer des modèles sélectionnables',
+  modelSaveRollbackFailed: 'L’enregistrement de la liste des modèles a échoué et son rétablissement aussi ; la liste sélectionnable et les exclusions peuvent être incohérentes. Erreur initiale : {error} ; erreur de rétablissement : {rollback}',
   useRecommendedModel: 'Utiliser le modèle recommandé',
   recommendedModelTitle: 'Passer au modèle recommandé et enregistrer',
   providerAdvancedHint: 'Protocole, sortie et champs supplémentaires',

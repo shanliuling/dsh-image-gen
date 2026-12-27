@@ -936,9 +936,12 @@ function officialRowModel(provider: Exclude<CloudImageProvider, 'openai-compat'>
   const fallback = modelOf(provider, value)
   const excluded = value?.imageModelsExcluded?.[provider] ?? []
   const stored = value?.[CLOUD_MODEL_FIELDS[provider]]
-  const storedEmpty = typeof stored !== 'string' || stored.trim().length === 0
+  const storedMissing = typeof stored !== 'string'
+  const explicitlyEmpty = typeof stored === 'string' && stored.trim().length === 0
   const fallbackExcluded = fallback.trim().length > 0 && excluded.some(item => item.trim() === fallback.trim())
-  const model = storedEmpty && fallbackExcluded ? '' : fallback
+  // An explicitly empty stored model stays empty; only an untouched legacy
+  // field falls back (and here only when that fallback was not excluded).
+  const model = explicitlyEmpty || (storedMissing && fallbackExcluded) ? '' : fallback
   const selected = value?.imageModels?.[provider] ?? []
   return {
     model,
@@ -1582,7 +1585,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     const operation = compatChannelWrites.current.then(async () => {
       const next = build(compatChannelsRef.current)
       await saveSetting('openaiCompatChannels', channelsToPersist(next, persistedChannelIds(), justSavedId))
-      setCompatChannelsNow(next)
+      // Re-apply the same change to the latest array so drafts added or
+      // removed while the save was in flight survive the completion.
+      setCompatChannelsNow(latest => build(latest))
       return next
     })
     compatChannelWrites.current = operation.catch(() => {})
@@ -1634,6 +1639,12 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
+  /** Report both errors when a failed paired save cannot roll its first write back. */
+  const modelRollbackError = (original: unknown, rollback: unknown): Error => new Error(t('modelSaveRollbackFailed', {
+    error: original instanceof Error ? original.message : String(original),
+    rollback: rollback instanceof Error ? rollback.message : String(rollback),
+  }))
+
   /**
    * Save a selectable list and its exclusions as one logical update. If the
    * exclusion write is refused, restore the previous list so a removal cannot
@@ -1649,7 +1660,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         } catch (cause) {
           try {
             await saveSetting('openaiCompatModels', previous)
-          } catch { /* best-effort rollback */ }
+          } catch (rollbackCause) {
+            throw modelRollbackError(cause, rollbackCause)
+          }
           throw cause
         }
         return
@@ -1669,7 +1682,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       } catch (cause) {
         try {
           await saveSetting('imageModels', previous)
-        } catch { /* best-effort rollback */ }
+        } catch (rollbackCause) {
+          throw modelRollbackError(cause, rollbackCause)
+        }
         throw cause
       }
     })

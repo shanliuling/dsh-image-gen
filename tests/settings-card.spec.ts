@@ -205,6 +205,8 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
     providerHeadChildren: () => elements(row()).find(element => element.props.className === 'dsh-ig-provider-head-row')!.props.children as Element[],
     addChannel: () => elements(render()).find(element => element.props['aria-label'] === (lang === 'zh' ? '新增 OpenAI 兼容渠道' : 'Add OpenAI-compatible channel'))!.props.onClick(),
     channelExists: () => channelRow() !== undefined,
+    channelRowCount: () => elements(render()).filter(element => element.props.className?.includes('dsh-ig-compat-channel-row')
+      && element.key !== BUILT_IN_ROW_KEY).length,
     channelText: () => text(channelRow()),
     builtInRow,
     groupRowKeys,
@@ -729,6 +731,44 @@ describe('settings card credential actions', () => {
     expect(reopened.selectedModelOptions()).toEqual([])
   })
 
+  it('keeps an explicitly cleared non-built-in default empty after reopen', async () => {
+    const form = formHarness('zh', {
+      openaiModel: 'gpt-image-1',
+      imageModels: { openai: ['gpt-image-1'] },
+    }, 'openai')
+    form.removeSelectedModel('gpt-image-1')
+    expect(form.settingInput('模型').props.value).toBe('')
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
+
+    const reopened = reopenFormHarness('zh', form.stored(), 'openai')
+    expect(reopened.settingInput('模型').props.value).toBe('')
+    expect(reopened.settingInput('模型').props.required).toBe(false)
+    expect(reopened.selectedModelOptions()).toEqual([])
+  })
+
+  it('reports when rolling back a failed exclusion save also fails', async () => {
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'relay-image-a',
+      openaiCompatModels: ['relay-image-a', 'relay-image-b'],
+    })
+    form.removeSelectedModel('relay-image-b')
+    const original = form.setSetting.getMockImplementation()!
+    let listWrites = 0
+    form.setSetting.mockImplementation(async (field: string, value: unknown) => {
+      if (field === 'openaiCompatModels') {
+        listWrites += 1
+        if (listWrites === 2) throw new Error('rollback-refused')
+      }
+      if (field === 'openaiCompatExcludedModels') throw new Error('exclusion-refused')
+      return original(field, value)
+    })
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('回滚也失败'))
+    expect(form.setSetting).toHaveBeenLastCalledWith('openaiCompatModels', ['relay-image-a', 'relay-image-b'])
+  })
+
   it('keeps persisted official exclusions when fetching models again', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
       ok: true, models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
@@ -817,6 +857,32 @@ describe('settings card compat channels', () => {
       expect.objectContaining({ label: 'OpenAI 兼容 2', baseURL: 'https://relay-b.example/v1', model: 'relay-b-model', models: ['relay-b-model'] }),
     ]))
     expect(form.channelExists()).toBe(true)
+  })
+
+  it('keeps a new channel draft added while another channel save is in flight', async () => {
+    const form = formHarness()
+    form.addChannel()
+    form.channelField('接口地址', 'https://relay-a.example/v1')
+    form.channelField('默认模型', 'relay-a-model')
+    const original = form.setSetting.getMockImplementation()!
+    let channelWriteStarted = false
+    let releaseWrite!: () => void
+    const writeGate = new Promise<void>(resolve => { releaseWrite = resolve })
+    form.setSetting.mockImplementation(async (field: string, value: unknown) => {
+      if (field === 'openaiCompatChannels') {
+        channelWriteStarted = true
+        await writeGate
+      }
+      return original(field, value)
+    })
+    form.saveChannel()
+    await vi.waitFor(() => expect(channelWriteStarted).toBe(true))
+
+    form.addChannel()
+    expect(form.channelRowCount()).toBe(2)
+    releaseWrite()
+    await vi.waitFor(() => expect(form.channelText()).toContain('已保存'))
+    expect(form.channelRowCount()).toBe(2)
   })
 
   it('removes a persisted channel after the accepted write and resets its active selection', async () => {
