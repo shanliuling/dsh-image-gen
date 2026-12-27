@@ -3,11 +3,66 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, wr
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import type { ReactElement, ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BUNDLED_INSPIRATION_CATALOG, findInspirationCase, parseInspirationSnapshot, publicInspirationCatalog, searchInspirationCases } from '../src/inspiration.js'
 import { createInspirationRoute, drainCacheWrites, type InspirationRouteDeps } from '../src/inspiration-route.js'
 import { CHARACTER_REFERENCE_CATALOG } from '../src/character-reference.js'
-import { resolveActiveCatalog } from '../src/client/inspiration-view.js'
+import { InspirationView, resolveActiveCatalog } from '../src/client/inspiration-view.js'
+
+// Keep state between renders and run effects only when their dependencies change.
+const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as unknown[], effects: [] as Array<() => void> }))
+vi.mock('react', async importOriginal => ({
+  ...await importOriginal<typeof import('react')>(),
+  useMemo: (fn: () => unknown) => fn(),
+  useRef: (current: unknown) => ({ current }),
+  useState(initial: unknown) {
+    const i = hooks.cursor++
+    if (!(i in hooks.slots)) hooks.slots[i] = typeof initial === 'function' ? initial() : initial
+    return [hooks.slots[i], (next: unknown) => {
+      hooks.slots[i] = typeof next === 'function' ? next(hooks.slots[i]) : next
+    }]
+  },
+  useEffect(fn: () => void, deps: unknown[]) {
+    const i = hooks.cursor++
+    const previous = hooks.slots[i] as unknown[] | undefined
+    if (!previous || deps.some((value, j) => value !== previous[j])) hooks.effects.push(fn)
+    hooks.slots[i] = deps
+  },
+}))
+
+it('jumps directly to a distant category without scrolling past intermediate thumbnails', async () => {
+  const catalog = publicInspirationCatalog(BUNDLED_INSPIRATION_CATALOG)
+  const source = catalog.sources.find(item => item.id === 'handraw-style')!
+  const target = source.categories.find(name => source.cases.findIndex(item => item.category === name) > 60)!
+  const scrollIntoView = vi.fn()
+  vi.stubGlobal('fetch', async () => Response.json({ ...catalog, sources: [source] }))
+  vi.stubGlobal('document', { getElementById: (id: string) => id === `dsh-ig-cat-${encodeURIComponent(target)}` ? { scrollIntoView } : null })
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => fn(0))
+  function render() {
+    hooks.cursor = 0
+    const view = InspirationView({ onUsePrompt: vi.fn() })
+    for (const effect of hooks.effects.splice(0)) effect()
+    return view
+  }
+  function buttons(node: ReactNode): ReactElement[] {
+    if (Array.isArray(node)) return node.flatMap(buttons)
+    if (!node || typeof node !== 'object' || !('props' in node)) return []
+    return node.type === 'button' ? [node] : buttons(node.props.children)
+  }
+  try {
+    render()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    buttons(render()).find(button => button.key === target)!.props.onClick()
+    render() // Expand the list beyond the initial 60 cards.
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    render()
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
+  } finally {
+    vi.unstubAllGlobals()
+    hooks.slots = []
+  }
+})
 
 describe('inspiration snapshot contract', () => {
   it('ships a valid, public catalog without image paths', () => {
