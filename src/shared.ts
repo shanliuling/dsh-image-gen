@@ -460,6 +460,13 @@ export function isSubscriptionProvider(provider: string): provider is Subscripti
 /** Providers supported by the first browser workbench release. */
 export const CLOUD_IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu'] as const
 export type CloudImageProvider = typeof CLOUD_IMAGE_PROVIDERS[number]
+/** API-key providers with their own model fields, excluding the relay row. */
+export type OfficialImageProvider = Exclude<CloudImageProvider, 'openai-compat'>
+
+/** True for an API-key provider with its own model fields. */
+export function isOfficialImageProvider(provider: string): provider is OfficialImageProvider {
+  return (CLOUD_IMAGE_PROVIDERS as readonly string[]).includes(provider) && provider !== 'openai-compat'
+}
 
 /** Normalize the relay model list while keeping the legacy default model selectable. */
 export function resolveOpenAICompatModels(config: {
@@ -474,8 +481,34 @@ export function resolveOpenAICompatModels(config: {
 
 /** Normalize explicit removals, dropping ids that are currently selectable. */
 export function resolveModelExclusions(excluded: readonly string[] | undefined, selectable: readonly string[] | undefined): string[] {
-  const selected = new Set((selectable ?? []).map(model => model.trim()).filter(Boolean))
-  return [...new Set((excluded ?? []).map(model => model.trim()).filter(Boolean))].filter(model => !selected.has(model))
+  const selected = new Set(uniqueModelIds(selectable))
+  return uniqueModelIds(excluded).filter(model => !selected.has(model))
+}
+
+function uniqueModelIds(models: readonly string[] | undefined): string[] {
+  return [...new Set((models ?? []).map(model => model.trim()).filter(Boolean))]
+}
+
+export interface ResolvedModelSelection {
+  model: string
+  models: string[]
+  excluded: string[]
+}
+
+/** Resolve the saved default, allowed list, and exclusions of a relay channel. */
+export function resolveCompatModelSelection(
+  model: string | undefined,
+  models: readonly string[] | undefined,
+  excluded: readonly string[] | undefined,
+): ResolvedModelSelection {
+  const blocked = new Set(uniqueModelIds(excluded))
+  const allowed = uniqueModelIds(models).filter(model => !blocked.has(model))
+  const stored = model?.trim() ?? ''
+  return {
+    model: stored.length > 0 && !blocked.has(stored) ? stored : allowed[0] ?? '',
+    models: allowed,
+    excluded: [...blocked],
+  }
 }
 
 import { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
@@ -813,6 +846,8 @@ export interface StudioProviderProfile {
   /** Selectable generation models; absent means the single default model. */
   modelOptions?: StudioOption[]
   configured: boolean
+  /** The separate editing model can be ready even when generation has no selectable default. */
+  configuredForEdit?: boolean
   supportsEditing: boolean
   ratioOptions: StudioOption[]
   qualityOptions: StudioOption[]
@@ -839,6 +874,13 @@ export function studioModelOptionsForMode(profile: StudioProviderProfile, mode: 
     return [{ value: profile.editModel, label: profile.editModel }]
   }
   return profile.modelOptions ?? [{ value: profile.model, label: profile.model }]
+}
+
+/** Whether a provider profile can serve the requested operation. */
+export function studioProfileConfigured(profile: StudioProviderProfile | undefined, mode: 'generate' | 'edit' = 'generate'): boolean {
+  if (profile === undefined) return false
+  if (mode === 'edit') return profile.supportsEditing && (profile.configuredForEdit ?? profile.configured)
+  return profile.configured
 }
 
 export function studioWatermarkCapability(profile: StudioProviderProfile | undefined, mode: 'generate' | 'edit'): StudioWatermarkCapability {
@@ -1034,11 +1076,16 @@ const RETIRED_SEEDREAM_MODELS: Readonly<Record<string, string>> = {
   'doubao-seedream-4-5-251128': DEFAULT_SEEDREAM_MODEL,
 }
 
-/** The Seedream model a request should use: a retired one is replaced, anything else is kept. */
+/** Canonical request id for an official model; retired Seedream ids map onward and empty stays empty. */
+export function canonicalOfficialModelId(provider: OfficialImageProvider, model: string | undefined): string {
+  const trimmed = model?.trim() ?? ''
+  return provider === 'seedream' && trimmed.length > 0 ? RETIRED_SEEDREAM_MODELS[trimmed] ?? trimmed : trimmed
+}
+
+/** The Seedream model a request should use: an explicit empty value still resolves to the built-in default. */
 export function currentSeedreamModel(model: string | undefined): string {
-  const trimmed = model?.trim()
-  if (trimmed === undefined || trimmed.length === 0) return DEFAULT_SEEDREAM_MODEL
-  return RETIRED_SEEDREAM_MODELS[trimmed] ?? trimmed
+  const id = canonicalOfficialModelId('seedream', model)
+  return id.length > 0 ? id : DEFAULT_SEEDREAM_MODEL
 }
 export const DEFAULT_DASHSCOPE_MODEL = 'qwen-image-3.0'
 
@@ -1145,6 +1192,54 @@ export const DEFAULT_MODELS: Record<ImageProvider, string> = {
   'chatgpt-sub': DEFAULT_SUBSCRIPTION_MODELS['chatgpt-sub'],
   'grok-sub': DEFAULT_SUBSCRIPTION_MODELS['grok-sub'],
   'google-sub': DEFAULT_SUBSCRIPTION_MODELS['google-sub'],
+}
+
+/** Settings fields that resolve an official provider's selectable model set. */
+export interface OfficialModelSettings {
+  googleModel?: string
+  openaiModel?: string
+  seedreamModel?: string
+  dashscopeModel?: string
+  xaiModel?: string
+  zhipuModel?: string
+  imageModels?: Partial<Record<OfficialImageProvider, readonly string[]>>
+  imageModelsExcluded?: Partial<Record<OfficialImageProvider, readonly string[]>>
+}
+
+const OFFICIAL_MODEL_FIELDS = {
+  google: 'googleModel',
+  openai: 'openaiModel',
+  seedream: 'seedreamModel',
+  dashscope: 'dashscopeModel',
+  xai: 'xaiModel',
+  zhipu: 'zhipuModel',
+} as const satisfies Record<OfficialImageProvider, keyof OfficialModelSettings>
+
+/**
+ * Resolve an official provider's default, selectable list, and exclusions.
+ * A missing stored field keeps the built-in default; an explicit empty value
+ * uses the first allowed selected model (or no model at all).
+ */
+export function resolveOfficialModelSelection(
+  settings: OfficialModelSettings,
+  provider: OfficialImageProvider,
+): ResolvedModelSelection {
+  const stored = settings[OFFICIAL_MODEL_FIELDS[provider]]
+  const storedMissing = typeof stored !== 'string'
+  const canonical = (models: readonly string[] | undefined): string[] => [...new Set((models ?? [])
+    .map(model => canonicalOfficialModelId(provider, model))
+    .filter(Boolean))]
+  const excluded = canonical(settings.imageModelsExcluded?.[provider])
+  const blocked = new Set(excluded)
+  const models = canonical(settings.imageModels?.[provider]).filter(model => !blocked.has(model))
+  const fallback = storedMissing
+    ? canonicalOfficialModelId(provider, DEFAULT_MODELS[provider])
+    : canonicalOfficialModelId(provider, stored)
+  return {
+    model: fallback.length > 0 && !blocked.has(fallback) ? fallback : models[0] ?? '',
+    models,
+    excluded,
+  }
 }
 
 /**

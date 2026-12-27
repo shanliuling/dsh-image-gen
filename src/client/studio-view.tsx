@@ -32,7 +32,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
+import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioProfileConfigured, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
@@ -445,6 +445,8 @@ export const StudioView: FC<{
   // identity stays stable and a refresh never re-runs the initial load.
   const formStateRef = useRef({ provider, channel, model })
   formStateRef.current = { provider, channel, model }
+  const modeRef = useRef(mode)
+  modeRef.current = mode
   // The form captured for this mount. Cleared after the first successful
   // non-silent load so a later manual retry still applies the active provider.
   const restoredFormRef = useRef(restoredForm)
@@ -477,7 +479,7 @@ export const StudioView: FC<{
       }
       if (decision.kind === 'apply') {
         applyProvider(decision.profile, providerParamsRef.current[studioTargetKey(decision.profile.provider, decision.profile.channel)])
-        if (!silent) setComparisonProviderKeys(initialComparisonProviders(payload.providers, decision.profile.provider, decision.profile.channel))
+        if (!silent) setComparisonProviderKeys(initialComparisonProviders(payload.providers, decision.profile.provider, decision.profile.channel, modeRef.current))
       } else if (decision.kind === 'retarget-model') {
         setModel(decision.model)
       }
@@ -485,7 +487,7 @@ export const StudioView: FC<{
         // Drop comparisons that are no longer signed in or configured.
         // Parameters of a provider that is still offered stay as the user left them.
         setComparisonProviderKeys(current => current.filter(selectedKey =>
-          payload.providers.some(item => studioTargetKey(item.provider, item.channel) === selectedKey && item.configured)))
+          payload.providers.some(item => studioTargetKey(item.provider, item.channel) === selectedKey && studioProfileConfigured(item, modeRef.current))))
       }
       return payload
     } catch (fetchError) {
@@ -721,27 +723,27 @@ export const StudioView: FC<{
   }, [])
 
   const requestModel = mode === 'edit' && activeProfile?.editModel ? studioModelForMode(activeProfile, mode) : model
-  const configuredCount = config?.providers.filter(item => item.configured).length ?? 0
+  const configuredCount = config?.providers.filter(item => studioProfileConfigured(item, mode)).length ?? 0
   // Split badge counts: BYOK keys and subscription sign-ins stay separately
   // visible so a number is never a mixed bag of semantics.
-  const apiConfiguredCount = config?.providers.filter(item => item.configured && !isSubscriptionProvider(item.provider)).length ?? 0
-  const subscriptionSignedInCount = config?.providers.filter(item => item.configured && isSubscriptionProvider(item.provider)).length ?? 0
+  const apiConfiguredCount = config?.providers.filter(item => studioProfileConfigured(item, mode) && !isSubscriptionProvider(item.provider)).length ?? 0
+  const subscriptionSignedInCount = config?.providers.filter(item => studioProfileConfigured(item, mode) && isSubscriptionProvider(item.provider)).length ?? 0
   useLayoutEffect(() => {
     updateCanvasToolbarCompact(true)
   }, [updateCanvasToolbarCompact, selected, canvasSurface, generateCollapsed, sidebarCollapsed, lang, fit, zoom, configuredCount, apiConfiguredCount, subscriptionSignedInCount])
   const displayItems = useMemo(() => items.slice(0, visibleLimit), [items, visibleLimit])
   const comparisonProfiles = useMemo(
-    () => (config?.providers ?? []).filter(item => item.configured && (mode === 'generate' || item.supportsEditing)),
+    () => (config?.providers ?? []).filter(item => studioProfileConfigured(item, mode) && (mode === 'generate' || item.supportsEditing)),
     [config, mode],
   )
   const selectedComparisonProfiles = useMemo(() => comparisonProfiles.filter(profile => comparisonProviderKeys.includes(studioTargetKey(profile.provider, profile.channel))), [comparisonProfiles, comparisonProviderKeys])
-  const comparisonResolutionOpts = useMemo(() => comparisonOutputOptions(selectedComparisonProfiles, ratio, 'resolution'), [selectedComparisonProfiles, ratio])
-  const comparisonGenerationQualityOpts = useMemo(() => localizeQualityOptions(comparisonOutputOptions(selectedComparisonProfiles, ratio, 'generationQuality'), lang), [selectedComparisonProfiles, ratio, lang])
+  const comparisonResolutionOpts = useMemo(() => comparisonOutputOptions(selectedComparisonProfiles, ratio, 'resolution', mode), [selectedComparisonProfiles, ratio, mode])
+  const comparisonGenerationQualityOpts = useMemo(() => localizeQualityOptions(comparisonOutputOptions(selectedComparisonProfiles, ratio, 'generationQuality', mode), lang), [selectedComparisonProfiles, ratio, lang, mode])
   const comparisonResolution = comparisonResolutionOpts.some(option => option.value === resolution) ? resolution : comparisonResolutionOpts[0]?.value ?? 'standard'
   const comparisonGenerationQuality = comparisonGenerationQualityOpts.some(option => option.value === generationQuality) ? generationQuality : comparisonGenerationQualityOpts[0]?.value ?? PROVIDER_DEFAULT_QUALITY
   const comparisonTargets = useMemo(
-    () => buildComparisonTargets(comparisonProfiles, comparisonProviderKeys, ratio, quality, { resolution: comparisonResolution, generationQuality: comparisonGenerationQuality }),
-    [comparisonProfiles, comparisonProviderKeys, ratio, quality, comparisonResolution, comparisonGenerationQuality],
+    () => buildComparisonTargets(comparisonProfiles, comparisonProviderKeys, ratio, quality, { resolution: comparisonResolution, generationQuality: comparisonGenerationQuality }, mode),
+    [comparisonProfiles, comparisonProviderKeys, ratio, quality, comparisonResolution, comparisonGenerationQuality, mode],
   )
   const resolutionOpts = provider === 'openai' ? activeProfile?.resolutionOptions?.[ratio] ?? [] : []
   const singleQualityOpts = provider === 'openai-compat' ? activeProfile?.resolutionOptions?.[ratio] ?? activeProfile?.qualityOptions ?? [] : activeProfile?.qualityOptions ?? []
@@ -771,8 +773,8 @@ export const StudioView: FC<{
     ?? comparisonWatermarkCapabilities.find(capability => capability.status === 'unknown')
     ?? studioWatermarkCapability(selectedComparisonProfiles[0], mode)
   const comparisonRatioOpts = useMemo(
-    () => localizeRatioOptions(comparisonOptionUnion(comparisonProfiles, 'ratioOptions'), lang),
-    [comparisonProfiles, lang],
+    () => localizeRatioOptions(comparisonOptionUnion(comparisonProfiles, 'ratioOptions', mode), lang),
+    [comparisonProfiles, lang, mode],
   )
   // A restored comparison with fewer than two usable providers cannot run and
   // would hide the single-model control. Drop back to single model once config
@@ -799,15 +801,15 @@ export const StudioView: FC<{
   // edit-capable channel so Erase / Redraw work without opening the Studio tab.
   useEffect(() => {
     if (canvasSurface !== 'infinite' || config === null || providerConfirmed) return
-    if (activeProfile !== undefined && activeProfile.configured && activeProfile.supportsEditing) return
-    const firstEditable = config.providers.find(p => p.configured && p.supportsEditing)
+    if (activeProfile !== undefined && studioProfileConfigured(activeProfile, 'edit')) return
+    const firstEditable = config.providers.find(p => studioProfileConfigured(p, 'edit'))
     if (firstEditable === undefined) return
     applyProvider(firstEditable, providerParamsRef.current[studioTargetKey(firstEditable.provider, firstEditable.channel)])
   }, [canvasSurface, config, activeProfile, providerConfirmed])
 
   useEffect(() => {
     if (mode !== 'edit' || activeProfile === undefined || activeProfile.supportsEditing) return
-    const fallback = providerPicker.options.find(item => item.configured) ?? providerPicker.options[0]
+    const fallback = providerPicker.options.find(item => studioProfileConfigured(item, 'edit')) ?? providerPicker.options[0]
     if (fallback !== undefined) {
       applyProvider(fallback, providerParamsRef.current[studioTargetKey(fallback.provider, fallback.channel)])
     }
@@ -1123,7 +1125,7 @@ export const StudioView: FC<{
       return
     }
     if (config === null) return
-    const initial = initialComparisonProviders(comparisonProfiles, provider, channel)
+    const initial = initialComparisonProviders(comparisonProfiles, provider, channel, mode)
       .filter(item => mode !== 'edit' || referencesRef.current.length <= 3 || item !== 'dashscope')
     setComparisonProviderKeys(initial)
     if (!['1:1', '3:2', '2:3', '16:9', '9:16'].includes(ratio)) setRatio('1:1')
@@ -1148,7 +1150,7 @@ export const StudioView: FC<{
     const gifOutput = useGif ? workbenchGifOutput(frameCount, frameDuration) : undefined
     if (useGif && !gifOutput) return setError(t('invalidGif'))
     if (comparisonEnabled && comparisonTargets.length < 2) return setError(t('compareNeedTwo'))
-    if (!comparisonEnabled && !activeProfile.configured) return setError(t('selectConfigured'))
+    if (!comparisonEnabled && !studioProfileConfigured(activeProfile, mode)) return setError(t('selectConfigured'))
     if (mode === 'edit' && references.length === 0) return setError(t('needReference'))
     // Landing rule: capture the active surface at request start. The user may
     // flip between preview and the infinite canvas while the request is in
@@ -1829,16 +1831,16 @@ export const StudioView: FC<{
                       title={pickLocaleText(lang, { zh: '选择擦除 / 局部重绘模型', en: 'Choose erase / redraw model' })}
                       onClick={() => setCanvasProviderOpen(open => !open)}
                     >
-                      <span className={`dsh-ig-status-dot ${activeProfile?.configured && activeProfile.supportsEditing ? 'is-ready' : 'is-muted'}`} />
+                      <span className={`dsh-ig-status-dot ${studioProfileConfigured(activeProfile, 'edit') ? 'is-ready' : 'is-muted'}`} />
                       <span className="dsh-ig-status-text">
-                        {activeProfile && activeProfile.configured && activeProfile.supportsEditing
+                        {activeProfile && studioProfileConfigured(activeProfile, 'edit')
                           ? studioProfileLabel(activeProfile, lang)
                           : pickLocaleText(lang, { zh: '无可用编辑渠道', en: 'No edit channel' })}
                       </span>
                       <ChevronDown size={11} className="dsh-ig-status-arrow" />
                     </button>
                     {config !== null && (() => {
-                      const editableProviders = config.providers.filter(p => p.configured && p.supportsEditing)
+                      const editableProviders = config.providers.filter(p => studioProfileConfigured(p, 'edit'))
                       return (
                         <div className="dsh-ig-status-popover is-canvas-picker" role="menu">
                           <div className="dsh-ig-status-popover-title">
@@ -1918,15 +1920,15 @@ export const StudioView: FC<{
                         <div className="dsh-ig-status-popover-title">{t('providerStatus')}</div>
                         <ul className="dsh-ig-status-list">
                           {config.providers.map(p => (
-                            <li key={studioTargetKey(p.provider, p.channel)} className={p.configured ? 'is-configured' : 'is-missing'}>
+                            <li key={studioTargetKey(p.provider, p.channel)} className={studioProfileConfigured(p, mode) ? 'is-configured' : 'is-missing'}>
                               <div className="dsh-ig-status-item-name">
                                 <strong>{studioProfileLabel(p, lang)}</strong>
                                 <small>{studioModelForMode(p, mode)}</small>
                               </div>
                               <span className="dsh-ig-status-item-tag">
                                 {isSubscriptionProvider(p.provider)
-                                  ? (p.configured ? t('subSignedIn') : t('subSignedOut'))
-                                  : (p.configured ? t('configured') : t('unconfigured'))}
+                                  ? (studioProfileConfigured(p, mode) ? t('subSignedIn') : t('subSignedOut'))
+                                  : (studioProfileConfigured(p, mode) ? t('configured') : t('unconfigured'))}
                               </span>
                             </li>
                           ))}
@@ -2295,7 +2297,7 @@ export const StudioView: FC<{
               </> : <>
                 <div className="dsh-ig-field-grid">
                   <div className="dsh-ig-provider-picker">
-                    <FieldSelect label={t('provider')} value={studioTargetKey(provider, channel)} onChange={changeProfile} options={providerPicker.options.map(item => ({ value: studioTargetKey(item.provider, item.channel), label: `${studioProfileLabel(item, lang)}${item.configured ? '' : ` · ${t('unconfigured')}`}` }))} />
+                    <FieldSelect label={t('provider')} value={studioTargetKey(provider, channel)} onChange={changeProfile} options={providerPicker.options.map(item => ({ value: studioTargetKey(item.provider, item.channel), label: `${studioProfileLabel(item, lang)}${studioProfileConfigured(item, mode) ? '' : ` · ${t('unconfigured')}`}` }))} />
                     {providerPicker.showFilter && <label className="dsh-ig-provider-filter"><input className="dsh-ig-workspace-checkbox" type="checkbox" checked={showAllProviders} onChange={event => setShowAllProviders(event.target.checked)} /><span>{t('showAllProviders')}</span></label>}
                   </div>
                   <FieldSelect label={t('model')} value={requestModel} onChange={setModel} options={activeProfile === undefined ? [] : studioModelOptionsForMode(activeProfile, mode)} />

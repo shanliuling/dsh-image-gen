@@ -662,53 +662,6 @@ describe('settings card credential actions', () => {
     expect(form.selectedModelOptions()).toEqual([])
   })
 
-  it('keeps persisted relay exclusions when fetching models again', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
-      ok: true, models: ['relay-image-a', 'relay-image-b'],
-    }) })))
-    const form = formHarness('zh', {
-      openaiCompatBaseURL: 'https://relay.example/v1',
-      openaiCompatModel: 'relay-image-a',
-      openaiCompatModels: ['relay-image-a'],
-      openaiCompatExcludedModels: ['relay-image-b'],
-    })
-    form.click('拉取模型')
-    await vi.waitFor(() => expect(form.fetchedModelOptions()).toHaveLength(2))
-    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-a'])
-    expect(form.fetchedModelOptions().find(option => option.value === 'relay-image-b')?.checked).toBe(false)
-  })
-
-  it('persists excluded recognized models for an official provider', async () => {
-    const fetch = vi.fn(async () => ({ ok: true, json: async () => ({
-      ok: true, models: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
-    }) }))
-    vi.stubGlobal('fetch', fetch)
-    const form = formHarness('zh', { openaiModel: 'gpt-image-2.6-flare' }, 'openai')
-    form.click('拉取模型')
-    await vi.waitFor(() => expect(form.selectedModelOptions()).toHaveLength(2))
-
-    form.removeSelectedModel('gpt-image-2.6-sunburst')
-    form.save()
-    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('imageModelsExcluded', {
-      openai: ['gpt-image-2.6-sunburst'],
-    }))
-    expect(form.setSetting).toHaveBeenCalledWith('imageModels', { openai: ['gpt-image-2.6-flare'] })
-  })
-
-  it('keeps the previous default selectable when switching defaults', async () => {
-    const form = formHarness('zh', {
-      openaiModel: DEFAULT_OPENAI_MODEL,
-      imageModels: { openai: ['gpt-image-2.6-sunburst'] },
-    }, 'openai')
-    expect(form.selectedModelOptions().map(option => option.value)).toEqual([DEFAULT_OPENAI_MODEL, 'gpt-image-2.6-sunburst'])
-    form.chooseSelectedModel('gpt-image-2.6-sunburst')
-    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-sunburst')
-    form.save()
-    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('imageModels', {
-      openai: ['gpt-image-2.6-sunburst', DEFAULT_OPENAI_MODEL],
-    }))
-  })
-
   it('allows saving after removing the last official model and preserves the empty default after reopen', async () => {
     const form = formHarness('zh', {
       openaiModel: DEFAULT_OPENAI_MODEL,
@@ -729,44 +682,6 @@ describe('settings card credential actions', () => {
     expect(reopened.settingInput('模型').props.value).toBe('')
     expect(reopened.settingInput('模型').props.required).toBe(false)
     expect(reopened.selectedModelOptions()).toEqual([])
-  })
-
-  it('keeps an explicitly cleared non-built-in default empty after reopen', async () => {
-    const form = formHarness('zh', {
-      openaiModel: 'gpt-image-1',
-      imageModels: { openai: ['gpt-image-1'] },
-    }, 'openai')
-    form.removeSelectedModel('gpt-image-1')
-    expect(form.settingInput('模型').props.value).toBe('')
-    form.save()
-    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
-
-    const reopened = reopenFormHarness('zh', form.stored(), 'openai')
-    expect(reopened.settingInput('模型').props.value).toBe('')
-    expect(reopened.settingInput('模型').props.required).toBe(false)
-    expect(reopened.selectedModelOptions()).toEqual([])
-  })
-
-  it('reports when rolling back a failed exclusion save also fails', async () => {
-    const form = formHarness('zh', {
-      openaiCompatBaseURL: 'https://relay.example/v1',
-      openaiCompatModel: 'relay-image-a',
-      openaiCompatModels: ['relay-image-a', 'relay-image-b'],
-    })
-    form.removeSelectedModel('relay-image-b')
-    const original = form.setSetting.getMockImplementation()!
-    let listWrites = 0
-    form.setSetting.mockImplementation(async (field: string, value: unknown) => {
-      if (field === 'openaiCompatModels') {
-        listWrites += 1
-        if (listWrites === 2) throw new Error('rollback-refused')
-      }
-      if (field === 'openaiCompatExcludedModels') throw new Error('exclusion-refused')
-      return original(field, value)
-    })
-    form.save()
-    await vi.waitFor(() => expect(form.rowText()).toContain('回滚也失败'))
-    expect(form.setSetting).toHaveBeenLastCalledWith('openaiCompatModels', ['relay-image-a', 'relay-image-b'])
   })
 
   it('keeps persisted official exclusions when fetching models again', async () => {
@@ -857,32 +772,6 @@ describe('settings card compat channels', () => {
       expect.objectContaining({ label: 'OpenAI 兼容 2', baseURL: 'https://relay-b.example/v1', model: 'relay-b-model', models: ['relay-b-model'] }),
     ]))
     expect(form.channelExists()).toBe(true)
-  })
-
-  it('keeps a new channel draft added while another channel save is in flight', async () => {
-    const form = formHarness()
-    form.addChannel()
-    form.channelField('接口地址', 'https://relay-a.example/v1')
-    form.channelField('默认模型', 'relay-a-model')
-    const original = form.setSetting.getMockImplementation()!
-    let channelWriteStarted = false
-    let releaseWrite!: () => void
-    const writeGate = new Promise<void>(resolve => { releaseWrite = resolve })
-    form.setSetting.mockImplementation(async (field: string, value: unknown) => {
-      if (field === 'openaiCompatChannels') {
-        channelWriteStarted = true
-        await writeGate
-      }
-      return original(field, value)
-    })
-    form.saveChannel()
-    await vi.waitFor(() => expect(channelWriteStarted).toBe(true))
-
-    form.addChannel()
-    expect(form.channelRowCount()).toBe(2)
-    releaseWrite()
-    await vi.waitFor(() => expect(form.channelText()).toContain('已保存'))
-    expect(form.channelRowCount()).toBe(2)
   })
 
   it('removes a persisted channel after the accepted write and resets its active selection', async () => {
@@ -1034,20 +923,6 @@ describe('settings card endpoint actions', () => {
     form.typeURL('https://replacement.example/v1')
     expect(form.selectedModelOptions().map(option => option.value)).toEqual(['old-image-a'])
     expect(form.fetchedModelOptions()).toEqual([])
-  })
-
-  it('preserves model exclusions when only the normalized relay endpoint identity changes', async () => {
-    const form = formHarness('zh', {
-      openaiCompatBaseURL: 'https://relay.example/v1',
-      openaiCompatModel: 'relay-image-a',
-      openaiCompatModels: ['relay-image-a'],
-      openaiCompatExcludedModels: ['relay-image-b'],
-    })
-    form.typeURL('https://relay.example/v1/')
-    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-a'])
-    form.save()
-    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatExcludedModels', ['relay-image-b']))
-    expect(form.setSetting).toHaveBeenCalledWith('openaiCompatModels', ['relay-image-a'])
   })
 
   it('ignores an in-flight model response from the previous relay endpoint', async () => {

@@ -36,7 +36,7 @@ import { type ResolvedReferenceImage, resolveReferenceImages } from './reference
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, registerSubscriptionRoutes, subscriptionToolParameters, SubscriptionManager } from './subscription.js'
-import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
+import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, isOfficialImageProvider, mergeComfyUIPrompt, resolveCompatModelSelection, resolveOfficialModelSelection, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
@@ -253,6 +253,20 @@ function configForToolCall(config: Config, provider: ImageProvider | undefined, 
   const selected = provider ?? config.provider ?? 'google'
   if (channel !== undefined && selected !== 'openai-compat') throw new Error('The channel argument is only supported with provider=openai-compat.')
   return selected === 'openai-compat' ? withOpenAICompatChannel(config, channel) : config
+}
+
+/** The saved default for a tool call that omits `model`; explicit overrides bypass exclusions. */
+function effectiveToolModel(config: Config, provider: ImageProvider, mode: 'generate' | 'edit'): string | undefined {
+  if (provider === 'openai-compat') {
+    if (mode === 'edit' && (config.openaiCompatEditModel?.trim().length ?? 0) > 0) return undefined
+    return resolveCompatModelSelection(config.openaiCompatModel, config.openaiCompatModels, config.openaiCompatExcludedModels).model || undefined
+  }
+  if (!isOfficialImageProvider(provider)) return undefined
+  const model = resolveOfficialModelSelection(config, provider).model
+  if (model.length === 0) {
+    throw new Error(`No usable ${provider} image model is configured. Add or enable one in the Image Generation plugin settings.`)
+  }
+  return model
 }
 
 export function apply(ctx: Context, config: Config = {}): void {
@@ -634,8 +648,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   /** Per-item generation request shared by generate_image and generate_images. */
   const generateSingle = async (rawArgs: SingleGenerationArgs, exec: { agent?: { session: { header: { cwd?: string } } }; signal: AbortSignal }): Promise<GeneratedValue> => {
     const cleaned = cleanImageToolArgs(rawArgs)
-    const requestConfig = configForToolCall(current(), providerOverrideOf(cleaned.provider), cleaned.channel)
-    const active = resolveProvider(withProviderOverrides(requestConfig, providerOverrideOf(cleaned.provider), cleaned.model))
+    const providerOverride = providerOverrideOf(cleaned.provider)
+    const requestConfig = configForToolCall(current(), providerOverride, cleaned.channel)
+    const provider = providerOverride ?? requestConfig.provider ?? 'google'
+    const model = cleaned.model ?? effectiveToolModel(requestConfig, provider, 'generate')
+    const active = resolveProvider(withProviderOverrides(requestConfig, providerOverride, model))
     const transport = providerTransport(requestConfig.providerProxies, active.provider)
     const args = dropForeignOutputFields(cleaned, active.provider)
     assertGifProvider(args, active.provider)
@@ -924,8 +941,11 @@ export function apply(ctx: Context, config: Config = {}): void {
     output: imageOutput('Edited'),
     async execute(rawArgs, exec): Promise<GeneratedValue> {
       const cleaned = cleanImageToolArgs(rawArgs)
-      const requestConfig = configForToolCall(current(), providerOverrideOf(cleaned.provider), cleaned.channel)
-      const active = resolveProvider(withProviderOverrides(requestConfig, providerOverrideOf(cleaned.provider), cleaned.model, 'edit'))
+      const providerOverride = providerOverrideOf(cleaned.provider)
+      const requestConfig = configForToolCall(current(), providerOverride, cleaned.channel)
+      const provider = providerOverride ?? requestConfig.provider ?? 'google'
+      const model = cleaned.model ?? effectiveToolModel(requestConfig, provider, 'edit')
+      const active = resolveProvider(withProviderOverrides(requestConfig, providerOverride, model, 'edit'))
       const transport = providerTransport(requestConfig.providerProxies, active.provider)
       // Only Codex edits opt in. Capture explicit frame controls before removing
       // the placeholder fields models also send with ordinary subscription edits.
@@ -1101,7 +1121,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       const workspaceRoot = exec.agent?.session.header.cwd
       if (!workspaceRoot) throw new Error('请先打开工作区以保存拆分后的图层。')
       const config = current()
-      const active = resolveProvider(withProviderOverrides(config, 'seedream', args.model))
+      const model = args.model ?? effectiveToolModel(config, 'seedream', 'generate')
+      const active = resolveProvider(withProviderOverrides(config, 'seedream', model))
       if (active.provider !== 'seedream') throw new Error('Seedream configuration unavailable')
       const apiKey = await requireApiKey(ctx, 'seedream', 'decompose_image_layers')
       const maxBytes = ctx.attachments.imageLimits.maxImageBytes

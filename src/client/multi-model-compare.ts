@@ -1,4 +1,4 @@
-import { studioTargetKey, type StudioOption, type StudioProvider, type StudioProviderProfile } from '../shared.js'
+import { studioProfileConfigured, studioTargetKey, type StudioOption, type StudioProvider, type StudioProviderProfile } from '../shared.js'
 import { PROVIDER_DEFAULT_QUALITY } from '../openai-output.js'
 
 export interface ComparisonTarget {
@@ -17,10 +17,11 @@ export function buildComparisonTargets(
   ratio: string,
   quality: string,
   output?: { resolution: string; generationQuality: string },
+  mode: 'generate' | 'edit' = 'generate',
 ): ComparisonTarget[] {
   const selected = new Set(selectedTargets)
   return profiles
-    .filter(profile => profile.configured && selected.has(studioTargetKey(profile.provider, profile.channel)))
+    .filter(profile => studioProfileConfigured(profile, mode) && selected.has(studioTargetKey(profile.provider, profile.channel)))
     .map(profile => {
       const targetRatio = profile.ratioOptions.some(option => option.value === ratio) ? ratio : profile.defaultRatio
       const generationOptions = generationQualityOptions(profile)
@@ -49,10 +50,10 @@ function generationQualityOptions(profile: StudioProviderProfile): StudioOption[
 }
 
 /** Keep pixel tiers separate from upstream quality values in comparison mode. */
-export function comparisonOutputOptions(profiles: readonly StudioProviderProfile[], ratio: string, kind: 'resolution' | 'generationQuality'): StudioOption[] {
+export function comparisonOutputOptions(profiles: readonly StudioProviderProfile[], ratio: string, kind: 'resolution' | 'generationQuality', mode: 'generate' | 'edit' = 'generate'): StudioOption[] {
   const options = new Map<string, StudioOption>()
   for (const profile of profiles) {
-    if (!profile.configured) continue
+    if (!studioProfileConfigured(profile, mode)) continue
     const entries = kind === 'generationQuality' ? generationQualityOptions(profile)
       : profile.resolutionOptions ? profile.resolutionOptions[ratio] ?? profile.resolutionOptions[profile.defaultRatio] ?? []
       : ['chatgpt-sub', 'zhipu'].includes(profile.provider) ? [] : profile.qualityOptions
@@ -66,8 +67,9 @@ export function initialComparisonProviders(
   profiles: readonly StudioProviderProfile[],
   activeProvider: StudioProvider,
   activeChannel?: string,
+  mode: 'generate' | 'edit' = 'generate',
 ): string[] {
-  const configured = profiles.filter(profile => profile.configured)
+  const configured = profiles.filter(profile => studioProfileConfigured(profile, mode))
   const active = configured.find(profile => studioTargetKey(profile.provider, profile.channel) === studioTargetKey(activeProvider, activeChannel))
     ?? configured.find(profile => profile.provider === activeProvider)
   const activeKey = active === undefined ? undefined : studioTargetKey(active.provider, active.channel)
@@ -84,11 +86,12 @@ const QUALITY_SORT_ORDER = ['auto', 'standard', '512', '1k', '1K', '1.5K', '2k',
 export function comparisonOptionUnion(
   profiles: readonly StudioProviderProfile[],
   key: 'ratioOptions' | 'qualityOptions',
+  mode: 'generate' | 'edit' = 'generate',
 ): StudioOption[] {
   const sortOrder = key === 'ratioOptions' ? RATIO_SORT_ORDER : QUALITY_SORT_ORDER
   const seen = new Map<string, StudioOption>()
   for (const profile of profiles) {
-    if (!profile.configured) continue
+    if (!studioProfileConfigured(profile, mode)) continue
     for (const option of profile[key]) if (!seen.has(option.value)) seen.set(option.value, option)
   }
   const rank = (value: string): number => {

@@ -32,8 +32,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { withOpenAICompatChannel, type Config } from './config.js'
 import { resolveApiKey } from './credentials.js'
 import {
+  canonicalOfficialModelId,
   cloudCredentialRef,
   DEFAULT_OPENAI_COMPAT_CHANNEL_ID,
+  isOfficialImageProvider,
   isSubscriptionProvider,
   resolveOpenAICompatChannel,
   resolveOpenAICompatChannels,
@@ -218,12 +220,17 @@ export async function discoverOfficialModels(
 }
 
 /** Configured first - that is user intent - then ids only the endpoint knows. */
-function mergedModels(configured: readonly string[], discovered: readonly string[], excluded: readonly string[] = []): string[] {
-  const blocked = new Set(excluded.map(value => value.trim()).filter(Boolean))
+function mergedModels(
+  configured: readonly string[],
+  discovered: readonly string[],
+  excluded: readonly string[] = [],
+  normalize: (model: string) => string = model => model,
+): string[] {
+  const blocked = new Set(excluded.map(value => normalize(value.trim())).filter(Boolean))
   const merged: string[] = []
   const seen = new Set<string>()
   for (const raw of [...configured, ...discovered]) {
-    const id = raw.trim()
+    const id = normalize(raw.trim())
     if (id.length === 0 || seen.has(id) || blocked.has(id)) continue
     seen.add(id)
     merged.push(id)
@@ -314,7 +321,15 @@ export function withCachedOfficialModels(
   // whose entry merely aged out still merges the aged ids, so a selected model does
   // not leave the picker while the refresh runs.
   if (known === undefined) return { modelOptions: [...modelOptions], stale: true }
-  return { modelOptions: mergedModels(modelOptions, known, config.imageModelsExcluded?.[provider] ?? []), stale: !isFresh(key, now) }
+  return {
+    modelOptions: mergedModels(
+      modelOptions,
+      known,
+      config.imageModelsExcluded?.[provider] ?? [],
+      model => canonicalOfficialModelId(provider, model),
+    ),
+    stale: !isFresh(key, now),
+  }
 }
 
 /** Replace a profile generation options with a widened id list. */
@@ -390,7 +405,11 @@ export function widenProfileModels(
   const known = agedModels(key)
   if (known === undefined) return { profile, refresh: true }
   const current = studioModelOptionsForMode(profile, 'generate').map(option => option.value)
-  const widened = mergedModels(current, known, excludedForProfile(profile, config))
+  const official = isOfficialImageProvider(profile.provider) ? profile.provider : undefined
+  const normalize = official === undefined
+    ? (model: string) => model.trim()
+    : (model: string) => canonicalOfficialModelId(official, model)
+  const widened = mergedModels(current, known, excludedForProfile(profile, config), normalize)
   if (widened.length === 0) return { profile, refresh: !isFresh(key, now) }
   return { profile: withModelOptions(profile, widened), refresh: !isFresh(key, now) }
 }

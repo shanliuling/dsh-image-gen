@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  studioProfileConfigured,
   studioTargetKey,
   thumbUrlFor,
   VIDEO_RATIOS,
@@ -217,9 +218,9 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
 
   const imageProviders = useMemo(() => {
     const all = studioConfig?.providers ?? []
-    const configured = all.filter(p => p.configured)
+    const configured = all.filter(p => studioProfileConfigured(p, 'generate'))
     if (upstream.referenceImages.length > 0 || upstream.styleReferenceImages.length > 0) {
-      const editable = configured.filter(p => p.supportsEditing)
+      const editable = all.filter(p => studioProfileConfigured(p, 'edit'))
       if (editable.length > 0) return editable
     }
     return configured

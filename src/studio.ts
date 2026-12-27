@@ -28,10 +28,13 @@ import {
   resolveOpenAICompatChannel,
   resolveOpenAICompatChannels,
   resolveOpenAICompatModels,
+  resolveCompatModelSelection,
+  resolveOfficialModelSelection,
   studioWatermarkCapability,
   studioModelForMode,
   studioModelOptionsForMode,
   type CloudImageProvider,
+  type ResolvedModelSelection,
   type StudioConfigResponse,
   type StudioGenerateRequest,
   type StudioGenerateResponse,
@@ -702,11 +705,12 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
     // default so the composer and Studio agree on what is usable.
     return compatibleStudioProfile(config, model, configured)
   }
-  const effectiveModel = effectiveOfficialModel(config, provider, model)
+  const selection = resolveOfficialModelSelection(config, provider)
+  const effectiveModel = selection.model
   const profileConfigured = configured && effectiveModel.length > 0
   if (provider === 'google') {
     const cap = CLOUD_CAPABILITIES.google
-    return profile(provider, effectiveModel, profileConfigured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, effectiveModel))
+    return profile(provider, effectiveModel, profileConfigured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(selection))
   }
   if (provider === 'openai') {
     const table = officialSizeTable(config, effectiveModel)
@@ -714,62 +718,32 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
     const groups = openAICompatTable({ openaiCompatSizes: table }).sort((a, b) => order.indexOf(a.ratio) - order.indexOf(b.ratio))
     const resolutionOptions = Object.fromEntries(groups.map(group => [group.ratio, group.tiers.map(entry => ({ value: entry.tier, label: `${entry.tier} · ${entry.size}` }))]))
     const defaultRatio = groups.some(group => group.ratio === '1:1') ? '1:1' : groups[0]?.ratio ?? '1:1'
-    return { ...profile(provider, effectiveModel, profileConfigured, groups.map(group => option(group.ratio)), officialQualityOptions(effectiveModel), defaultRatio, 'auto', selectedImageModelOptions(config, provider, effectiveModel)),
+    return { ...profile(provider, effectiveModel, profileConfigured, groups.map(group => option(group.ratio)), officialQualityOptions(effectiveModel), defaultRatio, 'auto', selectedImageModelOptions(selection)),
       resolutionOptions, defaultResolution: resolutionOptions[defaultRatio]?.[0]?.value ?? '1K' }
   }
   // Every remaining cloud row reads its picker shape from the capability table.
   const cap = cloudCapability(provider, effectiveModel)
-  return profile(provider, effectiveModel, profileConfigured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, effectiveModel))
-}
-
-type OfficialImageProvider = Exclude<CloudImageProvider, 'openai-compat'>
-
-/** Models the user explicitly removed from an official provider's selectable list. */
-function officialModelExclusions(config: Config, provider: OfficialImageProvider): Set<string> {
-  return new Set((config.imageModelsExcluded?.[provider] ?? []).map(value => value.trim()).filter(Boolean))
-}
-
-/** Saved official choices that are still selectable. */
-function allowedOfficialModels(config: Config, provider: OfficialImageProvider): string[] {
-  const excluded = officialModelExclusions(config, provider)
-  return resolveOpenAICompatModels({ openaiCompatModels: config.imageModels?.[provider] ?? [] })
-    .filter(value => !excluded.has(value))
-}
-
-/** Keep a stored default while it is allowed; otherwise use the first selected model. */
-function studioModelPick(model: string, excluded: ReadonlySet<string>, allowed: readonly string[]): string {
-  const trimmed = model.trim()
-  if (trimmed.length > 0 && !excluded.has(trimmed)) return trimmed
-  return allowed[0] ?? ''
-}
-
-function effectiveOfficialModel(config: Config, provider: OfficialImageProvider, model: string): string {
-  return studioModelPick(model, officialModelExclusions(config, provider), allowedOfficialModels(config, provider))
+  return profile(provider, effectiveModel, profileConfigured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(selection))
 }
 
 /** Saved official model choices are optional. An empty list keeps the single-model UI. */
-function selectedImageModelOptions(config: Config, provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): StudioOption[] | undefined {
-  const allowed = allowedOfficialModels(config, provider)
-  if (allowed.length === 0) return undefined
-  const excluded = officialModelExclusions(config, provider)
-  const trimmed = model.trim()
+function selectedImageModelOptions(selection: ResolvedModelSelection): StudioOption[] | undefined {
+  if (selection.models.length === 0) return undefined
   return resolveOpenAICompatModels({
-    ...(trimmed.length > 0 && !excluded.has(trimmed) ? { openaiCompatModel: trimmed } : {}),
-    openaiCompatModels: allowed,
+    ...(selection.model.length > 0 ? { openaiCompatModel: selection.model } : {}),
+    openaiCompatModels: selection.models,
   }).map(value => ({ value, label: value }))
 }
 
 /** Output capabilities remain visible before credentials, address or model are configured. */
 function compatibleStudioProfile(config: Config, model: string, configured: boolean): StudioProviderProfile {
   const groups = openAICompatTable(config)
-  const excluded = new Set((config.openaiCompatExcludedModels ?? []).map(value => value.trim()).filter(Boolean))
-  const allowed = resolveOpenAICompatModels({ openaiCompatModels: config.openaiCompatModels ?? [] })
-    .filter(value => !excluded.has(value))
-  const effectiveModel = studioModelPick(model, excluded, allowed)
+  const selection = resolveCompatModelSelection(model, config.openaiCompatModels, config.openaiCompatExcludedModels)
+  const effectiveModel = selection.model
   const profileConfigured = configured && effectiveModel.length > 0
   const modelOptions = resolveOpenAICompatModels({
     ...(effectiveModel.length > 0 ? { openaiCompatModel: effectiveModel } : {}),
-    openaiCompatModels: allowed,
+    openaiCompatModels: selection.models,
   }).map(value => ({ value, label: value }))
   const customProtocol = hasCustomImageProtocol(config.openaiCompatCustomProtocol)
     ? config.openaiCompatCustomProtocol
@@ -781,6 +755,8 @@ function compatibleStudioProfile(config: Config, model: string, configured: bool
   const supportsEditing = customProtocol === undefined
     ? true
     : customImageProtocolSupportsEditing(customProtocol)
+  const editConfigured = supportsEditing && configured
+    && ((config.openaiCompatEditModel?.trim().length ?? 0) > 0 || effectiveModel.length > 0)
   const capabilityProfile = {
     modelOptions,
     ...(includeQuality ? {
@@ -794,11 +770,12 @@ function compatibleStudioProfile(config: Config, model: string, configured: bool
     return {
       ...profile('openai-compat', effectiveModel, profileConfigured, ['1:1', '3:2', '2:3'].map(option), [{ value: 'standard', label: '标准（推荐）' }], '1:1', 'standard'),
       supportsEditing,
+      configuredForEdit: editConfigured,
       ...capabilityProfile,
       resolutionOptions: Object.fromEntries(groups.map(group => [group.ratio, [{ value: 'standard', label: `标准 · ${group.tiers[0]!.size}` }]])),
     }
   }
-  return { ...openAICompatStudioProfile(config, effectiveModel, profileConfigured), supportsEditing, ...capabilityProfile }
+  return { ...openAICompatStudioProfile(config, effectiveModel, profileConfigured), supportsEditing, configuredForEdit: editConfigured, ...capabilityProfile }
 }
 
 function profile(
