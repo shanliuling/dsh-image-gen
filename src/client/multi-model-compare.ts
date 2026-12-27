@@ -1,4 +1,4 @@
-import { studioTargetKey, type StudioOption, type StudioProvider, type StudioProviderProfile } from '../shared.js'
+import { studioModelOptionsForMode, studioTargetKey, studioWorkflow, type StudioOption, type StudioProvider, type StudioProviderProfile } from '../shared.js'
 import { PROVIDER_DEFAULT_QUALITY } from '../openai-output.js'
 
 export interface ComparisonTarget {
@@ -8,6 +8,49 @@ export interface ComparisonTarget {
   adjusted: boolean
   resolution?: string
   generationQuality?: string
+}
+
+/** Comparison key: a ComfyUI workflow is picked by name, so each workflow is its own target. */
+export function comparisonTargetKey(profile: Pick<StudioProviderProfile, 'provider' | 'channel' | 'model'>): string {
+  return profile.provider === 'comfyui' ? `comfyui:${profile.model}` : studioTargetKey(profile.provider, profile.channel)
+}
+
+/** One comparison row per ComfyUI workflow usable in this mode; every other profile stays as it is. */
+export function expandComparisonProfiles(profiles: readonly StudioProviderProfile[], mode: 'generate' | 'edit'): StudioProviderProfile[] {
+  return profiles.flatMap(profile => profile.workflows === undefined
+    ? [profile]
+    : studioModelOptionsForMode(profile, mode).map(option => ({ ...profile, model: option.value })))
+}
+
+/**
+ * Reference images every selected target accepts: DashScope takes up to 3,
+ * a ComfyUI workflow exactly as many as it has {{image}} inputs.
+ */
+export function comparisonReferenceLimit(profiles: readonly StudioProviderProfile[]): number {
+  let limit = 5
+  for (const profile of profiles) {
+    if (profile.provider === 'dashscope') limit = Math.min(limit, 3)
+    const workflow = studioWorkflow(profile, profile.model)
+    if (workflow !== undefined && workflow.images > 0) limit = Math.min(limit, workflow.images)
+  }
+  return limit
+}
+
+/**
+ * Start every comparison job. ComfyUI is one local server with a single
+ * queue, so its jobs run one after another; cloud jobs all start at once.
+ */
+export function runComparisonJobs<T extends { profile: Pick<StudioProviderProfile, 'provider'> }, R>(
+  targets: readonly T[],
+  run: (target: T) => Promise<R>,
+): Promise<Array<PromiseSettledResult<R>>> {
+  let comfyQueue: Promise<unknown> = Promise.resolve()
+  return Promise.allSettled(targets.map(target => {
+    if (target.profile.provider !== 'comfyui') return run(target)
+    const job = comfyQueue.then(() => run(target))
+    comfyQueue = job.catch(() => undefined)
+    return job
+  }))
 }
 
 /** Map one shared output intent to settings accepted by every target model. */
@@ -20,8 +63,19 @@ export function buildComparisonTargets(
 ): ComparisonTarget[] {
   const selected = new Set(selectedTargets)
   return profiles
-    .filter(profile => profile.configured && selected.has(studioTargetKey(profile.provider, profile.channel)))
+    .filter(profile => profile.configured && selected.has(comparisonTargetKey(profile)))
     .map(profile => {
+      if (profile.provider === 'comfyui') {
+        // The workflow decides quality; the ratio only applies through {{width}}/{{height}}.
+        const workflow = studioWorkflow(profile, profile.model)
+        const ratioSupported = profile.ratioOptions.some(option => option.value === ratio)
+        return {
+          profile,
+          ratio: ratioSupported ? ratio : profile.defaultRatio,
+          quality: profile.defaultQuality,
+          adjusted: workflow?.size !== true || !ratioSupported,
+        }
+      }
       const targetRatio = profile.ratioOptions.some(option => option.value === ratio) ? ratio : profile.defaultRatio
       const generationOptions = generationQualityOptions(profile)
       const qualityIntent = output === undefined ? quality
@@ -52,7 +106,7 @@ function generationQualityOptions(profile: StudioProviderProfile): StudioOption[
 export function comparisonOutputOptions(profiles: readonly StudioProviderProfile[], ratio: string, kind: 'resolution' | 'generationQuality'): StudioOption[] {
   const options = new Map<string, StudioOption>()
   for (const profile of profiles) {
-    if (!profile.configured) continue
+    if (!profile.configured || profile.provider === 'comfyui') continue
     const entries = kind === 'generationQuality' ? generationQualityOptions(profile)
       : profile.resolutionOptions ? profile.resolutionOptions[ratio] ?? profile.resolutionOptions[profile.defaultRatio] ?? []
       : ['chatgpt-sub', 'zhipu'].includes(profile.provider) ? [] : profile.qualityOptions
@@ -70,11 +124,11 @@ export function initialComparisonProviders(
   const configured = profiles.filter(profile => profile.configured)
   const active = configured.find(profile => studioTargetKey(profile.provider, profile.channel) === studioTargetKey(activeProvider, activeChannel))
     ?? configured.find(profile => profile.provider === activeProvider)
-  const activeKey = active === undefined ? undefined : studioTargetKey(active.provider, active.channel)
+  const activeKey = active === undefined ? undefined : comparisonTargetKey(active)
   const ordered = active === undefined
     ? configured
-    : [active, ...configured.filter(profile => studioTargetKey(profile.provider, profile.channel) !== activeKey)]
-  return ordered.slice(0, 2).map(profile => studioTargetKey(profile.provider, profile.channel))
+    : [active, ...configured.filter(profile => comparisonTargetKey(profile) !== activeKey)]
+  return ordered.slice(0, 2).map(comparisonTargetKey)
 }
 
 const RATIO_SORT_ORDER = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9']
@@ -88,7 +142,8 @@ export function comparisonOptionUnion(
   const sortOrder = key === 'ratioOptions' ? RATIO_SORT_ORDER : QUALITY_SORT_ORDER
   const seen = new Map<string, StudioOption>()
   for (const profile of profiles) {
-    if (!profile.configured) continue
+    // ComfyUI's single quality value is "whatever the workflow does", not a shared tier.
+    if (!profile.configured || (key === 'qualityOptions' && profile.provider === 'comfyui')) continue
     for (const option of profile[key]) if (!seen.has(option.value)) seen.set(option.value, option)
   }
   const rank = (value: string): number => {

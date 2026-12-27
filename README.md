@@ -118,7 +118,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 </details>
 
-<sub>还内置：角色一致性 · Seedream 图层拆分 · OpenAI SVG 矢量输出 · 本地 ComfyUI 多工作流 · 中 / 英 / 法 / 俄界面</sub>
+<sub>还内置：角色一致性 · Seedream 图层拆分 · OpenAI SVG 矢量输出 · 本地 ComfyUI 多工作流（可在 Studio 与多模型对比中使用）· 中 / 英 / 法 / 俄界面</sub>
 
 ## 🚀 30 秒开画
 

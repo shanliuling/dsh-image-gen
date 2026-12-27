@@ -47,6 +47,12 @@ const STUDIO_BASE = {
     findInspiration: '找灵感',
     infiniteCanvasHint: '无限画布与侧边栏会话联动，才是完整功能。打开 DSH 右侧边栏的「图像工作台」即可解锁。',
     clearCanvas: '清空画布', clearCanvasDescription: '将永久清空所有画布页面的内容、图片资产和撤销历史。画廊已保存的卡片及原图不受影响，此操作无法撤销。', canvasCleared: '画布已清空，画廊不受影响',
+    comfyuiNotConnected: '未连接', comfyuiOffline: 'ComfyUI 未连接：请确认 ComfyUI 已启动、设置中的地址可访问，然后重新打开工作台。',
+    comfyuiRatioIgnored: '该工作流没有 {{width}}/{{height}} 占位符，输出尺寸由工作流自身决定，比例不生效。',
+    comfyuiReferencesExact: '该 ComfyUI 工作流需要正好 {count} 张参考图（按节点顺序填入 {{image}} 输入）。',
+    comfyuiNoGenerateWorkflow: '已导入的 ComfyUI 工作流都需要参考图，请切换到图生图。',
+    comfyuiSequential: 'ComfyUI 工作流在本地队列中依次运行，其它模型并行生成。',
+    comfyuiWorkflowSize: '工作流尺寸', seedLabel: '种子 {seed}', rerunWithSeed: '固定种子重跑', fixedSeed: '固定种子 {seed}', clearFixedSeed: '取消固定种子',
   },
   en: {
     title: 'Cloud Image Studio', configured: 'API configured', unconfigured: 'Not configured', recent: 'Recent generations', empty: 'No generated images yet',
@@ -88,6 +94,12 @@ const STUDIO_BASE = {
     findInspiration: 'Find inspiration',
     infiniteCanvasHint: 'The infinite canvas is at its best when linked with the sidebar conversation. Open Image Studio from the DSH right sidebar to unlock the full experience.',
     clearCanvas: 'Clear canvas', clearCanvasDescription: 'Permanently clear all canvas pages, image assets, and undo history. Saved gallery cards and original images are unaffected. This cannot be undone.', canvasCleared: 'Canvas cleared. Gallery unchanged.',
+    comfyuiNotConnected: 'Not connected', comfyuiOffline: 'ComfyUI is not connected: make sure ComfyUI is running and the address in Settings is reachable, then reopen the studio.',
+    comfyuiRatioIgnored: 'This workflow has no {{width}}/{{height}} placeholders, so it sets its own frame size and the aspect ratio is not applied.',
+    comfyuiReferencesExact: 'This ComfyUI workflow needs exactly {count} reference image(s) (they fill its {{image}} inputs in node order).',
+    comfyuiNoGenerateWorkflow: 'Every imported ComfyUI workflow needs reference images. Switch to image to image.',
+    comfyuiSequential: 'ComfyUI workflows run one at a time in the local queue; other models generate in parallel.',
+    comfyuiWorkflowSize: 'Workflow size', seedLabel: 'Seed {seed}', rerunWithSeed: 'Re-run with this seed', fixedSeed: 'Fixed seed {seed}', clearFixedSeed: 'Clear fixed seed',
   },
 } as const
 

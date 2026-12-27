@@ -35,8 +35,10 @@ export async function generateComfyUIImage(input: ComfyUIJobInput & {
   maxBytes: number
   /** Frame size for {{width}} / {{height}}; the default applies when omitted. */
   size?: ComfyUISize
+  /** Fixed {{seed}} to reproduce an earlier result; a random one when omitted. */
+  seed?: number
 }): Promise<GeneratedComfyUIImage> {
-  const seed = randomSeed()
+  const seed = input.seed ?? randomSeed()
   const workflow = prepareComfyUIWorkflow(input.workflowJson, input.prompt, seed, undefined, input.size)
   const output = await runJob(input, async (baseURL, signal, request) => {
     const promptId = await submitWorkflow(baseURL, workflow, signal, request)
@@ -56,8 +58,9 @@ export async function editComfyUIImage(input: ComfyUIJobInput & {
   sourceImages: readonly ComfyUISourceImage[]
   maxBytes: number
   size?: ComfyUISize
+  seed?: number
 }): Promise<GeneratedComfyUIImage> {
-  const seed = randomSeed()
+  const seed = input.seed ?? randomSeed()
   const output = await runJob(input, async (baseURL, signal, request) => {
     const imageNames: string[] = []
     // Sequential so ComfyUI's input folder sees them in order and a failure stops early.

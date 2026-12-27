@@ -179,3 +179,29 @@ describe('mask image helpers', () => {
     expect(Array.from(maskFromAlpha(image).data)).toEqual([0, 1, 255])
   })
 })
+
+describe('buildMaskEditRequest with ComfyUI workflows', () => {
+  const comfy = profile({
+    provider: 'comfyui',
+    label: 'ComfyUI',
+    model: 'txt2img',
+    ratioOptions: [{ value: '1:1', label: '1:1' }],
+    qualityOptions: [{ value: 'workflow', label: 'workflow' }],
+    defaultRatio: '1:1',
+    defaultQuality: 'workflow',
+    workflows: [
+      { name: 'txt2img', images: 0, size: true },
+      { name: 'inpaint', images: 1, size: false },
+    ],
+  })
+
+  it('sends the first workflow that takes a reference image instead of the text-to-image pick', () => {
+    const result = buildMaskEditRequest(comfy, { ...form, provider: 'comfyui', model: 'txt2img', quality: 'workflow' }, { width: 64, height: 64 }, 'AAAA', 'erase')
+    expect(result.ok && result.request.model).toBe('inpaint')
+  })
+
+  it('keeps a picked workflow that already takes a reference image', () => {
+    const result = buildMaskEditRequest(comfy, { ...form, provider: 'comfyui', model: 'inpaint', quality: 'workflow' }, { width: 64, height: 64 }, 'AAAA', 'erase')
+    expect(result.ok && result.request.model).toBe('inpaint')
+  })
+})

@@ -27,6 +27,12 @@ const COMFYUI_RATIO_SIZES: Readonly<Record<string, { width: number; height: numb
   '21:9': { width: 1536, height: 640 },
 }
 
+/** Aspect ratios with a known pixel bucket, in picker order. */
+export const COMFYUI_ASPECT_RATIOS: readonly string[] = Object.keys(COMFYUI_RATIO_SIZES)
+
+/** Largest seed ComfyUI samplers accept from {{seed}} (32-bit unsigned). */
+export const COMFYUI_MAX_SEED = 0xFFFF_FFFF
+
 export interface ComfyUISize { width: number; height: number }
 
 /**

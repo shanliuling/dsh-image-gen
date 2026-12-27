@@ -32,7 +32,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
+import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioProfileSupportsMode, studioTargetKey, studioWorkflow, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
@@ -40,7 +40,7 @@ import { autoSaveStudioResult, canvasToolbarCenteredGridFitWidth, confirmedProvi
 import { copyImageBlob, downloadBlobUrl, formatRelativeTime } from './browser-image-utils.js'
 import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.js'
 import { studioT } from './studio-i18n.js'
-import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
+import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, comparisonReferenceLimit, comparisonTargetKey, expandComparisonProfiles, initialComparisonProviders, runComparisonJobs } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
 import { autoLayoutStudioCanvases, clearStudioCanvases, StudioCanvas } from './canvas/studio-canvas.js'
 import type { CanvasEraseTarget } from './canvas/canvas-types.js'
@@ -226,6 +226,8 @@ export const StudioView: FC<{
   const [comparisonEnabled, setComparisonEnabled] = useState(() => restoredForm?.comparisonEnabled ?? false)
   const [comparisonProviderKeys, setComparisonProviderKeys] = useState<string[]>(() => restoredForm?.comparisonProviderKeys ?? [])
   const [providerConfirmed, setProviderConfirmed] = useState(() => restoredForm?.providerConfirmed === true)
+  /** ComfyUI only: a result's seed the next single generation reuses ("re-run with this seed"). */
+  const [fixedSeed, setFixedSeed] = useState<number | undefined>(undefined)
   const [showAllProviders, setShowAllProviders] = useState(() => {
     try {
       return localStorage.getItem('dsh-ig-studio-show-all-providers') === 'true'
@@ -410,9 +412,16 @@ export const StudioView: FC<{
     writeStudioProviderParams(nextParams)
   }, [target, ratio, quality, resolution, generationQuality, watermark, providerConfirmed, activeProfile])
   const useGif = gifAvailable === true && gifTarget === target
-  const count = useGif ? 1 : requestedCount
+  // A ComfyUI workflow runs as a model would; its picker lists the workflows for this mode.
+  const workflowModelOptions = activeProfile?.workflows === undefined ? undefined : studioModelOptionsForMode(activeProfile, mode)
+  const comfyModel = workflowModelOptions === undefined || activeProfile === undefined ? undefined
+    : workflowModelOptions.some(option => option.value === model) ? model : studioModelForMode(activeProfile, mode)
+  const activeWorkflow = comfyModel === undefined ? undefined : studioWorkflow(activeProfile, comfyModel)
+  const seedLocked = provider === 'comfyui' && fixedSeed !== undefined && !comparisonEnabled
+  const count = useGif || seedLocked ? 1 : requestedCount
   const maxReferences = useGif ? 1 : comparisonEnabled
-    ? (comparisonProviderKeys.includes('dashscope') ? 3 : 5)
+    ? comparisonReferenceLimit(expandComparisonProfiles((config?.providers ?? []).filter(item => item.configured), mode).filter(item => comparisonProviderKeys.includes(comparisonTargetKey(item))))
+    : provider === 'comfyui' ? (activeWorkflow !== undefined && activeWorkflow.images > 0 ? activeWorkflow.images : 5)
     : (provider === 'dashscope' ? 3 : 5)
   const referencesRef = useRef(references)
   referencesRef.current = references
@@ -484,8 +493,9 @@ export const StudioView: FC<{
       if (silent) {
         // Drop comparisons that are no longer signed in or configured.
         // Parameters of a provider that is still offered stay as the user left them.
+        const usable = [...expandComparisonProfiles(payload.providers, 'generate'), ...expandComparisonProfiles(payload.providers, 'edit')]
         setComparisonProviderKeys(current => current.filter(selectedKey =>
-          payload.providers.some(item => studioTargetKey(item.provider, item.channel) === selectedKey && item.configured)))
+          usable.some(item => comparisonTargetKey(item) === selectedKey && item.configured)))
       }
       return payload
     } catch (fetchError) {
@@ -720,7 +730,7 @@ export const StudioView: FC<{
     }
   }, [])
 
-  const requestModel = mode === 'edit' && activeProfile?.editModel ? studioModelForMode(activeProfile, mode) : model
+  const requestModel = comfyModel ?? (mode === 'edit' && activeProfile?.editModel ? studioModelForMode(activeProfile, mode) : model)
   const configuredCount = config?.providers.filter(item => item.configured).length ?? 0
   // Split badge counts: BYOK keys and subscription sign-ins stay separately
   // visible so a number is never a mixed bag of semantics.
@@ -731,10 +741,10 @@ export const StudioView: FC<{
   }, [updateCanvasToolbarCompact, selected, canvasSurface, generateCollapsed, sidebarCollapsed, lang, fit, zoom, configuredCount, apiConfiguredCount, subscriptionSignedInCount])
   const displayItems = useMemo(() => items.slice(0, visibleLimit), [items, visibleLimit])
   const comparisonProfiles = useMemo(
-    () => (config?.providers ?? []).filter(item => item.configured && (mode === 'generate' || item.supportsEditing)),
+    () => expandComparisonProfiles((config?.providers ?? []).filter(item => item.configured && studioProfileSupportsMode(item, mode)), mode),
     [config, mode],
   )
-  const selectedComparisonProfiles = useMemo(() => comparisonProfiles.filter(profile => comparisonProviderKeys.includes(studioTargetKey(profile.provider, profile.channel))), [comparisonProfiles, comparisonProviderKeys])
+  const selectedComparisonProfiles = useMemo(() => comparisonProfiles.filter(profile => comparisonProviderKeys.includes(comparisonTargetKey(profile))), [comparisonProfiles, comparisonProviderKeys])
   const comparisonResolutionOpts = useMemo(() => comparisonOutputOptions(selectedComparisonProfiles, ratio, 'resolution'), [selectedComparisonProfiles, ratio])
   const comparisonGenerationQualityOpts = useMemo(() => localizeQualityOptions(comparisonOutputOptions(selectedComparisonProfiles, ratio, 'generationQuality'), lang), [selectedComparisonProfiles, ratio, lang])
   const comparisonResolution = comparisonResolutionOpts.some(option => option.value === resolution) ? resolution : comparisonResolutionOpts[0]?.value ?? 'standard'
@@ -822,7 +832,9 @@ export const StudioView: FC<{
       writeStudioProviderParams(nextParams)
       setProviderConfirmed(true)
       applyProvider(profile, nextParams[studioTargetKey(profile.provider, profile.channel)])
-      const providerMax = value === 'dashscope' ? 3 : 5
+      setFixedSeed(undefined)
+      const editWorkflow = mode === 'edit' ? studioWorkflow(profile, studioModelForMode(profile, 'edit')) : undefined
+      const providerMax = value === 'dashscope' ? 3 : editWorkflow !== undefined && editWorkflow.images > 0 ? editWorkflow.images : 5
       if (referencesRef.current.length > providerMax) {
         const keep = referencesRef.current.slice(0, providerMax)
         const overflow = referencesRef.current.slice(providerMax)
@@ -894,6 +906,18 @@ export const StudioView: FC<{
     if (profile.resolutionOptions?.[nextRatio]?.some(option => option.value === item.resolution)) setResolution(item.resolution!)
     if (profile.generationQualityOptions?.some(option => option.value === item.generationQuality)) setGenerationQuality(item.generationQuality!)
     if (item.watermark && studioWatermarkCapability(profile, 'generate').status === 'supported') setWatermark(item.watermark)
+  }
+
+  /** A ComfyUI text-to-image result can be re-run with its seed while its workflow is still imported. */
+  const canRerunWithSeed = (item: GalleryItem): boolean => {
+    const profile = config?.providers.find(entry => entry.provider === 'comfyui')
+    return profile !== undefined && studioModelOptionsForMode(profile, 'generate').some(option => option.value === item.model)
+  }
+
+  const rerunWithSeed = (item: GalleryItem) => {
+    if (item.seed === undefined) return
+    prepareRegeneration(item)
+    setFixedSeed(item.seed)
   }
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1148,8 +1172,13 @@ export const StudioView: FC<{
     const gifOutput = useGif ? workbenchGifOutput(frameCount, frameDuration) : undefined
     if (useGif && !gifOutput) return setError(t('invalidGif'))
     if (comparisonEnabled && comparisonTargets.length < 2) return setError(t('compareNeedTwo'))
-    if (!comparisonEnabled && !activeProfile.configured) return setError(t('selectConfigured'))
+    if (!comparisonEnabled && !activeProfile.configured) return setError(provider === 'comfyui' ? t('comfyuiOffline') : t('selectConfigured'))
     if (mode === 'edit' && references.length === 0) return setError(t('needReference'))
+    // A ComfyUI workflow fills each {{image}} input with one reference, so the count must match exactly.
+    const referenceMismatch = mode !== 'edit' ? undefined : comparisonEnabled
+      ? comparisonTargets.map(item => studioWorkflow(item.profile, item.profile.model)).find(workflow => workflow !== undefined && workflow.images !== references.length)
+      : activeWorkflow !== undefined && activeWorkflow.images !== references.length ? activeWorkflow : undefined
+    if (referenceMismatch !== undefined) return setError(t('comfyuiReferencesExact', { count: String(referenceMismatch.images) }))
     // Landing rule: capture the active surface at request start. The user may
     // flip between preview and the infinite canvas while the request is in
     // flight; where they were working when they hit generate decides whether
@@ -1237,7 +1266,8 @@ export const StudioView: FC<{
         : undefined
 
       if (comparisonEnabled) {
-        const settled = await Promise.allSettled(comparisonTargets.map(async target => {
+        // ComfyUI targets share one local queue and run one at a time; cloud targets run concurrently.
+        const settled = await runComparisonJobs(comparisonTargets, async target => {
           const response = await fetch(STUDIO_ROUTE, {
             method: 'POST', credentials: 'same-origin', signal: controller.signal,
             headers: { 'content-type': 'application/json' },
@@ -1261,7 +1291,7 @@ export const StudioView: FC<{
             throw new Error('error' in payload && payload.error ? payload.error : `${studioProfileLabel(target.profile, lang)}: ${t('generationFailed')}`)
           }
           return { payload, target }
-        }))
+        })
 
         if (controller.signal.aborted) return
         const successes = settled.filter(result => result.status === 'fulfilled')
@@ -1285,6 +1315,7 @@ export const StudioView: FC<{
           generationQuality: value.target.generationQuality,
           watermark: studioWatermarkCapability(value.target.profile, mode).status === 'supported' ? watermark : undefined,
           output: value.payload.output,
+          ...(value.payload.seed === undefined ? {} : { seed: value.payload.seed }),
           ...(value.payload.savedTo ? { savedTo: value.payload.savedTo } : {}),
           ...(value.payload.original === undefined ? {} : { original: value.payload.original }),
           ...(workspace?.path ? { workspacePath: workspace.path } : {}),
@@ -1314,6 +1345,7 @@ export const StudioView: FC<{
           ...(watermarkCapability.status === 'supported' ? { watermark } : {}),
           ...(gifOutput ? { output: gifOutput } : {}),
           ...(count > 1 ? { count } : {}),
+          ...(seedLocked ? { seed: fixedSeed } : {}),
           ...(workspace?.path ? { workspaceRoot: workspace.path } : {}),
           ...(referencesPayload === undefined ? {} : {
             references: referencesPayload,
@@ -1328,6 +1360,7 @@ export const StudioView: FC<{
         : [{
             attachment: payload.attachment,
             output: payload.output,
+            ...(payload.seed === undefined ? {} : { seed: payload.seed }),
             ...(payload.savedTo ? { savedTo: payload.savedTo } : {}),
             ...(payload.original === undefined ? {} : { original: payload.original }),
           }]
@@ -1346,6 +1379,7 @@ export const StudioView: FC<{
         generationQuality: provider === 'openai-compat' ? selectedGenerationQuality : undefined,
         watermark: watermarkCapability.status === 'supported' ? watermark : undefined,
         output: gen.output,
+        ...(gen.seed === undefined ? {} : { seed: gen.seed }),
         ...(gen.savedTo ? { savedTo: gen.savedTo } : {}),
         ...(gen.original === undefined ? {} : { original: gen.original }),
         ...(workspace?.path ? { workspacePath: workspace.path } : {}),
@@ -1926,6 +1960,7 @@ export const StudioView: FC<{
                               <span className="dsh-ig-status-item-tag">
                                 {isSubscriptionProvider(p.provider)
                                   ? (p.configured ? t('subSignedIn') : t('subSignedOut'))
+                                  : p.provider === 'comfyui' && !p.configured ? t('comfyuiNotConnected')
                                   : (p.configured ? t('configured') : t('unconfigured'))}
                               </span>
                             </li>
@@ -2141,7 +2176,7 @@ export const StudioView: FC<{
                 <button type="button" title={t('remove')} aria-label={t('remove')} onClick={() => setShowDeleteModal(true)}><Trash2 size={15} /><span>{t('remove')}</span></button>
               </div>
             </div>
-            <div className="dsh-ig-result-meta"><span>{formatRelativeTime(selected.createdAt, lang)}</span><span>{selected.provider}</span><span>{selected.model}</span><span>{selected.provider === 'chatgpt-sub' ? selected.output : selected.attachment.width && selected.attachment.height ? `${selected.attachment.width} × ${selected.attachment.height}` : '—'}</span>{hasSubscriptionRatioMismatch(selected) && <span>{t('subscriptionRatioMismatch')}</span>}</div>
+            <div className="dsh-ig-result-meta"><span>{formatRelativeTime(selected.createdAt, lang)}</span><span>{selected.provider}</span><span>{selected.model}</span><span>{selected.provider === 'chatgpt-sub' ? selected.output : selected.attachment.width && selected.attachment.height ? `${selected.attachment.width} × ${selected.attachment.height}` : '—'}</span>{hasSubscriptionRatioMismatch(selected) && <span>{t('subscriptionRatioMismatch')}</span>}{selected.seed !== undefined && <span>{t('seedLabel', { seed: String(selected.seed) })}</span>}{selected.provider === 'comfyui' && selected.seed !== undefined && canRerunWithSeed(selected) && <button type="button" className="dsh-ig-inline-note-action" onClick={() => rerunWithSeed(selected)}>{t('rerunWithSeed')}</button>}</div>
           </>}
         </main>
 
@@ -2271,18 +2306,22 @@ export const StudioView: FC<{
                   </div>
                   <div className="dsh-ig-model-checks">
                     {comparisonProfiles.map(item => {
-                      const targetKey = studioTargetKey(item.provider, item.channel)
-                      const target = comparisonTargets.find(candidate => studioTargetKey(candidate.profile.provider, candidate.profile.channel) === targetKey)
+                      const targetKey = comparisonTargetKey(item)
+                      const target = comparisonTargets.find(candidate => comparisonTargetKey(candidate.profile) === targetKey)
+                      const targetWorkflow = studioWorkflow(item, item.model)
                       return (
                         <button key={targetKey} type="button" className={target ? 'is-selected' : ''} aria-pressed={Boolean(target)} onClick={() => toggleComparisonProvider(targetKey)}>
                           <span className="dsh-ig-model-checkmark">{target ? <Check size={12} /> : null}</span>
                           <span className="dsh-ig-model-copy"><strong>{studioProfileLabel(item, lang)}</strong><small title={studioModelForMode(item, mode)}>{studioModelForMode(item, mode)}</small></span>
-                          {target && <span className="dsh-ig-model-settings">{[target.ratio, target.resolution, target.quality === target.resolution ? undefined : target.quality, target.generationQuality === PROVIDER_DEFAULT_QUALITY ? undefined : target.generationQuality].filter(Boolean).join(' · ')}{target.adjusted ? <em>{t('compareAdjusted')}</em> : null}</span>}
+                          {target && <span className="dsh-ig-model-settings">{targetWorkflow !== undefined
+                            ? (targetWorkflow.size ? target.ratio : t('comfyuiWorkflowSize'))
+                            : [target.ratio, target.resolution, target.quality === target.resolution ? undefined : target.quality, target.generationQuality === PROVIDER_DEFAULT_QUALITY ? undefined : target.generationQuality].filter(Boolean).join(' · ')}{target.adjusted ? <em>{t('compareAdjusted')}</em> : null}</span>}
                         </button>
                       )
                     })}
                   </div>
                   <p>{t('compareParameterHint')}</p>
+                  {comparisonTargets.some(item => item.profile.provider === 'comfyui') && <p>{t('comfyuiSequential')}</p>}
                 </div>
                 <div className="dsh-ig-field-grid is-output-grid">
                   <FieldSelect label={t('ratio')} value={ratio} onChange={setRatio} options={comparisonRatioOpts} />
@@ -2295,19 +2334,23 @@ export const StudioView: FC<{
               </> : <>
                 <div className="dsh-ig-field-grid">
                   <div className="dsh-ig-provider-picker">
-                    <FieldSelect label={t('provider')} value={studioTargetKey(provider, channel)} onChange={changeProfile} options={providerPicker.options.map(item => ({ value: studioTargetKey(item.provider, item.channel), label: `${studioProfileLabel(item, lang)}${item.configured ? '' : ` · ${t('unconfigured')}`}` }))} />
+                    <FieldSelect label={t('provider')} value={studioTargetKey(provider, channel)} onChange={changeProfile} options={providerPicker.options.map(item => ({ value: studioTargetKey(item.provider, item.channel), label: `${studioProfileLabel(item, lang)}${item.configured ? '' : ` · ${item.provider === 'comfyui' ? t('comfyuiNotConnected') : t('unconfigured')}`}` }))} />
                     {providerPicker.showFilter && <label className="dsh-ig-provider-filter"><input className="dsh-ig-workspace-checkbox" type="checkbox" checked={showAllProviders} onChange={event => setShowAllProviders(event.target.checked)} /><span>{t('showAllProviders')}</span></label>}
                   </div>
                   <FieldSelect label={t('model')} value={requestModel} onChange={setModel} options={activeProfile === undefined ? [] : studioModelOptionsForMode(activeProfile, mode)} />
                 </div>
                 <div className="dsh-ig-field-grid is-output-grid">
-                  <FieldSelect label={t('ratio')} value={ratio} onChange={setRatio} options={localizeRatioOptions(activeProfile?.ratioOptions ?? [], lang)} />
+                  <FieldSelect label={t('ratio')} value={ratio} onChange={setRatio} options={localizeRatioOptions(activeProfile?.ratioOptions ?? [], lang)} disabled={activeWorkflow !== undefined && !activeWorkflow.size} {...(activeWorkflow !== undefined && !activeWorkflow.size ? { title: t('comfyuiRatioIgnored') } : {})} />
                   {resolutionOpts.length > 0 ? <FieldSelect label={pickLocaleText(lang, { zh: '分辨率', en: 'Resolution', fr: 'Résolution', ru: 'Разрешение' })} value={selectedResolution ?? ''} onChange={setResolution} options={resolutionOpts} /> : null}
-                  <FieldSelect label={['openai', 'chatgpt-sub', 'zhipu'].includes(provider) ? pickLocaleText(lang, { zh: '生成质量', en: 'Generation quality', fr: 'Qualité de génération', ru: 'Качество генерации' }) : pickLocaleText(lang, { zh: '分辨率', en: 'Resolution', fr: 'Résolution', ru: 'Разрешение' })} value={selectedQuality} onChange={value => { setQuality(value); if (provider === 'openai') setGenerationQuality(value); else setResolution(value) }} options={provider === 'openai-compat' ? localizeResolutionOptions(singleQualityOpts, lang) : localizeQualityOptions(singleQualityOpts, lang)} />
+                  {provider !== 'comfyui' && <FieldSelect label={['openai', 'chatgpt-sub', 'zhipu'].includes(provider) ? pickLocaleText(lang, { zh: '生成质量', en: 'Generation quality', fr: 'Qualité de génération', ru: 'Качество генерации' }) : pickLocaleText(lang, { zh: '分辨率', en: 'Resolution', fr: 'Résolution', ru: 'Разрешение' })} value={selectedQuality} onChange={value => { setQuality(value); if (provider === 'openai') setGenerationQuality(value); else setResolution(value) }} options={provider === 'openai-compat' ? localizeResolutionOptions(singleQualityOpts, lang) : localizeQualityOptions(singleQualityOpts, lang)} />}
                   {activeProfile?.generationQualityOptions ? <FieldSelect label={pickLocaleText(lang, { zh: '生成质量', en: 'Generation quality', fr: 'Qualité de génération', ru: 'Качество генерации' })} value={selectedGenerationQuality} onChange={setGenerationQuality} options={localizeQualityOptions(activeProfile.generationQualityOptions, lang)} /> : null}
                   <WatermarkControl capability={watermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
                 {provider === 'chatgpt-sub' && <div className="dsh-ig-inline-note is-info">{t('subscriptionParameterHint')}</div>}
+                {activeWorkflow !== undefined && !activeWorkflow.size && <div className="dsh-ig-inline-note is-info">{t('comfyuiRatioIgnored')}</div>}
+                {provider === 'comfyui' && mode === 'edit' && activeWorkflow !== undefined && activeWorkflow.images > 0 && <div className="dsh-ig-inline-note is-info">{t('comfyuiReferencesExact', { count: String(activeWorkflow.images) })}</div>}
+                {provider === 'comfyui' && mode === 'generate' && workflowModelOptions?.length === 0 && <div className="dsh-ig-inline-note">{t('comfyuiNoGenerateWorkflow')}</div>}
+                {seedLocked && <div className="dsh-ig-inline-note is-info"><span>{t('fixedSeed', { seed: String(fixedSeed) })}</span> <button type="button" className="dsh-ig-inline-note-action" onClick={() => setFixedSeed(undefined)}>{t('clearFixedSeed')}</button></div>}
                 {gifAvailable && <div className="dsh-ig-field">
                   <label><input type="checkbox" checked={useGif} onChange={event => setGifTarget(event.target.checked ? target : '')} /> {t('gif')}</label>
                   {useGif && <div className="dsh-ig-field-grid">
@@ -2315,7 +2358,7 @@ export const StudioView: FC<{
                     <label>{t('duration')}<input className="dsh-ig-input" type="number" min={GIF_FRAME_DURATION_MS_MIN} max={GIF_FRAME_DURATION_MS_MAX} step={10} placeholder={t('channelDefault')} value={frameDuration} onChange={event => setFrameDuration(event.target.value)} /></label>
                   </div>}
                 </div>}
-                <div className="dsh-ig-field"><label>{t('count')}</label><div className="dsh-ig-count-row">{[1, 2, 3, 4].map(option => <button key={option} type="button" className={`dsh-ig-count-pill ${count === option ? 'is-active' : ''}`} disabled={useGif && option !== 1} onClick={() => setCount(option)}>{t('countUnit', { n: String(option) })}</button>)}</div></div>
+                <div className="dsh-ig-field"><label>{t('count')}</label><div className="dsh-ig-count-row">{[1, 2, 3, 4].map(option => <button key={option} type="button" className={`dsh-ig-count-pill ${count === option ? 'is-active' : ''}`} disabled={(useGif || seedLocked) && option !== 1} onClick={() => setCount(option)}>{t('countUnit', { n: String(option) })}</button>)}</div></div>
               </>}
             </>}
             {configuredCount === 0 && config !== null && (

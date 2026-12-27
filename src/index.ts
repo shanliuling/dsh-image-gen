@@ -41,6 +41,7 @@ import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
 import { serveStudio } from './studio-route.js'
+import { comfyUIStudioTimeoutMs } from './studio-comfyui.js'
 import { serveTestConnection } from './test-route.js'
 import { describeSettingsHealth, serveSettingsHealth } from './settings-health.js'
 import { SETTINGS_HEALTH_ROUTE, CUSTOM_CHANNEL_LIVE_TEST_ROUTE, type SettingsHealth } from './shared.js'
@@ -296,7 +297,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     const revision = ++imageContextRevision
     const config = current()
     try {
-      const description = await describeStudio(ctx, config, subscriptionManager)
+      // The prompt context keeps listing API-key and subscription channels only; no ComfyUI probe here.
+      const description = await describeStudio(ctx, config, subscriptionManager, { comfyui: false })
       const providers = description.providers.filter(profile => profile.configured).map(profile => profile.provider === 'openai-compat' && profile.channel !== undefined
         ? `${profile.provider} (channel: ${profile.channel})`
         : profile.provider)
@@ -613,6 +615,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         timeoutMs: current().cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS,
         channelSelectsGif: input => channelSelectsGif(current(), input),
       channelPollsTask: input => channelPollsTask(current(), input),
+        providerTimeoutMs: input => input.provider === 'comfyui' ? comfyUIStudioTimeoutMs(current(), input) : undefined,
       }),
     }), 'dsh-image-gen: studio route')
     const serveInspiration = createInspirationRoute({

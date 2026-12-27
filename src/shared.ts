@@ -606,12 +606,12 @@ export function resolveOpenAICompatChannel(source: OpenAICompatChannelSource, ch
 }
 
 /**
- * Providers the browser workbench can drive: the BYOK cloud set plus the
- * logged-in subscription channels. ComfyUI stays out; it has its own workflow
- * pipeline and no shared request shape.
+ * Providers the browser workbench can drive: the BYOK cloud set, the
+ * logged-in subscription channels, and ComfyUI, whose "models" are the
+ * imported named workflows (see `StudioProviderProfile.workflows`).
  */
-export const STUDIO_PROVIDERS = [...CLOUD_IMAGE_PROVIDERS, ...SUBSCRIPTION_PROVIDERS] as const
-export type StudioProvider = CloudImageProvider | SubscriptionProvider
+export const STUDIO_PROVIDERS = [...CLOUD_IMAGE_PROVIDERS, ...SUBSCRIPTION_PROVIDERS, 'comfyui'] as const
+export type StudioProvider = CloudImageProvider | SubscriptionProvider | 'comfyui'
 
 export function studioTargetKey(provider: StudioProvider, channel?: string): string {
   return channel === undefined ? provider : `${provider}:${channel}`
@@ -787,6 +787,17 @@ export interface StudioWatermarkCapability {
   reason?: 'channel-unconfirmed' | 'model-unconfirmed' | 'account-unconfirmed' | 'edit-format' | 'no-api-control'
 }
 
+/**
+ * What one imported ComfyUI workflow takes from a workbench request: how many
+ * reference images fill its {{image}} inputs (0 = text-to-image only) and
+ * whether {{width}}/{{height}} let the ratio picker set the frame size.
+ */
+export interface StudioWorkflowInfo {
+  name: string
+  images: number
+  size: boolean
+}
+
 /** Browser-safe provider description. Credentials and endpoints never cross this boundary. */
 export interface StudioProviderProfile {
   provider: StudioProvider
@@ -815,18 +826,42 @@ export interface StudioProviderProfile {
   /** Generation options retained for clients predating operation-specific capabilities. */
   watermarkOptions?: StudioOption[]
   watermarkCapabilities?: Record<'generate' | 'edit', StudioWatermarkCapability>
+  /** ComfyUI only: the imported workflows offered as "models", with their placeholder slots. */
+  workflows?: StudioWorkflowInfo[]
 }
 
 /** A model picker/request must use the same operation-specific default. */
 export function studioModelForMode(profile: StudioProviderProfile, mode: 'generate' | 'edit'): string {
+  if (profile.workflows !== undefined) {
+    // A ComfyUI workflow either takes reference images or it does not, so
+    // each mode has its own list; keep the default when it fits the mode.
+    const options = studioModelOptionsForMode(profile, mode)
+    return options.some(option => option.value === profile.model) ? profile.model : options[0]?.value ?? profile.model
+  }
   return mode === 'edit' ? profile.editModel ?? profile.model : profile.model
 }
 
 export function studioModelOptionsForMode(profile: StudioProviderProfile, mode: 'generate' | 'edit'): StudioOption[] {
+  if (profile.workflows !== undefined) {
+    return profile.workflows
+      .filter(workflow => mode === 'edit' ? workflow.images > 0 : workflow.images === 0)
+      .map(workflow => ({ value: workflow.name, label: workflow.name }))
+  }
   if (mode === 'edit' && profile.editModel !== undefined) {
     return [{ value: profile.editModel, label: profile.editModel }]
   }
   return profile.modelOptions ?? [{ value: profile.model, label: profile.model }]
+}
+
+/** The ComfyUI workflow a request names, when the profile is a ComfyUI one. */
+export function studioWorkflow(profile: Pick<StudioProviderProfile, 'workflows'> | undefined, model: string): StudioWorkflowInfo | undefined {
+  return profile?.workflows?.find(workflow => workflow.name === model)
+}
+
+/** Whether a profile can run the given mode at all (a ComfyUI install may only have image-input workflows). */
+export function studioProfileSupportsMode(profile: StudioProviderProfile, mode: 'generate' | 'edit'): boolean {
+  if (profile.workflows !== undefined) return studioModelOptionsForMode(profile, mode).length > 0
+  return mode === 'generate' || profile.supportsEditing
 }
 
 export function studioWatermarkCapability(profile: StudioProviderProfile | undefined, mode: 'generate' | 'edit'): StudioWatermarkCapability {
@@ -895,6 +930,8 @@ export interface StudioGenerateRequest {
   references?: StudioReference[]
   count?: number | undefined
   workspaceRoot?: string | undefined
+  /** ComfyUI only: reuse this {{seed}} instead of a random one (re-run a result). */
+  seed?: number | undefined
 }
 
 /** One individual generated image item in a workbench batch. */
@@ -905,6 +942,8 @@ export interface StudioGeneratedItem {
   savedTo?: string | undefined
   /** Raw bytes kept in the vault when the attachment layer normalized an animated result. */
   original?: { key: string; bytes: number; mediaType: ImageMediaType } | undefined
+  /** ComfyUI only: the concrete {{seed}} the workflow ran with. */
+  seed?: number | undefined
 }
 
 /** One completed workbench request. */

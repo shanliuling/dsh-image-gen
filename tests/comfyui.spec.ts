@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editComfyUIImage, generateComfyUIImage } from '../src/comfyui.js'
-import { comfyUIRequestedSize, comfyUIWorkflowSlots, inspectVideoWorkflow, prepareComfyUIWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../src/comfyui-workflow.js'
+import { COMFYUI_ASPECT_RATIOS, comfyUIRequestedSize, comfyUIWorkflowSlots, inspectVideoWorkflow, prepareComfyUIWorkflow, validateComfyUIWorkflowJson, videoWorkflowStatus } from '../src/comfyui-workflow.js'
 
 const WORKFLOW = JSON.stringify({
   6: {
@@ -372,5 +372,35 @@ describe('ComfyUI image editing', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })))
 
     await expect(editComfyUIImage(editOptions())).rejects.toThrow('returned no name')
+  })
+})
+
+describe('ComfyUI fixed seeds and ratio buckets', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  function seedFetchMock(): ReturnType<typeof vi.fn> {
+    return vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ prompt_id: 'job-seed' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'job-seed': {
+          status: { status_str: 'success', completed: true },
+          outputs: { save: { images: [{ filename: 'seed.png', subfolder: '', type: 'output' }] } },
+        },
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([7, 8, 9]), { status: 200, headers: { 'content-type': 'image/png' } }))
+  }
+
+  it('injects a caller-supplied seed so a result can be re-run', async () => {
+    const fetchMock = seedFetchMock()
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await generateComfyUIImage(options({ seed: 987654321 }))
+    expect(result.seed).toBe(987654321)
+    const submitted = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).prompt
+    expect(submitted[6].inputs.seed).toBe(987654321)
+  })
+
+  it('lists every ratio that has a pixel bucket', () => {
+    expect(COMFYUI_ASPECT_RATIOS).toEqual(['1:1', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '16:9', '9:16', '21:9'])
+    for (const ratio of COMFYUI_ASPECT_RATIOS) expect(comfyUIRequestedSize(undefined, ratio)).toBeDefined()
   })
 })

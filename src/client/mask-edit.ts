@@ -1,5 +1,5 @@
 import type { StudioGenerateRequest, StudioProvider, StudioProviderProfile } from '../shared.js'
-import { studioModelForMode } from '../shared.js'
+import { studioModelForMode, studioModelOptionsForMode } from '../shared.js'
 import { PROVIDER_DEFAULT_QUALITY } from '../openai-output.js'
 import { ASPECT_TOLERANCE, type MaskPlane, type RgbaImage } from './mask-composite.js'
 
@@ -113,7 +113,10 @@ export function buildMaskEditRequest(
     request: {
       mode: 'edit',
       provider: form.provider,
-      model: profile.editModel !== undefined ? studioModelForMode(profile, 'edit') : form.model,
+      model: profile.workflows !== undefined
+        // ComfyUI: keep the picked workflow when it takes a reference image, else the first one that does.
+        ? studioModelOptionsForMode(profile, 'edit').some(option => option.value === form.model) ? form.model : studioModelForMode(profile, 'edit')
+        : profile.editModel !== undefined ? studioModelForMode(profile, 'edit') : form.model,
       prompt,
       ratio,
       quality,
