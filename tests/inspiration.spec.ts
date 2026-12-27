@@ -34,30 +34,37 @@ vi.mock('react', async importOriginal => ({
 it('jumps directly to a distant category without scrolling past intermediate thumbnails', async () => {
   const catalog = publicInspirationCatalog(BUNDLED_INSPIRATION_CATALOG)
   const source = catalog.sources.find(item => item.id === 'handraw-style')!
-  const target = source.categories.find(name => source.cases.findIndex(item => item.category === name) > 60)!
-  const scrollIntoView = vi.fn()
+  const target = source.categories.find(name => /[ &]/.test(name) && source.cases.findIndex(item => item.category === name) > 60)!
+  let headings: Array<{ id: string; category: string; scrollIntoView: ReturnType<typeof vi.fn> }> = []
+  const getElementById = vi.fn((id: string) => headings.find(heading => heading.id === id) ?? null)
   vi.stubGlobal('fetch', async () => Response.json({ ...catalog, sources: [source] }))
-  vi.stubGlobal('document', { getElementById: (id: string) => id === `dsh-ig-cat-${encodeURIComponent(target)}` ? { scrollIntoView } : null })
+  vi.stubGlobal('document', { getElementById })
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => fn(0))
   function render() {
     hooks.cursor = 0
     const view = InspirationView({ onUsePrompt: vi.fn() })
+    headings = elements(view, 'h3').map(({ props }) => ({
+      id: props.id,
+      category: props['data-category'],
+      scrollIntoView: vi.fn(),
+    }))
     for (const effect of hooks.effects.splice(0)) effect()
     return view
   }
-  function buttons(node: ReactNode): ReactElement[] {
-    if (Array.isArray(node)) return node.flatMap(buttons)
+  function elements(node: ReactNode, tag: string): ReactElement[] {
+    if (Array.isArray(node)) return node.flatMap(child => elements(child, tag))
     if (!node || typeof node !== 'object' || !('props' in node)) return []
-    return node.type === 'button' ? [node] : buttons(node.props.children)
+    return node.type === tag ? [node] : elements(node.props.children, tag)
   }
   try {
     render()
     await new Promise<void>(resolve => setImmediate(resolve))
-    buttons(render()).find(button => button.key === target)!.props.onClick()
+    elements(render(), 'button').find(button => button.key === target)!.props.onClick()
     render() // Expand the list beyond the initial 60 cards.
-    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(getElementById).not.toHaveBeenCalled()
     render()
-    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
+    const heading = headings.find(item => item.category === target)!
+    expect(heading.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
   } finally {
     vi.unstubAllGlobals()
     hooks.slots = []
