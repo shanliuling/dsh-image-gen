@@ -280,7 +280,7 @@ export const pluginFr: Partial<Record<PluginDictKey, string>> = {
   fetchedModels: 'Modèles découverts',
   fetchedModelsHint: 'Les modèles d’images reconnus rejoignent automatiquement « Modèles sélectionnables ». Cliquez sur un modèle pour le localiser ; cliquez sur un modèle retiré pour l’ajouter à nouveau.',
   selectedModels: 'Modèles sélectionnables ({n})',
-  selectedModelsHint: 'Après l’enregistrement, ces modèles apparaissent dans les sélecteurs Studio, du composeur et de la comparaison multi-modèles. Cliquez sur un modèle pour le définir par défaut ; × le retire de la liste et fait passer le modèle par défaut au prochain modèle sélectionnable si nécessaire.',
+  selectedModelsHint: 'Après l’enregistrement, ces modèles apparaissent dans les sélecteurs Studio et du composeur. Cliquez sur un modèle pour le définir par défaut ; × le retire de la liste et fait passer le modèle par défaut au prochain modèle sélectionnable si nécessaire.',
   modelAddedTag: 'Ajouté',
   removeModelTitle: 'Retirer des modèles sélectionnables',
   useRecommendedModel: 'Utiliser le modèle recommandé',

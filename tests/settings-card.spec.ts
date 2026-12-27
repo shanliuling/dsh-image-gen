@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement, ReactNode } from 'react'
 import { ImageGenerationSettingsCard } from '../src/client/index.js'
+import { DEFAULT_OPENAI_MODEL } from '../src/shared.js'
 
 // Exercise rendered handlers without a DOM. Run host effects only on demand.
 const hooks = vi.hoisted(() => ({
@@ -225,6 +226,18 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
     click: (label: string) => find(element => element.type === 'button' && text(element) === label).props.onClick(),
     save: () => find(element => element.type === 'form').props.onSubmit({ preventDefault() {} }),
   }
+}
+
+/** Create a genuinely fresh component instance, as reopening the settings page would. */
+function reopenFormHarness(...args: Parameters<typeof formHarness>) {
+  hooks.values = []
+  hooks.cursor = 0
+  hooks.scopeEffects = []
+  hooks.snapshotEffects = []
+  hooks.credentialEffects = []
+  hooks.refs = []
+  hooks.refCursor = 0
+  return formHarness(...args)
 }
 
 beforeEach(() => {
@@ -617,6 +630,14 @@ describe('settings card credential actions', () => {
     form.save()
     await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatExcludedModels', ['relay-image-b']))
     expect(form.setSetting).toHaveBeenCalledWith('openaiCompatModels', ['relay-image-a'])
+    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
+
+    const reopened = reopenFormHarness('zh', form.stored())
+    expect(reopened.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-a'])
+    reopened.click('拉取模型')
+    await vi.waitFor(() => expect(reopened.fetchedModelOptions()).toHaveLength(2))
+    expect(reopened.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-a'])
+    expect(reopened.fetchedModelOptions().find(option => option.value === 'relay-image-b')?.checked).toBe(false)
   })
 
   it('advances and then clears the default when the current default model is removed', async () => {
@@ -670,6 +691,42 @@ describe('settings card credential actions', () => {
       openai: ['gpt-image-2.6-sunburst'],
     }))
     expect(form.setSetting).toHaveBeenCalledWith('imageModels', { openai: ['gpt-image-2.6-flare'] })
+  })
+
+  it('keeps the previous default selectable when switching defaults', async () => {
+    const form = formHarness('zh', {
+      openaiModel: DEFAULT_OPENAI_MODEL,
+      imageModels: { openai: ['gpt-image-2.6-sunburst'] },
+    }, 'openai')
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual([DEFAULT_OPENAI_MODEL, 'gpt-image-2.6-sunburst'])
+    form.chooseSelectedModel('gpt-image-2.6-sunburst')
+    expect(form.settingInput('模型').props.value).toBe('gpt-image-2.6-sunburst')
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('imageModels', {
+      openai: ['gpt-image-2.6-sunburst', DEFAULT_OPENAI_MODEL],
+    }))
+  })
+
+  it('allows saving after removing the last official model and preserves the empty default after reopen', async () => {
+    const form = formHarness('zh', {
+      openaiModel: DEFAULT_OPENAI_MODEL,
+      imageModels: { openai: [DEFAULT_OPENAI_MODEL] },
+    }, 'openai')
+    form.removeSelectedModel(DEFAULT_OPENAI_MODEL)
+    expect(form.settingInput('模型').props.value).toBe('')
+    expect(form.settingInput('模型').props.required).toBe(false)
+    expect(form.selectedModelOptions()).toEqual([])
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
+    expect(form.setSetting).toHaveBeenCalledWith('openaiModel', '')
+    expect(form.setSetting).toHaveBeenCalledWith('imageModelsExcluded', {
+      openai: [DEFAULT_OPENAI_MODEL],
+    })
+
+    const reopened = reopenFormHarness('zh', form.stored(), 'openai')
+    expect(reopened.settingInput('模型').props.value).toBe('')
+    expect(reopened.settingInput('模型').props.required).toBe(false)
+    expect(reopened.selectedModelOptions()).toEqual([])
   })
 
   it('keeps persisted official exclusions when fetching models again', async () => {
@@ -911,6 +968,20 @@ describe('settings card endpoint actions', () => {
     form.typeURL('https://replacement.example/v1')
     expect(form.selectedModelOptions().map(option => option.value)).toEqual(['old-image-a'])
     expect(form.fetchedModelOptions()).toEqual([])
+  })
+
+  it('preserves model exclusions when only the normalized relay endpoint identity changes', async () => {
+    const form = formHarness('zh', {
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: 'relay-image-a',
+      openaiCompatModels: ['relay-image-a'],
+      openaiCompatExcludedModels: ['relay-image-b'],
+    })
+    form.typeURL('https://relay.example/v1/')
+    expect(form.selectedModelOptions().map(option => option.value)).toEqual(['relay-image-a'])
+    form.save()
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatExcludedModels', ['relay-image-b']))
+    expect(form.setSetting).toHaveBeenCalledWith('openaiCompatModels', ['relay-image-a'])
   })
 
   it('ignores an in-flight model response from the previous relay endpoint', async () => {

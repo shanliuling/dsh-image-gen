@@ -1402,6 +1402,36 @@ describe('openai-compat model choices', () => {
   })
 })
 
+describe('model selection fallback', () => {
+  it('treats a relay with selectable models but no default as configured', () => {
+    const profile = studioProfile({
+      openaiCompatBaseURL: 'https://relay.example/v1',
+      openaiCompatModel: '',
+      openaiCompatModels: ['image-a', 'image-b'],
+    }, 'openai-compat', true)
+    expect(profile).toMatchObject({ configured: true, model: 'image-a' })
+    expect(studioModelOptionsForMode(profile, 'generate').map(option => option.value)).toEqual(['image-a', 'image-b'])
+  })
+
+  it('uses the first allowed official model when the effective default is excluded', () => {
+    const google = studioProfile({
+      googleModel: DEFAULT_GOOGLE_MODEL,
+      imageModels: { google: [DEFAULT_GOOGLE_MODEL, 'gemini-3-pro-image'] },
+      imageModelsExcluded: { google: [DEFAULT_GOOGLE_MODEL] },
+    }, 'google', true)
+    expect(google).toMatchObject({ configured: true, model: 'gemini-3-pro-image' })
+    expect(studioModelOptionsForMode(google, 'generate').map(option => option.value)).toEqual(['gemini-3-pro-image'])
+
+    const seedream = studioProfile({
+      seedreamModel: DEFAULT_SEEDREAM_MODEL,
+      imageModels: { seedream: [DEFAULT_SEEDREAM_MODEL, 'doubao-seedream-5-0-flash-260915'] },
+      imageModelsExcluded: { seedream: [DEFAULT_SEEDREAM_MODEL] },
+    }, 'seedream', true)
+    expect(seedream).toMatchObject({ configured: true, model: 'doubao-seedream-5-0-flash-260915' })
+    expect(studioModelOptionsForMode(seedream, 'generate').map(option => option.value)).toEqual(['doubao-seedream-5-0-flash-260915'])
+  })
+})
+
 describe('openai-compat named channels', () => {
   const config = {
     provider: 'openai-compat' as const,

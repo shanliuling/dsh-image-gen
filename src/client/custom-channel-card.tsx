@@ -264,15 +264,20 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
       if (useImage && proposal.model) {
         const currentChannels = currentSnapshot.openaiCompatChannels ?? []
         const previous = currentChannels.find(entry => entry.id === proposal.channelId)
-        const models = [...new Set([proposal.model, ...(proposal.models ?? [])])]
-        const excludedModels = resolveModelExclusions(previous?.excludedModels, models)
+        const proposedDefault = proposal.model.trim()
+        // Only the default model is explicitly re-selected by saving this card.
+        // Optional recommendations the user already removed stay removed.
+        const excludedModels = resolveModelExclusions(previous?.excludedModels, [proposedDefault])
+        const excluded = new Set(excludedModels)
+        const models = [...new Set([proposedDefault, ...(proposal.models ?? [])].map(value => value.trim()).filter(Boolean))]
+          .filter(value => !excluded.has(value))
         const updatedChannel: OpenAICompatChannel = {
           ...(previous ?? { id: proposal.channelId, label: proposal.label, keyRef: imageKeyRef, baseURL: proposal.baseURL, model: proposal.model }),
           id: proposal.channelId,
           label: proposal.label,
           keyRef: imageKeyRef,
           baseURL: proposal.baseURL,
-          model: proposal.model,
+          model: proposedDefault,
           models,
           ...(proposal.editModel !== undefined ? { editModel: proposal.editModel } : {}),
           ...(proposal.sizes !== undefined ? { sizes: proposal.sizes } : {}),
