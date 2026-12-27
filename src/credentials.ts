@@ -24,6 +24,6 @@ export async function requireApiKey(ctx: Context, provider: CloudImageProvider, 
   const value = await resolveApiKey(ctx, provider, keyRef)
   if (value !== undefined) return value
   throw new Error(tool === undefined
-    ? `${PROVIDER_DISPLAY_NAMES[provider]} 尚未配置 API Key，请先到 设置 > 插件 > 图像生成 配置`
-    : `${tool} requires the ${PROVIDER_ENGLISH_NAMES[provider]} API key; configure it in Settings > Plugins > Image generation.`)
+    ? `${PROVIDER_DISPLAY_NAMES[provider]} 尚未配置 API Key，请先在「图像生成」插件设置中配置`
+    : `${tool} requires the ${PROVIDER_ENGLISH_NAMES[provider]} API key; configure it in the Image Generation plugin settings.`)
 }

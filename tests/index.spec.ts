@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 import { apply } from '../src/index.js'
 import { gifBytes } from './gif-fixture.js'
-import { CUSTOM_CHANNEL_LIVE_TEST_ROUTE, GALLERY_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_ROUTE } from '../src/shared.js'
+import { CANVAS_MUTATIONS_ROUTE, CUSTOM_CHANNEL_LIVE_TEST_ROUTE, GALLERY_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_ROUTE } from '../src/shared.js'
 import { createImageResultDefinition, imageResultsFromPtcDispatch } from '../src/client/image-result-node.js'
 
 function attachment(id: string): ImageAttachmentRef {
@@ -425,7 +425,7 @@ describe('image tool registration', () => {
   it('installs the settings section through the modern service API', () => {
     const { ctx, tools, installSection } = harnessContext()
     apply(ctx, { provider: 'google', saveToWorkspace: false })
-    expect(tools.map(tool => tool.name)).toEqual(['plan_video', 'propose_custom_channel', 'canvas_state', 'view_canvas', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
+    expect(tools.map(tool => tool.name)).toEqual(['plan_video', 'propose_custom_channel', 'canvas_state', 'view_canvas', 'layout_canvas_storyboard', 'canvas_mutate', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
     expect(installSection).toHaveBeenCalledTimes(1)
     const [owner, ns, schema, entry, hooks] = installSection.mock.calls[0] as unknown as [Context, string, unknown, unknown, { setSource(): void; onChange(): void }]
     expect(owner).toBe(ctx)
@@ -442,7 +442,7 @@ describe('image tool registration', () => {
   it('registers canvas tools, generate_image, and edit_image', () => {
     const { ctx, tools } = harnessContext()
     apply(ctx, { provider: 'google', saveToWorkspace: false })
-    expect(tools.map(tool => tool.name)).toEqual(['plan_video', 'propose_custom_channel', 'canvas_state', 'view_canvas', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
+    expect(tools.map(tool => tool.name)).toEqual(['plan_video', 'propose_custom_channel', 'canvas_state', 'view_canvas', 'layout_canvas_storyboard', 'canvas_mutate', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
   })
 
   it('does not require webServer, so headless, acp and sdk profiles can activate it', async () => {
@@ -453,7 +453,7 @@ describe('image tool registration', () => {
   it('registers every tool without a webServer and mounts no routes', async () => {
     const { ctx, tools } = harnessContext({ webServer: false })
     apply(ctx, { provider: 'google', googleNative: true, googleEndpoint: 'https://relay.example/v1beta', googleModel: 'gemini-3-pro-image', saveToWorkspace: false })
-    expect(tools.map(tool => tool.name)).toEqual(['propose_custom_channel', 'canvas_state', 'view_canvas', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
+    expect(tools.map(tool => tool.name)).toEqual(['propose_custom_channel', 'canvas_state', 'view_canvas', 'layout_canvas_storyboard', 'canvas_mutate', 'generate_image', 'generate_images', 'edit_image', 'decompose_image_layers', 'find_inspiration'])
     const fetchMock = vi.fn(async () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { data: 'iVBORw0KGgo=', mimeType: 'image/png' } }] } }] }))
     vi.stubGlobal('fetch', fetchMock)
     await toolByName(tools, 'generate_image').execute({ prompt: 'one' }, { signal: new AbortController().signal } as never)
@@ -464,8 +464,9 @@ describe('image tool registration', () => {
     const { ctx } = harnessContext()
     apply(ctx, { provider: 'google', saveToWorkspace: false })
     const paths = vi.mocked((ctx as unknown as { webServer: { register: (route: { path: string }) => unknown } }).webServer.register).mock.calls.map(([route]) => route.path)
-    expect(paths).toHaveLength(26)
-    expect(new Set(paths).size).toBe(26)
+    expect(paths).toHaveLength(27)
+    expect(new Set(paths).size).toBe(27)
+    expect(paths).toContain(CANVAS_MUTATIONS_ROUTE)
     expect(paths).toContain(CUSTOM_CHANNEL_LIVE_TEST_ROUTE)
     expect(paths).toContain(GALLERY_ROUTE)
     expect(paths).toContain(VIDEO_ROUTE)
@@ -868,7 +869,7 @@ describe('image tool registration', () => {
     await expect(toolByName(tools, 'generate_image').execute(
       { prompt: 'a portrait' },
       { signal: new AbortController().signal } as never,
-    )).rejects.toThrow('generate_image requires the Google Gemini API key; configure it in Settings > Plugins > Image generation.')
+    )).rejects.toThrow('generate_image requires the Google Gemini API key; configure it in the Image Generation plugin settings.')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -886,7 +887,7 @@ describe('image tool registration', () => {
     await expect(toolByName(tools, 'edit_image').execute(
       { prompt: 'restyle it' },
       execWithUserImages('sha256:source-image'),
-    )).rejects.toThrow('edit_image requires the OpenAI API key; configure it in Settings > Plugins > Image generation.')
+    )).rejects.toThrow('edit_image requires the OpenAI API key; configure it in the Image Generation plugin settings.')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -1456,6 +1457,76 @@ describe('GIF output through the conversation tools', () => {
     const editExec = () => execWithUserImages('source')
     const formOf = (fetchMock: { mock: { calls: unknown[][] } }, index: number) => (fetchMock.mock.calls[index]?.[1] as RequestInit).body as FormData
     const sourceImage = (ctx: Context) => vi.mocked(ctx.attachments.readImage).mockResolvedValue({ data: new Uint8Array([137, 80, 78, 71]), ref: attachment('source') } as never)
+
+    it('sends explicit ChatGPT GIF edits to Codex with the reference and frame controls, leaving still edits unchanged', async () => {
+      const { ctx, tools } = harnessContext()
+      vi.mocked(ctx.credentials.resolve).mockResolvedValue({ value: JSON.stringify({ accessToken: 'test', accountId: 'test' }) } as never)
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(gifResponse(16)).mockResolvedValueOnce(pngResponse()).mockResolvedValueOnce(pngResponse())
+      vi.stubGlobal('fetch', fetchMock)
+      apply(ctx, { provider: 'chatgpt-sub', saveToWorkspace: false })
+      sourceImage(ctx)
+      const edit = toolByName(tools, 'edit_image')
+      const body = (i: number) => JSON.parse(String(fetchMock.mock.calls[i]?.[1]?.body))
+      const args = { prompt: 'bounce', output_format: 'gif', frame_count: 16, frame_duration_ms: 120 }
+      const value = await edit.execute(args, editExec())
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('https://chatgpt.com/backend-api/codex/images/edits')
+      expect(body(0)).toMatchObject({ ...args, images: [{ image_url: 'data:image/png;base64,iVBORw==' }] })
+      expect(body(0)).not.toHaveProperty('size')
+      expect(value).toMatchObject({ animation: { frames: 16, frameDurationMs: 100, durationMs: 1600 } })
+      expect(renderText(tools, 'edit_image', args, value)).toContain('Requested 120 ms per frame but received 100 ms')
+
+      const defaults = { prompt: 'wave', output_format: 'gif' }
+      const still = await edit.execute(defaults, editExec())
+      expect(body(1)).toMatchObject(defaults)
+      expect(body(1)).not.toHaveProperty('frame_count')
+      expect(body(1)).not.toHaveProperty('frame_duration_ms')
+      expect(renderText(tools, 'edit_image', defaults, still)).toContain(stillNote)
+
+      await edit.execute({ ...args, output_format: 'png' }, editExec())
+      expect(body(2)).not.toHaveProperty('output_format')
+      expect(body(2)).not.toHaveProperty('frame_count')
+      expect(body(2)).not.toHaveProperty('frame_duration_ms')
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('preserves explicit ChatGPT GIF frame dimensions and only derives missing sizes from the ratio', async () => {
+      const { ctx, tools } = harnessContext()
+      vi.mocked(ctx.credentials.resolve).mockResolvedValue({ value: JSON.stringify({ accessToken: 'test', accountId: 'test' }) } as never)
+      const fetchMock = vi.fn<typeof fetch>(async () => pngResponse())
+      vi.stubGlobal('fetch', fetchMock)
+      apply(ctx, { provider: 'chatgpt-sub', saveToWorkspace: false })
+      sourceImage(ctx)
+      const edit = toolByName(tools, 'edit_image')
+      const args = { prompt: 'bounce', output_format: 'gif', aspect_ratio: '1:1' }
+      await expect(edit.execute({ ...args, size: '513x513' }, editExec())).rejects.toThrow('GIF 单帧尺寸')
+      await expect(edit.execute({ ...args, size: '512x256' }, editExec())).rejects.toThrow('只选一个')
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      await edit.execute({ ...args, size: '512x512' }, editExec())
+      await edit.execute(args, editExec())
+      await edit.execute({ ...args, size: '512x512', output_format: 'png' }, editExec())
+      expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).size))
+        .toEqual(['512x512', '1024x1024', '1024x1024'])
+    })
+
+    it('validates ChatGPT GIF edits without enabling GIF generation or other subscription channels', async () => {
+      const { ctx, tools } = harnessContext()
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      apply(ctx, { provider: 'chatgpt-sub', saveToWorkspace: false })
+      sourceImage(ctx)
+      const edit = toolByName(tools, 'edit_image')
+      const args = { prompt: 'bounce', output_format: 'gif' }
+      await expect(edit.execute({ ...args, frame_count: 17 }, editExec())).rejects.toThrow('GIF frame_count')
+      await expect(edit.execute({ ...args, frame_duration_ms: 10 }, editExec())).rejects.toThrow('GIF frame_duration_ms')
+      await expect(edit.execute({ ...args, size: '513x512' }, editExec())).rejects.toThrow('GIF 单帧尺寸')
+      await expect(edit.execute({ ...args, output_format: 'svg' }, editExec())).rejects.toThrow('output_format')
+      for (const provider of ['google-sub', 'grok-sub']) {
+        await expect(edit.execute({ ...args, provider }, editExec())).rejects.toThrow('only supported')
+      }
+      await expect(toolByName(tools, 'generate_image').execute(args, exec())).rejects.toThrow('only supported')
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
 
     it('animates the reference images: each GIF field reaches the multipart form once, and a GIF without a size sends none', async () => {
       const { ctx, tools } = harnessContext()

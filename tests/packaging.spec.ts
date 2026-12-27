@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 const root = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-const BUNDLED_ONLY = ['tldraw', 'lucide-react']
+const BUNDLED_ONLY = ['@xyflow/react', 'perfect-freehand', 'lucide-react']
 
 function hostSources(dir: string): string[] {
   const files: string[] = []

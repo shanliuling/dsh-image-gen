@@ -54,17 +54,17 @@ import {
   type GalleryItem,
 } from './gallery-store.js'
 import { StudioView } from './studio-view.js'
-import { deselectStudioTlCanvases } from './tl/studio-tl-canvas.js'
+import { deselectStudioCanvases } from './canvas/studio-canvas.js'
 import { galleryLanding } from './tl/gallery-image-transfer.js'
-import { pushTlLandings } from './tl/tl-canvas-bridge.js'
+import { pushTlLandings, sendTlInspirationLanding } from './tl/tl-canvas-bridge.js'
 import { InspirationView } from './inspiration-view.js'
 import { fetchCharacterReferenceImage } from './character-reference-cache.js'
 import { buildCharacterReferencePrompt, CHARACTER_REFERENCE_SOURCE_VERSION, type CharacterRecipeSelection } from '../character-reference-contract.js'
 import { evictAttachmentCache, fetchAttachmentBlob } from './image-cache.js'
 import { shouldShowBatchBar } from './gallery-batch-bar.js'
 import { mergeGalleryItems } from './gallery-merge.js'
-import { copyImageBlob, createZipBlob, downloadBlobUrl, type ZipFileInput } from './browser-image-utils.js'
-import { conversationRegenerateRequest, gifOutputRequest } from './conversation-regenerate.js'
+import { blobToDataUrl, copyImageBlob, createZipBlob, downloadBlobUrl, type ZipFileInput } from './browser-image-utils.js'
+import { canRegenerateProvider, conversationRegenerateRequest, gifOutputRequest } from './conversation-regenerate.js'
 import { readGifInfo } from '../gif-info.js'
 import { imageVersionKey, originalFromMeta } from './image-result-node.js'
 import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } from '../shared.js'
@@ -84,13 +84,13 @@ export interface LocaleService {
   subscribe(fn: () => void): () => void
 }
 
-export type TabKey = 'gallery' | 'studio' | 'inspiration' | 'favorites' | 'video-studio'
+export type TabKey = 'gallery' | 'studio' | 'canvas' | 'inspiration' | 'favorites' | 'video-studio'
 export type SortKey = 'newest' | 'oldest'
 
-function storedGalleryTab(key: string, fallback: TabKey): TabKey {
+export function storedGalleryTab(key: string, fallback: TabKey): TabKey {
   try {
     const value = localStorage.getItem(key)
-    if (value === 'gallery' || value === 'studio' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
+    if (value === 'gallery' || value === 'studio' || value === 'canvas' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
   } catch { /* optional */ }
   return fallback
 }
@@ -118,10 +118,8 @@ export interface GalleryViewTabProps {
    * hidden and the page-level CSS must not scope to the conversation column.
    */
   inSidebar?: boolean
-  /** Sub-tab opened first; the sidebar variant starts on the studio workbench. */
+  /** Sub-tab opened first; the sidebar variant starts on the canvas tab. */
   defaultTab?: TabKey
-  /** Canvas surface the studio opens with; the sidebar variant shows the tldraw infinite canvas directly. */
-  initialCanvasSurface?: 'preview' | 'infinite'
   /**
    * Sidebar tab visibility reader injected by DSH's `sidebar.right.pane.tab`
    * seat (absent on hosts that mount this view elsewhere, e.g. the main-area
@@ -130,27 +128,28 @@ export interface GalleryViewTabProps {
   useTabInfo?: (() => { tab?: { visible?: boolean } }) | undefined
   /** Stage a character recipe in the current Conversation composer. */
   onUseCharacterRecipeToSession?: ((sessionId: string, files: File[], prompt: string, inputActions?: GalleryViewTabProps['inputActions'], openView?: GalleryViewTabProps['openView']) => Promise<void>) | undefined
+  /** Jump straight to this plugin's settings page in the Plugins manager. */
+  onOpenSettings?: (() => void) | undefined
 }
 
 export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
-  const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, initialCanvasSurface, useTabInfo, onUseCharacterRecipeToSession } = props
-  const tabStorageKey = `dsh-ig-active-tab-${inSidebar ? 'sidebar' : 'main'}`
+  const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, useTabInfo, onUseCharacterRecipeToSession, onOpenSettings } = props
+  const tabStorageKey = inSidebar ? 'dsh-ig-active-tab-sidebar-v2' : 'dsh-ig-active-tab-main'
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
   const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
+  const [videoFrames, setVideoFrames] = useState<ImageAttachmentRef[]>()
   const [videoSource, setVideoSource] = useState<{ asset: GalleryVideo; parentId?: string }>()
   useEffect(() => {
     try { localStorage.setItem(tabStorageKey, activeTab) } catch { /* optional */ }
   }, [activeTab, tabStorageKey])
   // Consume once on mount, so changing workspaces cannot replay this handoff into another draft.
-  useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined) } }, [activeTab])
+  useEffect(() => { if (activeTab === 'video-studio') { setVideoSource(undefined); setVideoImage(undefined); setVideoFrames(undefined) } }, [activeTab])
   const [studioDraft, setStudioDraft] = useState<string | undefined>(undefined)
   const [studioReference, setStudioReference] = useState<File | undefined>(undefined)
   const [studioReferences, setStudioReferences] = useState<File[] | undefined>(undefined)
   const [characterRecipe, setCharacterRecipe] = useState<CharacterRecipeSelection>({})
-  const [openInfiniteCanvasRequest, setOpenInfiniteCanvasRequest] = useState<number | undefined>(undefined)
-  const openInfiniteCanvasNonceRef = useRef(0)
   const [items, setItems] = useState<GalleryItem[]>([])
   const [openGroup, setOpenGroup] = useState<{ id: string; film: boolean }>()
   const listScroll = useRef(0)
@@ -186,7 +185,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   // sidebar tab hook; the main-area conversation tab passes none.
   const tabVisible = useTabInfo?.().tab?.visible
   useEffect(() => {
-    if (tabVisible === false) deselectStudioTlCanvases()
+    if (tabVisible === false) deselectStudioCanvases()
   }, [tabVisible])
 
   useEffect(() => {
@@ -256,6 +255,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
   const [preview, setPreview] = useState<GalleryMedia | null>(null)
   const previewItem = preview && !isVideo(preview) ? preview : null
+  const previewIsGif = previewItem?.original?.mediaType === 'image/gif' || previewItem?.attachment.mediaType === 'image/gif'
+  const canRegenerate = previewItem !== null && canRegenerateProvider(previewItem.provider, previewIsGif)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const previewUrlRef = useRef<string | null>(null)
   /** Identifies the current preview attempt; late fallback fetches are ignored. */
@@ -414,6 +415,29 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     setActiveTab('studio')
   }, [])
 
+  const sendInspirationToCanvas = useCallback((item: { id: string; title: string; prompt: string; file?: File | undefined; asStyleCard?: boolean | undefined }) => {
+    void (async () => {
+      let imageDataUrl: string | undefined
+      if (item.file !== undefined) {
+        try {
+          imageDataUrl = await blobToDataUrl(item.file)
+        } catch {
+          imageDataUrl = undefined
+        }
+      }
+      sendTlInspirationLanding({
+        id: item.id,
+        title: item.title,
+        prompt: item.prompt,
+        ...(imageDataUrl !== undefined ? { imageDataUrl } : {}),
+        ...(item.asStyleCard !== undefined ? { asStyleCard: item.asStyleCard } : {}),
+        focus: true,
+      })
+      setActiveTab('canvas')
+      showToast(pickLocaleText(lang, { zh: '已发送到无限画布', en: 'Sent to infinite canvas' }))
+    })()
+  }, [lang])
+
   const loadCharacterRecipeFiles = useCallback(async (selection: CharacterRecipeSelection): Promise<File[]> => {
     const ordered: Array<{ kind: 'portrait' | 'costume' | 'pose'; item: NonNullable<CharacterRecipeSelection['portrait']> | NonNullable<CharacterRecipeSelection['costume']> | NonNullable<CharacterRecipeSelection['pose']> }> = []
     if (selection.portrait !== undefined) ordered.push({ kind: 'portrait', item: selection.portrait })
@@ -450,7 +474,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
   const clearStudioDraft = useCallback(() => setStudioDraft(undefined), [])
   const clearStudioReference = useCallback(() => setStudioReference(undefined), [])
-  const clearOpenInfiniteCanvasRequest = useCallback(() => setOpenInfiniteCanvasRequest(undefined), [])
 
   // Hide chat input composer while browsing gallery/studio. Only in the
   // conversation-view variant: the sidebar variant shares the screen with the
@@ -733,14 +756,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     const item = previewItem
     if (item === null) return
     handleClosePreview()
-    setActiveTab('studio')
-    openInfiniteCanvasNonceRef.current += 1
-    setOpenInfiniteCanvasRequest(openInfiniteCanvasNonceRef.current)
+    setActiveTab('canvas')
     pushTlLandings([{ ...galleryLanding(item), focus: true }])
   }
 
   const handleOpenRegenerate = () => {
-    if (!previewItem || isRegenerating) return
+    if (!canRegenerate || isRegenerating) return
     setRegeneratePrompt(previewItem.prompt)
     setShowRegenerateModal(true)
   }
@@ -757,7 +778,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   }
 
   const handleConfirmRegenerate = async () => {
-    if (!previewItem || isRegenerating || regeneratePrompt.trim().length === 0) return
+    if (!canRegenerate || isRegenerating || regeneratePrompt.trim().length === 0) return
     setShowRegenerateModal(false)
     setIsRegenerating(true)
 
@@ -776,7 +797,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         request.workspaceRoot = activeWorkspace.path
       }
       // An animated item asks for an animation again, with the frame facts of the file it has.
-      if (previewItem.original?.mediaType === 'image/gif' || previewItem.attachment.mediaType === 'image/gif') {
+      if (previewIsGif) {
         request.output = gifOutputRequest(readGifInfo(new Uint8Array(await (await fetchGalleryItemBlob(previewItem)).arrayBuffer())))
       }
 
@@ -1365,6 +1386,14 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           <SlidersHorizontal size={15} />
           <span>{t('tabStudio')}</span>
         </button>
+        <button
+          type="button"
+          className={`dsh-ig-studio-tab-btn ${activeTab === 'canvas' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('canvas')}
+        >
+          <Frame size={15} />
+          <span>{t('tabCanvas')}</span>
+        </button>
         <button type="button" className={`dsh-ig-studio-tab-btn ${activeTab === 'video-studio' ? 'is-active' : ''}`} onClick={() => setActiveTab('video-studio')}>
           <Clapperboard size={15} />
           <span>{pickLocaleText(lang, { zh: '视频工作台', en: 'Video Studio', fr: 'Studio vidéo', ru: 'Видеостудия' })}</span>
@@ -1557,7 +1586,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       </>}
 
       {/* 3. Main View Body */}
-      <div ref={bodyRef} className={`dsh-ig-gallery-page-body ${activeTab === 'studio' || activeTab === 'video-studio' ? 'is-workbench' : ''}`}>
+      <div ref={bodyRef} className={`dsh-ig-gallery-page-body ${activeTab === 'studio' || activeTab === 'canvas' || activeTab === 'video-studio' ? 'is-workbench' : ''}`}>
         {gridVisible ? (
           activeTab === 'gallery' && library.length === 0 ? (
             <div className="dsh-ig-gallery-empty">
@@ -1607,19 +1636,83 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         ) : activeTab === 'video-studio' ? (
           <VideoStudio key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
             {...(videoImage ? { initialImage: videoImage } : {})}
-            {...(videoSource ? { initialSource: videoSource } : {})} workspaceId={videoWorkspace?.workspaceId} />
+            {...(videoFrames ? { initialFrames: videoFrames } : {})}
+            {...(videoSource ? { initialSource: videoSource } : {})}
+            workspaceId={videoWorkspace?.workspaceId}
+            onSendFrameToCanvas={(attachment, prompt) => {
+              pushTlLandings([{
+                galleryId: `frame-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                attachment,
+                prompt: prompt.slice(0, 1000),
+                provider: 'import',
+                model: 'video-frame',
+                focus: true,
+              }])
+              setActiveTab('canvas')
+            }} />
         ) : activeTab === 'inspiration' ? (
           <InspirationView
             locale={locale}
             onUsePrompt={useInspirationPrompt}
             onUseReference={useInspirationReference}
+            onSendToCanvas={sendInspirationToCanvas}
             characterRecipe={characterRecipe}
             onCharacterRecipeChange={setCharacterRecipe}
             onUseCharacterRecipe={useCharacterRecipe}
             onUseCharacterRecipeToSession={useCharacterRecipeInSession}
           />
+        ) : activeTab === 'canvas' ? (
+          <StudioView
+            key="canvas"
+            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:canvas`}
+            locale={locale}
+            credentialEvents={credentialEvents}
+            workspace={activeWorkspace}
+            initialPrompt={studioDraft}
+            initialReference={studioReference}
+            initialReferences={studioReferences}
+            initialCanvasSurface="infinite"
+            showInfiniteCanvasHint={!inSidebar}
+            onInitialPromptApplied={clearStudioDraft}
+            onInitialReferenceApplied={clearStudioReference}
+            onInitialReferencesApplied={() => setStudioReferences(undefined)}
+            onOpenInspiration={() => setActiveTab('inspiration')}
+            onOpenSettings={onOpenSettings}
+            onSendToVideo={attachment => {
+              setVideoImage(attachment)
+              setActiveTab('video-studio')
+            }}
+            onSendFramesToVideo={attachments => {
+              setVideoFrames(attachments)
+              setActiveTab('video-studio')
+            }}
+            onOpenVideoInStudio={asset => {
+              setVideoSource({ asset })
+              setActiveTab('video-studio')
+            }}
+            onSendToStudioEdit={file => {
+              setStudioReference(file)
+              setActiveTab('studio')
+            }}
+          />
         ) : (
-          <StudioView locale={locale} credentialEvents={credentialEvents} workspace={activeWorkspace} initialPrompt={studioDraft} initialReference={studioReference} initialReferences={studioReferences} initialCanvasSurface={initialCanvasSurface} showInfiniteCanvasHint={!inSidebar} openInfiniteCanvasRequest={openInfiniteCanvasRequest} onOpenInfiniteCanvasApplied={clearOpenInfiniteCanvasRequest} onInitialPromptApplied={clearStudioDraft} onInitialReferenceApplied={clearStudioReference} onInitialReferencesApplied={() => setStudioReferences(undefined)} onOpenInspiration={() => setActiveTab('inspiration')} />
+          <StudioView
+            key="studio"
+            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:studio`}
+            locale={locale}
+            credentialEvents={credentialEvents}
+            workspace={activeWorkspace}
+            initialPrompt={studioDraft}
+            initialReference={studioReference}
+            initialReferences={studioReferences}
+            initialCanvasSurface="preview"
+            showInfiniteCanvasHint={false}
+            onInitialPromptApplied={clearStudioDraft}
+            onInitialReferenceApplied={clearStudioReference}
+            onInitialReferencesApplied={() => setStudioReferences(undefined)}
+            onOpenInspiration={() => setActiveTab('inspiration')}
+            onOpenSettings={onOpenSettings}
+          />
         )}
       </div>
 
@@ -1870,7 +1963,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       )}
 
       {/* 6. Regenerate Prompt Modal */}
-      {showRegenerateModal && previewItem && (
+      {showRegenerateModal && canRegenerate && (
         <div
           className="dsh-ig-modal-backdrop"
           onClick={handleCancelRegeneratePrompt}
@@ -2137,16 +2230,18 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 </button>
               )}
 
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn dsh-ig-lightbox-btn-regenerate"
-                title={t('regenerate')}
-                disabled={isRegenerating}
-                onClick={handleOpenRegenerate}
-              >
-                <Sparkles size={14} />
-                <span>{t('regenerate')}</span>
-              </button>
+              {canRegenerate && (
+                <button
+                  type="button"
+                  className="dsh-ig-lightbox-btn dsh-ig-lightbox-btn-regenerate"
+                  title={t('regenerate')}
+                  disabled={isRegenerating}
+                  onClick={handleOpenRegenerate}
+                >
+                  <Sparkles size={14} />
+                  <span>{t('regenerate')}</span>
+                </button>
+              )}
 
               {isRegenerating && (
                 <div className="dsh-ig-lightbox-generating-indicator">

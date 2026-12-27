@@ -13,7 +13,7 @@ import { GifLightbox, type GifCard, type GifLightboxProps } from './gif-card.js'
 import { GifCommentBar, GifCommentLayer, GifEditChip, GifEditDoneBar, GifEditOverlay, GifEditToggle, fetchGifEditModel, gifEditAvailability, type GifEditAvailability, type GifEditDone, type GifEditPhase } from './gif-comments.js'
 import { composeFallbackPrompt, drawGifSheet, encodeSheetWithinLimit, gifEditRequest, planGifSheet, type GifComment, type GifSheetPlan } from './gif-sheet.js'
 import { originalFromMeta } from './image-result-node.js'
-import { readCanvasImageLimit } from './tl/canvas-selection.js'
+import { readCanvasImageLimit } from './canvas/canvas-export.js'
 
 const noSubscription = () => () => {}
 

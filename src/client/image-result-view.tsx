@@ -629,9 +629,13 @@ function ImageResultCard({
     startGalleryImageDrag(event, { createdAt: 0, ...record }, gif.file())
   }
 
+  const canRegenerate = activeResult !== undefined
+    && canRegenerateProvider(activeResult.provider, gif.animated)
+    && activeResult.model.trim().length > 0
+
   const openRegenerate = (event: React.MouseEvent) => {
     event.stopPropagation()
-    if (activeResult === undefined || isRegenerating) return
+    if (!canRegenerate || isRegenerating) return
     setRegeneratePrompt(activeResult.prompt)
     setRegenerateError(undefined)
     setRegenerateHint(undefined)
@@ -647,7 +651,7 @@ function ImageResultCard({
   }
 
   const regenerate = async () => {
-    if (activeResult === undefined || !originId || isRegenerating || regeneratePrompt.trim().length === 0) return
+    if (!canRegenerate || !originId || isRegenerating || regeneratePrompt.trim().length === 0) return
     setIsRegenerating(true)
     setRegenerateError(undefined)
     // Non-blocking: close dialog immediately so user can continue chatting/scrolling!
@@ -714,9 +718,6 @@ function ImageResultCard({
     setRevisionChain(selectConversationImageRevision(String(originId), index))
   }
 
-  const canRegenerate = activeResult !== undefined
-    && canRegenerateProvider(activeResult.provider)
-    && activeResult.model.trim().length > 0
   const versionTotal = revisionChain.revisions.length + 1
   const versionCurrent = revisionChain.currentIndex + 1
 
@@ -787,7 +788,7 @@ function ImageResultCard({
       </div>
       <GifEditDoneDock edit={edit} onFinish={() => { setPreviewOpen(false) }} />
     </div> : null}
-    {regenerateOpen && activeResult !== undefined ? <div className="dsh-ig-regenerate-backdrop" onMouseDown={(event) => {
+    {regenerateOpen && canRegenerate ? <div className="dsh-ig-regenerate-backdrop" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !isRegenerating) setRegenerateOpen(false)
     }}>
       <div className="dsh-ig-regenerate-dialog" role="dialog" aria-modal="true" aria-labelledby={`dsh-ig-regenerate-${String(originId)}`}>

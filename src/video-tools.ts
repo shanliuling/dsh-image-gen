@@ -383,7 +383,7 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
       throw new Error('Gemini Omni video supports 16:9 or 9:16 only.')
     }
   }
-  if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in Settings > Plugins > Video generation first.`)
+  if (!model || !source.ready) throw new Error(`Set the ${source.label} video model and address in the Video Generation plugin settings first.`)
   // Seedance and Wan deliver every result from a CDN link. Strict downloads
   // cannot pin that link through a proxy, so refuse before paying for a video
   // that could never be downloaded.
@@ -393,7 +393,7 @@ export async function prepareVideo(ctx: Context, config: Config, owner: string, 
   }
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const stored = await videoKey(ctx, source)
-  if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)
+  if (stored === undefined) throw new Error(`generate_video requires the ${source.label} API key; configure it in the Video Generation plugin settings.`)
   const frames = await readVideoFrames(ctx, args, source.provider, model, source.customProtocol)
   return videoRunner(ctx, config, owner, source, stored, model, args, frames)
 }
@@ -417,7 +417,7 @@ export async function resumeVideo(ctx: Context, config: Config, owner: string, i
   }
   if (!ctx.attachments.saveFileStream || !ctx.attachments.fileHostPath) throw new Error('Video generation needs DSH local file attachments')
   const key = await videoKey(ctx, source)
-  if (key === undefined) throw new Error(`Tracking this video requires the ${source.label} API key; configure it in Settings > Plugins > Video generation.`)
+  if (key === undefined) throw new Error(`Tracking this video requires the ${source.label} API key; configure it in the Video Generation plugin settings.`)
   return videoRunner(ctx, config, owner, source, key, head.model, {
     prompt: head.prompt, provider: head.provider, model: head.model,
     ...(head.channel ? { channel: head.channel } : {}), ...(head.size ? { size: head.size } : {}),

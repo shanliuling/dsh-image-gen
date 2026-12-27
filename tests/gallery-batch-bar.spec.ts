@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { shouldShowBatchBar, type BatchBarTab } from '../src/client/gallery-batch-bar.js'
 
-const tabs: BatchBarTab[] = ['gallery', 'favorites', 'studio', 'inspiration']
+const tabs: BatchBarTab[] = ['gallery', 'favorites', 'studio', 'canvas', 'inspiration', 'video-studio']
 
 describe('shouldShowBatchBar', () => {
   it('shows on the grid tabs when manage mode is on', () => {

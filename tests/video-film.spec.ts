@@ -124,6 +124,8 @@ describe('merging clips', () => {
     const clips = [clip(), clip()]
     await expect(mergeVideos(ctx, { id: randomUUID(), title: 'Story' }, 'chat', clips, new AbortController().signal))
       .rejects.toThrow(/Could not join the clips/)
+    await expect(mergeVideos(ctx, { id: randomUUID(), title: 'Story' }, 'chat', clips, new AbortController().signal, undefined, { mute: true }))
+      .rejects.toThrow(/matching H\.264 video dimensions and codec/)
     await expect(mergeVideos(ctx, { id: randomUUID(), title: 'Story' }, 'chat', [clip({ bytes: 200 * 1024 * 1024 }), clip({ bytes: 100 * 1024 * 1024 })], new AbortController().signal))
       .rejects.toThrow('Combined clips exceed 256 MB.')
   })

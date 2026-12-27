@@ -1,11 +1,12 @@
 import { createServer, type Server } from 'node:http'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BUNDLED_INSPIRATION_CATALOG, findInspirationCase, parseInspirationSnapshot, publicInspirationCatalog, searchInspirationCases } from '../src/inspiration.js'
-import { createInspirationRoute, drainCacheWrites } from '../src/inspiration-route.js'
+import { createInspirationRoute, drainCacheWrites, type InspirationRouteDeps } from '../src/inspiration-route.js'
+import { CHARACTER_REFERENCE_CATALOG } from '../src/character-reference.js'
 import { resolveActiveCatalog } from '../src/client/inspiration-view.js'
 
 describe('inspiration snapshot contract', () => {
@@ -54,13 +55,16 @@ describe('inspiration HTTP route', () => {
     server = undefined
   })
 
-  async function start(fetchMock?: typeof fetch): Promise<string> {
+  async function start(fetchMock?: typeof fetch, extraDeps: Omit<InspirationRouteDeps, 'fetch'> = {}): Promise<string> {
     // 每个测试用独立临时目录，避免磁盘缓存干扰断言
     tmpHome = mkdtempSync(join(tmpdir(), 'dsh-ig-test-'))
     process.env.USERPROFILE = tmpHome
     process.env.HOME = tmpHome
     process.env.DSH_HOME = join(tmpHome, '.dsh')
-    const route = createInspirationRoute(fetchMock === undefined ? {} : { fetch: fetchMock })
+    const route = createInspirationRoute({
+      ...(fetchMock === undefined ? {} : { fetch: fetchMock }),
+      ...extraDeps,
+    })
     server = createServer((req, res) => { void route(req, res) })
     await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
     const address = server.address() as AddressInfo
@@ -255,6 +259,159 @@ describe('inspiration HTTP route', () => {
     const cacheDir = join(tmpHome!, '.dsh', 'cache', 'dsh-image-gen', 'inspiration')
     const files = existsSync(cacheDir) ? readdirSync(cacheDir).filter(name => /\.(jpg|png|webp)$/i.test(name)) : []
     expect(files).toHaveLength(0)
+  })
+
+  it('evicts the least recently used cached image instead of FIFO write order', async () => {
+    const dummyImage = new Uint8Array(128).fill(7)
+    const upstream = vi.fn<typeof fetch>(async () => new Response(dummyImage, {
+      status: 200,
+      headers: { 'content-type': 'image/jpeg', 'content-length': '128' },
+    }))
+    const url = await start(upstream, { cacheMaxBytes: 300 })
+    const [a, b, c] = BUNDLED_INSPIRATION_CATALOG.sources[0]!.cases.slice(0, 3)
+
+    // Write A and B (256 bytes <= 300)
+    await fetch(`${url}/image/awesome-gpt-image-2/${a!.id}`, { headers: { origin: url } })
+    await drainCacheWrites()
+    await fetch(`${url}/image/awesome-gpt-image-2/${b!.id}`, { headers: { origin: url } })
+    await drainCacheWrites()
+    expect(upstream).toHaveBeenCalledTimes(2)
+
+    // Read A again -> promotes A to MRU, B becomes LRU
+    const hitA = await fetch(`${url}/image/awesome-gpt-image-2/${a!.id}`, { headers: { origin: url } })
+    expect(hitA.status).toBe(200)
+    expect(upstream).toHaveBeenCalledTimes(2)
+
+    // Write C (384 bytes > 300) -> must evict B and keep A & C
+    await fetch(`${url}/image/awesome-gpt-image-2/${c!.id}`, { headers: { origin: url } })
+    await drainCacheWrites()
+    expect(upstream).toHaveBeenCalledTimes(3)
+
+    // A stays cached; B must be refetched
+    const stillA = await fetch(`${url}/image/awesome-gpt-image-2/${a!.id}`, { headers: { origin: url } })
+    expect(stillA.status).toBe(200)
+    expect(upstream).toHaveBeenCalledTimes(3)
+
+    const refetchedB = await fetch(`${url}/image/awesome-gpt-image-2/${b!.id}`, { headers: { origin: url } })
+    expect(refetchedB.status).toBe(200)
+    expect(upstream).toHaveBeenCalledTimes(4)
+  })
+
+  it('hydrates pre-existing disk cache files and accounts for them during eviction', async () => {
+    tmpHome = mkdtempSync(join(tmpdir(), 'dsh-ig-test-'))
+    process.env.USERPROFILE = tmpHome
+    process.env.HOME = tmpHome
+    process.env.DSH_HOME = join(tmpHome, '.dsh')
+    const cacheDir = join(tmpHome, '.dsh', 'cache', 'dsh-image-gen', 'inspiration')
+    mkdirSync(cacheDir, { recursive: true })
+    const [a, b, c] = BUNDLED_INSPIRATION_CATALOG.sources[0]!.cases.slice(0, 3)
+    const fileA = join(cacheDir, `awesome-gpt-image-2_${a!.id}.jpg`)
+    const fileB = join(cacheDir, `awesome-gpt-image-2_${b!.id}.jpg`)
+    writeFileSync(fileA, new Uint8Array(128).fill(1))
+    writeFileSync(fileB, new Uint8Array(128).fill(2))
+    utimesSync(fileA, new Date(1_700_000_000_000), new Date(1_700_000_000_000))
+    utimesSync(fileB, new Date(1_700_000_005_000), new Date(1_700_000_005_000))
+
+    const upstream = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(128).fill(3), {
+      status: 200,
+      headers: { 'content-type': 'image/jpeg', 'content-length': '128' },
+    }))
+    const route = createInspirationRoute({ fetch: upstream, cacheMaxBytes: 300 })
+    server = createServer((req, res) => { void route(req, res) })
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+    const address = server.address() as AddressInfo
+    const url = `http://127.0.0.1:${String(address.port)}`
+
+    // Cold read A hits disk and promotes A ahead of B
+    const hitA = await fetch(`${url}/image/awesome-gpt-image-2/${a!.id}`, { headers: { origin: url } })
+    expect(hitA.status).toBe(200)
+    expect(upstream).not.toHaveBeenCalled()
+
+    // Writing C evicts B (pre-existing older-accessed file) instead of A
+    await fetch(`${url}/image/awesome-gpt-image-2/${c!.id}`, { headers: { origin: url } })
+    await drainCacheWrites()
+    expect(existsSync(fileA)).toBe(true)
+    expect(existsSync(fileB)).toBe(false)
+    expect(upstream).toHaveBeenCalledTimes(1)
+  })
+
+  it('trips host circuit breaker on repeated connection errors and recovers after TTL', async () => {
+    let clock = 1_000_000
+    let shouldFail = true
+    const upstream = vi.fn<typeof fetch>(async () => {
+      if (shouldFail) throw new TypeError('fetch failed')
+      return new Response(new Uint8Array(128).fill(9), {
+        status: 200,
+        headers: { 'content-type': 'image/webp', 'content-length': '128' },
+      })
+    })
+    const url = await start(upstream, {
+      hostFailureThreshold: 3,
+      hostFailureTtlMs: 60_000,
+      now: () => clock,
+    })
+    const charadbIds = CHARACTER_REFERENCE_CATALOG.items
+      .filter(item => item.kind === 'costume' && item.id.startsWith('charadb-'))
+      .slice(0, 4)
+      .map(item => item.id)
+    expect(charadbIds).toHaveLength(4)
+
+    for (const id of charadbIds.slice(0, 3)) {
+      const res = await fetch(`${url}/character/costume/${id}/thumbnail`, { headers: { origin: url } })
+      expect(res.status).toBe(502)
+    }
+    expect(upstream).toHaveBeenCalledTimes(3)
+
+    // 4th request fails fast without calling upstream while breaker is open
+    const fastFail = await fetch(`${url}/character/costume/${charadbIds[3]}/thumbnail`, { headers: { origin: url } })
+    expect(fastFail.status).toBe(502)
+    expect(upstream).toHaveBeenCalledTimes(3)
+
+    // After TTL elapses, a probe request succeeds and clears the breaker
+    clock += 60_001
+    shouldFail = false
+    const recovered = await fetch(`${url}/character/costume/${charadbIds[3]}/thumbnail`, { headers: { origin: url } })
+    expect(recovered.status).toBe(200)
+    expect(upstream).toHaveBeenCalledTimes(4)
+  })
+
+  it('skips a tripped primary mirror immediately without breaking on HTTP 503', async () => {
+    let clock = 2_000_000
+    const [first, second, third] = BUNDLED_INSPIRATION_CATALOG.sources[0]!.cases.slice(0, 3)
+
+    // Case 1: HTTP 503 does NOT trip host circuit breaker
+    const upstream503 = vi.fn<typeof fetch>(async input => {
+      if (String(input).startsWith('https://cdn.jsdelivr.net/')) return new Response(null, { status: 503 })
+      return new Response(new Uint8Array(128).fill(5), { status: 200, headers: { 'content-type': 'image/jpeg' } })
+    })
+    const url503 = await start(upstream503, { hostFailureThreshold: 1, hostFailureTtlMs: 60_000, now: () => clock })
+    expect((await fetch(`${url503}/image/awesome-gpt-image-2/${first!.id}`, { headers: { origin: url503 } })).status).toBe(200)
+    expect((await fetch(`${url503}/image/awesome-gpt-image-2/${second!.id}`, { headers: { origin: url503 } })).status).toBe(200)
+    const jsdelivr503Calls = upstream503.mock.calls.filter(([input]) => String(input).startsWith('https://cdn.jsdelivr.net/'))
+    expect(jsdelivr503Calls).toHaveLength(2)
+
+    await drainCacheWrites()
+    await new Promise<void>(resolve => server!.close(() => resolve()))
+    server = undefined
+    rmSync(tmpHome!, { recursive: true, force: true })
+    tmpHome = undefined
+
+    // Case 2: network error trips primary mirror and subsequent requests jump straight to fallback
+    const upstreamNet = vi.fn<typeof fetch>(async input => {
+      if (String(input).startsWith('https://cdn.jsdelivr.net/')) throw new TypeError('connect ETIMEDOUT')
+      return new Response(new Uint8Array(128).fill(6), { status: 200, headers: { 'content-type': 'image/jpeg' } })
+    })
+    const urlNet = await start(upstreamNet, { hostFailureThreshold: 1, hostFailureTtlMs: 60_000, now: () => clock })
+    expect((await fetch(`${urlNet}/image/awesome-gpt-image-2/${first!.id}`, { headers: { origin: urlNet } })).status).toBe(200)
+    expect((await fetch(`${urlNet}/image/awesome-gpt-image-2/${third!.id}`, { headers: { origin: urlNet } })).status).toBe(200)
+    const jsdelivrNetCalls = upstreamNet.mock.calls.filter(([input]) => String(input).startsWith('https://cdn.jsdelivr.net/'))
+    expect(jsdelivrNetCalls).toHaveLength(1)
+
+    // /cache/clear resets breaker so primary host is probed again immediately
+    await fetch(`${urlNet}/cache/clear`, { method: 'POST', headers: { origin: urlNet } })
+    expect((await fetch(`${urlNet}/image/awesome-gpt-image-2/${second!.id}`, { headers: { origin: urlNet } })).status).toBe(200)
+    const jsdelivrAfterClear = upstreamNet.mock.calls.filter(([input]) => String(input).startsWith('https://cdn.jsdelivr.net/'))
+    expect(jsdelivrAfterClear).toHaveLength(2)
   })
 })
 

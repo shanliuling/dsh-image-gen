@@ -16,6 +16,7 @@ import {
   Heart,
   ImagePlus,
   Info,
+  LayoutGrid,
   LoaderCircle,
   PanelLeft,
   PanelRight,
@@ -31,7 +32,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark } from '../shared.js'
+import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioTargetKey, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
@@ -41,12 +42,11 @@ import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.j
 import { studioT } from './studio-i18n.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonOutputOptions, initialComparisonProviders } from './multi-model-compare.js'
 import { WatermarkControl } from './watermark-control.js'
-import { clearStudioTlCanvases, StudioTlCanvas } from './tl/studio-tl-canvas.js'
-import type { CanvasEraseTarget } from './tl/canvas-erase.js'
-import { StudioCanvasGate, studioCanvasLicenseState } from './tl/studio-canvas-gate.js'
-import { pushTlLandings } from './tl/tl-canvas-bridge.js'
+import { autoLayoutStudioCanvases, clearStudioCanvases, StudioCanvas } from './canvas/studio-canvas.js'
+import type { CanvasEraseTarget } from './canvas/canvas-types.js'
+import { pushTlLandings, sendTlLanding } from './tl/tl-canvas-bridge.js'
 import { GalleryCanvasButton } from './tl/gallery-canvas-button.js'
-import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
+import { galleryLanding, startGalleryImageDrag } from './tl/gallery-image-transfer.js'
 import type { LocaleService } from './gallery-view.js'
 import {
   BatchCanvasItem,
@@ -104,6 +104,11 @@ export interface StudioWorkspaceProps {
   sessionIds?: readonly string[] | undefined
 }
 
+/** Determine whether a studio error message is actionable in plugin settings (missing key, login, base URL, or workflow). */
+export function isSettingsActionableError(message: string): boolean {
+  return /API\s*Key|尚未配置|未配置|未登录|插件设置|plugin settings|not configured|base URL|imported workflow/i.test(message)
+}
+
 export const StudioView: FC<{
   locale?: LocaleService | undefined
   /** Host credential-change notifier; re-reads provider sign-in state silently. */
@@ -114,11 +119,11 @@ export const StudioView: FC<{
   initialReference?: File | undefined
   /** Ordered reference images applied once on arrival (e.g. a character recipe). */
   initialReferences?: File[] | undefined
+  /** Unique session key isolating dual-mounted surfaces (main tab vs sidebar). */
+  sessionKey?: string | undefined
   /**
-   * Canvas surface opened first: 'preview' (single-image viewer, the default)
-   * or 'infinite' (the tldraw editor). The right-sidebar variant opens the
-   * infinite canvas directly - mirroring chat-generated images while the
-   * native conversation runs beside it is the point of the split.
+   * Canvas surface rendered by this workbench instance: 'preview' (single-image
+   * viewer, the default) or 'infinite' (the React Flow infinite canvas).
    */
   initialCanvasSurface?: 'preview' | 'infinite' | undefined
   /**
@@ -130,18 +135,19 @@ export const StudioView: FC<{
   onInitialPromptApplied?(): void
   onInitialReferenceApplied?(): void
   onInitialReferencesApplied?(): void
-  /** Nonce asking the workbench to open the infinite canvas once. */
-  openInfiniteCanvasRequest?: number | undefined
-  onOpenInfiniteCanvasApplied?(): void
   onOpenInspiration?(): void
-}> = ({ locale, credentialEvents, workspace, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, openInfiniteCanvasRequest, onOpenInfiniteCanvasApplied, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration }) => {
+  onOpenSettings?: (() => void) | undefined
+  onSendToVideo?: ((attachment: ImageAttachmentRef) => void) | undefined
+  onSendFramesToVideo?: ((attachments: ImageAttachmentRef[]) => void) | undefined
+  onOpenVideoInStudio?: ((asset: VideoAsset) => void) | undefined
+  onSendToStudioEdit?: ((file: File) => void) | undefined
+}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendFramesToVideo, onOpenVideoInStudio, onSendToStudioEdit }) => {
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [config, setConfig] = useState<StudioConfigResponse | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
   const [configError, setConfigError] = useState<string | null>(null)
   const [initialConfigSettled, setInitialConfigSettled] = useState(false)
-  // Retrying config must not unmount an open editor before its last edit is persisted.
-  const canvasLicenseState = studioCanvasLicenseState(config, !initialConfigSettled)
+  void initialConfigSettled
   const [items, setItems] = useState<GalleryItem[]>([])
   /** Which rail tab is showing: generation history or the favorites rail. */
   const [railTab, setRailTab] = useState<'recent' | 'favorites'>('recent')
@@ -182,7 +188,7 @@ export const StudioView: FC<{
   }), [])
   // The session outlives this component (#99): a generation keeps running when
   // the user switches views, and the results on screen come back on return.
-  const session = useMemo(() => studioSession(initialCanvasSurface ?? 'preview'), [initialCanvasSurface])
+  const session = useMemo(() => studioSession(sessionKey ?? initialCanvasSurface ?? 'preview'), [sessionKey, initialCanvasSurface])
   const sessionState = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const restoredView = useMemo(() => session.view(), [session])
   const restoredForm = useMemo(() => session.form(), [session])
@@ -260,11 +266,28 @@ export const StudioView: FC<{
   const dragStartRef = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null)
   const hasDraggedRef = useRef(false)
 
-  // Canvas surface: 'preview' keeps the single-image viewer (fake canvas),
-  // 'infinite' mounts the tldraw editor. Defaults to 'preview' so existing
-  // behaviour is untouched until the toggle is clicked; a caller may open the
-  // infinite canvas directly (the right-sidebar studio variant does).
-  const [canvasSurface, setCanvasSurface] = useState<'preview' | 'infinite'>(() => restoredView?.canvasSurface ?? initialCanvasSurface ?? 'preview')
+  // Canvas surface is fixed by the mounting tab ('studio' => 'preview',
+  // 'canvas' => 'infinite').
+  const canvasSurface: 'preview' | 'infinite' = initialCanvasSurface ?? 'preview'
+  const effectiveGenerateCollapsed = canvasSurface === 'infinite' || generateCollapsed
+  const [canvasProviderOpen, setCanvasProviderOpen] = useState(false)
+  const statusWrapRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!canvasProviderOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (statusWrapRef.current?.contains(event.target as Node)) return
+      setCanvasProviderOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setCanvasProviderOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [canvasProviderOpen])
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -274,12 +297,6 @@ export const StudioView: FC<{
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [showClearCanvasModal])
-  /** Generate-panel state from before the infinite canvas was opened, so the
-   *  panel is restored (not just forced open) when returning to preview. */
-  const generatePanelBeforeInfiniteRef = useRef(false)
-  /** Mirrors `canvasSurface` for async reads: a generation started on the
-   *  infinite canvas must land there even if the user flips back to preview
-   *  while the request is in flight. */
   const canvasSurfaceRef = useRef(canvasSurface)
   canvasSurfaceRef.current = canvasSurface
   /** One-time infinite-canvas entry hint, dismissed per-install (localStorage)
@@ -733,12 +750,13 @@ export const StudioView: FC<{
   const selectedGenerationQuality = activeProfile?.generationQualityOptions?.some(option => option.value === generationQuality) ? generationQuality : activeProfile?.defaultGenerationQuality ?? PROVIDER_DEFAULT_QUALITY
   const canvasEraseTarget = useMemo<CanvasEraseTarget | undefined>(() => {
     if (activeProfile === undefined) return undefined
+    const editModel = activeProfile.editModel ? studioModelForMode(activeProfile, 'edit') : requestModel
     return {
       profile: activeProfile,
       form: {
         provider,
         ...(channel === undefined ? {} : { channel }),
-        model: requestModel,
+        model: editModel,
         quality: selectedQuality,
         resolution: selectedResolution ?? resolution,
         generationQuality: selectedGenerationQuality,
@@ -776,6 +794,16 @@ export const StudioView: FC<{
     setWatermark(output.watermark)
     setError(null)
   }
+
+  // On the standalone infinite canvas, default to the first configured
+  // edit-capable channel so Erase / Redraw work without opening the Studio tab.
+  useEffect(() => {
+    if (canvasSurface !== 'infinite' || config === null || providerConfirmed) return
+    if (activeProfile !== undefined && activeProfile.configured && activeProfile.supportsEditing) return
+    const firstEditable = config.providers.find(p => p.configured && p.supportsEditing)
+    if (firstEditable === undefined) return
+    applyProvider(firstEditable, providerParamsRef.current[studioTargetKey(firstEditable.provider, firstEditable.channel)])
+  }, [canvasSurface, config, activeProfile, providerConfirmed])
 
   useEffect(() => {
     if (mode !== 'edit' || activeProfile === undefined || activeProfile.supportsEditing) return
@@ -828,6 +856,16 @@ export const StudioView: FC<{
   }
 
   const selectItem = (item: GalleryItem) => {
+    if (canvasSurface === 'infinite') {
+      sendTlLanding({ ...galleryLanding(item), focus: true })
+      flash(pickLocaleText(lang, {
+        zh: '已发送到画布',
+        en: 'Sent to canvas',
+        fr: 'Envoyé sur le canevas',
+        ru: 'Отправлено на холст',
+      }))
+      return
+    }
     showView({ selected: item, currentBatch: null, selectedBatchIds: [], batchKind: null })
     // No tab switch: the middle canvas shows the selection; the right panel
     // stays on whatever the user is working in (form or chat).
@@ -1015,18 +1053,6 @@ export const StudioView: FC<{
     setMode('edit')
     onInitialReferencesApplied?.()
   }, [initialReferences, onInitialReferencesApplied])
-
-  const appliedOpenInfiniteRef = useRef<number | undefined>(undefined)
-  useEffect(() => {
-    if (openInfiniteCanvasRequest === undefined || appliedOpenInfiniteRef.current === openInfiniteCanvasRequest) return
-    appliedOpenInfiniteRef.current = openInfiniteCanvasRequest
-    if (canvasSurface !== 'infinite') {
-      generatePanelBeforeInfiniteRef.current = generateCollapsed
-      setGenerateCollapsed(true)
-      setCanvasSurface('infinite')
-    }
-    onOpenInfiniteCanvasApplied?.()
-  }, [openInfiniteCanvasRequest, canvasSurface, generateCollapsed, onOpenInfiniteCanvasApplied])
 
   const removeReference = (id: string) => {
     const target = referencesRef.current.find(item => item.id === id)
@@ -1632,7 +1658,7 @@ export const StudioView: FC<{
 
   return (
     <section ref={workbenchRootRef} className="dsh-ig-workbench" aria-label={t('title')}>
-      <div className={`dsh-ig-workbench-grid ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} ${generateCollapsed ? 'is-generate-collapsed' : ''} ${railSlim && !sidebarCollapsed ? 'is-rail-slim' : ''}`}>
+      <div className={`dsh-ig-workbench-grid ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} ${effectiveGenerateCollapsed ? 'is-generate-collapsed' : ''} ${railSlim && !sidebarCollapsed ? 'is-rail-slim' : ''}`}>
         {!sidebarCollapsed && (
           <aside className="dsh-ig-recent-panel">
             <div className="dsh-ig-panel-title">
@@ -1792,74 +1818,130 @@ export const StudioView: FC<{
                   <span>{t('recent')}</span>
                 </button>
               )}
-              <div className="dsh-ig-status-badge-wrap">
-                <div className="dsh-ig-status-badge" title={configuredCount > 0
-                  ? (subscriptionSignedInCount > 0
-                      ? t('configuredSplit', { api: String(apiConfiguredCount), sub: String(subscriptionSignedInCount) })
-                      : t('configuredCount', { count: String(apiConfiguredCount) }))
-                  : t('unconfiguredStatus')}>
-                  <span className={`dsh-ig-status-dot ${configuredCount > 0 ? 'is-ready' : 'is-muted'}`} />
-                  <span className="dsh-ig-status-text">
-                    {configuredCount > 0
+              <div ref={statusWrapRef} className={`dsh-ig-status-badge-wrap${canvasSurface === 'infinite' ? ' is-click-only' : ''}${canvasSurface === 'infinite' && canvasProviderOpen ? ' is-open' : ''}`}>
+                {canvasSurface === 'infinite' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="dsh-ig-status-badge"
+                      aria-expanded={canvasProviderOpen}
+                      aria-haspopup="menu"
+                      title={pickLocaleText(lang, { zh: '选择擦除 / 局部重绘模型', en: 'Choose erase / redraw model' })}
+                      onClick={() => setCanvasProviderOpen(open => !open)}
+                    >
+                      <span className={`dsh-ig-status-dot ${activeProfile?.configured && activeProfile.supportsEditing ? 'is-ready' : 'is-muted'}`} />
+                      <span className="dsh-ig-status-text">
+                        {activeProfile && activeProfile.configured && activeProfile.supportsEditing
+                          ? studioProfileLabel(activeProfile, lang)
+                          : pickLocaleText(lang, { zh: '无可用编辑渠道', en: 'No edit channel' })}
+                      </span>
+                      <ChevronDown size={11} className="dsh-ig-status-arrow" />
+                    </button>
+                    {config !== null && (() => {
+                      const editableProviders = config.providers.filter(p => p.configured && p.supportsEditing)
+                      return (
+                        <div className="dsh-ig-status-popover is-canvas-picker" role="menu">
+                          <div className="dsh-ig-status-popover-title">
+                            <span>{pickLocaleText(lang, { zh: '擦除 / 重绘模型', en: 'Erase & Redraw Model' })}</span>
+                            {onOpenSettings !== undefined && (
+                              <button
+                                type="button"
+                                className="dsh-ig-status-config-link"
+                                onClick={() => {
+                                  setCanvasProviderOpen(false)
+                                  onOpenSettings()
+                                }}
+                              >
+                                {pickLocaleText(lang, { zh: '去配置模型', en: 'Configure' })}
+                              </button>
+                            )}
+                          </div>
+                          {editableProviders.length === 0 ? (
+                            <div className="dsh-ig-status-empty">
+                              {pickLocaleText(lang, { zh: '暂无已配置的可编辑模型', en: 'No configured editing models' })}
+                            </div>
+                          ) : (
+                            <ul className="dsh-ig-status-list">
+                              {editableProviders.map(p => {
+                                const key = studioTargetKey(p.provider, p.channel)
+                                const isActive = activeProfile !== undefined && studioTargetKey(activeProfile.provider, activeProfile.channel) === key
+                                const tagText = isActive
+                                  ? pickLocaleText(lang, { zh: '当前', en: 'Active' })
+                                  : isSubscriptionProvider(p.provider) ? t('subSignedIn') : t('configured')
+                                return (
+                                  <li key={key} className="is-picker-item">
+                                    <button
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={isActive}
+                                      className={`dsh-ig-status-item-btn is-configured${isActive ? ' is-active' : ''}`}
+                                      onClick={() => {
+                                        applyProvider(p, providerParamsRef.current[key])
+                                        setProviderConfirmed(true)
+                                        setCanvasProviderOpen(false)
+                                      }}
+                                    >
+                                      <div className="dsh-ig-status-item-name">
+                                        <strong>{studioProfileLabel(p, lang)}</strong>
+                                        <small>{studioModelForMode(p, 'edit')}</small>
+                                      </div>
+                                      <span className="dsh-ig-status-item-tag">{tagText}</span>
+                                    </button>
+                                  </li>
+                                )
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      )
+                    })()}
+                  </>
+                ) : (
+                  <>
+                    <div className="dsh-ig-status-badge" title={configuredCount > 0
                       ? (subscriptionSignedInCount > 0
                           ? t('configuredSplit', { api: String(apiConfiguredCount), sub: String(subscriptionSignedInCount) })
                           : t('configuredCount', { count: String(apiConfiguredCount) }))
-                      : t('unconfiguredStatus')}
-                  </span>
-                  <ChevronDown size={11} className="dsh-ig-status-arrow" />
-                </div>
-                {config !== null && (
-                  <div className="dsh-ig-status-popover">
-                    <div className="dsh-ig-status-popover-title">{t('providerStatus')}</div>
-                    <ul className="dsh-ig-status-list">
-                      {config.providers.map(p => (
-                        <li key={p.provider} className={p.configured ? 'is-configured' : 'is-missing'}>
-                          <div className="dsh-ig-status-item-name">
-                            <strong>{studioProfileLabel(p, lang)}</strong>
-                            <small>{studioModelForMode(p, mode)}</small>
-                          </div>
-                          <span className="dsh-ig-status-item-tag">
-                            {isSubscriptionProvider(p.provider)
-                              ? (p.configured ? t('subSignedIn') : t('subSignedOut'))
-                              : (p.configured ? t('configured') : t('unconfigured'))}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                      : t('unconfiguredStatus')}>
+                      <span className={`dsh-ig-status-dot ${configuredCount > 0 ? 'is-ready' : 'is-muted'}`} />
+                      <span className="dsh-ig-status-text">
+                        {configuredCount > 0
+                          ? (subscriptionSignedInCount > 0
+                              ? t('configuredSplit', { api: String(apiConfiguredCount), sub: String(subscriptionSignedInCount) })
+                              : t('configuredCount', { count: String(apiConfiguredCount) }))
+                          : t('unconfiguredStatus')}
+                      </span>
+                      <ChevronDown size={11} className="dsh-ig-status-arrow" />
+                    </div>
+                    {config !== null && (
+                      <div className="dsh-ig-status-popover">
+                        <div className="dsh-ig-status-popover-title">{t('providerStatus')}</div>
+                        <ul className="dsh-ig-status-list">
+                          {config.providers.map(p => (
+                            <li key={studioTargetKey(p.provider, p.channel)} className={p.configured ? 'is-configured' : 'is-missing'}>
+                              <div className="dsh-ig-status-item-name">
+                                <strong>{studioProfileLabel(p, lang)}</strong>
+                                <small>{studioModelForMode(p, mode)}</small>
+                              </div>
+                              <span className="dsh-ig-status-item-tag">
+                                {isSubscriptionProvider(p.provider)
+                                  ? (p.configured ? t('subSignedIn') : t('subSignedOut'))
+                                  : (p.configured ? t('configured') : t('unconfigured'))}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
             {/* Canvas-surface toggle sits centered so the entry point to the
              * infinite canvas reads at a glance in both surfaces. */}
             <div className="dsh-ig-canvas-toolbar-center">
-              <button
-                type="button"
-                className={canvasSurface === 'infinite' ? 'is-active' : ''}
-                onClick={() => {
-                  if (canvasSurface === 'infinite') {
-                    // Back to preview: restore the panel exactly as it was
-                    // before the canvas folded it.
-                    setGenerateCollapsed(generatePanelBeforeInfiniteRef.current)
-                    setCanvasSurface('preview')
-                    return
-                  }
-                  // Into the infinite canvas: fold the generate panel so the
-                  // surface gets the full width; reopening restores it.
-                  generatePanelBeforeInfiniteRef.current = generateCollapsed
-                  setGenerateCollapsed(true)
-                  setCanvasSurface('infinite')
-                }}
-                title={t('infiniteCanvas')}
-              >
-                <Frame size={14} />
-                <span>{t('infiniteCanvas')}</span>
-              </button>
-              {/* Preview-only view controls ride the center cluster too, so
-               * fit/zoom live beside the surface toggle instead of being
-               * buried among the right-side actions. */}
+              {/* Preview-only view controls sit centered now that Infinite Canvas is its own top-level tab. */}
               {canvasSurface === 'preview' && (<>
-                <span className="dsh-ig-toolbar-divider" />
                 <button type="button" className={fit ? 'is-active' : ''} onClick={resetFit}>{t('fit')} <ChevronDown size={13} /></button>
                 <button type="button" onClick={() => { setFit(false); setZoom(value => Math.max(25, value - 25)) }} title="Zoom out"><ZoomOut size={16} /></button>
                 <span className="dsh-ig-zoom-display">{fit ? 'AUTO' : `${Math.round(zoom)}%`}</span>
@@ -1868,9 +1950,18 @@ export const StudioView: FC<{
             </div>
             <div className="dsh-ig-canvas-toolbar-right">
               {canvasSurface === 'infinite' && (
-                <button type="button" onClick={() => setShowClearCanvasModal(true)} title={t('clearCanvas')}>
-                  <Trash2 size={14} /><span>{t('clearCanvas')}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => { autoLayoutStudioCanvases() }}
+                    title={pickLocaleText(lang, { zh: '自动整理排版 (L)', en: 'Auto layout (L)' })}
+                  >
+                    <LayoutGrid size={14} /><span>{pickLocaleText(lang, { zh: '整理排版', en: 'Auto layout' })}</span>
+                  </button>
+                  <button type="button" onClick={() => setShowClearCanvasModal(true)} title={t('clearCanvas')}>
+                    <Trash2 size={14} /><span>{t('clearCanvas')}</span>
+                  </button>
+                </>
               )}
               {canvasSurface === 'preview' && selected !== null && (
                 <button type="button" onClick={startNew} title={t('newGeneration')}>
@@ -1881,7 +1972,7 @@ export const StudioView: FC<{
               {canvasSurface === 'preview' && (
                 <button type="button" onClick={() => setLightboxOpen(true)} title={t('fullscreen')} disabled={selected === null}><Expand size={16} /></button>
               )}
-              {generateCollapsed && (
+              {canvasSurface === 'preview' && generateCollapsed && (
                 <button
                   type="button"
                   onClick={() => { setGenerateCollapsed(false) }}
@@ -1903,9 +1994,20 @@ export const StudioView: FC<{
             </div>
           )}
           {canvasSurface === 'infinite' ? (
-            <StudioCanvasGate state={canvasLicenseState} loadingLabel={t('canvasLoading')}>
-              <StudioTlCanvas lang={lang} licenseKey={config?.tldrawLicenseKey} editTarget={canvasEraseTarget} />
-            </StudioCanvasGate>
+            <StudioCanvas
+              lang={lang}
+              editTarget={canvasEraseTarget}
+              studioConfig={config}
+              workspaceId={workspace?.workspaceId}
+              workspaceReady={workspace?.workspaceId !== undefined || !configLoading}
+              workspacePath={workspace?.path}
+              onSendToVideo={onSendToVideo}
+              onSendFramesToVideo={onSendFramesToVideo}
+              onOpenVideoInStudio={onOpenVideoInStudio}
+              onSendToStudioEdit={onSendToStudioEdit}
+              onOpenSettings={onOpenSettings}
+              onToast={flash}
+            />
           ) : (
           <div
             className={`dsh-ig-canvas ${isDragging ? 'is-dragging' : ''}`}
@@ -2043,7 +2145,7 @@ export const StudioView: FC<{
           </>}
         </main>
 
-        {!generateCollapsed && (
+        {canvasSurface === 'preview' && !generateCollapsed && (
         <aside className="dsh-ig-generate-panel">
           <div className="dsh-ig-panel-title">
             <span>{t('generatePanel')}</span>
@@ -2216,10 +2318,28 @@ export const StudioView: FC<{
                 <div className="dsh-ig-field"><label>{t('count')}</label><div className="dsh-ig-count-row">{[1, 2, 3, 4].map(option => <button key={option} type="button" className={`dsh-ig-count-pill ${count === option ? 'is-active' : ''}`} disabled={useGif && option !== 1} onClick={() => setCount(option)}>{t('countUnit', { n: String(option) })}</button>)}</div></div>
               </>}
             </>}
-            {configuredCount === 0 && config !== null && <div className="dsh-ig-inline-note">{t('noProvider')}</div>}
-            {error !== null && <div className="dsh-ig-form-error">{error}</div>}
+            {configuredCount === 0 && config !== null && (
+              <div className={onOpenSettings !== undefined ? 'dsh-ig-inline-note dsh-ig-inline-note-actionable' : 'dsh-ig-inline-note'}>
+                <span>{t('noProvider')}</span>
+                {onOpenSettings !== undefined && (
+                  <button type="button" className="dsh-ig-inline-note-action" onClick={onOpenSettings}>
+                    {pickLocaleText(lang, { zh: '去配置', en: 'Open Settings', fr: 'Configurer', ru: 'Настроить' })}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="dsh-ig-generate-dock">
+            {error !== null && (
+              <div className="dsh-ig-form-error" role="alert">
+                <span className="dsh-ig-form-error-text">{error}</span>
+                {onOpenSettings !== undefined && isSettingsActionableError(error) && (
+                  <button type="button" className="dsh-ig-form-error-action" onClick={onOpenSettings}>
+                    {pickLocaleText(lang, { zh: '去配置', en: 'Open Settings', fr: 'Configurer', ru: 'Настроить' })}
+                  </button>
+                )}
+              </div>
+            )}
             {isGenerating ? (
               <button type="button" className="dsh-ig-generate-button is-cancel" onClick={cancelGeneration}>
                 <LoaderCircle className="dsh-ig-spin" size={17} />
@@ -2379,7 +2499,7 @@ export const StudioView: FC<{
               <button autoFocus type="button" className="dsh-ig-workbench-modal-cancel" onClick={() => setShowClearCanvasModal(false)}>{t('cancel')}</button>
               <button type="button" className="dsh-ig-workbench-modal-danger" onClick={() => {
                 try {
-                  if (!clearStudioTlCanvases()) { flash(t('loading')); return }
+                  if (!clearStudioCanvases(workspace?.workspaceId)) { flash(t('loading')); return }
                   setShowClearCanvasModal(false)
                   flash(t('canvasCleared'))
                 } catch (error) {
@@ -2420,7 +2540,7 @@ export const StudioView: FC<{
       )}
 
       {/* Unified Floating Toast */}
-      {notice !== null && <div className="dsh-ig-workbench-toast">{notice}</div>}
+      {notice !== null && <div className={`dsh-ig-workbench-toast${canvasSurface === 'infinite' ? ' is-canvas' : ''}`}>{notice}</div>}
     </section>
   )
 }

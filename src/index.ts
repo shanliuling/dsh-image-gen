@@ -11,9 +11,11 @@ import { providerTransport } from './provider-transport.js'
 import { withGenerationTimeout } from './generation-timeout.js'
 import { requireApiKey, resolveApiKey } from './credentials.js'
 import { CanvasMirror } from './canvas-state.js'
+import { CanvasMutationQueue } from './canvas-mutations.js'
+import { serveCanvasMutations } from './canvas-mutations-route.js'
 import { serveCanvasState } from './canvas-state-route.js'
 import { serveCanvasAsset } from './canvas-asset-route.js'
-import { CANVAS_ASSET_ROUTE } from './shared.js'
+import { CANVAS_ASSET_ROUTE, CANVAS_MUTATIONS_ROUTE } from './shared.js'
 import { registerCanvasTools, resolveCanvasSelectionReferences } from './canvas-tools.js'
 import { editComfyUIImage, generateComfyUIImage } from './comfyui.js'
 import { assertImageCount, comfyUIRequestedSize, comfyUIWorkflowSlots, COMFYUI_DEFAULT_SIZE, type ComfyUISize } from './comfyui-workflow.js'
@@ -67,7 +69,7 @@ export { IMPORT_ROUTE } from './shared.js'
 export { STUDIO_ROUTE } from './shared.js'
 export { INSPIRATION_ROUTE } from './shared.js'
 export { TEST_CONNECTION_ROUTE } from './shared.js'
-export { CANVAS_STATE_ROUTE } from './shared.js'
+export { CANVAS_STATE_ROUTE, CANVAS_MUTATIONS_ROUTE } from './shared.js'
 
 export const name = 'dsh-image-gen'
 export const inject = ['tools', 'attachments', 'credentials']
@@ -218,7 +220,7 @@ const gifToolParameters = {
 /** The same GIF parameters on edit_image, which animates the reference images. */
 const editGifToolParameters = {
   ...gifToolParameters,
-  output_format: { type: 'string', enum: ['png', 'gif'], description: 'Optional. Omit (or use png) for an ordinary still edit. gif is only for provider=openai or openai-compat and only when the user asks for an animation; gif animates the reference images into a looping animation, for example a sticker of the same character in motion. Omit size unless the user asks for exact dimensions: all frames are tiled into one sheet whose longest edge must stay at or below 3840 px. Many OpenAI-compatible relays do not implement image edits; if the relay rejects the edit or returns a still image, tell the user instead of retrying or assembling frames yourself.' },
+  output_format: { type: 'string', enum: ['png', 'gif'], description: 'Optional. Omit (or use png) for an ordinary still edit. Use gif only when the user asks for an animation, with provider=openai, openai-compat, or chatgpt-sub (where available); gif animates the reference images into a looping animation, for example a sticker of the same character in motion. For chatgpt-sub, omit both size and aspect_ratio to let the provider choose the frame size. Omit size unless the user asks for exact dimensions: all frames are tiled into one sheet whose longest edge must stay at or below 3840 px. Many OpenAI-compatible relays do not implement image edits; if the relay rejects the edit or returns a still image, tell the user instead of retrying or assembling frames yourself.' },
 } as const
 
 /** Output schema node for GeneratedValue.animation; every object node must state additionalProperties. */
@@ -278,6 +280,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   // route, read by the canvas tools, the edit_image canvas_selection source,
   // and the system-prompt context. Session-scratch, never persisted.
   const canvasMirror = new CanvasMirror()
+  // Host-to-browser mutation queue for Agent canvas orchestration. Also
+  // session-scratch: pending batches drop immediately on client disconnect.
+  const canvasMutations = new CanvasMutationQueue()
   // Subscription image accounts: login flows, blob storage, refresh, and the
   // vendor wire calls. One instance per application; tokens stay host-side.
   const subscriptionManager = new SubscriptionManager(ctx, provider => providerTransport(current().providerProxies, provider)?.fetch ?? fetch)
@@ -500,8 +505,17 @@ export function apply(ctx: Context, config: Config = {}): void {
         // Base64 inflates the PNG by ~4/3; the slack covers the JSON envelope.
         maxBodyBytes: Math.ceil(ctx.attachments.imageLimits.maxImageBytes * 1.4) + 256 * 1024,
         maxImageBytes: ctx.attachments.imageLimits.maxImageBytes,
+        onDisconnect: clientInstance => canvasMutations.dropClient(clientInstance),
       }),
     }), 'dsh-image-gen: canvas state route')
+    webCtx.effect(() => register({
+      kind: 'exact', path: CANVAS_MUTATIONS_ROUTE,
+      handler: (req, res) => serveCanvasMutations(req, res, {
+        mirror: canvasMirror,
+        queue: canvasMutations,
+        maxBodyBytes: 128 * 1024,
+      }),
+    }), 'dsh-image-gen: canvas mutations route')
     webCtx.effect(() => register({
       kind: 'exact', path: CANVAS_ASSET_ROUTE,
       handler: (req, res) => serveCanvasAsset(req, res, {
@@ -569,6 +583,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     // model actually views it. The content-addressed store dedupes repeat
     // views, and dead screenshots never reach the disk.
     persistSelectionImage: image => ctx.attachments.saveImage({ data: image.data, mediaType: image.mediaType, name: 'canvas-selection' }),
+    mutations: canvasMutations,
+    resolveWorkspaceId: async cwd => {
+      if (cwd === undefined || cwd.length === 0) return undefined
+      const workspaces = await getDshWorkspacesFull().catch(() => [])
+      const normalized = cwd.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase()
+      return workspaces.find(ws => ws.path.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase() === normalized)?.workspaceId
+    },
   })
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
@@ -913,8 +934,16 @@ export function apply(ctx: Context, config: Config = {}): void {
       const requestConfig = configForToolCall(current(), providerOverrideOf(cleaned.provider), cleaned.channel)
       const active = resolveProvider(withProviderOverrides(requestConfig, providerOverrideOf(cleaned.provider), cleaned.model, 'edit'))
       const transport = providerTransport(requestConfig.providerProxies, active.provider)
+      // Only Codex edits opt in. Capture explicit frame controls before removing
+      // the placeholder fields models also send with ordinary subscription edits.
+      const editGif = active.provider === 'chatgpt-sub' && cleaned.output_format === 'gif'
+        ? gifRequestFields({ outputFormat: cleaned.output_format, frameCount: cleaned.frame_count, frameDurationMs: cleaned.frame_duration_ms })
+        : undefined
       const args = dropForeignOutputFields(cleaned, active.provider)
-      assertGifProvider(args, active.provider)
+      if (!editGif) assertGifProvider(args, active.provider)
+      // Matching size/ratio pairs normally become a preset. Check the actual
+      // frame dimensions before that conversion can hide an invalid size.
+      if (editGif && args.size !== undefined) validateGifFrameSize(args.size)
       if (args.background !== undefined) {
         if (args.background !== 'auto' && args.background !== 'opaque' && args.background !== 'transparent') throw new Error('background must be "auto", "opaque" or "transparent"')
         if (active.provider !== 'openai' && active.provider !== 'openai-compat') throw new Error('background is only supported with provider=openai or openai-compat')
@@ -971,11 +1000,17 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (active.provider === 'chatgpt-sub' || active.provider === 'grok-sub' || active.provider === 'google-sub') {
         if (sourceImages.length === 0) throw new Error('edit_image requires a reference image')
         const subscriptionParams = subscriptionToolParameters(active.provider, { ...(args.size !== undefined ? { size: args.size } : {}), ...(args.aspect_ratio !== undefined ? { aspectRatio: args.aspect_ratio } : {}), ...(args.image_size !== undefined ? { imageSize: args.image_size } : {}) })
+        if (editGif) {
+          // Keep the ratio conflict check above, but send the exact frame size when supplied.
+          if (args.size !== undefined) subscriptionParams.size = args.size
+          else if (subscriptionParams.size !== undefined) validateGifFrameSize(subscriptionParams.size)
+        }
         const generated = await generateSubscriptionImage({
           manager: subscriptionManager,
           provider: active.provider,
           prompt: args.prompt,
           sourceImages,
+          ...(editGif && { editGif }),
           ...subscriptionParams,
           maxBytes: ctx.attachments.imageLimits.maxImageBytes,
           signal: exec.signal,

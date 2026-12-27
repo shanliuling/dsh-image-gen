@@ -100,7 +100,7 @@ function selectConfiguredSource(config: Config, provider?: VideoProvider, channe
     if (!source) throw new Error('The selected video source is no longer configured. Choose another in the chat video menu.')
     return source
   }
-  const missing = 'Set a video model in Settings > Plugins > Video generation first.'
+  const missing = 'Set a video model in the Video Generation plugin settings first.'
   if (provider && provider !== 'openai-compat') {
     if (channel) throw new Error('channel is only valid with provider=openai-compat')
     const source = sources.find(entry => entry.provider === provider)

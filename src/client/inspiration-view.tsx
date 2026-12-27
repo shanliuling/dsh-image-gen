@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FC } from 'react'
-import { AlertTriangle, Check, Clipboard, ExternalLink, ImageIcon, ImagePlus, LoaderCircle, Maximize2, Search, Shuffle, Sparkles, Star, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, Clipboard, ExternalLink, Frame, ImageIcon, ImagePlus, LoaderCircle, Maximize2, Search, Shuffle, Sparkles, Star, Trash2, X } from 'lucide-react'
 import { INSPIRATION_ROUTE } from '../shared.js'
 import { type InspirationCase, type InspirationCatalog, type InspirationSource } from '../inspiration.js'
 import { clearInspirationImageCache, evictInspirationImage, fetchInspirationImage } from './inspiration-image-cache.js'
@@ -118,6 +118,7 @@ const COPY = {
     search: '搜索案例、Prompt、风格…', results: '找到 {count} 个案例', noResults: '没有匹配的素材，换个关键词或筛选条件试试。',
     selectHint: '选择一张素材，查看完整 Prompt 并带回工作台。', prompt: '完整 Prompt', copy: '复制 Prompt', copied: '已复制', use: '使用这个 Prompt', source: '查看原来源',
     useReference: '提示词 + 参考图', referenceLoading: '获取参考图中…', referenceFailed: '参考图获取失败，请重试',
+    sendToCanvas: '发到画布（风格卡 + 生图）', sendToCanvasLoading: '准备画布素材中…',
     loading: '正在读取素材库…', loadFailed: '素材库读取失败，请稍后重试。', copyFailed: '复制失败', retry: '重新加载', imageFailed: '图片暂时无法读取', featured: '精选', updated: '素材已更新（{count} 条）', updateFailed: '更新失败，仍在使用当前内置素材。',
     allLoaded: '已展示全部 {count} 个案例', onlyFavorites: '仅看收藏', noFavorites: '暂无收藏的灵感案例，浏览时点击星标即可收藏。',
     favorite: '收藏', favorited: '已收藏', zoomHint: '点击放大查看', close: '关闭',
@@ -125,7 +126,7 @@ const COPY = {
     composeHint: '五个维度自由拼接封面 Prompt，数据源自宝玉封图 skill（JimLiu/baoyu-skills，MIT）。',
     composeType: '类型', composePalette: '色板', composeRendering: '渲染', composeText: '文字', composeMood: '情绪',
     composeTitleLabel: '标题文字', composeTitlePlaceholder: '输入封面标题（文字层级含标题时必填）', composeTitleRequired: '该文字层级需要先填写标题。',
-    composeRandomize: '随机组合', composeUse: '用此 Prompt 去生成', composeCombos: '共 {count} 种组合', composePreview: '拼接结果预览',
+    composeRandomize: '随机组合', composeUse: '用此 Prompt 去生成', composeSendToCanvas: '发到画布', composeCombos: '共 {count} 种组合', composePreview: '拼接结果预览',
   },
   en: {
     kicker: 'Prompt inspiration', title: 'Inspiration', subtitle: 'Explore public examples, then bring a prompt back to Studio to make it your own.',
@@ -135,6 +136,7 @@ const COPY = {
     search: 'Search examples, prompts, styles…', results: '{count} examples', noResults: 'No matching examples. Try another keyword or filter.',
     selectHint: 'Choose an example to read its full prompt and use it in Studio.', prompt: 'Full prompt', copy: 'Copy prompt', copied: 'Copied', use: 'Use this prompt', source: 'View source',
     useReference: 'Prompt + reference', referenceLoading: 'Fetching image…', referenceFailed: 'Failed to load the reference image',
+    sendToCanvas: 'Send to canvas (Style + Draft)', sendToCanvasLoading: 'Preparing for canvas…',
     loading: 'Loading inspiration…', loadFailed: 'Could not load the inspiration library.', copyFailed: 'Failed to copy', retry: 'Retry', imageFailed: 'Image is temporarily unavailable', featured: 'Featured', updated: 'Updated ({count} examples)', updateFailed: 'Update failed. The current bundled library is still available.',
     allLoaded: 'All {count} examples displayed', onlyFavorites: 'Favorites only', noFavorites: 'No favorited examples yet. Click the star icon on any card to save.',
     favorite: 'Favorite', favorited: 'Favorited', zoomHint: 'Click to zoom in', close: 'Close',
@@ -142,7 +144,7 @@ const COPY = {
     composeHint: 'Stitch a cover prompt from five dimensions, based on the baoyu cover-image skill (JimLiu/baoyu-skills, MIT).',
     composeType: 'Type', composePalette: 'Palette', composeRendering: 'Rendering', composeText: 'Text', composeMood: 'Mood',
     composeTitleLabel: 'Title text', composeTitlePlaceholder: 'Cover title (required when the text level includes a title)', composeTitleRequired: 'This text level needs a title first.',
-    composeRandomize: 'Randomize', composeUse: 'Generate with this prompt', composeCombos: '{count} combinations', composePreview: 'Composed prompt preview',
+    composeRandomize: 'Randomize', composeUse: 'Generate with this prompt', composeSendToCanvas: 'Send to canvas', composeCombos: '{count} combinations', composePreview: 'Composed prompt preview',
   },
 } as const
 
@@ -152,11 +154,12 @@ export const InspirationView: FC<{
   locale?: LocaleService | undefined
   onUsePrompt(prompt: string): void
   onUseReference?: ((file: File, prompt: string) => void) | undefined
+  onSendToCanvas?: ((item: { id: string; title: string; prompt: string; file?: File | undefined; asStyleCard?: boolean | undefined }) => void) | undefined
   characterRecipe?: CharacterRecipeSelection | undefined
   onCharacterRecipeChange?(selection: CharacterRecipeSelection): void
   onUseCharacterRecipe?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
   onUseCharacterRecipeToSession?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
-}> = ({ locale, onUsePrompt, onUseReference, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe, onUseCharacterRecipeToSession }) => {
+}> = ({ locale, onUsePrompt, onUseReference, onSendToCanvas, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe, onUseCharacterRecipeToSession }) => {
   const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
   const [activeSourceId, setActiveSourceId] = useState('')
@@ -287,6 +290,28 @@ export const InspirationView: FC<{
     } finally {
       setReferenceBusy(false)
     }
+  }
+
+  const sendSelectedToCanvas = async () => {
+    if (selected === null || source === null || onSendToCanvas === undefined) return
+    setReferenceBusy(true)
+    let file: File | undefined
+    try {
+      const blob = await fetchInspirationImage(source.id, selected.id, source.imageRevision ?? source.version)
+      const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png'
+      file = new File([blob], `inspiration-${selected.id}.${ext}`, { type: blob.type.startsWith('image/') ? blob.type : 'image/webp' })
+    } catch {
+      // Best-effort: still land the inspiration prompt as a style card if image fetch fails.
+    } finally {
+      setReferenceBusy(false)
+    }
+    onSendToCanvas({
+      id: `${source.id}:${selected.id}`,
+      title: selected.title || selected.id,
+      prompt: selected.prompt,
+      ...(file !== undefined ? { file } : {}),
+      asStyleCard: true,
+    })
   }
 
   const matchingCases = useMemo(() => {
@@ -523,6 +548,7 @@ export const InspirationView: FC<{
           selection={baoyuSelection}
           onChange={setBaoyuSelection}
           onUsePrompt={onUsePrompt}
+          onSendToCanvas={onSendToCanvas}
         />
       ) : characterActive && onCharacterRecipeChange !== undefined && onUseCharacterRecipe !== undefined ? (
         <CharacterReferenceView
@@ -680,6 +706,11 @@ export const InspirationView: FC<{
                       <ImagePlus size={14} />{referenceBusy ? t('referenceLoading') : t('useReference')}
                     </button>
                   ) : null}
+                  {onSendToCanvas !== undefined ? (
+                    <button type="button" className="dsh-ig-inspiration-use is-secondary" disabled={referenceBusy} onClick={() => { void sendSelectedToCanvas() }}>
+                      <Frame size={14} />{referenceBusy ? t('sendToCanvasLoading') : t('sendToCanvas')}
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </>
@@ -748,7 +779,8 @@ const BaoyuComposerPanel: FC<{
   selection: BaoyuSelection
   onChange(next: BaoyuSelection): void
   onUsePrompt(prompt: string): void
-}> = ({ language, selection, onChange, onUsePrompt }) => {
+  onSendToCanvas?: ((item: { id: string; title: string; prompt: string; asStyleCard?: boolean | undefined }) => void) | undefined
+}> = ({ language, selection, onChange, onUsePrompt, onSendToCanvas }) => {
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
   const tr = (key: CopyKey, params?: Record<string, string>): string => {
@@ -855,6 +887,22 @@ const BaoyuComposerPanel: FC<{
           <Sparkles size={13} />
           <span>{tr('composeUse')}</span>
         </button>
+        {onSendToCanvas !== undefined ? (
+          <button
+            type="button"
+            className="dsh-ig-baoyu-btn"
+            disabled={prompt === ''}
+            onClick={() => onSendToCanvas({
+              id: `baoyu-${Date.now()}`,
+              title: language === 'zh' ? '宝玉维度组合' : 'Baoyu prompt',
+              prompt,
+              asStyleCard: false,
+            })}
+          >
+            <Frame size={13} />
+            <span>{tr('composeSendToCanvas')}</span>
+          </button>
+        ) : null}
         {copyFailed ? <span className="dsh-ig-baoyu-required">{tr('copyFailed')}</span> : null}
       </div>
       {prompt !== '' ? (

@@ -30,6 +30,7 @@ import {
 } from '../src/client/conversation-image-revisions.js'
 import { imageVersionKey } from '../src/client/image-result-node.js'
 import { buildComparisonTargets, comparisonOptionUnion, initialComparisonProviders } from '../src/client/multi-model-compare.js'
+import { isSettingsActionableError } from '../src/client/studio-view.js'
 
 describe('multi-model comparison planning', () => {
   const profiles = [
@@ -353,14 +354,9 @@ describe('subscription workbench profiles', () => {
 })
 
 describe('workbench configuration projection', () => {
-  it('exposes a trimmed tldraw license key to the browser workbench', async () => {
-    const config = await describeStudio(studioCtx(), { tldrawLicenseKey: '  tldraw-abc123  ' })
-    expect(config.tldrawLicenseKey).toBe('tldraw-abc123')
-  })
-
-  it('omits the tldraw license key when unset or blank', async () => {
+  it('omits deprecated tldraw license keys from workbench projection', async () => {
+    expect(await describeStudio(studioCtx(), { tldrawLicenseKey: '  tldraw-abc123  ' })).not.toHaveProperty('tldrawLicenseKey')
     expect(await describeStudio(studioCtx(), {})).not.toHaveProperty('tldrawLicenseKey')
-    expect(await describeStudio(studioCtx(), { tldrawLicenseKey: '   ' })).not.toHaveProperty('tldrawLicenseKey')
   })
 })
 
@@ -707,6 +703,15 @@ describe('conversation and gallery image regeneration', () => {
     }, 'another version', { ratio: '16:9', quality: 'hd' })).toMatchObject({
       provider: 'google-sub', ratio: '16:9', quality: 'hd',
     })
+  })
+
+  it('allows subscription stills but limits animated regeneration to Studio GIF providers', () => {
+    for (const provider of ['chatgpt-sub', 'google-sub', 'grok-sub']) {
+      expect(canRegenerateProvider(provider, false)).toBe(true)
+      expect(canRegenerateProvider(provider, true)).toBe(false)
+    }
+    expect(canRegenerateProvider('openai', true)).toBe(true)
+    expect(canRegenerateProvider('openai-compat', true)).toBe(true)
   })
 
   it('rejects providers not supported by the API workbench', () => {
@@ -1210,7 +1215,7 @@ describe('generateFromStudio multi-image execution', () => {
         quality: '2K',
       },
       new AbortController().signal,
-    )).rejects.toThrow('Seedream 尚未配置 API Key，请先到 设置 > 插件 > 图像生成 配置')
+    )).rejects.toThrow('Seedream 尚未配置 API Key，请先在「图像生成」插件设置中配置')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -1988,5 +1993,22 @@ describe('workbench GIF output and originals', () => {
     dirs.push(dir)
     const result = await generateFromStudio(ctx, { ...relay, vaultDir: dir }, { ...request, mode: 'edit', output: { format: 'gif' }, references: [{ mediaType: 'image/png', data: TINY_PNG }] }, signal)
     expect(result.original).toEqual({ key: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.byteLength, mediaType: 'image/gif' })
+  })
+})
+
+describe('isSettingsActionableError', () => {
+  it('flags missing key, login, base URL, workflow, and unconfigured errors', () => {
+    expect(isSettingsActionableError('xAI Grok 尚未配置 API Key，请先在「图像生成」插件设置中配置')).toBe(true)
+    expect(isSettingsActionableError('generate_image requires the Google Gemini API key; configure it in the Image Generation plugin settings.')).toBe(true)
+    expect(isSettingsActionableError('Grok 订阅 未登录：请先在「图像生成」插件设置的订阅区完成登录')).toBe(true)
+    expect(isSettingsActionableError('OpenAI 兼容 provider requires a base URL; set it in the Image Generation plugin settings.')).toBe(true)
+    expect(isSettingsActionableError('ComfyUI image generation requires an imported workflow; import one in the Image Generation plugin settings.')).toBe(true)
+    expect(isSettingsActionableError('This provider is not configured. Add its API key in Settings first.')).toBe(true)
+  })
+
+  it('ignores non-settings errors', () => {
+    expect(isSettingsActionableError('请输入提示词')).toBe(false)
+    expect(isSettingsActionableError('请求失败（HTTP 500）')).toBe(false)
+    expect(isSettingsActionableError('生成失败')).toBe(false)
   })
 })

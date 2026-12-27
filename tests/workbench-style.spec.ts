@@ -7,12 +7,9 @@ import { PLUGIN_STYLE } from '../src/client/plugin-style.js'
 import { STUDIO_STYLE } from '../src/client/studio-style.js'
 
 describe('workbench styles (#130)', () => {
-  it('keeps the reduced-motion override off the tldraw canvas', () => {
-    // tldraw moves one shared tooltip anchor between buttons; with its
-    // transitions flattened the tooltip stayed at stale coordinates, often
-    // the window's top-left corner.
+  it('keeps the reduced-motion override off the canvas', () => {
     const rule = /@media\(prefers-reduced-motion:reduce\)\{([^{]+)\{/.exec(STUDIO_STYLE)?.[1]
-    expect(rule).toBe('.dsh-ig-workbench :not(.dsh-ig-tl-canvas,.dsh-ig-tl-canvas *)')
+    expect(rule).toBe('.dsh-ig-workbench :not(.dsh-ig-rf-canvas,.dsh-ig-rf-canvas *)')
   })
 
   it('never wraps a canvas toolbar label, and hides labels in a compact column', () => {
@@ -33,5 +30,9 @@ describe('workbench styles (#130)', () => {
 
   it('stops only the erase spinner under reduced motion', () => {
     expect(STUDIO_STYLE).toContain('@media(prefers-reduced-motion:reduce){.dsh-ig-canvas-erase-spinner{animation:none}}')
+  })
+
+  it('fits slim rail thumbnails inside the narrow column without clipping', () => {
+    expect(STUDIO_STYLE).toContain('.dsh-ig-workbench-grid.is-rail-slim .dsh-ig-recent-scroll{padding:6px;grid-template-columns:minmax(0,1fr);gap:6px;scrollbar-width:thin}')
   })
 })
