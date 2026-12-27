@@ -43,7 +43,7 @@ export function studioComfyUIWorkflows(config: Config): StudioWorkflowInfo[] {
   return resolveComfyUIWorkflows(config).flatMap(entry => {
     try {
       const slots = comfyUIWorkflowSlots(entry.json)
-      return [{ name: entry.name, images: slots.images, size: slots.size }]
+      return [{ name: entry.name, images: slots.images, size: slots.size, seed: slots.seed }]
     } catch {
       return []
     }
@@ -137,6 +137,7 @@ export function assertComfyUIStudioRequest(profile: StudioProviderProfile, input
   if (input.output !== undefined) throw new Error('该 Provider 不支持 GIF 输出参数')
   if (input.resolution !== undefined || input.generationQuality !== undefined) throw new Error('该 Provider 不支持独立的 OpenAI 输出参数')
   if (input.watermark !== undefined && input.watermark !== 'default') throw new Error('该渠道尚未确认当前操作的水印控制，请刷新工作台')
+  if (input.seed !== undefined && workflow.seed === false) throw new Error(`ComfyUI 工作流「${workflow.name}」没有 {{seed}} 占位符，无法固定种子`)
   if (input.seed !== undefined && (input.count ?? 1) > 1) throw new Error('固定种子重跑仅支持一次生成 1 张')
   if (input.mode === 'edit') {
     const given = (input.references ?? (input.reference ? [input.reference] : [])).length
@@ -199,7 +200,8 @@ export async function generateComfyUIFromStudio(
       name: count > 1 ? `studio-image-${index + 1}` : 'studio-image',
     })
     const original = await keepGeneratedOriginal(vaultConfigOf(config), generated, attachment, undefined, message => { ctx.logger.warn(message) })
-    return { attachment, output, seed: generated.seed, ...(original === undefined ? {} : { original }) }
+    // A workflow without {{seed}} never used the random seed, so reporting it would offer a re-run that changes nothing.
+    return { attachment, output, ...(info.seed === false ? {} : { seed: generated.seed }), ...(original === undefined ? {} : { original }) }
   }
 
   const successes: StudioGeneratedItem[] = []
@@ -220,7 +222,7 @@ export async function generateComfyUIFromStudio(
   return {
     attachment: first.attachment,
     output: first.output,
-    seed: first.seed,
+    ...(first.seed === undefined ? {} : { seed: first.seed }),
     provider: 'comfyui',
     model: info.name,
     prompt: input.prompt,

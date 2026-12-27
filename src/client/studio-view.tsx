@@ -912,6 +912,7 @@ export const StudioView: FC<{
   const canRerunWithSeed = (item: GalleryItem): boolean => {
     const profile = config?.providers.find(entry => entry.provider === 'comfyui')
     return profile !== undefined && studioModelOptionsForMode(profile, 'generate').some(option => option.value === item.model)
+      && studioWorkflow(profile, item.model)?.seed !== false
   }
 
   const rerunWithSeed = (item: GalleryItem) => {

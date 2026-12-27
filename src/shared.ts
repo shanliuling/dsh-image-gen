@@ -796,6 +796,8 @@ export interface StudioWorkflowInfo {
   name: string
   images: number
   size: boolean
+  /** False when the workflow has no {{seed}} input: it reports no seed and cannot be re-run with one. */
+  seed?: boolean
 }
 
 /** Browser-safe provider description. Credentials and endpoints never cross this boundary. */

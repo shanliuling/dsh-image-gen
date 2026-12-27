@@ -2035,6 +2035,7 @@ describe('ComfyUI in the workbench', () => {
     2: { class_type: 'LoadImage', inputs: { image: '{{image}}' } },
     6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } },
   })
+  const SEEDLESS = JSON.stringify({ 6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } } })
   const comfyConfig = {
     comfyuiBaseURL: 'http://127.0.0.1:8188',
     comfyuiWorkflows: [
@@ -2088,9 +2089,9 @@ describe('ComfyUI in the workbench', () => {
     expect(config.providers.at(-1)).toBe(comfy)
     expect(comfy).toMatchObject({ label: 'ComfyUI', model: 'flux', configured: true, supportsEditing: true, defaultQuality: 'workflow' })
     expect(comfy.workflows).toEqual([
-      { name: 'flux', images: 0, size: true },
-      { name: 'fixed', images: 0, size: false },
-      { name: 'restyle', images: 2, size: false },
+      { name: 'flux', images: 0, size: true, seed: true },
+      { name: 'fixed', images: 0, size: false, seed: true },
+      { name: 'restyle', images: 2, size: false, seed: false },
     ])
     expect(studioModelOptionsForMode(comfy, 'generate').map(option => option.value)).toEqual(['flux', 'fixed'])
     expect(studioModelOptionsForMode(comfy, 'edit').map(option => option.value)).toEqual(['restyle'])
@@ -2145,6 +2146,23 @@ describe('ComfyUI in the workbench', () => {
     await expect(generateFromStudio(studioCtx(), comfyConfig, {
       mode: 'generate', provider: 'comfyui', model: 'fixed', prompt: 'x', ratio: '1:1', quality: 'workflow', seed: 1, count: 2,
     }, new AbortController().signal)).rejects.toThrow('固定种子')
+  })
+
+  it('reports no seed and refuses a fixed seed for a workflow without {{seed}}', async () => {
+    const server = fakeComfyUI()
+    const config = { ...comfyConfig, comfyuiWorkflows: [...comfyConfig.comfyuiWorkflows, { name: 'seedless', json: SEEDLESS }] }
+    expect((await describeStudio(studioCtx(), config)).providers.find(profile => profile.provider === 'comfyui')?.workflows?.at(-1))
+      .toEqual({ name: 'seedless', images: 0, size: false, seed: false })
+    const result = await generateFromStudio(studioCtx(), config, {
+      mode: 'generate', provider: 'comfyui', model: 'seedless', prompt: 'a lighthouse', ratio: '1:1', quality: 'workflow',
+    }, new AbortController().signal)
+    expect(result.seed).toBeUndefined()
+    expect(result.items?.[0]?.seed).toBeUndefined()
+    expect('seed' in result).toBe(false)
+    await expect(generateFromStudio(studioCtx(), config, {
+      mode: 'generate', provider: 'comfyui', model: 'seedless', prompt: 'x', ratio: '1:1', quality: 'workflow', seed: 7,
+    }, new AbortController().signal)).rejects.toThrow('没有 {{seed}} 占位符')
+    expect(server.prompts).toHaveLength(1)
   })
 
   it('runs a batch one image at a time', async () => {

@@ -147,7 +147,7 @@ describe('ComfyUI workflow preparation', () => {
       6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } },
     })
     expect(() => validateComfyUIWorkflowJson(workflow)).not.toThrow()
-    expect(comfyUIWorkflowSlots(workflow)).toEqual({ images: 2, size: false })
+    expect(comfyUIWorkflowSlots(workflow)).toEqual({ images: 2, size: false, seed: false })
     const prepared = prepareComfyUIWorkflow(workflow, 'p', 1, ['first.png', 'second.png']) as Record<string, { inputs: { image: string } }>
     expect(prepared[1]?.inputs.image).toBe('first.png')
     expect(prepared[2]?.inputs.image).toBe('second.png')
@@ -170,12 +170,23 @@ describe('ComfyUI workflow preparation', () => {
       .toThrow('require edit_image')
   })
 
+  it('reports whether a workflow takes a seed, legacy %seed% included', () => {
+    const withSeed = JSON.stringify({ 3: { class_type: 'KSampler', inputs: { seed: '{{seed}}' } }, 6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } } })
+    const legacy = JSON.stringify({ 3: { class_type: 'KSampler', inputs: { noise_seed: '%seed%' } }, 6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } } })
+    const embedded = JSON.stringify({ 6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}} seed={{seed}}' } } })
+    const none = JSON.stringify({ 3: { class_type: 'KSampler', inputs: { seed: 42 } }, 6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } } })
+    expect(comfyUIWorkflowSlots(withSeed).seed).toBe(true)
+    expect(comfyUIWorkflowSlots(legacy).seed).toBe(true)
+    expect(comfyUIWorkflowSlots(embedded).seed).toBe(true)
+    expect(comfyUIWorkflowSlots(none).seed).toBe(false)
+  })
+
   it('injects width and height as numbers, defaulting to 1024 (#97)', () => {
     const workflow = JSON.stringify({
       5: { class_type: 'EmptyLatentImage', inputs: { width: '{{width}}', height: '{{height}}', batch_size: 1 } },
       6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}} at {{width}}x{{height}}' } },
     })
-    expect(comfyUIWorkflowSlots(workflow)).toEqual({ images: 0, size: true })
+    expect(comfyUIWorkflowSlots(workflow)).toEqual({ images: 0, size: true, seed: false })
     const sized = prepareComfyUIWorkflow(workflow, 'p', 1, undefined, { width: 1344, height: 768 }) as Record<string, { inputs: Record<string, unknown> }>
     expect(sized[5]?.inputs).toEqual({ width: 1344, height: 768, batch_size: 1 })
     expect(sized[6]?.inputs.text).toBe('p at 1344x768')
