@@ -86,6 +86,13 @@ export const PLUGIN_STYLE = `
 .dsh-ig-fetched-model-option>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-ig-fetched-model-option:hover{border-color:var(--dsw-alias-label-dimmed,#9ca3af);background:var(--dsw-alias-bg-layer-2,#edf0f3)}
 .dsh-ig-fetched-model-option.is-active{border-color:var(--dsw-alias-brand-primary,#4c78ff);background:var(--dsw-alias-bg-layer-2,#edf3ff)}
+.dsh-ig-selected-model{display:inline-flex;align-items:center;min-width:0;max-width:100%;border:1px solid var(--dsw-alias-border-l4,#d7dbe0);border-radius:7px;background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-secondary,inherit)}
+.dsh-ig-selected-model.is-active{border-color:var(--dsw-alias-brand-primary,#4c78ff);background:var(--dsw-alias-bg-layer-2,#edf3ff)}
+.dsh-ig-selected-model-pick{appearance:none;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;padding:6px 4px 6px 9px;border:0;background:transparent;color:inherit;font:inherit;font-size:12px;line-height:1.2;text-align:left;cursor:pointer}
+.dsh-ig-selected-model-pick>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-ig-selected-model-remove{appearance:none;flex:none;padding:6px 8px 6px 2px;border:0;background:transparent;color:var(--dsw-alias-label-tertiary,#7b818b);font:inherit;font-size:14px;line-height:1;cursor:pointer}
+.dsh-ig-selected-model-remove:hover:not(:disabled){color:var(--dsw-alias-label-primary,inherit)}
+.dsh-ig-selected-model-remove:disabled{opacity:.35;cursor:not-allowed}
 .dsh-ig-provider-advanced{margin-top:12px;border:1px solid var(--dsw-alias-border-l2,#e0e4ea);border-radius:9px;background:var(--dsw-alias-bg-layer-2,#f8f9fb);overflow:hidden}
 .dsh-ig-inline-disclosure{appearance:none;display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;padding:9px 12px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;text-align:left;cursor:pointer}
 .dsh-ig-inline-disclosure:hover{background:var(--dsw-alias-bg-layer-1,#f1f3f6);color:var(--dsw-alias-label-primary,inherit)}

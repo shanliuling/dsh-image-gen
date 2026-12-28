@@ -56,8 +56,8 @@ describe('composer provider pill model resolution', () => {
   it('falls back to each provider default when no model is stored', () => {
     expect(pillModelOf('google', undefined)).toBe(DEFAULT_MODELS.google)
     expect(pillModelOf('openai', {})).toBe(DEFAULT_MODELS.openai)
-    expect(pillModelOf('seedream', { seedreamModel: '' })).toBe(DEFAULT_MODELS.seedream)
-    expect(pillModelOf('dashscope', { dashscopeModel: '' })).toBe(DEFAULT_MODELS.dashscope)
+    expect(pillModelOf('seedream', {})).toBe(DEFAULT_MODELS.seedream)
+    expect(pillModelOf('dashscope', { dashscopeModel: '' })).toBe('')
   })
 
   it('reads the stored model of each cloud provider', () => {

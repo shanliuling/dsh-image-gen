@@ -129,6 +129,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 - **ChatGPT / Grok / Google subscriber** → click **Sign in** and start with zero API keys
 - **Have an API key** → paste it → **Test connection** → **Fetch models**
+  - Recognized image models are added to **Selectable models** automatically. Click a model in **Other models** to add it, then click it again in **Selectable models** to make it the default. After saving, these models appear in the Studio and composer model pickers. Use `×` to remove a model (removing the current default advances the default to the next selectable model); later fetches or automatic discovery will not add it back.
 - **New relay** → drop its API docs into chat and **let AI write the config and live-test it**
 
 <table>
