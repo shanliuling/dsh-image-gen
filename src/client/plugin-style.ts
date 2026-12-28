@@ -438,14 +438,10 @@ button.dsh-ig-video-parts:is(:hover,:focus-visible){background:var(--dsw-alias-b
 .dsh-ig-lightbox-abort-btn{appearance:none;background:transparent;border:0;color:#fca5a5;font-size:11.5px;cursor:pointer;padding:0 4px;margin-left:4px;text-decoration:underline;text-underline-offset:2px}
 .dsh-ig-lightbox-abort-btn:hover{color:#ef4444}
 
-/* Hide floating chat composer and width handles when the conversation-view
-   gallery page is active. The right-sidebar variant (dsh-ig-page-in-sidebar)
-   is excluded: the native conversation runs beside it and needs its composer
-   and the column handles untouched. */
-[data-conversation-scroll]:has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar)) [data-composer-seat]{display:none!important}
-:has(> [data-conversation-scroll]:has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar))) > [class*="widthHandle"],
-:has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar)) [class*="widthHandle"],
-.root:has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar)) [class*="widthHandle"]{display:none!important}
+/* DSH 0.4 sizes the conversation view itself. The hidden seat occupies zero space, so
+   there is no composer height to subtract. Older hosts use the overlay attribute. */
+[data-conversation-scroll] .dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar){height:auto;flex:1 1 0;min-height:0;z-index:1;margin-block:1px 0}
+[data-conversation-scroll]:has(.dsh-ig-gallery-page:not(.dsh-ig-page-in-sidebar)) > [data-composer-seat]{display:none!important}
 
 /* Custom channel proposal card rendered in chat. */
 .dsh-ig-custom-card{display:grid;gap:10px;max-width:520px;padding:14px 16px;border:1px solid var(--dsw-alias-border-l2,#dfe3ea);border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,inherit);font-size:13px;line-height:1.5}

@@ -45,7 +45,7 @@ import { serveTestConnection } from './test-route.js'
 import { describeSettingsHealth, serveSettingsHealth } from './settings-health.js'
 import { SETTINGS_HEALTH_ROUTE, CUSTOM_CHANNEL_LIVE_TEST_ROUTE, type SettingsHealth } from './shared.js'
 import { handleCustomChannelLiveTest, registerCustomChannelTool } from './custom-channel-tool.js'
-import { deleteImageFromWorkspace, getDshWorkspaceRoots, getDshWorkspacesFull, saveImageToWorkspace } from './workspace-save.js'
+import { canvasWorkspaceId, deleteImageFromWorkspace, getDshWorkspaceRoots, getDshWorkspacesFull, saveImageToWorkspace } from './workspace-save.js'
 import { xaiToolParameters } from './xai-params.js'
 import { compatRequestQuality, gifRequestFields, officialQualityOptions, outputRequestFields, validateGifFrameSize, validateOfficialSize } from './openai-output.js'
 import { gifFrameDurationMs, readGifInfo } from './gif-info.js'
@@ -274,6 +274,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   // rewritten, so both rows coexist after any upgrade.
   let current: () => Config = () => migrateOpenAICompatConfig(plainConfig(config))
   const knownWorkspaceRoots = new Set<string>()
+  const allowedWorkspaceRoots = async () => {
+    const discovered = await getDshWorkspaceRoots(ctx)
+    return new Set([...knownWorkspaceRoots, ...discovered, process.cwd()])
+  }
   const deliverables = registerImageDeliverables(ctx, ctx.logger)
   // Host-side mirror of the workbench infinite canvas: fed by the canvas-state
   // route, read by the canvas tools, the edit_image canvas_selection source,
@@ -457,10 +461,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     webCtx.effect(() => register({
       kind: 'exact', path: DELETE_ROUTE,
       handler: (req, res) => serveDelete(req, res, {
-        deleteWorkspaceImage: async filePath => {
-          const discovered = await getDshWorkspaceRoots().catch(() => [])
-          return deleteImageFromWorkspace(filePath, new Set([...knownWorkspaceRoots, ...discovered, process.cwd()]))
-        },
+        deleteWorkspaceImage: async filePath => deleteImageFromWorkspace(filePath, await allowedWorkspaceRoots()),
       }),
     }), 'dsh-image-gen: delete route')
     webCtx.effect(() => register({
@@ -480,11 +481,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             data: options.data,
           })
         },
-        getActiveWorkspaceRoot: () => Array.from(knownWorkspaceRoots)[0] || process.cwd(),
-        getAllowedWorkspaceRoots: async () => {
-          const discovered = await getDshWorkspaceRoots().catch(() => [])
-          return new Set([...knownWorkspaceRoots, ...discovered, process.cwd()])
-        },
+        getAllowedWorkspaceRoots: allowedWorkspaceRoots,
         isSaveEnabled: () => current().saveToWorkspace !== false,
       }),
     }), 'dsh-image-gen: save workspace route')
@@ -583,12 +580,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // views, and dead screenshots never reach the disk.
     persistSelectionImage: image => ctx.attachments.saveImage({ data: image.data, mediaType: image.mediaType, name: 'canvas-selection' }),
     mutations: canvasMutations,
-    resolveWorkspaceId: async cwd => {
-      if (cwd === undefined || cwd.length === 0) return undefined
-      const workspaces = await getDshWorkspacesFull().catch(() => [])
-      const normalized = cwd.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase()
-      return workspaces.find(ws => ws.path.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase() === normalized)?.workspaceId
-    },
+    resolveWorkspaceId: async (cwd, sessionId) => canvasWorkspaceId(await getDshWorkspacesFull(ctx), cwd, sessionId),
   })
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
@@ -597,7 +589,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       handler: (req, res) => serveStudio(req, res, {
         describe: async () => {
           const base = await describeStudio(ctx, current(), subscriptionManager)
-          const workspaces = await getDshWorkspacesFull().catch(() => [])
+          const workspaces = await getDshWorkspacesFull(ctx)
           const activeRoot = Array.from(knownWorkspaceRoots)[0] || workspaces[0]?.path || process.cwd()
           return {
             ...base,

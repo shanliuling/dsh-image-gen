@@ -144,7 +144,7 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
       req.once('close', onClose)
       try {
         const workspace = workspaceId
-          ? (await getDshWorkspacesFull()).find(ws => ws.workspaceId === workspaceId)
+          ? (await getDshWorkspacesFull(ctx)).find(ws => ws.workspaceId === workspaceId)
           : undefined
         if (workspaceId && !workspace) return jsonError(res, 400, 'Workspace unavailable. Refresh the workbench.')
         const clips: VideoAsset[] = []
@@ -214,7 +214,7 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
       const previous = jobs.get(requestId)
       if (previous) return json(res, 200, describe(previous))
       const workspace = input.workspaceId
-        ? (await getDshWorkspacesFull()).find(ws => ws.workspaceId === input.workspaceId)
+        ? (await getDshWorkspacesFull(ctx)).find(ws => ws.workspaceId === input.workspaceId)
         : undefined
       if (input.workspaceId && !workspace) return jsonError(res, 400, 'Workspace unavailable. Refresh the workbench.')
       const { task, run } = await prepareVideo(ctx, current(), OWNER, input)

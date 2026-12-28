@@ -161,59 +161,80 @@ export async function saveImageToWorkspace(options: {
 /** Regex pattern strictly matching generated image file names (e.g. image-01234567.png). */
 const GENERATED_IMAGE_NAME_REGEX = /^image-[0-9a-f]{8,}\.(png|jpg|jpeg|webp|gif|svg)$/i
 
-function workspaceStoragePath(): string {
-  return join(resolveDshHome(), 'storages', 'workspace.json')
+/** Runtime subset shared by the legacy and DSH 0.4 workspace services. */
+interface WorkspaceRecord {
+  path?: string
+  defaultEnvironmentId?: string
+  title?: string
+  sessionIds?: readonly string[]
 }
 
-/** Discover all DSH workspace paths recorded in local application storage. */
-export async function getDshWorkspaceRoots(): Promise<string[]> {
-  const roots: string[] = []
-  try {
-    const content = await readFile(workspaceStoragePath(), 'utf8')
-    const parsed = JSON.parse(content)
-    const workspaces = parsed?.tables?.workspaces
-    if (workspaces && typeof workspaces === 'object') {
-      for (const ws of Object.values(workspaces)) {
-        if (ws && typeof ws === 'object' && 'path' in ws && typeof (ws as { path?: unknown }).path === 'string') {
-          const p = (ws as { path: string }).path
-          if (p.trim()) roots.push(p.trim())
-        }
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return roots
+interface WorkspaceRegistry {
+  list(): (WorkspaceRecord & { id: string })[]
+  environments?: { mainDirectory(id: string): string }
 }
 
-/** Discover detailed workspace records from DSH workspace.json storage. */
-export async function getDshWorkspacesFull(): Promise<StudioWorkspaceInfo[]> {
-  const list: StudioWorkspaceInfo[] = []
+interface WorkspaceContext {
+  get?(name: 'workspaceRegistry'): unknown
+}
+
+function workspaceInfo(id: string, ws: WorkspaceRecord, directory: unknown): StudioWorkspaceInfo[] {
+  if (typeof directory !== 'string') return []
+  const path = directory.trim()
+  if (!isAbsolute(path)) return []
+  const title = typeof ws.title === 'string' && ws.title.trim() ? ws.title.trim() : basename(path)
+  const sessionIds = Array.isArray(ws.sessionIds) ? ws.sessionIds.filter((value): value is string => typeof value === 'string') : []
+  return [{ workspaceId: id, path, title, sessionIds }]
+}
+
+/** Prefer the live registry, including an empty list. File-only hosts use v2 paths or v3 main directories. */
+export async function getDshWorkspacesFull(ctx?: WorkspaceContext): Promise<StudioWorkspaceInfo[]> {
   try {
-    const content = await readFile(workspaceStoragePath(), 'utf8')
-    const parsed = JSON.parse(content)
-    const workspaces = parsed?.tables?.workspaces
-    if (workspaces && typeof workspaces === 'object') {
-      for (const [id, ws] of Object.entries(workspaces)) {
-        const raw = ws as Record<string, unknown> | null | undefined
-        if (raw && typeof raw.path === 'string') {
-          const p = raw.path.trim()
-          if (!p) continue
-          const title = typeof raw.title === 'string' && raw.title.trim()
-            ? raw.title.trim()
-            : basename(p)
-          const rawSessions = raw.sessionIds
-          const sessionIds = Array.isArray(rawSessions)
-            ? rawSessions.filter((s): s is string => typeof s === 'string')
-            : []
-          list.push({ workspaceId: id, path: p, title, sessionIds })
+    const registry = ctx?.get?.('workspaceRegistry') as WorkspaceRegistry | undefined
+    if (registry?.list) {
+      return registry.list().flatMap(ws => {
+        try {
+          const directory = ws.defaultEnvironmentId
+            ? registry.environments?.mainDirectory(ws.defaultEnvironmentId)
+            : ws.path
+          return workspaceInfo(ws.id, ws, directory)
+        } catch {
+          // One unavailable environment should not hide the other workspaces.
+          return []
         }
-      }
+      })
     }
   } catch {
-    // ignore
+    // The registry can still be starting when the first Studio request arrives.
   }
-  return list
+
+  try {
+    const content = await readFile(join(resolveDshHome(), 'storages', 'workspace.json'), 'utf8')
+    const tables = JSON.parse(content)?.tables
+    const workspaces: Record<string, WorkspaceRecord> = tables?.workspaces ?? {}
+    return Object.entries(workspaces).flatMap(([id, ws]) => {
+      if (!ws || typeof ws !== 'object') return []
+      if (typeof ws.defaultEnvironmentId !== 'string') return workspaceInfo(id, ws, ws.path)
+      const resources = tables.environments?.[ws.defaultEnvironmentId]?.resources
+      // DSH treats only the first resource of the default environment as the main directory.
+      const main = Array.isArray(resources) ? resources[0] : undefined
+      return main?.kind === 'dir' ? workspaceInfo(id, ws, main.path) : []
+    })
+  } catch {
+    return []
+  }
+}
+
+export async function getDshWorkspaceRoots(ctx?: WorkspaceContext): Promise<string[]> {
+  return (await getDshWorkspacesFull(ctx)).map(ws => ws.path)
+}
+
+/** A session belongs to one workspace even when several share a main directory. */
+export function canvasWorkspaceId(workspaces: StudioWorkspaceInfo[], cwd?: string, sessionId?: string): string | undefined {
+  const owner = sessionId && workspaces.find(ws => ws.sessionIds.includes(sessionId))
+  if (owner) return owner.workspaceId
+  if (!cwd) return undefined
+  return workspaces.find(ws => relative(ws.path, cwd) === '')?.workspaceId
 }
 
 /**
