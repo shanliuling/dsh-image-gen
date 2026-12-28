@@ -31,7 +31,7 @@ vi.mock('react', async importOriginal => ({
   },
 }))
 
-it('jumps directly to a distant category without scrolling past intermediate thumbnails', async () => {
+it('jumps directly to a distant category and back without scrolling past intermediate thumbnails', async () => {
   const catalog = publicInspirationCatalog(BUNDLED_INSPIRATION_CATALOG)
   const source = catalog.sources.find(item => item.id === 'handraw-style')!
   const target = source.categories.find(name => /[ &]/.test(name) && source.cases.findIndex(item => item.category === name) > 60)!
@@ -54,7 +54,8 @@ it('jumps directly to a distant category without scrolling past intermediate thu
   function elements(node: ReactNode, tag: string): ReactElement[] {
     if (Array.isArray(node)) return node.flatMap(child => elements(child, tag))
     if (!node || typeof node !== 'object' || !('props' in node)) return []
-    return node.type === tag ? [node] : elements(node.props.children, tag)
+    const children = elements(node.props.children, tag)
+    return node.type === tag ? [node, ...children] : children
   }
   try {
     render()
@@ -62,9 +63,17 @@ it('jumps directly to a distant category without scrolling past intermediate thu
     elements(render(), 'button').find(button => button.key === target)!.props.onClick()
     render() // Expand the list beyond the initial 60 cards.
     expect(getElementById).not.toHaveBeenCalled()
-    render()
+    const expanded = render()
     const heading = headings.find(item => item.category === target)!
     expect(heading.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
+
+    const list = elements(expanded, 'div').find(node => node.props.className === 'dsh-ig-inspiration-list')!
+    const scrollIntoView = vi.fn()
+    const { ref } = list as ReactElement & { ref: { current: unknown } }
+    ref.current = { scrollIntoView }
+    const nav = elements(expanded, 'nav').find(node => node.props.className === 'dsh-ig-inspiration-catnav')!
+    elements(nav, 'button')[0]!.props.onClick()
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
   } finally {
     vi.unstubAllGlobals()
     hooks.slots = []

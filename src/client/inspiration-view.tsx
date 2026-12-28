@@ -589,7 +589,7 @@ export const InspirationView: FC<{
           className={`dsh-ig-inspiration-catnav-chip ${category === '' && activeCategory === '' ? 'is-active' : ''}`}
           onClick={() => {
             if (category !== '') setCategory('')
-            listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            listRef.current?.scrollIntoView({ behavior: 'instant', block: 'start' })
           }}
         >
           <span>{t('allCategories')}</span>
