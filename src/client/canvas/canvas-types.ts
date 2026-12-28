@@ -7,7 +7,7 @@ import type { CanvasEdgeRole, CanvasSectionColor, StudioProvider, StudioProvider
 
 export type { CanvasEdgeRole, CanvasSectionColor } from '../../shared.js'
 
-export type CanvasTool = 'select' | 'hand' | 'draw' | 'eraser' | 'rect' | 'note'
+export type CanvasTool = 'select' | 'hand' | 'draw' | 'eraser' | 'arrow' | 'note'
 
 export interface CanvasEdgeData extends Record<string, unknown> {
   role?: CanvasEdgeRole | undefined
@@ -172,6 +172,19 @@ export interface CanvasGeoNodeData extends Record<string, unknown> {
   label?: string
 }
 
+export interface CanvasArrowNodeData extends Record<string, unknown> {
+  kind: 'arrow'
+  sectionId?: string | undefined
+  /** Start point (tail) in node-local coordinates relative to node.position. */
+  startX: number
+  startY: number
+  /** End point (arrowhead tip) in node-local coordinates relative to node.position. */
+  endX: number
+  endY: number
+  color: string
+  strokeWidth: number
+}
+
 export interface CanvasSectionNodeData extends Record<string, unknown> {
   kind: 'section'
   title: string
@@ -185,6 +198,7 @@ export type CanvasDrawNode = Node<CanvasDrawNodeData, 'draw'>
 export type CanvasNoteNode = Node<CanvasNoteNodeData, 'note'>
 export type CanvasTextNode = Node<CanvasTextNodeData, 'text'>
 export type CanvasGeoNode = Node<CanvasGeoNodeData, 'geo'>
+export type CanvasArrowNode = Node<CanvasArrowNodeData, 'arrow'>
 export type CanvasSectionNode = Node<CanvasSectionNodeData, 'section'>
 
 export type CanvasNode =
@@ -195,6 +209,7 @@ export type CanvasNode =
   | CanvasNoteNode
   | CanvasTextNode
   | CanvasGeoNode
+  | CanvasArrowNode
   | CanvasSectionNode
 
 export interface CanvasDocumentV1 {

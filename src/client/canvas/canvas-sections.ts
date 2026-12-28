@@ -28,6 +28,7 @@ const FALLBACK_NODE_SIZES: Record<CanvasNode['type'], { w: number; h: number }> 
   text: { w: 220, h: 52 },
   draw: { w: 200, h: 120 },
   geo: { w: 200, h: 120 },
+  arrow: { w: 160, h: 80 },
   section: { w: 560, h: 360 },
 }
 

@@ -59,6 +59,7 @@ import {
   localizeQualityOptions,
   localizeRatioOptions,
   localizeResolutionOptions,
+  comfyUIStatusKey,
   studioProfileLabel,
   messageOf,
   useAttachmentImage,
@@ -466,7 +467,7 @@ export const StudioView: FC<{
 
   const t = useMemo(() => studioT(lang), [lang])
   const comfyPending = hasComfy && comfyOnline === undefined
-  const comfyStatus = comfyPending ? t('comfyuiChecking') : comfyOnline ? t('comfyuiNoGenerateWorkflow') : t('comfyuiNotConnected')
+  const comfyStatus = t(comfyUIStatusKey(comfyPending, comfyOnline, mode))
   const waitingForComfy = comfyPending && (comparisonEnabled
     ? comparisonProviderKeys.some(key => key.startsWith('comfyui:')) : provider === 'comfyui')
 
@@ -1223,7 +1224,7 @@ export const StudioView: FC<{
     if (comparisonEnabled && comparisonTargets.length < 2) return setError(t('compareNeedTwo'))
     if (!comparisonEnabled && !studioProfileConfigured(activeProfile, mode)) {
       if (provider !== 'comfyui') return setError(t('selectConfigured'))
-      return setError(activeProfile.configured ? t('comfyuiNoGenerateWorkflow') : t('comfyuiOffline'))
+      return setError(activeProfile.configured ? t(mode === 'edit' ? 'comfyuiNoEditWorkflow' : 'comfyuiNoGenerateWorkflow') : t('comfyuiOffline'))
     }
     if (comparisonEnabled && mode === 'edit' && !comparisonReferencesCompatible(selectedComparisonProfiles)) return setError(t('comfyuiIncompatibleReferences'))
     if (mode === 'edit' && references.length === 0) return setError(t('needReference'))
@@ -2014,7 +2015,7 @@ export const StudioView: FC<{
                               <span className="dsh-ig-status-item-tag">
                                 {isSubscriptionProvider(p.provider)
                                   ? (studioProfileConfigured(p, mode) ? t('subSignedIn') : t('subSignedOut'))
-                                  : p.provider === 'comfyui' && !p.configured ? comfyStatus
+                                  : p.provider === 'comfyui' && !studioProfileConfigured(p, mode) ? comfyStatus
                                   : (studioProfileConfigured(p, mode) ? t('configured') : t('unconfigured'))}
                               </span>
                             </li>
@@ -2404,6 +2405,7 @@ export const StudioView: FC<{
                 {activeWorkflow !== undefined && !activeWorkflow.size && <div className="dsh-ig-inline-note is-info">{t('comfyuiRatioIgnored')}</div>}
                 {provider === 'comfyui' && mode === 'edit' && activeWorkflow !== undefined && activeWorkflow.images > 0 && <div className="dsh-ig-inline-note is-info">{t('comfyuiReferencesExact', { count: String(activeWorkflow.images) })}</div>}
                 {provider === 'comfyui' && mode === 'generate' && workflowModelOptions?.length === 0 && <div className="dsh-ig-inline-note">{t('comfyuiNoGenerateWorkflow')}</div>}
+                {provider === 'comfyui' && mode === 'edit' && workflowModelOptions?.length === 0 && <div className="dsh-ig-inline-note">{t('comfyuiNoEditWorkflow')}</div>}
                 {seedLocked && <div className="dsh-ig-inline-note is-info"><span>{t('fixedSeed', { seed: String(fixedSeed) })}</span> <button type="button" className="dsh-ig-inline-note-action" onClick={() => setSeedLock(undefined)}>{t('clearFixedSeed')}</button></div>}
                 {gifAvailable && <div className="dsh-ig-field">
                   <label><input type="checkbox" checked={useGif} onChange={event => setGifTarget(event.target.checked ? target : '')} /> {t('gif')}</label>

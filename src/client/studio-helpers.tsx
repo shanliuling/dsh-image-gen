@@ -88,6 +88,23 @@ export function studioProfileLabel(profile: Pick<StudioProviderProfile, 'provide
   return lang === 'zh' ? profile.label : providerDisplayName(profile.provider, lang)
 }
 
+export type ComfyUIStatusKey =
+  | 'comfyuiChecking'
+  | 'comfyuiNoGenerateWorkflow'
+  | 'comfyuiNoEditWorkflow'
+  | 'comfyuiNotConnected'
+
+/** 按探测状态与当前模式返回 ComfyUI 不可用时的文案键，避免图生图模式下误报“请切换到图生图”。 */
+export function comfyUIStatusKey(
+  pending: boolean,
+  online: boolean | undefined,
+  mode: 'generate' | 'edit',
+): ComfyUIStatusKey {
+  if (pending) return 'comfyuiChecking'
+  if (online === true) return mode === 'edit' ? 'comfyuiNoEditWorkflow' : 'comfyuiNoGenerateWorkflow'
+  return 'comfyuiNotConnected'
+}
+
 /** Re-localize the host's `standard · WxH` tier label; other tier labels are language-neutral. */
 export function localizeResolutionOptions(options: Array<{ value: string; label: string }>, lang: UiLanguage): Array<{ value: string; label: string }> {
   return options.map(opt => {

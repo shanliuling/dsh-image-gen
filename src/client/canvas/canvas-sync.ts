@@ -76,6 +76,7 @@ function kindOf(node: CanvasNode): CanvasNodeKind {
     case 'note': return 'note'
     case 'text': return 'text'
     case 'geo': return 'geo'
+    case 'arrow': return 'arrow'
     default: return 'other'
   }
 }
@@ -200,6 +201,9 @@ function selectionGeometryKeyOf(selected: readonly CanvasNode[]): string {
     }
     if (node.type === 'section') {
       return [...base, node.data.title, node.data.color ?? '']
+    }
+    if (node.type === 'arrow') {
+      return [...base, Math.round(node.data.startX), Math.round(node.data.startY), Math.round(node.data.endX), Math.round(node.data.endY), node.data.color, node.data.strokeWidth]
     }
     return [...base, node.data.shape, node.data.color, node.data.strokeWidth, node.data.label ?? '']
   }))

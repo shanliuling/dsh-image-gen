@@ -158,6 +158,7 @@ export const studioRu: Partial<Record<StudioCopyKey, string>> = {
   comfyuiReferencesExact: "Этому workflow ComfyUI нужно ровно {count} референс(ов) (они заполняют входы {{image}} по порядку узлов).",
   comfyuiIncompatibleReferences: "Этим моделям требуется разное количество изображений. Выберите модели, принимающие один и тот же набор референсов.",
   comfyuiNoGenerateWorkflow: "Все импортированные workflow ComfyUI требуют референсы. Переключитесь на режим «изображение в изображение».",
+  comfyuiNoEditWorkflow: "Ни один импортированный workflow ComfyUI не содержит вход {{image}}. Импортируйте workflow «изображение в изображение» или переключитесь на «текст в изображение».",
   comfyuiSequential: "Workflow ComfyUI выполняются по одному в локальной очереди; остальные модели генерируют параллельно.",
   comfyuiWorkflowSize: "Размер workflow",
   seedLabel: "Сид {seed}",

@@ -7,6 +7,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { CANVAS_ASSET_ROUTE, videoUrl } from '../../shared.js'
 import { grabVideoFrame } from '../frame-grab.js'
 import { fetchAttachmentBlob } from '../image-cache.js'
+import { arrowHeadGeometry } from './canvas-arrow.js'
 import { renderStrokeSvgPath } from './canvas-stroke.js'
 import type { CanvasImageNode, CanvasNode, CanvasVideoNode } from './canvas-types.js'
 
@@ -96,12 +97,12 @@ function nodeBox(node: CanvasNode): { x: number; y: number; w: number; h: number
     ? node.measured.width
     : typeof node.width === 'number' && node.width > 0
       ? node.width
-      : node.type === 'section' ? 560 : node.type === 'note' || node.type === 'prompt' || node.type === 'text' ? 220 : node.type === 'video' ? 320 : node.type === 'geo' ? 160 : 256
+      : node.type === 'section' ? 560 : node.type === 'note' || node.type === 'prompt' || node.type === 'text' ? 220 : node.type === 'video' ? 320 : node.type === 'geo' || node.type === 'arrow' ? 160 : 256
   const h = typeof node.measured?.height === 'number' && node.measured.height > 0
     ? node.measured.height
     : typeof node.height === 'number' && node.height > 0
       ? node.height
-      : node.type === 'section' ? 360 : node.type === 'note' || node.type === 'prompt' ? 140 : node.type === 'text' ? 52 : node.type === 'video' ? 200 : node.type === 'geo' ? 120 : 256
+      : node.type === 'section' ? 360 : node.type === 'note' || node.type === 'prompt' ? 140 : node.type === 'text' ? 52 : node.type === 'video' ? 200 : node.type === 'geo' ? 120 : node.type === 'arrow' ? 80 : 256
   return { x: node.position.x, y: node.position.y, w, h }
 }
 
@@ -266,7 +267,7 @@ async function renderSelectionToDataUrl(
     const zDiff = (a.zIndex ?? 0) - (b.zIndex ?? 0)
     if (zDiff !== 0) return zDiff
     const rank = (n: CanvasNode): number =>
-      n.type === 'section' ? -1 : n.type === 'image' || n.type === 'video' ? 0 : n.type === 'note' || n.type === 'prompt' || n.type === 'text' ? 1 : n.type === 'geo' ? 2 : 3
+      n.type === 'section' ? -1 : n.type === 'image' || n.type === 'video' ? 0 : n.type === 'note' || n.type === 'prompt' || n.type === 'text' ? 1 : n.type === 'geo' || n.type === 'arrow' ? 2 : 3
     return rank(a) - rank(b)
   })
 
@@ -275,7 +276,7 @@ async function renderSelectionToDataUrl(
   // Skip when draw/geo annotations exist so `edit_image(source=canvas_selection)`
   // never sees artificial ID overlays over annotated sketches.
   const visualCardCount = ordered.filter(n => n.type === 'image' || n.type === 'video').length
-  const hasSketchOverlay = ordered.some(n => n.type === 'draw' || n.type === 'geo')
+  const hasSketchOverlay = ordered.some(n => n.type === 'draw' || n.type === 'geo' || n.type === 'arrow')
   const showReviewLabels = !hasSketchOverlay && visualCardCount >= 2
 
   for (const node of ordered) {
@@ -464,6 +465,27 @@ async function renderSelectionToDataUrl(
         ctx.textBaseline = 'top'
         ctx.fillText(node.data.label, box.x + 8, box.y + 8)
       }
+    } else if (node.type === 'arrow') {
+      const strokeWidth = Math.max(1, node.data.strokeWidth)
+      const head = arrowHeadGeometry(node.data.startX, node.data.startY, node.data.endX, node.data.endY, strokeWidth)
+      ctx.save()
+      ctx.strokeStyle = node.data.color
+      ctx.lineWidth = strokeWidth
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.moveTo(box.x + node.data.startX, box.y + node.data.startY)
+      ctx.lineTo(box.x + (head?.shaftEndX ?? node.data.endX), box.y + (head?.shaftEndY ?? node.data.endY))
+      ctx.stroke()
+      if (head !== null) {
+        ctx.fillStyle = node.data.color
+        ctx.beginPath()
+        ctx.moveTo(box.x + head.tipX, box.y + head.tipY)
+        ctx.lineTo(box.x + head.leftX, box.y + head.leftY)
+        ctx.lineTo(box.x + head.rightX, box.y + head.rightY)
+        ctx.closePath()
+        ctx.fill()
+      }
+      ctx.restore()
     } else if (node.type === 'draw') {
       ctx.save()
       ctx.translate(box.x, box.y)
