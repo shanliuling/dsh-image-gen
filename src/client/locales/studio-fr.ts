@@ -158,6 +158,7 @@ export const studioFr: Partial<Record<StudioCopyKey, string>> = {
   comfyuiReferencesExact: "Ce workflow ComfyUI exige exactement {count} image(s) de référence (dans l'ordre des nœuds {{image}}).",
   comfyuiIncompatibleReferences: 'Ces modèles nécessitent des nombres d’images différents. Choisissez des modèles compatibles avec les mêmes références.',
   comfyuiNoGenerateWorkflow: "Tous les workflows ComfyUI importés exigent des images de référence. Passez en mode image vers image.",
+  comfyuiNoEditWorkflow: "Aucun workflow ComfyUI importé ne contient d'entrée {{image}}. Importez un workflow image vers image ou passez en texte vers image.",
   comfyuiSequential: "Les workflows ComfyUI s'exécutent un par un dans la file locale ; les autres modèles génèrent en parallèle.",
   comfyuiWorkflowSize: "Taille du workflow",
   seedLabel: "Graine {seed}",

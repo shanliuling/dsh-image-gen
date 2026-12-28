@@ -33,6 +33,8 @@ import {
 import { imageVersionKey } from '../src/client/image-result-node.js'
 import { buildComparisonTargets, comparisonOptionUnion, comparisonReferenceLimit, comparisonReferencesCompatible, comparisonTargetKey, expandComparisonProfiles, initialComparisonProviders, runComparisonJobs } from '../src/client/multi-model-compare.js'
 import { isSettingsActionableError } from '../src/client/studio-view.js'
+import { comfyUIStatusKey } from '../src/client/studio-helpers.js'
+import { studioT } from '../src/client/studio-i18n.js'
 
 describe('multi-model comparison planning', () => {
   const profiles = [
@@ -2345,5 +2347,20 @@ describe('ComfyUI in the workbench', () => {
 
   it('leaves ComfyUI results out of the prompt-only conversation rerun', () => {
     expect(canRegenerateProvider('comfyui')).toBe(false)
+  })
+
+  it('picks mode-aware ComfyUI status messages across all supported Studio locales', () => {
+    expect(comfyUIStatusKey(true, undefined, 'generate')).toBe('comfyuiChecking')
+    expect(comfyUIStatusKey(true, true, 'edit')).toBe('comfyuiChecking')
+    expect(comfyUIStatusKey(false, false, 'generate')).toBe('comfyuiNotConnected')
+    expect(comfyUIStatusKey(false, undefined, 'edit')).toBe('comfyuiNotConnected')
+    expect(comfyUIStatusKey(false, true, 'generate')).toBe('comfyuiNoGenerateWorkflow')
+    expect(comfyUIStatusKey(false, true, 'edit')).toBe('comfyuiNoEditWorkflow')
+
+    for (const lang of ['zh', 'en', 'fr', 'ru'] as const) {
+      const msg = studioT(lang)('comfyuiNoEditWorkflow')
+      expect(msg.length).toBeGreaterThan(0)
+      expect(msg).not.toBe(studioT(lang)('comfyuiNoGenerateWorkflow'))
+    }
   })
 })

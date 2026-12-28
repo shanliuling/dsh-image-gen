@@ -36,6 +36,7 @@ import {
 } from '@xyflow/react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
+  ArrowUpRight,
   Clapperboard,
   Eraser,
   Film,
@@ -50,7 +51,6 @@ import {
   Pencil,
   Redo2,
   Sparkles,
-  Square,
   StickyNote,
   Square as StopSquare,
   Type,
@@ -157,13 +157,20 @@ import {
   renderStrokeSvgPath,
   strokeWorldBounds,
 } from './canvas-stroke.js'
+import {
+  ARROW_MIN_LENGTH,
+  arrowHeadGeometry,
+  normalizeArrowPoints,
+  pointHitsArrowNode,
+  type ArrowEndpoints,
+} from './canvas-arrow.js'
 import { startCanvasSync, type CanvasSyncHandle, type CanvasSyncStatus } from './canvas-sync.js'
 import type {
+  CanvasArrowNode,
   CanvasDocumentV1,
   CanvasDrawNode,
   CanvasEdgeRole,
   CanvasEraseTarget,
-  CanvasGeoNode,
   CanvasImageNode,
   CanvasImageNodeData,
   CanvasImageVersion,
@@ -532,9 +539,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return () => { active = false }
   }, [])
 
-  // Live preview state during freehand drawing or rectangle framing.
+  // Live preview state during freehand drawing or arrow annotation.
   const [draftPoints, setDraftPoints] = useState<[number, number, number][] | null>(null)
-  const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [draftArrow, setDraftArrow] = useState<ArrowEndpoints | null>(null)
 
   const instanceIdRef = useRef(`rf-${Math.random().toString(36).slice(2, 10)}`)
   const nodesRef = useRef<CanvasNode[]>(nodes)
@@ -1400,7 +1407,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       else if (key === 'h') setTool('hand')
       else if (key === 'd') setTool('draw')
       else if (key === 'e') setTool('eraser')
-      else if (key === 'r') setTool('rect')
+      else if (key === 'a') setTool('arrow')
       else if (key === 'n') {
         const center = getViewportCenter()
         const notePos = findFreePosition({ x: center.x - 110, y: center.y - 70 }, { w: 220, h: 140 }, nodesRef.current)
@@ -1513,9 +1520,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
 
     if (tool === 'draw') {
       setDraftPoints([[world.x, world.y, pressure]])
-    } else if (tool === 'rect') {
+    } else if (tool === 'arrow') {
       drawStartRef.current = world
-      setDraftRect({ x: world.x, y: world.y, w: 0, h: 0 })
+      setDraftArrow({ x1: world.x, y1: world.y, x2: world.x, y2: world.y })
     } else if (tool === 'eraser') {
       erasingRef.current = true
       eraseAtPoint(world.x, world.y)
@@ -1533,6 +1540,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         if (wx >= node.position.x - 8 && wx <= node.position.x + w + 8 && wy >= node.position.y - 8 && wy <= node.position.y + h + 8) {
           hitIds.add(node.id)
         }
+      } else if (node.type === 'arrow' && pointHitsArrowNode(wx, wy, node, 12)) {
+        hitIds.add(node.id)
       }
     }
     if (hitIds.size > 0) {
@@ -1545,14 +1554,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     if (tool === 'draw' && draftPoints !== null) {
       const pressure = event.pressure > 0 ? event.pressure : 0.5
       setDraftPoints(prev => prev === null ? null : [...prev, [world.x, world.y, pressure]])
-    } else if (tool === 'rect' && drawStartRef.current !== null) {
+    } else if (tool === 'arrow' && drawStartRef.current !== null) {
       const start = drawStartRef.current
-      setDraftRect({
-        x: Math.min(start.x, world.x),
-        y: Math.min(start.y, world.y),
-        w: Math.abs(world.x - start.x),
-        h: Math.abs(world.y - start.y),
-      })
+      setDraftArrow({ x1: start.x, y1: start.y, x2: world.x, y2: world.y })
     } else if (tool === 'eraser' && erasingRef.current) {
       eraseAtPoint(world.x, world.y)
     }
@@ -1611,21 +1615,35 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         applyNodesWithHistory(prev => [...prev, drawNode])
         lastStrokeMetaRef.current = { nodeId, at: now }
       }
-    } else if (tool === 'rect' && draftRect !== null) {
-      const rect = draftRect
+    } else if (tool === 'arrow' && draftArrow !== null) {
+      const arrow = draftArrow
       drawStartRef.current = null
-      setDraftRect(null)
-      if (rect.w < 8 || rect.h < 8) return
-      const geoNode: CanvasGeoNode = {
-        id: createId('geo'),
-        type: 'geo',
-        position: { x: rect.x, y: rect.y },
-        width: rect.w,
-        height: rect.h,
-        style: { width: rect.w, height: rect.h },
-        data: { kind: 'geo', shape: 'rect', color: strokeColor, strokeWidth: Math.max(2, strokeSize / 2) },
+      setDraftArrow(null)
+      if (Math.hypot(arrow.x2 - arrow.x1, arrow.y2 - arrow.y1) < ARROW_MIN_LENGTH) return
+      const width = Math.max(2, strokeSize / 2)
+      const box = normalizeArrowPoints(arrow.x1, arrow.y1, arrow.x2, arrow.y2, width)
+      const arrowNode: CanvasArrowNode = {
+        id: createId('arrow'),
+        type: 'arrow',
+        position: { x: box.x, y: box.y },
+        width: box.width,
+        height: box.height,
+        style: { width: box.width, height: box.height },
+        selected: true,
+        data: {
+          kind: 'arrow',
+          startX: box.startX,
+          startY: box.startY,
+          endX: box.endX,
+          endY: box.endY,
+          color: strokeColor,
+          strokeWidth: width,
+        },
       }
-      applyNodesWithHistory(prev => [...prev, geoNode])
+      applyNodesWithHistory(prev => {
+        const next = [...prev.map(n => ({ ...n, selected: false })), arrowNode]
+        return adoptNewNodesIntoSections(next, edgesRef.current, new Set([arrowNode.id]))
+      })
       setTool('select')
     } else if (tool === 'eraser') {
       erasingRef.current = false
@@ -2904,6 +2922,26 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     onUpdateTextNode: (nodeId, text) => {
       setNodes(prev => prev.map(n => n.id === nodeId && n.type === 'text' ? { ...n, data: { ...n.data, text } } : n))
     },
+    onBeginArrowEndpointDrag: () => {
+      pushHistorySnapshot(nodesRef.current, edgesRef.current)
+    },
+    onUpdateArrowEndpoints: (nodeId, endpoints) => {
+      setNodes(prev => prev.map(n => {
+        if (n.id !== nodeId || n.type !== 'arrow') return n
+        const box = normalizeArrowPoints(endpoints.x1, endpoints.y1, endpoints.x2, endpoints.y2, n.data.strokeWidth)
+        return {
+          ...n,
+          position: { x: box.x, y: box.y },
+          width: box.width,
+          height: box.height,
+          style: { width: box.width, height: box.height },
+          data: { ...n.data, startX: box.startX, startY: box.startY, endX: box.endX, endY: box.endY },
+        }
+      }))
+    },
+    onEndArrowEndpointDrag: nodeId => {
+      setNodes(prev => reconcileSectionMembershipOnDrop(prev, new Set([nodeId])))
+    },
     onSwitchImageVersion: handleSwitchImageVersion,
     onSwitchVideoVersion: handleSwitchVideoVersion,
     onExtractVideoFrame: (nodeId, mode, chainNextVideo) => {
@@ -3240,7 +3278,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const selectedSketchNodes = useMemo(() => {
     const selected = nodes.filter(n => n.selected === true && !(n.type === 'image' && n.data.pending !== undefined))
     if (selected.length === 0) return []
-    const hasSketch = selected.some(n => n.type === 'draw' || n.type === 'geo')
+    const hasSketch = selected.some(n => n.type === 'draw' || n.type === 'geo' || n.type === 'arrow')
     return hasSketch ? selected : []
   }, [nodes])
 
@@ -3959,7 +3997,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   )
 
   const effectiveTool: CanvasTool = spacePanning ? 'hand' : tool
-  const showOverlay = effectiveTool === 'draw' || effectiveTool === 'rect' || effectiveTool === 'eraser'
+  const showOverlay = effectiveTool === 'draw' || effectiveTool === 'arrow' || effectiveTool === 'eraser'
 
   // Convert live world-space preview path into screen coordinates inside the overlay SVG.
   const previewSvgPath = useMemo(() => {
@@ -3972,18 +4010,20 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return renderStrokeSvgPath({ id: 'draft', points: screenPoints, color: strokeColor, size: strokeSize })
   }, [draftPoints, reactFlow, strokeColor, strokeSize])
 
-  const previewScreenRect = useMemo(() => {
-    if (draftRect === null) return null
+  const previewScreenArrow = useMemo(() => {
+    if (draftArrow === null) return null
     const rect = wrapperRef.current?.getBoundingClientRect()
-    const tl = reactFlow.flowToScreenPosition({ x: draftRect.x, y: draftRect.y })
-    const br = reactFlow.flowToScreenPosition({ x: draftRect.x + draftRect.w, y: draftRect.y + draftRect.h })
-    return {
-      x: tl.x - (rect?.left ?? 0),
-      y: tl.y - (rect?.top ?? 0),
-      w: Math.max(0, br.x - tl.x),
-      h: Math.max(0, br.y - tl.y),
-    }
-  }, [draftRect, reactFlow])
+    const offsetLeft = rect?.left ?? 0
+    const offsetTop = rect?.top ?? 0
+    const p1 = reactFlow.flowToScreenPosition({ x: draftArrow.x1, y: draftArrow.y1 })
+    const p2 = reactFlow.flowToScreenPosition({ x: draftArrow.x2, y: draftArrow.y2 })
+    const x1 = p1.x - offsetLeft
+    const y1 = p1.y - offsetTop
+    const x2 = p2.x - offsetLeft
+    const y2 = p2.y - offsetTop
+    const width = Math.max(2, strokeSize / 2)
+    return { x1, y1, x2, y2, width, head: arrowHeadGeometry(x1, y1, x2, y2, width) }
+  }, [draftArrow, reactFlow, strokeSize])
 
   const statusText = syncStatus.phase === 'ready'
     ? pickLocaleText(lang, {
@@ -4204,17 +4244,24 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         >
           <svg className="dsh-ig-rf-draw-preview">
             {previewSvgPath.length > 0 && <path d={previewSvgPath} fill={strokeColor} />}
-            {previewScreenRect !== null && (
-              <rect
-                x={previewScreenRect.x}
-                y={previewScreenRect.y}
-                width={previewScreenRect.w}
-                height={previewScreenRect.h}
-                fill="none"
-                stroke={strokeColor}
-                strokeWidth={Math.max(2, strokeSize / 2)}
-                strokeDasharray="6 4"
-              />
+            {previewScreenArrow !== null && (
+              <>
+                <line
+                  x1={previewScreenArrow.x1}
+                  y1={previewScreenArrow.y1}
+                  x2={previewScreenArrow.head?.shaftEndX ?? previewScreenArrow.x2}
+                  y2={previewScreenArrow.head?.shaftEndY ?? previewScreenArrow.y2}
+                  stroke={strokeColor}
+                  strokeWidth={previewScreenArrow.width}
+                  strokeLinecap="round"
+                />
+                {previewScreenArrow.head !== null && (
+                  <polygon
+                    points={`${previewScreenArrow.head.tipX},${previewScreenArrow.head.tipY} ${previewScreenArrow.head.leftX},${previewScreenArrow.head.leftY} ${previewScreenArrow.head.rightX},${previewScreenArrow.head.rightY}`}
+                    fill={strokeColor}
+                  />
+                )}
+              </>
             )}
           </svg>
         </div>
@@ -4238,9 +4285,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           <Eraser size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">E</kbd>
         </button>
-        <button type="button" className={tool === 'rect' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '矩形框 (R)', en: 'Rectangle (R)' })} onClick={() => setTool('rect')}>
-          <Square size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">R</kbd>
+        <button type="button" className={tool === 'arrow' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '箭头标注 (A)', en: 'Arrow (A)' })} onClick={() => setTool('arrow')}>
+          <ArrowUpRight size={15} />
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">A</kbd>
         </button>
         <button type="button" title={pickLocaleText(lang, { zh: '便签 (N)', en: 'Note (N)' })} onClick={addNoteAtCenter}>
           <StickyNote size={15} />
@@ -4282,8 +4329,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         </button>
       </div>
 
-      {/* Style bar shown when drawing or framing */}
-      {(tool === 'draw' || tool === 'rect') && (
+      {/* Style bar shown when drawing or placing an arrow */}
+      {(tool === 'draw' || tool === 'arrow') && (
         <div className="dsh-ig-rf-stylebar">
           {SWATCH_COLORS.map(color => (
             <button

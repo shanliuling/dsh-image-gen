@@ -15,6 +15,7 @@ import {
   Plus,
   RotateCw,
   Scissors,
+  Settings2,
   Sparkles,
   X,
 } from 'lucide-react'
@@ -411,7 +412,8 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
                 className="dsh-ig-rf-capsule-link"
                 onClick={() => onOpenSettings?.()}
               >
-                {pickLocaleText(lang, { zh: '配置图片渠道', en: 'Configure' })}
+                <Settings2 size={12} />
+                <span>{pickLocaleText(lang, { zh: '配置图片渠道', en: 'Configure' })}</span>
               </button>
             )}
             <select
