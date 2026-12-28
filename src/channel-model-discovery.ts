@@ -36,7 +36,6 @@ import {
   cloudCredentialRef,
   DEFAULT_OPENAI_COMPAT_CHANNEL_ID,
   isOfficialImageProvider,
-  isSubscriptionProvider,
   resolveOpenAICompatChannel,
   resolveOpenAICompatChannels,
   studioModelOptionsForMode,
@@ -243,7 +242,7 @@ function excludedForProfile(profile: StudioProviderProfile, config: Config): rea
   if (profile.provider === 'openai-compat') {
     return resolveOpenAICompatChannel(config, profile.channel).excludedModels ?? []
   }
-  if (isSubscriptionProvider(profile.provider)) return []
+  if (!isOfficialImageProvider(profile.provider)) return []
   return config.imageModelsExcluded?.[profile.provider] ?? []
 }
 
@@ -382,7 +381,7 @@ function profileCacheKey(profile: StudioProviderProfile, config: Config): string
     const baseURL = channel.baseURL.trim()
     return baseURL.length === 0 ? undefined : cacheKeyFor(baseURL, channel.keyRef, config, 'openai-compat')
   }
-  return officialLookupKey(profile.provider as CloudImageProvider, config)
+  return isOfficialImageProvider(profile.provider) ? officialLookupKey(profile.provider, config) : undefined
 }
 
 /**
@@ -421,8 +420,8 @@ export function refreshProfileModels(ctx: Context, config: Config, profile: Stud
     void primeChannelModels(ctx, config, channel).catch(() => undefined)
     return
   }
-  const provider = profile.provider as CloudImageProvider
-  if (isDiscoverableOfficial(provider)) {
+  const provider = profile.provider
+  if (isOfficialImageProvider(provider) && isDiscoverableOfficial(provider)) {
     void discoverOfficialModels(ctx, config, provider).catch(() => undefined)
   }
 }

@@ -52,7 +52,7 @@ export function hasSubscriptionRatioMismatch(item: GalleryItem): boolean {
   return Math.abs((width / height) / (parts[0]! / parts[1]!) - 1) > 0.12
 }
 
-export const FieldSelect: FC<{ label: string; value: string; options: Array<{ value: string; label: string }>; onChange(value: string): void }> = ({ label, value, options, onChange }) => <label className="dsh-ig-field-select"><span>{label}</span><select value={value} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+export const FieldSelect: FC<{ label: string; value: string; options: Array<{ value: string; label: string }>; onChange(value: string): void; disabled?: boolean; title?: string }> = ({ label, value, options, onChange, disabled, title }) => <label className="dsh-ig-field-select" {...(title === undefined ? {} : { title })}><span>{label}</span><select value={value} disabled={disabled === true} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
 
 const LOCALIZED_QUALITIES: Record<string, { zh: string; en: string; fr: string; ru: string }> = {
   standard: { zh: '标准（推荐）', en: 'Standard (Recommended)', fr: 'Standard (recommandé)', ru: 'Стандарт (рек.)' },
@@ -63,6 +63,7 @@ const LOCALIZED_QUALITIES: Record<string, { zh: string; en: string; fr: string; 
   xhigh: { zh: '超高', en: 'Extra High', fr: 'Très haute', ru: 'Очень высокое' },
   max: { zh: '最高', en: 'Max', fr: 'Maximum', ru: 'Максимум' },
   hd: { zh: '高清', en: 'HD', fr: 'HD', ru: 'HD' },
+  workflow: { zh: '工作流默认', en: 'Workflow default', fr: 'Défaut du workflow', ru: 'По умолчанию workflow' },
 }
 
 export function localizeRatioOptions(options: Array<{ value: string; label: string }>, lang: UiLanguage): Array<{ value: string; label: string }> {

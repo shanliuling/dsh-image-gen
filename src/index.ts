@@ -36,11 +36,12 @@ import { type ResolvedReferenceImage, resolveReferenceImages } from './reference
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, registerSubscriptionRoutes, subscriptionToolParameters, SubscriptionManager } from './subscription.js'
-import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, isOfficialImageProvider, mergeComfyUIPrompt, resolveCompatModelSelection, resolveOfficialModelSelection, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
+import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_MAX_REFERENCES, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, isOfficialImageProvider, mergeComfyUIPrompt, resolveCompatModelSelection, resolveOfficialModelSelection, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
 import { serveStudio } from './studio-route.js'
+import { comfyUIStudioOnline, comfyUIStudioTimeoutMs } from './studio-comfyui.js'
 import { serveTestConnection } from './test-route.js'
 import { describeSettingsHealth, serveSettingsHealth } from './settings-health.js'
 import { SETTINGS_HEALTH_ROUTE, CUSTOM_CHANNEL_LIVE_TEST_ROUTE, type SettingsHealth } from './shared.js'
@@ -314,7 +315,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     const revision = ++imageContextRevision
     const config = current()
     try {
-      const description = await describeStudio(ctx, config, subscriptionManager)
+      // The prompt context keeps listing API-key and subscription channels only; no ComfyUI probe here.
+      const description = await describeStudio(ctx, config, subscriptionManager, { comfyui: false })
       const providers = description.providers.filter(profile => profile.configured).map(profile => profile.provider === 'openai-compat' && profile.channel !== undefined
         ? `${profile.provider} (channel: ${profile.channel})`
         : profile.provider)
@@ -615,10 +617,12 @@ export function apply(ctx: Context, config: Config = {}): void {
           const fallbackRoot = Array.from(knownWorkspaceRoots)[0] || process.cwd()
           return generateFromStudio(ctx, current(), input, signal, fallbackRoot, subscriptionManager)
         },
-        maxBodyBytes: Math.ceil(ctx.attachments.imageLimits.maxImageBytes * 1.4 * 5) + 256 * 1024,
+        comfyUIOnline: () => comfyUIStudioOnline(current()),
+        maxBodyBytes: Math.ceil(ctx.attachments.imageLimits.maxImageBytes * 1.4 * STUDIO_MAX_REFERENCES) + 256 * 1024,
         timeoutMs: current().cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS,
         channelSelectsGif: input => channelSelectsGif(current(), input),
-      channelPollsTask: input => channelPollsTask(current(), input),
+        channelPollsTask: input => channelPollsTask(current(), input),
+        providerTimeoutMs: input => input.provider === 'comfyui' ? comfyUIStudioTimeoutMs(current(), input) : undefined,
       }),
     }), 'dsh-image-gen: studio route')
     const serveInspiration = createInspirationRoute({

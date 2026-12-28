@@ -54,6 +54,7 @@ import { vaultConfigOf, type VaultConfig } from './vault-store.js'
 import { refreshProfileModels, widenProfileModels, withCachedChannelModels } from './channel-model-discovery.js'
 import { compatEditExtraBody, compatEditFormat, selectedWatermark, watermarkProfile } from './watermark.js'
 import { customImageProtocolSupportsEditing, customImageProtocolUsesToken, hasCustomImageProtocol } from './custom-image-protocol.js'
+import { comfyUIStudioProfile, generateComfyUIFromStudio } from './studio-comfyui.js'
 
 const LEGACY_OPENAI_TABLE: Record<string, Record<string, string>> = {
   '1:1': { '1K': '1024x1024' },
@@ -219,6 +220,7 @@ export async function describeStudio(
   ctx: Context,
   config: Config,
   subscriptions?: SubscriptionManager | undefined,
+  options?: { comfyui?: boolean },
 ): Promise<StudioConfigResponse> {
   const effectiveConfig = withCachedChannelModels(config).config
   const compatChannels = resolveOpenAICompatChannels(effectiveConfig)
@@ -254,9 +256,12 @@ export async function describeStudio(
     const signedIn = subStatuses.find(entry => entry[0] === provider)?.[1] === true
     return subscriptionStudioProfile(provider, signedIn)
   })
-  const profiles = [...cloudProfiles, ...subProfiles]
+  // The UI checks reachability separately so a slow local server cannot delay cloud rows.
+  const comfyProfile = options?.comfyui === false ? undefined : comfyUIStudioProfile(config, false)
+  const profiles = [...cloudProfiles, ...subProfiles, ...(comfyProfile === undefined ? [] : [comfyProfile])]
   const preferred = config.provider
-  const activeProvider = isStudioPreferred(preferred)
+  // ComfyUI has no row until a workflow is imported, so the saved default only counts when its row exists.
+  const activeProvider = isStudioPreferred(preferred) && profiles.some(profile => profile.provider === preferred)
     ? preferred
     : profiles.find(profile => profile.configured)?.provider ?? 'google'
   const activeChannel = activeProvider === 'openai-compat'
@@ -329,6 +334,9 @@ export async function generateFromStudio(
     assertAllowed(subProfile, input, input.output?.format === 'gif')
     return generateSubscriptionFromStudio(ctx, subscriptions, input, signal, vaultConfigOf(config))
   }
+  if (input.provider === 'comfyui') {
+    return generateComfyUIFromStudio(ctx, config, input, signal, reference => readStudioReference(ctx, reference, signal))
+  }
   const channel = input.provider === 'openai-compat' ? resolveOpenAICompatChannel(config, input.channel) : undefined
   const requestConfig = input.provider === 'openai-compat' ? withOpenAICompatChannel(config, input.channel) : config
   const profile = widenProfileModels(studioProfile(requestConfig, input.provider, true, channel?.id), requestConfig).profile
@@ -337,9 +345,9 @@ export async function generateFromStudio(
   assertAllowed(profile, { ...input, model }, input.output?.format === 'gif' || channelGif)
   const active = resolveProvider(withProviderOverrides(requestConfig, input.provider, model))
   const transport = providerTransport(requestConfig.providerProxies, active.provider)
-  if (active.provider === 'comfyui') throw new Error('ComfyUI 暂未接入工作台')
+  if (active.provider === 'comfyui') throw new Error('ComfyUI 应通过工作流渠道执行')
   if (isSubscriptionProvider(active.provider)) throw new Error('订阅生图应通过订阅渠道执行')
-  // ComfyUI is rejected above; subscription channels were routed earlier; narrow for the closures below.
+  // ComfyUI and subscription channels were routed earlier; narrow for the closures below.
   const wired = active
   const credential = await requireApiKey(ctx, input.provider, undefined, channel?.keyRef)
 

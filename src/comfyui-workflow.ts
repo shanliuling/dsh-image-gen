@@ -27,6 +27,12 @@ const COMFYUI_RATIO_SIZES: Readonly<Record<string, { width: number; height: numb
   '21:9': { width: 1536, height: 640 },
 }
 
+/** Aspect ratios with a known pixel bucket, in picker order. */
+export const COMFYUI_ASPECT_RATIOS: readonly string[] = Object.keys(COMFYUI_RATIO_SIZES)
+
+/** Largest seed ComfyUI samplers accept from {{seed}} (32-bit unsigned). */
+export const COMFYUI_MAX_SEED = 0xFFFF_FFFF
+
 export interface ComfyUISize { width: number; height: number }
 
 /**
@@ -51,16 +57,18 @@ export function comfyUIRequestedSize(size: string | undefined, aspectRatio: stri
   return undefined
 }
 
-/** What a workflow can take from a call: how many source images, and whether a frame size. */
+/** What a workflow can take from a call: how many source images, whether a frame size, and whether a seed. */
 export interface ComfyUIWorkflowSlots {
   images: number
   size: boolean
+  /** True when some input holds {{seed}} (or the legacy %seed%); without it a seed changes nothing. */
+  seed: boolean
 }
 
 /** Inspect the placeholders of an imported workflow without preparing it. */
 export function comfyUIWorkflowSlots(workflowJson: string): ComfyUIWorkflowSlots {
   const workflow = parseWorkflow(workflowJson)
-  return { images: countImagePlaceholders(workflow), size: containsSizePlaceholder(workflow) }
+  return { images: countImagePlaceholders(workflow), size: containsSizePlaceholder(workflow), seed: containsSeedPlaceholder(workflow) }
 }
 
 export type VideoWorkflowStatus = 'video' | 'custom' | 'image-input' | 'no-video' | 'invalid'
@@ -248,6 +256,12 @@ function containsSizePlaceholder(value: unknown): boolean {
   if (typeof value === 'string') return value.includes(COMFYUI_WIDTH_PLACEHOLDER) || value.includes(COMFYUI_HEIGHT_PLACEHOLDER)
   if (Array.isArray(value)) return value.some(containsSizePlaceholder)
   return isRecord(value) && Object.values(value).some(containsSizePlaceholder)
+}
+
+function containsSeedPlaceholder(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes(COMFYUI_SEED_PLACEHOLDER) || value.includes(LEGACY_SEED_PLACEHOLDER)
+  if (Array.isArray(value)) return value.some(containsSeedPlaceholder)
+  return isRecord(value) && Object.values(value).some(containsSeedPlaceholder)
 }
 
 function isImagePlaceholder(value: unknown): boolean {

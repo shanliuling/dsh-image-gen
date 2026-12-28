@@ -67,7 +67,14 @@ pnpm dsh plugin --profile web add ./dsh-image-gen
 
 ### 为什么 ComfyUI 没有出现在 Studio 中？
 
-当前 Studio 与多模型对比仅支持云端 Provider（含订阅通道），暂未接入 ComfyUI。ComfyUI 已支持在 Agent 对话中进行文生图、图生图（支持多张参考图）、批量生图以及多个命名工作流，也支持在视频渠道中使用。
+Studio 与多模型对比只在导入了至少一个可解析的 API 格式工作流后才显示 ComfyUI。打开工作台时会探测 ComfyUI 地址（`/system_stats`），连不上时 ComfyUI 显示为「未连接」，不影响其它 Provider；确认 ComfyUI 已启动、地址可从 DSH Host 访问后重新打开工作台即可。
+
+在 Studio 中使用 ComfyUI：
+
+- Provider 选「ComfyUI」，Model 下拉即已导入的工作流：文生图只列不含 `{{image}}` 的工作流，图生图只列含 1 到 5 个 `{{image}}` 的工作流，参考图数量须与占位符个数一致（按节点顺序填入）。遮罩重绘只使用恰好接收一张图的工作流。
+- 比例映射到 `{{width}}` / `{{height}}`；工作流没有这两个占位符时比例选择会置灰，尺寸由工作流自身决定。
+- 结果显示本次使用的种子，文生图结果可「固定种子重跑」。单张结果和其它 Provider 一样自动保存到画廊。
+- 多模型对比中每个工作流是独立的对比项；ComfyUI 任务在本地队列中依次运行，云端模型照常并行。
 
 ### 从图库删除会删除聊天记录吗？
 
@@ -135,10 +142,10 @@ OpenAI 兼容 Provider 的所有中转渠道使用同一设置；对话模型的
 
 ### 本地 ComfyUI 多工作流占位符
 
-导入 **API Format Workflow JSON** 后，Agent 可按工作流名称精确选择并执行文生图、图生图与批量生图。常用占位符：
+导入 **API Format Workflow JSON** 后，Agent 可按工作流名称精确选择并执行文生图、图生图与批量生图；同一批工作流也会出现在 Studio 的 Model 下拉和多模型对比中。常用占位符：
 
 - `{{prompt}}`、`{{seed}}`
-- 宽高写 `{{width}}` / `{{height}}` 后，Agent 传入的尺寸或比例才会生效（默认 `1024×1024`）
+- 宽高写 `{{width}}` / `{{height}}` 后，Agent 传入的尺寸或 Studio 选择的比例才会生效（默认 `1024×1024`）
 - 图生图在 `LoadImage` 节点写 `{{image}}`；多张参考图就写多个，按节点编号顺序对应
 
 > 提醒：部署在 HTTPS 域名下也无需额外申请任何画布许可证，无限画布已基于 React Flow 构建，开箱即用。

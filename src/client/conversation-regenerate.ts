@@ -64,7 +64,8 @@ export function conversationRegenerateRequest(
 
 /** Studio accepts GIF output only on OpenAI routes, even when a subscription can edit a GIF in chat. */
 export function canRegenerateProvider(provider: string, animated = false): boolean {
-  return animated ? provider === 'openai' || provider === 'openai-compat' : isStudioProvider(provider)
+  // ComfyUI results run through the workbench's workflow picker, not this prompt-only rerun.
+  return animated ? provider === 'openai' || provider === 'openai-compat' : isStudioProvider(provider) && provider !== 'comfyui'
 }
 
 function outputSettings(provider: CloudImageProvider, output?: string | undefined, model = ''): { ratio: string; quality: string; resolution?: string; generationQuality?: string; watermark?: StudioWatermark } {

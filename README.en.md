@@ -119,7 +119,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 </details>
 
-<sub>Also built in: character consistency · Seedream layer decomposition · OpenAI SVG vector output · multiple local ComfyUI workflows · UI in English / 中文 / Français / Русский</sub>
+<sub>Also built in: character consistency · Seedream layer decomposition · OpenAI SVG vector output · multiple local ComfyUI workflows (also in Studio and multi-model compare) · UI in English / 中文 / Français / Русский</sub>
 
 ## 🚀 Up and running in 30 seconds
 
