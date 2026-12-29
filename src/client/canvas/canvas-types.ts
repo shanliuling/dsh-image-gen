@@ -68,6 +68,9 @@ export interface CanvasImageNodeData extends Record<string, unknown> {
   ratio?: string | undefined
   quality?: string | undefined
   batchCount?: 1 | 2 | 4 | undefined
+  /** Next generation settings, separate from the active version's provenance. */
+  generationTarget?: string | undefined
+  generationModel?: string | undefined
   naturalWidth: number
   naturalHeight: number
   prompt?: string | undefined

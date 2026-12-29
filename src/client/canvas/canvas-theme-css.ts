@@ -987,14 +987,14 @@ export const CANVAS_THEME_CSS = `
 .dsh-ig-rf-quick-add-copy strong{font-size:12.5px;font-weight:600}
 .dsh-ig-rf-quick-add-copy small{font-size:11px;color:var(--dsh-ig-muted,#64748b)}
 
-/* Ultra-thin Floating Island Capsule */
+/* Persistent composer, anchored above the tool dock. */
 .dsh-ig-rf-capsule{
   position:absolute;
   left:50%;
   bottom:68px;
   transform:translateX(-50%);
   z-index:24;
-  width:min(640px,calc(100% - 24px));
+  width:min(720px,calc(100% - 24px));
   max-height:min(46%,calc(100% - 96px));overflow:auto;overscroll-behavior:contain;
   scrollbar-width:thin;animation:dshIgPanelEnter .16s var(--ig-ease);
   box-sizing:border-box;
@@ -1014,6 +1014,36 @@ export const CANVAS_THEME_CSS = `
   border-color:rgba(79,110,247,0.38);
   box-shadow:0 14px 36px rgba(15,23,42,0.12),0 0 0 3px rgba(79,110,247,0.09);
 }
+.dsh-ig-rf-composer-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  min-height:30px;color:var(--ig-muted);font-size:12px
+}
+.dsh-ig-rf-composer-mode{
+  display:grid;grid-template-columns:1fr 1fr;position:relative;padding:3px;
+  background:color-mix(in srgb,var(--ig-ink) 6%,transparent);border-radius:10px
+}
+.dsh-ig-rf-composer-mode::before{
+  content:"";position:absolute;inset:3px auto 3px 3px;width:calc(50% - 3px);
+  border-radius:7px;background:var(--ig-surface);box-shadow:0 1px 4px #0002;
+  transition:transform .18s var(--ig-ease)
+}
+.dsh-ig-rf-composer-mode[data-mode="video"]::before{transform:translateX(100%)}
+.dsh-ig-rf-composer-head button,.dsh-ig-rf-composer-subject{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;position:relative;
+  font:inherit;font-weight:550;white-space:nowrap;background:none;color:inherit;
+  border:0;border-radius:7px;padding:0 11px;height:26px
+}
+.dsh-ig-rf-composer-head button{cursor:pointer;transition:color .16s,background-color .16s}
+.dsh-ig-rf-composer-head button:is(:hover,[aria-pressed="true"]){color:var(--ig-ink)}
+.dsh-ig-rf-composer-head button[aria-pressed="true"] svg,.dsh-ig-rf-composer-subject svg{color:var(--ig-focus)}
+.dsh-ig-rf-composer-head button:focus-visible{outline:2px solid var(--ig-focus);outline-offset:1px}
+.dsh-ig-rf-composer-subject{min-width:0;color:var(--ig-ink);padding:0 2px;animation:dshIgPanelEnter .15s var(--ig-ease)}
+.dsh-ig-rf-composer-subject strong{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.dsh-ig-rf-composer-subject svg{flex-shrink:0}
+.dsh-ig-rf-composer-head .dsh-ig-rf-composer-new{padding:0 8px;border:1px solid var(--ig-rule)}
+.dsh-ig-rf-composer-head .dsh-ig-rf-composer-new:hover{background:var(--dsh-ig-hover)}
+.dsh-ig-rf-composer-head kbd{font:500 11px/1.6 system-ui;padding:0 5px;border:1px solid var(--ig-rule);border-radius:5px}
+.dsh-ig-rf-capsule > *{flex-shrink:0}
 .dsh-ig-rf-capsule-prompt-top{display:flex;align-items:center;gap:10px}
 .dsh-ig-rf-capsule-thumb-slot{position:relative;flex-shrink:0}
 .dsh-ig-rf-capsule-thumb-btn{
@@ -2043,7 +2073,7 @@ export const CANVAS_THEME_CSS = `
 
 .dsh-ig-rf-canvas .react-flow{--xy-background-color:var(--ig-stage);--xy-background-pattern-dots-color:color-mix(in srgb,var(--ig-ink) 16%,transparent)}
 .dsh-ig-rf-empty{
-  position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);
+  position:absolute;top:clamp(64px,calc(50% - 86px),42%);left:50%;transform:translate(-50%,-50%);
   display:grid;gap:6px;justify-items:center;text-align:center;width:90%;
   font-size:12px;line-height:1.6;color:var(--ig-muted);pointer-events:none;user-select:none
 }
@@ -2054,6 +2084,9 @@ export const CANVAS_THEME_CSS = `
   box-shadow:var(--ig-shadow);backdrop-filter:blur(12px)
 }
 .dsh-ig-rf-canvas .dsh-ig-rf-capsule:focus-within{border-color:var(--ig-focus)}
+.dsh-ig-rf-canvas .dsh-ig-rf-capsule-textarea{color:var(--ig-ink)}
+.dsh-ig-rf-canvas .dsh-ig-rf-capsule-textarea::placeholder{color:var(--ig-muted)}
+.dsh-ig-rf-canvas .dsh-ig-rf-capsule-controls{border-top-color:var(--ig-rule)}
 .dsh-ig-rf-canvas .dsh-ig-rf-toolbar button.is-active{background:var(--ig-ink);color:var(--ig-surface);border-radius:50%}
 .dsh-ig-rf-canvas .dsh-ig-rf-capsule-primary:not(:disabled){background:#345bdf}
 .dsh-ig-rf-canvas .dsh-ig-rf-quick-add button:focus-visible{background:var(--dsh-ig-hover)}
@@ -2072,7 +2105,13 @@ export const CANVAS_THEME_CSS = `
   .dsh-ig-rf-capsule-selects select{max-width:144px}
   .dsh-ig-rf-capsule-actions{gap:4px;flex-wrap:wrap}
 }
+@container ig-canvas (max-height:400px){
+  .dsh-ig-rf-empty{display:none}
+  .dsh-ig-rf-capsule{padding:8px;gap:4px}
+  .dsh-ig-rf-capsule-textarea{height:30px;min-height:30px}
+}
 @media(prefers-reduced-motion:reduce){
+  .dsh-ig-rf-composer-mode::before{transition:none}
   .dsh-ig-rf-canvas :is(.dsh-ig-rf-toolbar button,.dsh-ig-rf-capsule,.dsh-ig-rf-capsule *,.dsh-ig-rf-node-actions,.dsh-ig-rf-quick-add,.dsh-ig-rf-image-pending){animation:none;transition:none}
 }
 @media(prefers-reduced-transparency:reduce){

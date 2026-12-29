@@ -1,17 +1,12 @@
 import { FloatingFocusManager, FloatingPortal } from '@floating-ui/react'
 import { useStudioPanel } from '../studio-panel.js'
-/**
- * Ultra-thin Floating Island Capsule Control Bar for the selected canvas node.
- * Keeps canvas cards clean and media-first while offering one-click `+ 角色/风格`
- * multi-card binding, inline prompt editing, transparent prompt preview, and
- * sleek pill selectors.
- */
 import { useEffect, useMemo, useRef, useState, type FC } from 'react'
 import {
   AlertTriangle,
   ArrowLeftRight,
   Check,
   Clapperboard,
+  Image as ImageIcon,
   ImagePlus,
   LoaderCircle,
   Plus,
@@ -22,17 +17,20 @@ import {
   X,
 } from 'lucide-react'
 import {
-  studioProfileConfigured,
-  studioTargetKey,
   thumbUrlFor,
-  VIDEO_RATIOS,
   type StudioConfigResponse,
-  type StudioProvider,
-  type VideoProvider,
   type VideoStudioState,
 } from '../../shared.js'
 import { videoCapability } from '../../video-capabilities.js'
-import { durationRange } from '../../video-plan.js'
+import {
+  activeImageChoice,
+  activeVideoChannel,
+  imageModelChoices,
+  videoParameters,
+  type ImageDraft,
+  type ImageGenerationOptions,
+  type VideoDraft,
+} from './canvas-composer.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { studioProfileLabel } from '../studio-helpers.js'
 import type {
@@ -44,6 +42,7 @@ import type {
 } from './canvas-types.js'
 import {
   composeEffectivePrompt,
+  resolveUpstreamInputs,
   type ResolvedUpstreamInputs,
 } from './canvas-video-workflow.js'
 
@@ -61,14 +60,7 @@ function promptNodeThumb(node: CanvasPromptNode): string | undefined {
   return undefined
 }
 
-function durationOptionsForChannel(provider: VideoProvider | undefined, model: string | undefined): string[] {
-  const range = durationRange(provider, model)
-  const presets = [4, 5, 6, 8, 10, 12, 15].filter(
-    s => s >= range.min && s <= range.max && (s - range.min) % range.step === 0,
-  )
-  if (presets.length > 0) return presets.map(String)
-  return [String(range.min)]
-}
+const emptyInputs = resolveUpstreamInputs('', [], [])
 
 function channelSupportsFrames(
   channel: NonNullable<VideoStudioState['channels']>[number] | undefined,
@@ -143,16 +135,19 @@ const StylePickerTrigger: FC<{
 }
 
 export interface CanvasCapsuleProps {
+  hidden: boolean
   lang: UiLanguage
-  node: CanvasImageNode | CanvasVideoNode | CanvasPromptNode
-  upstream: ResolvedUpstreamInputs
+  node: CanvasImageNode | CanvasVideoNode | CanvasPromptNode | undefined
+  upstream: ResolvedUpstreamInputs | undefined
   allPromptNodes: readonly CanvasPromptNode[]
   downstreamCount: number
   studioConfig: StudioConfigResponse | null
   videoChannels: VideoStudioState['channels'] | undefined
   defaultVideoSource: string | undefined
   selectedImageTarget: string
-  onSelectImageTarget(targetKey: string): void
+  onClearSelection(): void
+  onCreateImage(prompt: string, options: ImageGenerationOptions): void
+  onCreateVideo(draft: VideoDraft): void
   focusTrigger: number
   onUpdateImageNode(nodeId: string, patch: Partial<CanvasImageNodeData>): void
   onUpdateVideoNode(nodeId: string, patch: Partial<CanvasVideoNodeData>): void
@@ -162,7 +157,7 @@ export interface CanvasCapsuleProps {
   onToggleStyleLink(promptNodeId: string, targetNodeId: string): void
   onDetachEdge(edgeId: string): void
   onSwapVideoFrames(nodeId: string): void
-  onGenerateImage(nodeId: string, options: { provider: StudioProvider; channel?: string | undefined; model: string; ratio: string; quality?: string | undefined; count: 1 | 2 | 4 }): void
+  onGenerateImage(nodeId: string, options: ImageGenerationOptions): void
   onGenerateVideo(nodeId: string): void
   onResumeVideo(nodeId: string): void
   onQuickCreateVideoFromImage(nodeId: string): void
@@ -171,16 +166,19 @@ export interface CanvasCapsuleProps {
 }
 
 export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
+  hidden,
   lang,
   node,
-  upstream,
+  upstream = emptyInputs,
   allPromptNodes,
   downstreamCount,
   studioConfig,
   videoChannels,
   defaultVideoSource,
   selectedImageTarget,
-  onSelectImageTarget,
+  onClearSelection,
+  onCreateImage,
+  onCreateVideo,
   focusTrigger,
   onUpdateImageNode,
   onUpdateVideoNode,
@@ -197,37 +195,70 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   onExtractVideoFrame,
   onOpenSettings,
 }) => {
+  // Unsubmitted prompts belong to the composer, not to the graph or its undo history.
+  const [mode, setMode] = useState<'image' | 'video'>('image')
+  const [imageDraft, setImageDraft] = useState<ImageDraft>({})
+  const [videoDraft, setVideoDraft] = useState<VideoDraft>({ prompt: '', size: '16:9', seconds: '5' })
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
-
+  const previousFocusTrigger = useRef(focusTrigger)
   useEffect(() => {
-    if (focusTrigger <= 0) return
-    promptRef.current?.focus()
-  }, [focusTrigger, node.id])
+    if (previousFocusTrigger.current === focusTrigger) return
+    previousFocusTrigger.current = focusTrigger
+    promptRef.current?.focus({ preventScroll: true })
+  }, [focusTrigger])
 
-  const imageProviders = useMemo(() => {
-    const all = studioConfig?.providers ?? []
-    const configured = all.filter(p => studioProfileConfigured(p, 'generate'))
-    if (upstream.referenceImages.length > 0 || upstream.styleReferenceImages.length > 0) {
-      const editable = all.filter(p => studioProfileConfigured(p, 'edit'))
-      if (editable.length > 0) return editable
-    }
-    return configured
-  }, [studioConfig, upstream.referenceImages.length, upstream.styleReferenceImages.length])
-
-  const activeImageProfile = useMemo(() => {
-    const match = imageProviders.find(p => studioTargetKey(p.provider, p.channel) === selectedImageTarget)
-    return match ?? imageProviders[0]
-  }, [imageProviders, selectedImageTarget])
+  const hasUpstreamRefs = upstream.referenceImages.length > 0 || upstream.styleReferenceImages.length > 0
+  const imageChoices = useMemo(
+    () => imageModelChoices(studioConfig?.providers ?? [], hasUpstreamRefs ? 'edit' : 'generate'),
+    [studioConfig, hasUpstreamRefs],
+  )
 
   const attachedStyleIds = useMemo(
     () => new Set(upstream.styleNodes.map(s => s.node.id)),
     [upstream.styleNodes],
   )
 
-  if (node.type === 'prompt') {
+  if (hidden) return null
+
+  const imageLabel = pickLocaleText(lang, { zh: '图片', en: 'Image', fr: 'Image', ru: 'Изображение' })
+  const videoLabel = pickLocaleText(lang, { zh: '视频', en: 'Video', fr: 'Vidéo', ru: 'Видео' })
+  const title = node?.type === 'prompt'
+    ? pickLocaleText(lang, { zh: '角色 / 风格', en: 'Character / Style', fr: 'Personnage / Style', ru: 'Персонаж / Стиль' })
+    : node?.data.title || (node?.type === 'image' ? node.data.name || imageLabel : videoLabel)
+  const header = (
+    <div className="dsh-ig-rf-composer-head">
+      {node ? (
+        <>
+          <span className="dsh-ig-rf-composer-subject" title={title}>
+            {node.type === 'prompt' ? <Sparkles size={14} /> : node.type === 'video' ? <Clapperboard size={14} /> : <ImageIcon size={14} />}
+            <strong>{title}</strong>
+          </span>
+          <button type="button" className="dsh-ig-rf-composer-new" onClick={onClearSelection}>
+            <Plus size={14} />
+            {pickLocaleText(lang, { zh: '新建', en: 'New', fr: 'Créer', ru: 'Создать' })}
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="dsh-ig-rf-composer-mode" data-mode={mode} role="group" aria-label={pickLocaleText(lang, { zh: '生成类型', en: 'Generation type', fr: 'Type de création', ru: 'Тип генерации' })}>
+            <button type="button" aria-pressed={mode === 'image'} onClick={() => setMode('image')}>
+              <ImageIcon size={14} />{imageLabel}
+            </button>
+            <button type="button" aria-pressed={mode === 'video'} onClick={() => setMode('video')}>
+              <Clapperboard size={14} />{videoLabel}
+            </button>
+          </div>
+          <kbd aria-hidden="true">Ctrl ↵</kbd>
+        </>
+      )}
+    </div>
+  )
+
+  if (node?.type === 'prompt') {
     const refThumb = promptNodeThumb(node)
     return (
       <div className="dsh-ig-rf-capsule is-prompt nodrag nopan" onPointerDown={e => e.stopPropagation()}>
+        {header}
         <div className="dsh-ig-rf-capsule-prompt-top">
           <div className="dsh-ig-rf-capsule-thumb-slot">
             <button
@@ -279,54 +310,66 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
     )
   }
 
-  if (node.type === 'image') {
-    const isBusy = (node.data.generating !== undefined && node.data.generating.error === undefined) || node.data.pending?.status === 'running'
-    const hasImage = node.data.src.length > 0 || node.data.attachment !== undefined
-    const isGif = node.data.attachment?.mediaType === 'image/gif' || node.data.src.startsWith('data:image/gif')
+  if (node?.type === 'image' || (!node && mode === 'image')) {
+    const selected = node?.type === 'image' ? node : undefined
+    const data = selected?.data ?? imageDraft
+    const update = (patch: ImageDraft): void => {
+      if (selected) onUpdateImageNode(selected.id, patch)
+      else setImageDraft(prev => ({ ...prev, ...patch }))
+    }
+    const choice = activeImageChoice(imageChoices, data, selectedImageTarget)
+    const activeImageProfile = choice?.profile
+    const generating = selected?.data.generating
+    const isBusy = (generating !== undefined && generating.error === undefined) || selected?.data.pending?.status === 'running'
+    const hasImage = selected && (selected.data.src.length > 0 || selected.data.attachment !== undefined)
+    const isGif = selected?.data.attachment?.mediaType === 'image/gif' || selected?.data.src.startsWith('data:image/gif')
     const ratioOpts = activeImageProfile?.ratioOptions && activeImageProfile.ratioOptions.length > 0
       ? activeImageProfile.ratioOptions
       : IMAGE_RATIOS.map(r => ({ value: r, label: r }))
-    const ratio = ratioOpts.some(o => o.value === node.data.ratio)
-      ? node.data.ratio!
+    const ratio = ratioOpts.some(o => o.value === data.ratio)
+      ? data.ratio!
       : (activeImageProfile?.defaultRatio && ratioOpts.some(o => o.value === activeImageProfile.defaultRatio)
         ? activeImageProfile.defaultRatio
         : ratioOpts[0]?.value ?? '16:9')
     const qualityOpts = activeImageProfile?.qualityOptions ?? []
-    const quality = qualityOpts.some(o => o.value === node.data.quality)
-      ? node.data.quality
+    const quality = qualityOpts.some(o => o.value === data.quality)
+      ? data.quality
       : (activeImageProfile?.defaultQuality && qualityOpts.some(o => o.value === activeImageProfile.defaultQuality)
         ? activeImageProfile.defaultQuality
         : qualityOpts[0]?.value)
-    const batchCount: 1 | 2 | 4 = node.data.batchCount === 2 || node.data.batchCount === 4 ? node.data.batchCount : 1
-    const promptValue = node.data.prompt ?? ''
-    const hasUpstreamRefs = upstream.referenceImages.length > 0 || upstream.styleReferenceImages.length > 0
+    const batchCount: 1 | 2 | 4 = data.batchCount === 2 || data.batchCount === 4 ? data.batchCount : 1
+    const promptValue = data.prompt ?? ''
     const effectivePreview = composeEffectivePrompt(upstream.combinedStylePrefix, promptValue)
     const hasPrompt = promptValue.trim().length > 0 || upstream.combinedStylePrefix.length > 0
     const canGenerate = !isBusy && activeImageProfile !== undefined && hasPrompt
 
     const triggerGenerate = (): void => {
-      if (!canGenerate || activeImageProfile === undefined) return
-      const isEdit = hasUpstreamRefs
-      const model = isEdit && activeImageProfile.editModel ? activeImageProfile.editModel : activeImageProfile.model
-      onGenerateImage(node.id, {
-        provider: activeImageProfile.provider,
-        ...(activeImageProfile.channel === undefined ? {} : { channel: activeImageProfile.channel }),
-        model,
+      if (!canGenerate || !choice) return
+      const options: ImageGenerationOptions = {
+        provider: choice.profile.provider,
+        channel: choice.profile.channel,
+        model: choice.model,
         ratio,
-        ...(quality === undefined ? {} : { quality }),
+        quality,
         count: batchCount,
-      })
+      }
+      if (selected) onGenerateImage(selected.id, options)
+      else {
+        onCreateImage(promptValue, options)
+        setImageDraft(prev => ({ ...prev, prompt: '' }))
+      }
     }
 
     return (
       <div className="dsh-ig-rf-capsule nodrag nopan" onPointerDown={e => e.stopPropagation()}>
-        {(upstream.referenceImages.length > 0 || upstream.styleNodes.length > 0 || allPromptNodes.length > 0) && (
+        {header}
+        {selected && (upstream.referenceImages.length > 0 || upstream.styleNodes.length > 0 || allPromptNodes.length > 0) && (
           <div className="dsh-ig-rf-capsule-chips">
             <StylePickerTrigger
               lang={lang}
               allPromptNodes={allPromptNodes}
               attachedIds={attachedStyleIds}
-              onToggle={pid => onToggleStyleLink(pid, node.id)}
+              onToggle={pid => onToggleStyleLink(pid, selected.id)}
             />
             {upstream.referenceImages.map(ref => {
               const thumb = imageNodeThumb(ref.node)
@@ -357,15 +400,17 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
         <textarea
           ref={promptRef}
           className="dsh-ig-rf-capsule-textarea"
+          aria-label={pickLocaleText(lang, { zh: '图片提示词', en: 'Image prompt', fr: 'Description de l’image', ru: 'Описание изображения' })}
           rows={2}
           maxLength={4000}
+          readOnly={isBusy}
           value={promptValue}
           placeholder={hasUpstreamRefs
             ? pickLocaleText(lang, { zh: '描述如何结合参考图生成新画面…', en: 'Describe scene with references…' })
-            : pickLocaleText(lang, { zh: '描述你想生成的画面…（Ctrl+Enter）', en: 'Describe the image… (Ctrl+Enter)' })}
-          onChange={e => onUpdateImageNode(node.id, { prompt: e.target.value })}
+            : pickLocaleText(lang, { zh: '描述你想生成的画面…', en: 'Describe the image…' })}
+          onChange={e => update({ prompt: e.target.value })}
           onKeyDown={e => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.repeat && !e.nativeEvent.isComposing) {
               e.preventDefault()
               triggerGenerate()
             }
@@ -381,15 +426,20 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
         )}
         <div className="dsh-ig-rf-capsule-controls">
           <div className="dsh-ig-rf-capsule-selects">
-            {imageProviders.length > 0 ? (
+            {imageChoices.length > 0 ? (
               <select
-                value={activeImageProfile ? studioTargetKey(activeImageProfile.provider, activeImageProfile.channel) : ''}
-                onChange={e => onSelectImageTarget(e.target.value)}
+                disabled={isBusy}
+                value={choice ? imageChoices.indexOf(choice) : ''}
+                onChange={e => {
+                  const next = imageChoices[Number(e.target.value)]
+                  if (!next) return
+                  update({ generationTarget: next.target, generationModel: next.model })
+                }}
                 aria-label={pickLocaleText(lang, { zh: '选择图片模型', en: 'Image model' })}
               >
-                {imageProviders.map(p => (
-                  <option key={studioTargetKey(p.provider, p.channel)} value={studioTargetKey(p.provider, p.channel)}>
-                    {studioProfileLabel(p, lang)}
+                {imageChoices.map((option, index) => (
+                  <option key={index} value={index}>
+                    {studioProfileLabel(option.profile, lang)} · {option.label}
                   </option>
                 ))}
               </select>
@@ -404,26 +454,29 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
               </button>
             )}
             <select
+              disabled={isBusy}
               value={ratio}
-              onChange={e => onUpdateImageNode(node.id, { ratio: e.target.value })}
+              onChange={e => update({ ratio: e.target.value })}
               aria-label={pickLocaleText(lang, { zh: '比例', en: 'Ratio' })}
             >
               {ratioOpts.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
             </select>
             {qualityOpts.length > 1 && quality !== undefined && (
               <select
+                disabled={isBusy}
                 value={quality}
-                onChange={e => onUpdateImageNode(node.id, { quality: e.target.value })}
+                onChange={e => update({ quality: e.target.value })}
                 aria-label={pickLocaleText(lang, { zh: '清晰度', en: 'Quality' })}
               >
                 {qualityOpts.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
               </select>
             )}
             <select
+              disabled={isBusy}
               value={String(batchCount)}
               onChange={e => {
                 const n = Number(e.target.value)
-                onUpdateImageNode(node.id, { batchCount: n === 2 || n === 4 ? n : 1 })
+                update({ batchCount: n === 2 || n === 4 ? n : 1 })
               }}
               aria-label={pickLocaleText(lang, { zh: '生成张数', en: 'Count' })}
             >
@@ -437,7 +490,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
               <button
                 type="button"
                 className="dsh-ig-rf-capsule-secondary"
-                onClick={() => onQuickCreateVideoFromImage(node.id)}
+                onClick={() => onQuickCreateVideoFromImage(selected.id)}
               >
                 <Clapperboard size={12} />
                 <span>{pickLocaleText(lang, { zh: '做视频', en: 'Video' })}</span>
@@ -459,7 +512,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
                       : pickLocaleText(lang, { zh: `生成 ${batchCount} 张`, en: `Generate ×${batchCount}` }))
                     : hasImage
                       ? pickLocaleText(lang, { zh: '生成新版本', en: 'New version' })
-                      : pickLocaleText(lang, { zh: '生成', en: 'Generate' })}
+                      : pickLocaleText(lang, { zh: '生成图片', en: 'Generate image', fr: 'Générer l’image', ru: 'Создать изображение' })}
               </span>
             </button>
           </div>
@@ -468,23 +521,17 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
     )
   }
 
-  // Unified VideoNode controls
-  const data = node.data
-  const isRunning = data.status === 'submitting' || data.status === 'processing' || data.status === 'downloading'
-  const isCompleted = data.status === 'completed' && data.asset !== undefined
-  const preferredId = data.provider
-    ? data.provider === 'openai-compat'
-      ? `openai-compat:${data.channel ?? ''}`
-      : data.provider
-    : defaultVideoSource
-  const activeChannel = (preferredId ? videoChannels?.find(c => c.id === preferredId) : undefined)
-    ?? videoChannels?.find(c => c.configured)
-    ?? videoChannels?.[0]
-
-  const ratios = activeChannel?.provider === 'google' ? ['16:9', '9:16'] : [...VIDEO_RATIOS]
-  const currentRatio = ratios.includes(data.size) ? data.size : ratios[0] ?? '16:9'
-  const durationOpts = durationOptionsForChannel(activeChannel?.provider, activeChannel?.model)
-  const currentSeconds = data.seconds && durationOpts.includes(data.seconds) ? data.seconds : durationOpts[0] ?? '5'
+  const selected = node?.type === 'video' ? node : undefined
+  const data = selected?.data ?? videoDraft
+  const update = (patch: Partial<VideoDraft>): void => {
+    if (selected) onUpdateVideoNode(selected.id, patch)
+    else setVideoDraft(prev => ({ ...prev, ...patch }))
+  }
+  const status = selected?.data.status
+  const isRunning = status === 'submitting' || status === 'processing' || status === 'downloading'
+  const isCompleted = status === 'completed' && selected?.data.asset !== undefined
+  const activeChannel = activeVideoChannel(videoChannels, defaultVideoSource, data)
+  const { ratios, size: currentRatio, durations: durationOpts, seconds: currentSeconds } = videoParameters(activeChannel, data)
 
   const firstGif = upstream.firstFrame?.node.data.attachment?.mediaType === 'image/gif'
     || upstream.firstFrame?.node.data.src.startsWith('data:image/gif') === true
@@ -507,18 +554,35 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   const hasPrompt = data.prompt.trim().length > 0 || upstream.combinedStylePrefix.length > 0
   const canGenerate = !isRunning && activeChannel?.configured === true && validationIssue.length === 0 && hasPrompt
 
+  const triggerGenerate = (): void => {
+    if (!canGenerate || !activeChannel) return
+    if (selected) onGenerateVideo(selected.id)
+    else {
+      onCreateVideo({
+        prompt: data.prompt,
+        provider: activeChannel.provider,
+        channel: activeChannel.channel,
+        model: activeChannel.model,
+        size: currentRatio,
+        seconds: currentSeconds,
+      })
+      setVideoDraft(prev => ({ ...prev, prompt: '' }))
+    }
+  }
+
   const firstThumb = upstream.firstFrame ? imageNodeThumb(upstream.firstFrame.node) : undefined
   const lastThumb = upstream.lastFrame ? imageNodeThumb(upstream.lastFrame.node) : undefined
 
   return (
     <div className="dsh-ig-rf-capsule nodrag nopan" onPointerDown={e => e.stopPropagation()}>
-      {(upstream.firstFrame || upstream.lastFrame || upstream.styleNodes.length > 0 || allPromptNodes.length > 0 || data.stale === true) && (
+      {header}
+      {selected && (upstream.firstFrame || upstream.lastFrame || upstream.styleNodes.length > 0 || allPromptNodes.length > 0 || selected?.data.stale === true) && (
         <div className="dsh-ig-rf-capsule-chips">
           <StylePickerTrigger
             lang={lang}
             allPromptNodes={allPromptNodes}
             attachedIds={attachedStyleIds}
-            onToggle={pid => onToggleStyleLink(pid, node.id)}
+            onToggle={pid => onToggleStyleLink(pid, selected.id)}
           />
           {upstream.firstFrame && (
             <span className="dsh-ig-rf-chip is-first">
@@ -534,7 +598,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
               type="button"
               className="dsh-ig-rf-chip-swap"
               title={pickLocaleText(lang, { zh: '对调首尾帧', en: 'Swap first & last frame' })}
-              onClick={() => onSwapVideoFrames(node.id)}
+              onClick={() => onSwapVideoFrames(selected.id)}
             >
               <ArrowLeftRight size={10} />
             </button>
@@ -560,7 +624,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
               </span>
             )
           })}
-          {data.stale === true && (
+          {selected?.data.stale === true && (
             <span className="dsh-ig-rf-chip-stale">
               <i className="dsh-ig-rf-stale-dot" aria-hidden="true" />
               <span>{pickLocaleText(lang, { zh: '上游已更新', en: 'Stale' })}</span>
@@ -572,18 +636,20 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
       <textarea
         ref={promptRef}
         className="dsh-ig-rf-capsule-textarea"
+        aria-label={pickLocaleText(lang, { zh: '视频提示词', en: 'Video prompt', fr: 'Description de la vidéo', ru: 'Описание видео' })}
+        readOnly={isRunning}
         rows={2}
         maxLength={8000}
         value={data.prompt}
         placeholder={pickLocaleText(lang, {
-          zh: '描述主体动作与镜头运动…（Ctrl+Enter）',
-          en: 'Describe motion & camera move… (Ctrl+Enter)',
+          zh: '描述主体动作与镜头运动…',
+          en: 'Describe motion & camera move…',
         })}
-        onChange={e => onUpdateVideoNode(node.id, { prompt: e.target.value })}
+        onChange={e => update({ prompt: e.target.value })}
         onKeyDown={e => {
-          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.repeat && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            if (canGenerate) onGenerateVideo(node.id)
+            triggerGenerate()
           }
         }}
       />
@@ -629,11 +695,8 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
             onChange={e => {
               const next = videoChannels?.find(c => c.id === e.target.value)
               if (next === undefined) return
-              const nextRatios = next.provider === 'google' ? ['16:9', '9:16'] : [...VIDEO_RATIOS]
-              const nextSize = nextRatios.includes(currentRatio) ? currentRatio : nextRatios[0] ?? '16:9'
-              const nextDurationOpts = durationOptionsForChannel(next.provider, next.model)
-              const nextSeconds = nextDurationOpts.includes(currentSeconds) ? currentSeconds : nextDurationOpts[0] ?? '5'
-              onUpdateVideoNode(node.id, {
+              const { size: nextSize, seconds: nextSeconds } = videoParameters(next, { size: currentRatio, seconds: currentSeconds })
+              update({
                 provider: next.provider,
                 channel: next.provider === 'openai-compat' ? next.channel : undefined,
                 model: next.model,
@@ -656,7 +719,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
             disabled={isRunning}
             value={currentRatio}
             aria-label={pickLocaleText(lang, { zh: '画面比例', en: 'Aspect ratio' })}
-            onChange={e => onUpdateVideoNode(node.id, { size: e.target.value })}
+            onChange={e => update({ size: e.target.value })}
           >
             {ratios.map(r => <option key={r} value={r}>{r}</option>)}
           </select>
@@ -665,28 +728,28 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
             disabled={isRunning}
             value={currentSeconds}
             aria-label={pickLocaleText(lang, { zh: '视频时长', en: 'Duration' })}
-            onChange={e => onUpdateVideoNode(node.id, { seconds: e.target.value })}
+            onChange={e => update({ seconds: e.target.value })}
           >
             {durationOpts.map(s => <option key={s} value={s}>{s}s</option>)}
           </select>
         </div>
 
         <div className="dsh-ig-rf-capsule-actions">
-          {isCompleted && (
+          {isCompleted && selected && (
             <button
               type="button"
               className="dsh-ig-rf-capsule-secondary"
-              onClick={() => onExtractVideoFrame(node.id, 'tail', true)}
+              onClick={() => onExtractVideoFrame(selected.id, 'tail', true)}
             >
               <Scissors size={12} />
               <span>{pickLocaleText(lang, { zh: '接下一镜', en: 'Next shot' })}</span>
             </button>
           )}
-          {data.resumable === true && !isRunning && (
+          {selected?.data.resumable === true && !isRunning && (
             <button
               type="button"
               className="dsh-ig-rf-capsule-secondary is-resume"
-              onClick={() => onResumeVideo(node.id)}
+              onClick={() => onResumeVideo(selected.id)}
             >
               <RotateCw size={12} />
               <span>{pickLocaleText(lang, { zh: '继续完成', en: 'Resume' })}</span>
@@ -696,7 +759,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
             type="button"
             className="dsh-ig-rf-capsule-primary"
             disabled={!canGenerate}
-            onClick={() => onGenerateVideo(node.id)}
+            onClick={triggerGenerate}
           >
             {isRunning ? <LoaderCircle size={12} className="dsh-ig-spin" /> : <Clapperboard size={12} />}
             <span>
@@ -704,7 +767,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
                 ? pickLocaleText(lang, { zh: '生成中…', en: 'Generating…' })
                 : isCompleted
                   ? pickLocaleText(lang, { zh: '重新生成', en: 'Regenerate' })
-                  : pickLocaleText(lang, { zh: '生成', en: 'Generate' })}
+                  : pickLocaleText(lang, { zh: '生成视频', en: 'Generate video', fr: 'Générer la vidéo', ru: 'Создать видео' })}
             </span>
           </button>
         </div>
