@@ -393,6 +393,8 @@ function readFileAsImageData(file: File): Promise<{ src: string; width: number; 
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
+  // A selection in the chat transcript or a focused suggestion belongs to DSH too.
+  if (target instanceof Element && target.closest('.ig-assistant, .ig-assistant-toggle')) return true
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName.toLowerCase()
   return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable
@@ -1542,8 +1544,16 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         })
         .catch(() => setLandingError(true))
     }
+    // DSH routes file pastes at document level to the last focused composer.
+    // Handle images inside the canvas first. The window fallback still serves
+    // an unfocused standalone canvas and skips already consumed events.
+    const stage = wrapperRef.current?.closest<HTMLElement>('.ig-canvas-stage')
+    stage?.addEventListener('paste', onPaste)
     window.addEventListener('paste', onPaste)
-    return () => window.removeEventListener('paste', onPaste)
+    return () => {
+      stage?.removeEventListener('paste', onPaste)
+      window.removeEventListener('paste', onPaste)
+    }
   }, [applyNodesWithHistory, eraseSession, getViewportCenter])
 
   // Drawing / framing / erasing overlay handlers.

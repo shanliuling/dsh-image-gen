@@ -87,6 +87,7 @@ import { GIF_STYLE } from './gif-style.js'
 import { pickLocaleText, uiLanguage } from './locale-language.js'
 import { createCanvasSessionSelection, startConversationLandings, type CanvasSessions, type CanvasSessionSelection } from './tl/conversation-landings.js'
 import { STUDIO_STYLE } from './studio-style.js'
+import { ASSISTANT_STYLE } from './studio-assistant-style.js'
 import { RF_CSS } from './canvas/rf-css.js'
 import { CANVAS_THEME_CSS } from './canvas/canvas-theme-css.js'
 import { INSPIRATION_STYLE } from './inspiration-style.js'
@@ -377,7 +378,7 @@ export function apply(ctx: Context): void {
     const style = document.createElement('style')
     style.dataset.plugin = 'dsh-image-gen'
     style.textContent = `${PLUGIN_STYLE}\n${GIF_STYLE}\n${STUDIO_STYLE}\n${INSPIRATION_STYLE}\n${PROVIDER_PILL_STYLE}\n${RF_CSS}\n${CANVAS_THEME_CSS}`
-    style.textContent += VIDEO_BOARD_STYLE
+    style.textContent += VIDEO_BOARD_STYLE + ASSISTANT_STYLE
     document.head.appendChild(style)
     return () => {
       style.remove()
@@ -594,6 +595,12 @@ export function apply(ctx: Context): void {
       onOpenSettings: openPluginSettings,
       inSidebar: false,
       defaultTab: 'gallery',
+      // Only this main entry lives outside conversation.content. Never embed
+      // the same factory in conversation.view or in the right sidebar.
+      onOpenFullConversation: () => {
+        const layout = ctx.get('layout') as { selectPanel(id: null): void } | undefined
+        layout?.selectPanel(null)
+      },
     }),
   }, GalleryViewTab))
   ;(ctx.slots.inject as SlotInject)('sidebar.panellist', () => register({

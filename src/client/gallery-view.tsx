@@ -3,7 +3,8 @@
  * Fully i18n-reactive (Chinese & English) with modular tabs, multi-dimensional filters,
  * responsive image grid, and placeholder routes.
  */
-import { useSyncExternalStore, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useState, useMemo, useRef, type FC, type MouseEvent } from 'react'
+import { useSyncExternalStore, memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useState, useMemo, useRef, type FC, type MouseEvent } from 'react'
+import { AssistantToggle, StudioAssistant, assistantSession, type RenderConversation } from './studio-assistant.js'
 import type { CanvasSessionSelection } from './tl/conversation-landings.js'
 import { VideoStudio } from './video-studio.js'
 import { running, useStudioVideos } from './video-studio-state.js'
@@ -96,6 +97,9 @@ export function storedGalleryTab(key: string, fallback: TabKey): TabKey {
 }
 
 export interface GalleryViewTabProps {
+  renderFactorySlot?: RenderConversation
+  /** Only provided on the standalone main panel. */
+  onOpenFullConversation?: () => void
   locale?: LocaleService | undefined
   sessionId?: string
   /** Standard session input actions supplied by DSH's conversation.view seat. */
@@ -136,6 +140,16 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, useTabInfo, onUseCharacterRecipeToSession, onOpenSettings } = props
   const tabStorageKey = inSidebar ? 'dsh-ig-active-tab-sidebar-v2' : 'dsh-ig-active-tab-main'
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
+  const [assistantOpen, setAssistantOpen] = useState(false)
+  const panelId = useId()
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const assistant = activeTab === 'canvas' && !inSidebar && props.onOpenFullConversation && props.renderFactorySlot
+    ? { renderFactorySlot: props.renderFactorySlot, onOpenFull: props.onOpenFullConversation }
+    : undefined
+  const closeAssistant = () => {
+    setAssistantOpen(false)
+    toggleRef.current?.focus({ preventScroll: true })
+  }
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
   const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
@@ -244,6 +258,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     }
     return null
   }, [liveWorkspaces, serverWorkspaces, currentSessionId, serverActiveRoot])
+  const chatSession = assistantSession(selectedSession, activeWorkspace)
 
   // A guessed folder is not a safe video destination when no session is selected.
   const videoWorkspace = useMemo(() => {
@@ -1353,54 +1368,63 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   return (
     <div className={`dsh-ig-gallery-page${activeTab === 'canvas' ? ' is-canvas' : ''}${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-conversation-composer-overlay={inSidebar ? undefined : ''}>
       {/* 1. Top Navigation Tabs */}
-      <header className="dsh-ig-studio-tabs-bar">
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'gallery' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('gallery')}
-        >
-          <Library size={15} />
-          <span>{t('tabGallery')}</span>
-        </button>
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'studio' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('studio')}
-        >
-          <SlidersHorizontal size={15} />
-          <span>{t('tabStudio')}</span>
-        </button>
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'canvas' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('canvas')}
-        >
-          <Frame size={15} />
-          <span>{t('tabCanvas')}</span>
-        </button>
-        <button type="button" className={`dsh-ig-studio-tab-btn ${activeTab === 'video-studio' ? 'is-active' : ''}`} onClick={() => setActiveTab('video-studio')}>
-          <Clapperboard size={15} />
-          <span>{pickLocaleText(lang, { zh: '视频工作台', en: 'Video Studio', fr: 'Studio vidéo', ru: 'Видеостудия' })}</span>
-        </button>
+      <div className={assistant ? 'ig-assistant-bar' : 'ig-tabs-only'}>
+        <header className="dsh-ig-studio-tabs-bar">
+          <button
+            type="button"
+            className={`dsh-ig-studio-tab-btn ${activeTab === 'gallery' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('gallery')}
+          >
+            <Library size={15} />
+            <span>{t('tabGallery')}</span>
+          </button>
+          <button
+            type="button"
+            className={`dsh-ig-studio-tab-btn ${activeTab === 'studio' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('studio')}
+          >
+            <SlidersHorizontal size={15} />
+            <span>{t('tabStudio')}</span>
+          </button>
+          <button
+            type="button"
+            className={`dsh-ig-studio-tab-btn ${activeTab === 'canvas' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('canvas')}
+          >
+            <Frame size={15} />
+            <span>{t('tabCanvas')}</span>
+          </button>
+          <button type="button" className={`dsh-ig-studio-tab-btn ${activeTab === 'video-studio' ? 'is-active' : ''}`} onClick={() => setActiveTab('video-studio')}>
+            <Clapperboard size={15} />
+            <span>{pickLocaleText(lang, { zh: '视频工作台', en: 'Video Studio', fr: 'Studio vidéo', ru: 'Видеостудия' })}</span>
+          </button>
 
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'inspiration' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('inspiration')}
-        >
-          <Sparkles size={15} />
-          <span>{t('tabInspiration')}</span>
-        </button>
+          <button
+            type="button"
+            className={`dsh-ig-studio-tab-btn ${activeTab === 'inspiration' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('inspiration')}
+          >
+            <Sparkles size={15} />
+            <span>{t('tabInspiration')}</span>
+          </button>
 
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'favorites' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('favorites')}
-        >
-          <Heart size={15} />
-          <span>{t('tabFavorites')}</span>
-        </button>
-      </header>
+          <button
+            type="button"
+            className={`dsh-ig-studio-tab-btn ${activeTab === 'favorites' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('favorites')}
+          >
+            <Heart size={15} />
+            <span>{t('tabFavorites')}</span>
+          </button>
+        </header>
+        {assistant && <AssistantToggle
+          buttonRef={toggleRef}
+          lang={lang}
+          panelId={panelId}
+          open={assistantOpen}
+          onToggle={() => setAssistantOpen(open => !open)}
+        />}
+      </div>
 
       {/* 2. Secondary Filter & Search Toolbar (Displayed on Gallery & Favorites) */}
       {gridVisible && <>
@@ -1645,39 +1669,52 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
             onUseCharacterRecipeToSession={useCharacterRecipeInSession}
           />
         ) : activeTab === 'canvas' ? (
-          <StudioView
-            key="canvas"
-            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:canvas`}
-            locale={locale}
-            credentialEvents={credentialEvents}
-            workspace={activeWorkspace}
-            initialPrompt={studioDraft}
-            initialReference={studioReference}
-            initialReferences={studioReferences}
-            initialCanvasSurface="infinite"
-            showInfiniteCanvasHint={!inSidebar}
-            onInitialPromptApplied={clearStudioDraft}
-            onInitialReferenceApplied={clearStudioReference}
-            onInitialReferencesApplied={() => setStudioReferences(undefined)}
-            onOpenInspiration={() => setActiveTab('inspiration')}
-            onOpenSettings={onOpenSettings}
-            onSendToVideo={attachment => {
-              setVideoImage(attachment)
-              setActiveTab('video-studio')
-            }}
-            onSendFramesToVideo={attachments => {
-              setVideoFrames(attachments)
-              setActiveTab('video-studio')
-            }}
-            onOpenVideoInStudio={asset => {
-              setVideoSource({ asset })
-              setActiveTab('video-studio')
-            }}
-            onSendToStudioEdit={file => {
-              setStudioReference(file)
-              setActiveTab('studio')
-            }}
-          />
+          <div className="ig-canvas-split">
+            <div className="ig-canvas-stage" tabIndex={assistant && assistantOpen ? -1 : undefined}>
+              <StudioView
+                key="canvas"
+                sessionKey={`${inSidebar ? 'sidebar' : 'main'}:canvas`}
+                locale={locale}
+                credentialEvents={credentialEvents}
+                workspace={activeWorkspace}
+                initialPrompt={studioDraft}
+                initialReference={studioReference}
+                initialReferences={studioReferences}
+                initialCanvasSurface="infinite"
+                showInfiniteCanvasHint={!inSidebar && !assistant}
+                onInitialPromptApplied={clearStudioDraft}
+                onInitialReferenceApplied={clearStudioReference}
+                onInitialReferencesApplied={() => setStudioReferences(undefined)}
+                onOpenInspiration={() => setActiveTab('inspiration')}
+                onOpenSettings={onOpenSettings}
+                onSendToVideo={attachment => {
+                  setVideoImage(attachment)
+                  setActiveTab('video-studio')
+                }}
+                onSendFramesToVideo={attachments => {
+                  setVideoFrames(attachments)
+                  setActiveTab('video-studio')
+                }}
+                onOpenVideoInStudio={asset => {
+                  setVideoSource({ asset })
+                  setActiveTab('video-studio')
+                }}
+                onSendToStudioEdit={file => {
+                  setStudioReference(file)
+                  setActiveTab('studio')
+                }}
+              />
+            </div>
+            {assistant && assistantOpen && <StudioAssistant
+              {...assistant}
+              key={chatSession}
+              panelId={panelId}
+              lang={lang}
+              sessionId={chatSession}
+              title={chatSession ? liveSessions?.byId?.[chatSession]?.title : undefined}
+              onClose={closeAssistant}
+            />}
+          </div>
         ) : (
           <StudioView
             key="studio"

@@ -423,7 +423,16 @@ describe('DSH client compatibility', () => {
 
     const main = harness.slotRegistrations.find(({ options }) => options.name === 'main' && options.key === 'image-gen')
     expect(main).toBeDefined()
-    expect((main?.options.inject as () => unknown)()).toMatchObject({ inSidebar: false, defaultTab: 'gallery' })
+    const selectPanel = vi.fn()
+    harness.ctx.provide('layout', { selectPanel })
+    const standalone = (main?.options.inject as () => { onOpenFullConversation(): void })()
+    expect(standalone).toMatchObject({ inSidebar: false, defaultTab: 'gallery' })
+    standalone.onOpenFullConversation()
+    expect(selectPanel).toHaveBeenCalledWith(null)
+
+    harness.registrations.get('conversation.view')?.()
+    const nested = harness.slotRegistrations.find(({ options }) => options.name === 'conversation.view' && options.id === 'gallery')
+    expect((nested?.options.inject as () => unknown)()).not.toHaveProperty('onOpenFullConversation')
 
     const panel = harness.slotRegistrations.find(({ options }) => options.name === 'sidebar.panellist' && options.id === 'image-gen')
     expect(panel?.options).toMatchObject({ order: 15 })
