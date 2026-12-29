@@ -17,6 +17,7 @@
   <a href="https://github.com/shanliuling/dsh-image-gen/stargazers"><img src="https://img.shields.io/github/stars/shanliuling/dsh-image-gen?style=flat-square" alt="GitHub stars" /></a>
   <a href="https://dshmarket.com/categories/workflow/"><img src="https://img.shields.io/badge/DSH%20Market-Workflow%20%232-A45023?style=flat-square" alt="DSH Market Workflow downloads #2" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-f5c542?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="https://qm.qq.com/q/tSdwksCXrW"><img src="https://img.shields.io/badge/QQ%20Group-2152028059-12B7F5?style=flat-square" alt="QQ Group 2152028059" /></a>
 </p>
 
 <p>
@@ -166,6 +167,12 @@ Want hands-on sliders or storyboards? Open **Gallery → Studio / Canvas** at th
 | **Video engines** | Seedance · Kling · Wan · Gemini Omni · any OpenAI-compatible or AI-configured custom relay · local ComfyUI |
 
 Capability matrix, default models, sizes, and relay setup → [Provider reference](docs/providers.en.md)
+
+## 💬 QQ Group
+
+Scan the QR code or click to join [2152028059](https://qm.qq.com/q/tSdwksCXrW).
+
+<a href="https://qm.qq.com/q/tSdwksCXrW"><img src="docs/assets/readme/qq-group.webp" alt="dsh-image-gen QQ Group 2152028059 QR code" width="200" /></a>
 
 ## 📚 More
 

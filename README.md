@@ -16,6 +16,7 @@
   <a href="https://github.com/shanliuling/dsh-image-gen/stargazers"><img src="https://img.shields.io/github/stars/shanliuling/dsh-image-gen?style=flat-square" alt="GitHub stars" /></a>
   <a href="https://dshmarket.com/categories/workflow/"><img src="https://img.shields.io/badge/DSH%20Market-Workflow%20%E4%B8%8B%E8%BD%BD%E6%A6%9C%20%232-A45023?style=flat-square" alt="DSH Market Workflow 下载榜第 2 名" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-f5c542?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="https://qm.qq.com/q/tSdwksCXrW"><img src="https://img.shields.io/badge/QQ%E7%BE%A4-2152028059-12B7F5?style=flat-square" alt="QQ 交流群 2152028059" /></a>
 </p>
 
 <p>
@@ -165,6 +166,12 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 | **视频引擎** | Seedance · Kling · 通义 Wan · Gemini Omni · 任意 OpenAI 兼容 / AI 自定义协议中转 · 本地 ComfyUI |
 
 各渠道能力矩阵、默认模型、尺寸与中转配置 → [Provider 配置参考](docs/providers.md)
+
+## 💬 交流群
+
+扫码或点击加入 QQ 群 [2152028059](https://qm.qq.com/q/tSdwksCXrW)。
+
+<a href="https://qm.qq.com/q/tSdwksCXrW"><img src="docs/assets/readme/qq-group.webp" alt="dsh-image-gen 交流群 2152028059 二维码" width="200" /></a>
 
 ## 📚 更多
 
