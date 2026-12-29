@@ -9,7 +9,7 @@ import {
   type VideoStudioState,
 } from '../../shared.js'
 import { acceptsDuration, durationRange } from '../../video-plan.js'
-import type { CanvasImageNodeData, CanvasVideoNodeData } from './canvas-types.js'
+import type { CanvasImageNodeData, CanvasVideoNodeData, CanvasImageSettings } from './canvas-types.js'
 
 export interface ImageGenerationOptions {
   provider: StudioProvider
@@ -18,10 +18,12 @@ export interface ImageGenerationOptions {
   ratio: string
   quality?: string | undefined
   count: 1 | 2 | 4
+  imageSettings?: CanvasImageSettings | undefined
+  inputImages?: CanvasImageNodeData['inputImages']
 }
 
-export type ImageDraft = Pick<CanvasImageNodeData, 'prompt' | 'ratio' | 'quality' | 'batchCount' | 'generationTarget' | 'generationModel'>
-export type VideoDraft = Pick<CanvasVideoNodeData, 'prompt' | 'provider' | 'channel' | 'model' | 'size' | 'seconds'>
+export type ImageDraft = Pick<CanvasImageNodeData, 'prompt' | 'ratio' | 'quality' | 'batchCount' | 'generationTarget' | 'generationModel' | 'imageSettings' | 'inputImages'>
+export type VideoDraft = Pick<CanvasVideoNodeData, 'prompt' | 'provider' | 'channel' | 'model' | 'size' | 'seconds' | 'story' | 'frames' | 'reuseDraft'>
 
 export function imageModelChoices(profiles: readonly StudioProviderProfile[], mode: 'edit' | 'generate') {
   return profiles.filter(p => studioProfileConfigured(p, mode)).flatMap(profile => {
@@ -71,6 +73,7 @@ export function videoParameters(channel: Channel | undefined, draft: Pick<VideoD
     ratios,
     durations: durations.map(String),
     size: ratios.includes(draft.size) ? draft.size : ratios[0] ?? '16:9',
-    seconds: String(durations.includes(requested) ? requested : durations[0]),
+    // The duration picker uses an empty selection for model-defined timing.
+    seconds: draft.seconds === '' ? '' : String(durations.includes(requested) ? requested : durations[0]),
   }
 }

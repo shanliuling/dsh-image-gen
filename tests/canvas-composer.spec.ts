@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { CanvasCapsule, type CanvasCapsuleProps } from '../src/client/canvas/canvas-capsule.js'
 import { activeImageChoice, activeVideoChannel, imageModelChoices, videoParameters } from '../src/client/canvas/canvas-composer.js'
+import { imageOutput, compareOutput, clipInput, draftFromInput, reusableShots, videoIssue } from '../src/client/canvas/canvas-output.js'
+import { canvasTasks } from '../src/client/canvas/canvas-tasks.js'
 import { revealCard } from '../src/client/canvas/canvas-placement.js'
 import type { StudioProviderProfile, VideoStudioState } from '../src/shared.js'
 
@@ -21,6 +23,7 @@ const position = { x: 0, y: 0 }
 function render(node?: CanvasCapsuleProps['node'], hidden = false) {
   const noop = vi.fn()
   const html = renderToStaticMarkup(createElement(CanvasCapsule, {
+    picker: { lang: 'zh', canvasImages: [], resolveImage: noop }, onOpenTasks: noop, onEditorOpened: noop, runningCount: 0, onCompare: noop,
     lang: 'zh', node, hidden, videoChannels: channels, upstream: undefined, allPromptNodes: [], downstreamCount: 0,
     studioConfig: { providers: [profile] } as CanvasCapsuleProps['studioConfig'],
     defaultVideoSource: 'google', selectedImageTarget: 'openai', focusTrigger: 0,
@@ -39,6 +42,7 @@ describe('canvas composer', () => {
     expect(html).toContain('生成类型')
     expect(html).toContain('视频')
     expect(html).toContain('图片提示词')
+    for (const label of ['添加参考图', '高级参数', '多模型对比', '任务中心']) expect(html).toContain(label)
     expect(html).toMatch(/class="dsh-ig-rf-capsule-primary" disabled/)
     expect(render(undefined, true)).toBe('')
   })
@@ -105,5 +109,93 @@ describe('generation settings', () => {
     const next = revealCard(view, { position, width: 220, height: 360 }, bounds)
     expect(next.y).toBeGreaterThanOrEqual(bounds.top)
     expect(next.y + 360 * next.zoom).toBeCloseTo(bounds.bottom)
+  })
+})
+
+describe('canvas image settings', () => {
+  it('passes only capabilities of the chosen model and validates GIF settings', () => {
+    const config = { ...profile, supportsGif: true, resolutionOptions: { '16:9': [{ value: '2k', label: '2K' }] } }
+    const settings = { gif: { frames: '12', duration: '100' }, watermark: 'off' as const, seed: '7' }
+    const still = imageOutput(config, 'full', '16:9', settings, 2, true)
+    expect(still.single).toBe(false)
+    expect(still.request).toEqual({ resolution: '2k' })
+    const gif = imageOutput(config, 'full', '16:9', settings, 0, true)
+    expect(gif.single).toBe(true)
+    expect(gif.request.output).toEqual({ format: 'gif', frameCount: 12, frameDurationMs: 100 })
+    expect(imageOutput(config, 'full', '16:9', { gif: { frames: '99', duration: '7' } }, 0, true).issue).toBeTruthy()
+  })
+
+  it('requires exact references for workflows and accepts seed zero', () => {
+    const config = { ...profile, provider: 'comfyui' as const, workflows: [{ name: 'edit', seed: true, images: 2, size: true }] }
+    expect(imageOutput(config, 'edit', '16:9', { seed: '0' }, 2, false).request.seed).toBe(0)
+    expect(imageOutput(config, 'edit', '16:9', {}, 1, false).issue).toBeTruthy()
+    expect(imageOutput(config, 'edit', '16:9', { seed: '-1' }, 2, false).issue).toBeTruthy()
+    expect(imageOutput({ ...profile, provider: 'dashscope' }, 'edit', '16:9', {}, 4, false).issue).toBeTruthy()
+  })
+
+  it('keeps two models on one channel distinct and requests one output per model', () => {
+    const targets = imageModelChoices([profile], 'generate').map(c => compareOutput(c,
+      { provider: 'openai', model: 'full', ratio: '16:9', count: 4 }, 0, true))
+    expect(targets.map(t => t?.options.model)).toEqual(['fast', 'full'])
+    expect(targets.map(t => t?.options.count)).toEqual([1, 1])
+  })
+})
+
+describe('canvas storyboard', () => {
+  const input = { prompt: 'dawn', provider: 'dashscope' as const, size: '16:9', shots: ['bridge', 'street'], shotSeconds: [5, 10] }
+  const channel = channels[1]!
+  it('round-trips timing without sending the single-clip seconds field', () => {
+    const draft = draftFromInput(input)
+    expect(draft.seconds).toBe('15')
+    const payload = clipInput(draft, channel, input.prompt, input.size, '5')
+    expect(payload).toEqual(input)
+    expect(videoIssue(payload, channel, false)).toBe('')
+    expect(videoIssue({ ...payload, shotSeconds: [6, 9] }, channel, false)).toBeTruthy()
+    expect(videoIssue({ ...payload, shotFrames: [null] }, channel, false)).toBeTruthy()
+  })
+
+  it('keeps automatic clip length separate from a fixed or default duration', () => {
+    const automatic = { prompt: 'dawn', provider: channel.provider, size: '16:9' }
+    const draft = draftFromInput(automatic)
+    const params = videoParameters(channel, draft)
+    expect(params.seconds).toBe('')
+    expect(clipInput(draft, channel, draft.prompt, params.size, params.seconds)).toEqual(automatic)
+  })
+
+  it('reuses unchanged shots only for the original model', () => {
+    const reuse = { id: 'p', revision: 1, model: 'wan', indices: [0, 1], input }
+    expect(reusableShots(reuse, { ...input, shots: ['bridge', 'new'] }, 'wan')).toEqual([0])
+    expect(reusableShots(reuse, { ...input, prompt: 'sunset' }, 'wan')).toEqual([])
+    expect(reusableShots(reuse, input, 'other')).toEqual([])
+  })
+
+  it('renders shot count on the submit action, without generating on selection', () => {
+    const html = render({ id: 'vid', type: 'video', position, data: {
+      kind: 'video', title: 'plan', status: 'idle', ...draftFromInput(input),
+    } })
+    expect(html).toContain('生成 2 镜')
+    expect(html).toContain('15s')
+    expect(html).not.toContain('视频时长')
+  })
+
+  it('reuses submitted video settings even after a node is edited', () => {
+    const rows = canvasTasks([
+      { id: 'vid', type: 'video', position, data: { kind: 'video', title: 'clip', status: 'processing',
+        planId: 'saved', prompt: 'unsent revision', size: '9:16', seconds: '5' } },
+    ], [{ ...input, planId: 'saved', task_id: 'job', status: 'failed', warnings: [], elapsed_seconds: 10,
+      model: 'wan', createdAt: 1, resumable: true, error: 'interrupted' }])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ state: 'failed', resume: true, video: { prompt: 'dawn', size: '16:9',
+      seconds: '15', story: { shotSeconds: [5, 10] } } })
+  })
+
+  it('distinguishes failed and active tasks from unsubmitted nodes', () => {
+    const rows = canvasTasks([
+      { id: 'draft', type: 'video', position, data: { kind: 'video', title: 'off', status: 'idle', ...draftFromInput(input) } },
+      { id: 'active', type: 'video', position, data: { kind: 'video', title: 'busy', status: 'processing', ...draftFromInput(input) } },
+      { id: 'failed', type: 'image', position, data: { kind: 'image', src: '', naturalWidth: 100, naturalHeight: 100,
+        prompt: 'storm', generating: { startedAt: 42, error: 'no image' } } },
+    ], [])
+    expect(rows.map(r => [r.nodeId, r.state])).toEqual([['active', 'running'], ['failed', 'failed']])
   })
 })

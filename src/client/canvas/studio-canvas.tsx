@@ -99,6 +99,9 @@ import {
   runWavesWithConcurrency,
   type BatchRunProgress,
 } from './canvas-batch-runner.js'
+import { CanvasTasks } from './canvas-tasks.js'
+import { clipInput, draftFromInput, imageOutput, reusableShots, videoIssue } from './canvas-output.js'
+import { runComparisonJobs } from '../multi-model-compare.js'
 import { CanvasCapsule } from './canvas-capsule.js'
 import { activeVideoChannel, videoParameters, type ImageDraft, type ImageGenerationOptions, type VideoDraft } from './canvas-composer.js'
 import { CanvasEraseOverlay } from './canvas-erase-overlay.js'
@@ -186,6 +189,7 @@ import type {
   CanvasVideoVersion,
 } from './canvas-types.js'
 import {
+  buildInitialFramesDraft,
   composeEffectivePrompt,
   edgeRoleLabel,
   getEdgeRole,
@@ -506,6 +510,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const [dismissedVideoHintKey, setDismissedVideoHintKey] = useState('')
   const [dismissedReworkKey, setDismissedReworkKey] = useState('')
   const batchAbortRef = useRef<AbortController | null>(null)
+  const [tasksOpen, setTasksOpen] = useState(false)
+  const [storyEditorNode, setStoryEditorNode] = useState<string>()
   const [promptImagePickerNodeId, setPromptImagePickerNodeId] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState<{
     sourceNodeId?: string
@@ -784,6 +790,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       batchAbortRef.current?.abort()
       batchAbortRef.current = null
       setBatchRun(null)
+      setTasksOpen(false)
       setBatchModal(null)
       for (const timer of pollTimersRef.current.values()) clearTimeout(timer)
       pollTimersRef.current.clear()
@@ -1433,6 +1440,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   // Keyboard shortcuts (guarded against editable inputs / note textarea).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (document.querySelector('dialog.ig-create-dialog[open]')) return
       if (event.defaultPrevented || event.isComposing || quickAdd !== null || eraseSession !== null || isEditableElement(event.target)) return
       const key = event.key.toLowerCase()
       if ((event.ctrlKey || event.metaKey) && key === 'z') {
@@ -1489,7 +1497,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   // Clipboard image paste (Ctrl+V).
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
-      if (isEditableElement(event.target) || eraseSession !== null) return
+      if (document.querySelector('dialog.ig-create-dialog[open]') || event.defaultPrevented || isEditableElement(event.target) || eraseSession !== null) return
       const items = event.clipboardData?.items
       if (items === undefined) return
       const files: File[] = []
@@ -1681,6 +1689,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
 
   // Drag & drop (internal gallery images + external OS files).
   const handleDragOverCapture = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if ((event.target as Element).closest('[data-reference-input], .ig-create-dialog')) return
     const types = event.dataTransfer.types
     if (!types.includes(GALLERY_IMAGE_MIME) && !types.includes('Files')) return
     event.preventDefault()
@@ -1689,6 +1698,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   }
 
   const handleDropCapture = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if ((event.target as Element).closest('[data-reference-input], .ig-create-dialog')) return
     if (event.dataTransfer.types.includes('Files')) {
       window.dispatchEvent(new DragEvent('dragend'))
     }
@@ -2120,11 +2130,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleGenerateImage = useCallback(async (
     nodeId: string,
     options: ImageGenerationOptions,
+    queued = false,
   ): Promise<boolean> => {
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
     const target = currentNodes.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
-    if (!target || (target.data.generating && !target.data.generating.error)) return false
+    if (!target || activeBucketRef.current !== bucketKey || (!queued && target.data.generating && !target.data.generating.error)) return false
     const upstream = resolveUpstreamInputs(nodeId, currentNodes, currentEdges)
     const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt ?? '')
     if (effectivePrompt.length === 0) return false
@@ -2132,10 +2143,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const profile = studioConfig?.providers.find(p => p.provider === options.provider && p.channel === options.channel)
     const quality = options.quality || profile?.defaultQuality || profile?.qualityOptions?.[0]?.value || '1K'
     const count: 1 | 2 | 4 = options.count === 2 || options.count === 4 ? options.count : 1
-    const resolution = options.provider === 'openai'
-      ? profile?.resolutionOptions?.[options.ratio]?.[0]?.value
-      : undefined
-    const generationQuality = profile?.defaultGenerationQuality
+    const inputImages = options.inputImages ?? target.data.inputImages ?? []
+    const settings = options.imageSettings ?? target.data.imageSettings
+    const output = imageOutput(profile, options.model, options.ratio, settings,
+      inputImages.length + upstream.referenceImages.length + upstream.styleReferenceImages.length, lang === 'zh')
 
     setNodes(prev => prev.map(n =>
       n.id === nodeId && n.type === 'image'
@@ -2144,10 +2155,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     ))
 
     try {
-      const references: StudioReference[] = []
-      // Prioritize character/style card reference images first so identity is preserved.
+      if (output.issue) throw new Error(output.issue)
+      const references: StudioReference[] = inputImages.map(attachment => ({ attachment }))
+      // Place connected style references before connected image nodes.
       for (const styleRef of upstream.styleReferenceImages) {
-        if (references.length >= 5) break
         if (styleRef.node.data.attachment !== undefined) {
           references.push({ attachment: styleRef.node.data.attachment })
         } else if (styleRef.node.data.imageSrc && styleRef.node.data.imageSrc.length > 0) {
@@ -2161,7 +2172,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }
       }
       for (const ref of upstream.referenceImages) {
-        if (references.length >= 5) break
         if (ref.node.data.attachment !== undefined) {
           references.push({ attachment: ref.node.data.attachment })
         } else if (ref.node.data.src.length > 0) {
@@ -2183,9 +2193,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         prompt: effectivePrompt,
         ratio: options.ratio,
         quality,
-        ...(resolution === undefined ? {} : { resolution }),
-        ...(generationQuality === undefined ? {} : { generationQuality }),
-        count,
+        ...output.request,
+        count: output.single ? 1 : count,
         ...(references.length > 0 ? { references } : {}),
         ...(workspacePath ? { workspaceRoot: workspacePath } : {}),
       }
@@ -2224,11 +2233,17 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             model: options.model,
             aspectRatio: options.ratio,
             imageSize: quality,
+            resolution: output.request.resolution,
+            generationQuality: output.request.generationQuality,
+            watermark: output.request.watermark,
+            seed: item.seed,
+            original: item.original,
+            output: item.output,
             createdAt: baseTs + idx,
             ...(workspaceId ? { workspaceId } : {}),
           })
         } catch { /* gallery write is best-effort */ }
-        return { attachment, dataUrl, galleryId, createdAt: baseTs + idx }
+        return { attachment, dataUrl, galleryId, seed: item.seed, createdAt: baseTs + idx }
       }))
 
       // A late response must not add batch siblings to a deleted node or another canvas.
@@ -2266,6 +2281,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             style: { width: sSize.w, height: sSize.h },
             data: {
               kind: 'image',
+              inputImages,
+              imageSettings: settings,
+              resultSeed: entry.seed,
               galleryId: entry.galleryId,
               attachmentId: String(entry.attachment.attachmentId),
               attachment: entry.attachment,
@@ -2344,6 +2362,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             style: { width: primarySize.w, height: primarySize.h },
             data: {
               ...n.data,
+              inputImages,
+              imageSettings: settings,
+              resultSeed: primary.seed,
               galleryId: primary.galleryId,
               attachmentId: String(primary.attachment.attachmentId),
               attachment: primary.attachment,
@@ -2378,6 +2399,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         edgesRef.current = nextEdges
         setEdges(nextEdges)
       }
+      if (output.request.output && (payload.gifReturnedStill || validItems.some(item => item.gifReturnedStill))) {
+        onToast?.(lang === 'zh' ? '渠道只返回了静态图片，已保留结果' : 'The provider returned a still image. Result saved.')
+        return true
+      }
       const failedSuffix = (payload.failedCount ?? 0) > 0
         ? pickLocaleText(lang, { zh: `（${payload.failedCount} 张失败）`, en: ` (${payload.failedCount} failed)` })
         : ''
@@ -2389,11 +2414,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       return true
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Generation failed'
-      setNodes(prev => prev.map(n =>
-        n.id === nodeId && n.type === 'image'
-          ? { ...n, data: { ...n.data, generating: { startedAt: Date.now(), error: message } } }
-          : n,
-      ))
+      if (activeBucketRef.current !== bucketKey) return false
+      // A sibling in a comparison may resolve before React commits this failure.
+      const failed = nodesRef.current.map(n => n.id === nodeId && n.type === 'image'
+        ? { ...n, data: { ...n.data, generating: { startedAt: Date.now(), error: message } } }
+        : n)
+      nodesRef.current = failed
+      setNodes(failed)
       onToast?.(message)
       return false
     }
@@ -2403,7 +2430,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
     const target = currentNodes.find((n): n is CanvasVideoNode => n.id === nodeId && n.type === 'video')
-    if (target === undefined) return undefined
+    if (!target || activeBucketRef.current !== bucketKey || ['submitting', 'processing', 'downloading'].includes(target.data.status)) return undefined
     const upstream = resolveUpstreamInputs(nodeId, currentNodes, currentEdges)
     const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt)
     if (effectivePrompt.length === 0) return undefined
@@ -2415,7 +2442,11 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     }
 
     const { size, seconds } = videoParameters(activeChannel, target.data)
-    const planId = crypto.randomUUID()
+    const reuse = target.data.reuseDraft
+    const planId = reuse?.id ?? crypto.randomUUID()
+    const draft = clipInput(target.data, activeChannel, effectivePrompt, size, seconds)
+    const plannedSeconds = draft.shotSeconds ? String(draft.shotSeconds.reduce((sum, n) => sum + n, 0)) : seconds
+    const zh = lang === 'zh'
     setNodes(prev => prev.map(n =>
       n.id === nodeId && n.type === 'video'
         ? {
@@ -2427,7 +2458,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               channel: activeChannel.channel,
               model: activeChannel.model,
               size,
-              seconds,
+              seconds: plannedSeconds,
               status: 'submitting',
               progress: 0,
               startedAt: Date.now(),
@@ -2440,10 +2471,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     ))
 
     try {
-      const firstFrame = upstream.firstFrame ? await ensureImageAttachment(upstream.firstFrame.node) : undefined
-      const lastFrame = upstream.lastFrame ? await ensureImageAttachment(upstream.lastFrame.node) : undefined
-      let reference: ImageAttachmentRef | undefined
-      if (firstFrame === undefined && lastFrame === undefined && upstream.styleReferenceImages.length > 0) {
+      if ((upstream.firstFrame || upstream.lastFrame) && (draft.firstFrame || draft.lastFrame || draft.reference)) {
+        throw new Error(zh ? '手动添加的图片与画布连线冲突' : 'Manual frames conflict with connected frames')
+      }
+      const firstFrame = upstream.firstFrame ? await ensureImageAttachment(upstream.firstFrame.node) : draft.firstFrame
+      const lastFrame = upstream.lastFrame ? await ensureImageAttachment(upstream.lastFrame.node) : draft.lastFrame
+      let reference = draft.reference
+      if (!reference && !draft.shotFrames?.some(Boolean) && !firstFrame && !lastFrame && upstream.styleReferenceImages.length > 0) {
         const refCapable = activeChannel.capabilities
           ? activeChannel.capabilities.reference
           : videoCapability(activeChannel.provider, activeChannel.model)?.reference === true
@@ -2467,23 +2501,33 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }
       }
       const input: VideoStudioInput = {
-        prompt: effectivePrompt,
-        size,
-        provider: activeChannel.provider,
-        ...(activeChannel.provider === 'openai-compat' && activeChannel.channel ? { channel: activeChannel.channel } : {}),
-        seconds,
+        ...draft,
         ...(workspaceId ? { workspaceId } : {}),
         ...(firstFrame !== undefined ? { firstFrame } : {}),
         ...(lastFrame !== undefined ? { lastFrame } : {}),
         ...(reference !== undefined ? { reference } : {}),
       }
+      const issue = videoIssue(input, activeChannel, zh)
+      if (issue) throw new Error(issue)
+      const expected = reusableShots(reuse, draft, activeChannel.model)
       const saved = await planRequest(planId, {
-        action: 'save',
-        input,
-        model: activeChannel.model,
-        revision: 0,
+        action: 'save', input, model: activeChannel.model, revision: reuse?.revision ?? 0,
       })
-      const created = await planRequest(saved.id, { action: 'generate', revision: saved.revision })
+      if (reuse) {
+        const indices = saved.reuse ?? []
+        updateVideoNode(nodeId, { reuseDraft: { ...reuse, input, revision: saved.revision, model: saved.model, indices } })
+        if (expected.some(index => !indices.includes(index))) {
+          throw new Error(zh ? '可复用的片段已变化，请确认生成数量后再提交' : 'Reusable clips changed. Review the request count before submitting.')
+        }
+      }
+      // If a response was lost, read the accepted task. Never replay a paid request.
+      const created = await planRequest(saved.id, { action: 'generate', revision: saved.revision }).catch(async cause => {
+        const recovered = await planRequest(saved.id, { action: 'read' }).catch(() => undefined)
+        if (!recovered?.task) throw cause
+        return recovered
+      })
+      if (!created.task) throw new Error(zh ? '未收到视频任务，请检查任务中心' : 'No task returned. Check Tasks before retrying.')
+      updateVideoNode(nodeId, { reuseDraft: undefined })
       applyPlanUpdate(nodeId, saved.id, created)
       return saved.id
     } catch (err) {
@@ -2496,7 +2540,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       onToast?.(message)
       return undefined
     }
-  }, [applyPlanUpdate, defaultVideoSource, ensureImageAttachment, lang, onToast, setNodes, videoChannels, workspaceId])
+  }, [applyPlanUpdate, bucketKey, defaultVideoSource, ensureImageAttachment, lang, onToast, setNodes, updateVideoNode, videoChannels, workspaceId])
 
   const handleGenerateVideo = useCallback(async (nodeId: string) => {
     const planId = await submitVideoPlan(nodeId)
@@ -3665,7 +3709,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         items.push({
           id: node.id,
           title: node.data.title || node.id,
-          subtitle: `${node.data.size || '16:9'} · ${node.data.seconds || '5'}s · ${preview.slice(0, 72)}`,
+          subtitle: [node.data.size || '16:9', node.data.seconds === '' ? (lang === 'zh' ? '自动' : 'Auto') : (node.data.seconds || '5') + 's', node.data.story && (node.data.story.shots.length + (lang === 'zh' ? ' 镜' : ' shots')), preview.slice(0, 72)].filter(Boolean).join(' · '),
           kind: 'video',
           ...(node.data.agentRevision?.note ? { reviewNote: node.data.agentRevision.note } : {}),
         })
@@ -3735,7 +3779,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       return {
         id: node.id,
         title: node.data.title || node.id,
-        subtitle: `${node.data.size || '16:9'} · ${node.data.seconds || '5'}s · ${preview.slice(0, 72)}`,
+        subtitle: [node.data.size || '16:9', node.data.seconds === '' ? (lang === 'zh' ? '自动' : 'Auto') : (node.data.seconds || '5') + 's', node.data.story && (node.data.story.shots.length + (lang === 'zh' ? ' 镜' : ' shots')), preview.slice(0, 72)].filter(Boolean).join(' · '),
       }
     })
     return {
@@ -4154,8 +4198,51 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       ratio: options.ratio,
       quality: options.quality,
       batchCount: options.count,
+      imageSettings: options.imageSettings,
+      inputImages: options.inputImages,
     })
     void handleGenerateImage(id, options)
+  }
+
+  const compareImages = (sourceId: string | undefined, prompt: string, jobs: ImageGenerationOptions[]): void => {
+    if (jobs.length < 2) return
+    const center = getViewportCenter()
+    const incoming = sourceId ? edgesRef.current.filter(e => e.target === sourceId && ['reference', 'style'].includes(String(e.data?.role))) : []
+    const previous = nodesRef.current
+    const placed: CanvasNode[] = previous.map(n => n.selected ? { ...n, selected: false } : n)
+    const newEdges: Edge[] = []
+    const queue = jobs.map((options, i) => {
+      const id = createId('img')
+      const box = draftImageBox(options.ratio)
+      const position = findFreePosition({ x: center.x - box.w / 2, y: center.y - box.h / 2 }, box, placed)
+      placed.push({
+        id, position, type: 'image', selected: i === 0, width: box.w, height: box.h,
+        style: { width: box.w, height: box.h },
+        data: {
+          kind: 'image', src: '', title: options.model, naturalWidth: box.w, naturalHeight: box.h,
+          prompt, ratio: options.ratio, quality: options.quality, batchCount: 1,
+          generationTarget: studioTargetKey(options.provider, options.channel), generationModel: options.model,
+          inputImages: options.inputImages, imageSettings: options.imageSettings,
+          generating: { startedAt: Date.now() },
+        },
+      })
+      for (const edge of incoming) {
+        const role = edge.data?.role as CanvasEdgeRole
+        newEdges.push(createDerivationEdge(edge.source, id, edgeRoleLabel(role, lang), { role }))
+      }
+      return { id, profile: options }
+    })
+    pushHistorySnapshot(previous, edgesRef.current)
+    nodesRef.current = placed
+    edgesRef.current = [...edgesRef.current, ...newEdges]
+    setNodes(placed)
+    setEdges(edgesRef.current)
+    revealNewNode.current = queue[0]!.id
+    setTool('select')
+    void runComparisonJobs(queue, job => handleGenerateImage(job.id, job.profile, true)).then(results => {
+      const done = results.filter(r => r.status === 'fulfilled' && r.value).length
+      if (activeBucketRef.current === bucketKey) onToast?.((lang === 'zh' ? '对比完成 ' : 'Comparison complete ') + done + '/' + jobs.length)
+    })
   }
 
   const addPromptCardAt = (center: { x: number; y: number }): void => {
@@ -4418,7 +4505,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         || selectedSketchNodes.length > 0
         || selectedDraftImagePlan.ordered.length >= 2
         || selectedDraftVideoPlan.ready.length >= 2
-        || (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined)
+        || (selectedDurableImages.length >= 2)
         || selectedNonSectionCount >= 2
         || (
           (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2)
@@ -4611,7 +4698,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 </button>
               )}
             </>
-          ) : (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined) ? (
+          ) : (selectedDurableImages.length >= 2) ? (
             <>
               <span>
                 {pickLocaleText(lang, {
@@ -4621,7 +4708,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               </span>
               <button
                 type="button"
-                onClick={() => onSendFramesToVideo?.(selectedDurableImages.map(n => n.data.attachment!))}
+                onClick={() => {
+                  const input = buildInitialFramesDraft(selectedDurableImages.map(n => n.data.attachment!), workspaceId)
+                  setStoryEditorNode(addVideoAt(getViewportCenter(), draftFromInput(input)))
+                }}
               >
                 <Clapperboard size={13} />
                 <span>{pickLocaleText(lang, { zh: '用选中图片做视频分镜', en: 'Send to Video Storyboard' })}</span>
@@ -4718,6 +4808,16 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         <CanvasCapsule
           key={bucketKey}
           hidden={eraseSession !== null}
+          picker={{
+            lang, canvasImages: canvasPickerImages,
+            resolveImage: source => source instanceof File ? uploadImageFile(source) : ensureImageAttachment(source),
+          }}
+          storyEditorNode={storyEditorNode}
+          onEditorOpened={() => setStoryEditorNode(undefined)}
+          onOpenTasks={() => setTasksOpen(true)}
+          runningCount={nodes.filter(n => n.type === 'image' ? !!n.data.generating && !n.data.generating.error
+            : n.type === 'video' && ['submitting', 'processing', 'downloading'].includes(n.data.status)).length}
+          onCompare={compareImages}
           lang={lang}
           node={selectedCapsuleNode}
           upstream={selectedUpstream}
@@ -4751,6 +4851,20 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onOpenSettings={onOpenSettings}
         />
       )}
+
+      {tasksOpen && <CanvasTasks key={'tasks:' + bucketKey} lang={lang} workspaceId={workspaceId} nodes={nodes}
+        locate={id => {
+          setNodes(prev => prev.map(n => ({ ...n, selected: n.id === id })))
+          revealNewNode.current = id
+          setTool('select')
+        }}
+        resume={id => { void handleResumeVideo(id) }}
+        image={draft => addImageAt(getViewportCenter(), draft)}
+        video={draft => {
+          const id = addVideoAt(getViewportCenter(), draft)
+          if (draft.story) setStoryEditorNode(id)
+        }}
+        close={() => setTasksOpen(false)} />}
 
       {/* Explicit cost-confirmation modal for batch image/video generation & targeted AI rework */}
       {activeBatchModalData !== null && (

@@ -1,7 +1,10 @@
 /**
  * DSH theme & chrome styles for the React Flow + perfect-freehand canvas.
  */
+import { CANVAS_CREATE_CSS } from './canvas-create-css.js'
+
 export const CANVAS_THEME_CSS = `
+${CANVAS_CREATE_CSS}
 .dsh-ig-rf-canvas{
   --dsh-ig-bg:var(--ig-stage);
   --dsh-ig-surface:var(--ig-surface);
@@ -1028,15 +1031,15 @@ export const CANVAS_THEME_CSS = `
   transition:transform .18s var(--ig-ease)
 }
 .dsh-ig-rf-composer-mode[data-mode="video"]::before{transform:translateX(100%)}
-.dsh-ig-rf-composer-head button,.dsh-ig-rf-composer-subject{
+.dsh-ig-rf-composer-head :is(.ig-create-tools,.dsh-ig-rf-composer-mode)>button,.dsh-ig-rf-composer-subject{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;position:relative;
   font:inherit;font-weight:550;white-space:nowrap;background:none;color:inherit;
   border:0;border-radius:7px;padding:0 11px;height:26px
 }
-.dsh-ig-rf-composer-head button{cursor:pointer;transition:color .16s,background-color .16s}
-.dsh-ig-rf-composer-head button:is(:hover,[aria-pressed="true"]){color:var(--ig-ink)}
-.dsh-ig-rf-composer-head button[aria-pressed="true"] svg,.dsh-ig-rf-composer-subject svg{color:var(--ig-focus)}
-.dsh-ig-rf-composer-head button:focus-visible{outline:2px solid var(--ig-focus);outline-offset:1px}
+.dsh-ig-rf-composer-head :is(.ig-create-tools,.dsh-ig-rf-composer-mode)>button{cursor:pointer;transition:color .16s,background-color .16s}
+.dsh-ig-rf-composer-head :is(.ig-create-tools,.dsh-ig-rf-composer-mode)>button:is(:hover,[aria-pressed="true"]){color:var(--ig-ink)}
+.dsh-ig-rf-composer-head :is(.ig-create-tools,.dsh-ig-rf-composer-mode)>button[aria-pressed="true"] svg,.dsh-ig-rf-composer-subject svg{color:var(--ig-focus)}
+.dsh-ig-rf-composer-head :is(.ig-create-tools,.dsh-ig-rf-composer-mode)>button:focus-visible{outline:2px solid var(--ig-focus);outline-offset:1px}
 .dsh-ig-rf-composer-subject{min-width:0;color:var(--ig-ink);padding:0 2px;animation:dshIgPanelEnter .15s var(--ig-ease)}
 .dsh-ig-rf-composer-subject strong{font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .dsh-ig-rf-composer-subject svg{flex-shrink:0}
