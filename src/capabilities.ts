@@ -21,6 +21,8 @@
  *   values incl. auto) + resolution 1k/2k.
  * - zhipu (glm-image): 7 recommended sizes (32-divisible, ≤2^22 px); quality
  *   hd only (standard exists on cogview-4, hd works on both).
+ * - imagineart (imagineart-2.0): aspect_ratio only (10 values incl. auto on
+ *   the edit twin); no size or quality parameter.
  * - chatgpt-sub (gpt-image-2.6-flare): the private Codex route accepts the
  *   same size/quality request fields as the public Image API, but may return
  *   different effective dimensions/quality. Treat these options as requests.
@@ -28,7 +30,7 @@
  * - google-sub (gemini-3.1-flash-image): 10 ratios + imageSize 1K/2K/4K (we expose
  *   standard/HD → default/4K).
  */
-import { isDashScopeWan27ImageModel, type CloudImageProvider, type StudioOption, type SubscriptionProvider } from './shared.js'
+import { imagineArtRatiosForModel, isDashScopeWan27ImageModel, type CloudImageProvider, type StudioOption, type SubscriptionProvider } from './shared.js'
 import { ratioLabel } from './ratio-labels.js'
 
 function ratioOption(value: string): StudioOption {
@@ -179,6 +181,12 @@ export const CLOUD_CAPABILITIES: Record<Exclude<CloudImageProvider, 'openai-comp
     'hd',
     ratio => ZHIPU_SIZE_TABLE[ratio] ?? '1280x1280',
   ),
+  imagineart: capability(
+    ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'],
+    [STANDARD],
+    'auto',
+    'standard',
+  ),
 }
 
 /** Seedream 5.0 pro / flash and 5.5: a different tier set from the earlier Seedream models. */
@@ -203,6 +211,9 @@ const DASHSCOPE_WAN27_CAPABILITY = capability(
 export function cloudCapability(provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): ProviderCapability {
   if (provider === 'seedream' && /seedream-5-(?:0-(?:pro|flash)(?:$|-)|5(?:-\d+)?$)/.test(model)) return SEEDREAM_PRO_CAPABILITY
   if (provider === 'dashscope' && isDashScopeWan27ImageModel(model)) return DASHSCOPE_WAN27_CAPABILITY
+  if (provider === 'imagineart') {
+    return capability(['auto', ...imagineArtRatiosForModel(model)], [STANDARD], 'auto', 'standard')
+  }
   return CLOUD_CAPABILITIES[provider]
 }
 

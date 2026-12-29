@@ -163,7 +163,7 @@ Want hands-on sliders or storyboards? Open **Gallery → Studio / Canvas** at th
 | | |
 | :-- | :-- |
 | **Key-free subscriptions** | ChatGPT (incl. chat image-to-GIF) · Grok · Google |
-| **Image engines** | Google Gemini · OpenAI GPT Image · ByteDance Seedream (layer split) · Alibaba Qwen / Wan 2.7 · xAI Grok Imagine · Zhipu GLM-Image · any OpenAI-compatible or AI-configured custom relay · local ComfyUI |
+| **Image engines** | Google Gemini · OpenAI GPT Image · ByteDance Seedream (layer split) · Alibaba Qwen / Wan 2.7 · xAI Grok Imagine · Zhipu GLM-Image · ImagineArt · any OpenAI-compatible or AI-configured custom relay · local ComfyUI |
 | **Video engines** | Seedance · Kling · Wan · Gemini Omni · any OpenAI-compatible or AI-configured custom relay · local ComfyUI |
 
 Capability matrix, default models, sizes, and relay setup → [Provider reference](docs/providers.en.md)

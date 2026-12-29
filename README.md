@@ -162,7 +162,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 | | |
 | :-- | :-- |
 | **免 Key 订阅** | ChatGPT（含对话图生 GIF）· Grok · Google |
-| **图像引擎** | Google Gemini · OpenAI GPT Image · 字节 Seedream（支持拆图层）· 阿里通义 / Wan 2.7 · xAI Grok Imagine · 智谱 GLM-Image · 任意 OpenAI 兼容 / AI 自定义协议中转 · 本地 ComfyUI |
+| **图像引擎** | Google Gemini · OpenAI GPT Image · 字节 Seedream（支持拆图层）· 阿里通义 / Wan 2.7 · xAI Grok Imagine · 智谱 GLM-Image · ImagineArt · 任意 OpenAI 兼容 / AI 自定义协议中转 · 本地 ComfyUI |
 | **视频引擎** | Seedance · Kling · 通义 Wan · Gemini Omni · 任意 OpenAI 兼容 / AI 自定义协议中转 · 本地 ComfyUI |
 
 各渠道能力矩阵、默认模型、尺寸与中转配置 → [Provider 配置参考](docs/providers.md)

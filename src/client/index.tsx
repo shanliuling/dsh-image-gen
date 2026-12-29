@@ -180,6 +180,8 @@ interface ImageSettings {
   xaiModel?: string
   zhipuBaseURL?: string
   zhipuModel?: string
+  imagineartBaseURL?: string
+  imagineartModel?: string
   comfyuiBaseURL?: string
   comfyuiWorkflows?: ComfyUIWorkflowEntry[]
   comfyuiActiveWorkflow?: string
@@ -888,6 +890,7 @@ const CLOUD_MODEL_FIELDS = {
   dashscope: 'dashscopeModel',
   xai: 'xaiModel',
   zhipu: 'zhipuModel',
+  imagineart: 'imagineartModel',
 } as const satisfies Record<CloudImageProvider, keyof ImageSettings>
 
 /** Settings field each cloud provider persists its endpoint or base URL under. */
@@ -899,6 +902,7 @@ const CLOUD_URL_FIELDS = {
   dashscope: 'dashscopeEndpoint',
   xai: 'xaiBaseURL',
   zhipu: 'zhipuBaseURL',
+  imagineart: 'imagineartBaseURL',
 } as const satisfies Record<CloudImageProvider, keyof ImageSettings>
 
 /** Dictionary key of each cloud provider's endpoint hint. */
@@ -910,6 +914,7 @@ const CLOUD_HINT_KEYS = {
   dashscope: 'endpointHintDashScope',
   xai: 'endpointHintXAI',
   zhipu: 'endpointHintZhipu',
+  imagineart: 'endpointHintImagineArt',
 } as const satisfies Record<CloudImageProvider, DictKey>
 
 /** Config field a cloud provider persists its model under. */
@@ -1404,6 +1409,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     dashscope: t('providerDashScope'),
     xai: t('providerXAI'),
     zhipu: t('providerZhipu'),
+    imagineart: t('providerImagineArt'),
     comfyui: t('providerComfyUI'),
     'chatgpt-sub': t('providerChatGPTSub'),
     'grok-sub': t('providerGrokSub'),

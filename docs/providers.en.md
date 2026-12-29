@@ -15,6 +15,7 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 | Aliyun DashScope | `qwen-image-3.0` | `https://dashscope.aliyuncs.com/api/v1` |
 | xAI Grok Imagine | `grok-imagine-image-2.0` | `https://api.x.ai/v1` |
 | Zhipu GLM-Image | `glm-image` | `https://open.bigmodel.cn/api/paas/v4` |
+| ImagineArt | `imagineart-2.0` | `https://api.imagine.art/v1` |
 | Local ComfyUI | Imported API Workflow | `http://127.0.0.1:8188` |
 | ChatGPT subscription | `gpt-image-2.6-flare` (channel-fixed) | Account sign-in, no configuration |
 | Grok subscription | `grok-imagine-image-2.0` (channel-fixed) | Account sign-in, no configuration |
@@ -88,10 +89,12 @@ Enable “This channel supports animated GIF output” in the settings for a com
 | Aliyun DashScope | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | standard; Wan 2.7: 1K / 2K |
 | xAI Grok Imagine | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9 | 1K / 2K |
 | Zhipu GLM-Image | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | hd |
+| ImagineArt | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 4:5 · 5:4 · 16:9 · 9:16 · 21:9 | standard |
 | ChatGPT subscription | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | auto / low / medium / high / xhigh / max |
 | Grok subscription | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9 | 1K / 2K |
 | Google subscription | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 4:5 · 5:4 · 16:9 · 9:16 · 21:9 | standard / HD (4K) |
 
+> ImagineArt generations are async tasks: the plugin submits to `/image/generate` and polls `/generations/{id}/status`. Editing uploads each reference (PNG/JPEG/WebP, at most 3) through the assets API and runs the model's `-edit` twin (e.g. `imagineart-2.0-edit`). The model pull lists the catalog's generation models, so partner models served by the same key (for example `z-image-turbo`) can be picked too; ratios above are imagineart-2.0's declared set.
 > An `auto` ratio lets the model pick the framing from the prompt; tiers the upstream dropped (e.g. Seedream 5.0's 1K) are never exposed.
 > DashScope also supports `wan2.7-image` and `wan2.7-image-pro`; they use the same multimodal-generation endpoint as Qwen Image. Wan 2.7's minimum size is 768×768, so the workbench offers only 1K / 2K and no 512 tier.
 > Google subscription discovers account projects with valid platform enums and includes the ordinary daily endpoint as a compatibility fallback. When discovery returns no project with `UNSUPPORTED_CLIENT`, it retries using the Antigravity client identity without automatically onboarding the account. If discovery still returns no project, the legacy compatibility project is still tried but is not cached as an actual account project. Generation failures retain redacted discovery, eligibility, and per-endpoint diagnostics instead of only the last 429. The subscription “Test connection” checks stored sign-in status; successful generation verifies image access for that account. A Code Assist `UNSUPPORTED_CLIENT` response alone does not establish that image generation is unavailable.

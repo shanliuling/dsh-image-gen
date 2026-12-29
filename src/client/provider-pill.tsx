@@ -57,6 +57,7 @@ export interface PillSettings {
   dashscopeModel?: string
   xaiModel?: string
   zhipuModel?: string
+  imagineartModel?: string
   imageModels?: Partial<Record<OfficialImageProvider, readonly string[]>>
   imageModelsExcluded?: Partial<Record<OfficialImageProvider, readonly string[]>>
   comfyuiWorkflows?: readonly ComfyUIWorkflowEntry[]
@@ -212,6 +213,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     dashscope: 'DashScope',
     xai: 'Grok',
     zhipu: '智谱 GLM',
+    imagineart: 'ImagineArt',
     comfyui: 'ComfyUI',
     'chatgpt-sub': 'ChatGPT 订阅',
     'grok-sub': 'Grok 订阅',
@@ -225,6 +227,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     dashscope: 'DashScope',
     xai: 'Grok',
     zhipu: 'Zhipu GLM',
+    imagineart: 'ImagineArt',
     comfyui: 'ComfyUI',
     'chatgpt-sub': 'ChatGPT Sub',
     'grok-sub': 'Grok Sub',
@@ -238,6 +241,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     dashscope: 'DashScope',
     xai: 'Grok',
     zhipu: 'Zhipu GLM',
+    imagineart: 'ImagineArt',
     comfyui: 'ComfyUI',
     'chatgpt-sub': 'Abo ChatGPT',
     'grok-sub': 'Abo Grok',
@@ -251,6 +255,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     dashscope: 'DashScope',
     xai: 'Grok',
     zhipu: 'Zhipu GLM',
+    imagineart: 'ImagineArt',
     comfyui: 'ComfyUI',
     'chatgpt-sub': 'Подписка ChatGPT',
     'grok-sub': 'Подписка Grok',
@@ -312,6 +317,7 @@ const PILL_MODEL_FIELDS: Partial<Record<ImageProvider, keyof PillSettings>> = {
   dashscope: 'dashscopeModel',
   xai: 'xaiModel',
   zhipu: 'zhipuModel',
+  imagineart: 'imagineartModel',
 }
 
 /** Model (or ComfyUI workflow) a provider row will use with the persisted settings. */
