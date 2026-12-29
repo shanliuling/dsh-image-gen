@@ -35,6 +35,7 @@ import {
   DEFAULT_COMFYUI_TIMEOUT_MS,
   DEFAULT_OPENAI_COMPAT_CHANNEL_ID,
   DEFAULT_MODELS,
+  FALLBACK_IMAGE_TOOL,
   IMAGE_GENERATION_ENTRY_ID,
   IMAGE_GENERATION_NAMESPACE,
   IMAGE_PROVIDERS,
@@ -543,11 +544,12 @@ export function apply(ctx: Context): void {
   })
 
   // 2. Tool result view card in chat stream
-  ctx.slots.inject('tool.call.toolview', () => register({
-    name: 'tool.call.toolview',
-    key: 'generate_image',
-    inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
-  }, GeneratedImageCard))
+  for (const key of ['generate_image', FALLBACK_IMAGE_TOOL]) {
+    ctx.slots.inject('tool.call.toolview', () => register({
+      name: 'tool.call.toolview', key,
+      inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
+    }, GeneratedImageCard))
+  }
   ctx.slots.inject('tool.call.toolview', () => register({
     name: 'tool.call.toolview',
     key: 'generate_images',

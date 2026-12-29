@@ -1,3 +1,4 @@
+import { FALLBACK_IMAGE_TOOL } from '../shared.js'
 import { imageResultsFromMeta } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
 import { uiLanguage, type UiLanguage } from './locale-language.js'
@@ -105,7 +106,8 @@ export function imageGenerationItems(entries: readonly EventEntry[], t: ImageAct
     if (entry.type !== 'event') continue
     const event = entry.event
     if (event.type === 'tool/call') {
-      const { callId, name, turn } = event.data
+      const { callId, turn } = event.data
+      const name = event.data.name === FALLBACK_IMAGE_TOOL ? 'generate_image' : event.data.name
       if (typeof callId === 'string' && typeof name === 'string' && IMAGE_TOOLS.has(name) && typeof turn === 'number') {
         calls.push({ callId, name, turn, event })
       }

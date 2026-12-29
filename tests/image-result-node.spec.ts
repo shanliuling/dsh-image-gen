@@ -240,14 +240,14 @@ describe('ptc dispatch image results (#38)', () => {
     })
   })
 
-  it('builds a vector card from a dispatch that carries markup instead of an attachment', () => {
+  it.each(['generate_image', 'dsh_generate_image'])('builds a vector card from a %s dispatch that carries markup', (name) => {
     const definition = createImageResultDefinition()
     const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128"/></svg>'
     const event = {
       ...dispatchEvent,
       data: {
         ...dispatchEvent.data,
-        name: 'generate_image',
+        name,
         arguments: { prompt: 'an icon' },
         content: [
           {

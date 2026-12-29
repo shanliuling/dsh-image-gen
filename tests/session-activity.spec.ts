@@ -50,6 +50,7 @@ describe('image generation session activity items', () => {
 
   it('uses the localized fallback for malformed arguments', () => {
     expect(imageGenerationItems([call(1, 'c1', 'edit_image', '{bad')], zh)[0]?.text).toBe('编辑图片')
+    expect(imageGenerationItems([call(1, 'c1', 'dsh_generate_image', '{bad')], zh)[0]?.text).toBe('生成图片')
     expect(imageGenerationItems([call(1, 'c1', 'edit_image', '{bad')], imageActivityText('en'))[0]?.text).toBe('Edit image')
   })
 

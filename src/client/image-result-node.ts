@@ -1,6 +1,6 @@
 /** Modern DSH conversation node that keeps image artifacts outside Tool process folding. */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
-import { VAULT_KEY_PATTERN } from '../shared.js'
+import { FALLBACK_IMAGE_TOOL, VAULT_KEY_PATTERN } from '../shared.js'
 
 export const IMAGE_RESULT_NODE_KIND = 'dsh-image-result'
 
@@ -208,7 +208,7 @@ function eventTurn(event: EventLike): number | undefined {
 }
 
 /** Plugin tools whose PTC (run_code) dispatch results are image results. */
-const PTC_IMAGE_TOOL_NAMES: ReadonlySet<string> = new Set(['generate_image', 'generate_images', 'edit_image'])
+const PTC_IMAGE_TOOL_NAMES: ReadonlySet<string> = new Set(['generate_image', FALLBACK_IMAGE_TOOL, 'generate_images', 'edit_image'])
 
 /**
  * Fixed summary text rendered by the tools' imageOutput(). PTC dispatch events

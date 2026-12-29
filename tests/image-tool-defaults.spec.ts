@@ -5,7 +5,7 @@ import type { Config } from '../src/config.js'
 import { SubscriptionManager } from '../src/subscription.js'
 import { imageToolContext } from '../src/image-tool-context.js'
 
-function harness() {
+function harness(occupied?: string) {
   const tools: any[] = []
   const contexts: Array<{ name: string; text: () => string }> = []
   const promptDisposers: Array<() => void> = []
@@ -14,7 +14,14 @@ function harness() {
   const ref = { attachmentId: 'sha256:source', mediaType: 'image/png', bytes: 8, width: 1, height: 1 }
   const resolveCredential = vi.fn(async () => ({ value: 'offline-test-key' } as { value: string } | undefined))
   const ctx = {
-    tools: { register: (tool: unknown) => tools.push(tool) }, effect: (setup: () => unknown) => setup(),
+    tools: {
+      get: (name: string) => name === occupied ? { name } : undefined,
+      register(tool: { name: string }) {
+        if (tool.name === occupied) throw new Error(`tool "${tool.name}" is already registered`)
+        tools.push(tool)
+      },
+    },
+    effect: (setup: () => unknown) => setup(),
     webServer: { register: () => () => {} }, credentials: { resolve: resolveCredential },
     inject: (services: string[], callback: (owner: unknown) => void) => {
       if (services.includes('credentials')) callback({ on: (event: string, listener: () => void) => { credentialListeners.set(event, listener) } })
@@ -45,6 +52,20 @@ function harness() {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('image tool defaults and placeholders', () => {
+  it('leaves another plugin’s generate_image in place and advertises the local name', () => {
+    const h = harness('generate_image')
+    expect(h.tool('generate_image')).toBeUndefined()
+    expect(h.tool('dsh_generate_image').execute).toBeTypeOf('function')
+    for (const name of ['generate_images', 'find_inspiration']) {
+      expect(h.tool(name).description).toContain('dsh_generate_image')
+    }
+    for (const name of ['edit_image', 'decompose_image_layers']) expect(h.tool(name)).toBeDefined()
+    const context = h.contexts.find(item => item.name === 'dsh-image-gen:image-defaults')!.text()
+    expect(context).toContain('dsh_generate_image(')
+    expect(context).not.toMatch(/\bgenerate_image\b/)
+    expect(() => harness('edit_image')).toThrow('tool "edit_image" is already registered')
+  })
+
   it('exposes live defaults and credential-free configured providers', async () => {
     const h = harness()
     const context = h.contexts.find(item => item.name === 'dsh-image-gen:image-defaults')
