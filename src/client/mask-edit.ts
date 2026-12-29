@@ -85,6 +85,10 @@ export function buildMaskEditRequest(
   prompt: string,
 ): MaskEditRequestResult {
   if (!profile.supportsEditing) return { ok: false, reason: 'editing-unsupported' }
+  // A mask job always sends exactly one composited reference.
+  const singleInput = profile.workflows?.filter(workflow => workflow.images === 1)
+  const workflow = singleInput?.find(item => item.name === form.model) ?? singleInput?.[0]
+  if (singleInput && !workflow) return { ok: false, reason: 'editing-unsupported' }
   const ratio = pickEditRatio(profile.ratioOptions.map(option => option.value), image.width, image.height)
   if (ratio === undefined) return { ok: false, reason: 'ratio-unsupported' }
 
@@ -113,7 +117,7 @@ export function buildMaskEditRequest(
     request: {
       mode: 'edit',
       provider: form.provider,
-      model: profile.editModel !== undefined ? studioModelForMode(profile, 'edit') : form.model,
+      model: workflow?.name ?? (profile.editModel !== undefined ? studioModelForMode(profile, 'edit') : form.model),
       prompt,
       ratio,
       quality,

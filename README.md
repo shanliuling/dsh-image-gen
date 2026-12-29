@@ -16,6 +16,7 @@
   <a href="https://github.com/shanliuling/dsh-image-gen/stargazers"><img src="https://img.shields.io/github/stars/shanliuling/dsh-image-gen?style=flat-square" alt="GitHub stars" /></a>
   <a href="https://dshmarket.com/categories/workflow/"><img src="https://img.shields.io/badge/DSH%20Market-Workflow%20%E4%B8%8B%E8%BD%BD%E6%A6%9C%20%232-A45023?style=flat-square" alt="DSH Market Workflow 下载榜第 2 名" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-f5c542?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="https://qm.qq.com/q/tSdwksCXrW"><img src="https://img.shields.io/badge/QQ%E7%BE%A4-2152028059-12B7F5?style=flat-square" alt="QQ 交流群 2152028059" /></a>
 </p>
 
 <p>
@@ -118,7 +119,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 </details>
 
-<sub>还内置：角色一致性 · Seedream 图层拆分 · OpenAI SVG 矢量输出 · 本地 ComfyUI 多工作流 · 中 / 英 / 法 / 俄界面</sub>
+<sub>还内置：角色一致性 · Seedream 图层拆分 · OpenAI SVG 矢量输出 · 本地 ComfyUI 多工作流（可在 Studio 与多模型对比中使用）· 中 / 英 / 法 / 俄界面</sub>
 
 ## 🚀 30 秒开画
 
@@ -128,6 +129,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 - **有 ChatGPT / Grok / Google 订阅** → 点 **「登录」**，0 API Key 直接开画
 - **有 API Key** → 填 Key → **测试连接** → **拉取模型**
+  - 识别出的生图模型会自动加入 **「可供选择的模型」**；未识别模型可在 **「其他模型」** 中点击加入，再在 **「可供选择的模型」** 中点击设为默认。保存后，这里的模型会出现在工作台和输入栏的模型选择器中；点击 `×` 可移除模型（移除当前默认模型时会自动切换到下一个可选模型），后续「拉取模型」或自动发现不会把它加回来。
 - **想接新中转** → 把接口文档丢给 Agent，**AI 自动生成配置并现场实测连通**
 
 <table>
@@ -164,6 +166,12 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 | **视频引擎** | Seedance · Kling · 通义 Wan · Gemini Omni · 任意 OpenAI 兼容 / AI 自定义协议中转 · 本地 ComfyUI |
 
 各渠道能力矩阵、默认模型、尺寸与中转配置 → [Provider 配置参考](docs/providers.md)
+
+## 💬 交流群
+
+扫码或点击加入 QQ 群 [2152028059](https://qm.qq.com/q/tSdwksCXrW)。
+
+<a href="https://qm.qq.com/q/tSdwksCXrW"><img src="docs/assets/readme/qq-group.webp" alt="dsh-image-gen 交流群 2152028059 二维码" width="200" /></a>
 
 ## 📚 更多
 

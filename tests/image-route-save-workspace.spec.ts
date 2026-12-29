@@ -1,4 +1,6 @@
 import { createServer, type Server } from 'node:http'
+import { realpath } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serveSaveWorkspace, type SaveWorkspaceRouteDeps } from '../src/image-route.js'
 import { listen } from './fixtures/listen.js'
@@ -30,7 +32,6 @@ function deps(readOriginal?: SaveWorkspaceRouteDeps['readOriginal']) {
       readImage: vi.fn(async () => ({ data: new Uint8Array([1, 2, 3]) })),
       ...(readOriginal ? { readOriginal } : {}),
       saveToWorkspace,
-      getActiveWorkspaceRoot: () => process.cwd(),
       getAllowedWorkspaceRoots: () => [process.cwd()],
       isSaveEnabled: () => true,
     } satisfies SaveWorkspaceRouteDeps,
@@ -38,6 +39,13 @@ function deps(readOriginal?: SaveWorkspaceRouteDeps['readOriginal']) {
 }
 
 describe('save-workspace route', () => {
+  it('uses the first discovered workspace before the host cwd when the client omits a root', async () => {
+    const { deps: routeDeps, saveToWorkspace } = deps()
+    const result = await post({ ...routeDeps, getAllowedWorkspaceRoots: () => [tmpdir(), process.cwd()] }, { attachment })
+    expect(result.ok).toBe(true)
+    expect(saveToWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceRoot: await realpath(tmpdir()) }))
+  })
+
   it('writes the vault original instead of the normalized attachment when the card carries one', async () => {
     const readOriginal = vi.fn(async () => ({ data: new Uint8Array([9, 9, 9, 9]), mediaType: 'image/png' as const }))
     const { deps: routeDeps, saveToWorkspace } = deps(readOriginal)

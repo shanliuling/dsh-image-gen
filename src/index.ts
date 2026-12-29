@@ -37,16 +37,17 @@ import { type ResolvedReferenceImage, resolveReferenceImages } from './reference
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, registerSubscriptionRoutes, subscriptionToolParameters, SubscriptionManager } from './subscription.js'
-import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, mergeComfyUIPrompt, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
+import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENERATION_NAMESPACE, cloudTimeoutFor, IMAGE_PROVIDERS, IMPORT_ROUTE, INSPIRATION_ROUTE, PREVIEW_ROUTE, STORAGE_STATS_ROUTE, STUDIO_MAX_REFERENCES, STUDIO_ROUTE, TEST_CONNECTION_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VAULT_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_CANCEL_ROUTE, ZIP_PROGRESS_ROUTE, ZIP_ROUTE, isOfficialImageProvider, mergeComfyUIPrompt, resolveCompatModelSelection, resolveOfficialModelSelection, resolveOpenAICompatChannel, type ImageProvider } from './shared.js'
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
 import { serveStudio } from './studio-route.js'
+import { comfyUIStudioOnline, comfyUIStudioTimeoutMs } from './studio-comfyui.js'
 import { serveTestConnection } from './test-route.js'
 import { describeSettingsHealth, serveSettingsHealth } from './settings-health.js'
 import { SETTINGS_HEALTH_ROUTE, CUSTOM_CHANNEL_LIVE_TEST_ROUTE, type SettingsHealth } from './shared.js'
 import { handleCustomChannelLiveTest, registerCustomChannelTool } from './custom-channel-tool.js'
-import { deleteImageFromWorkspace, getDshWorkspaceRoots, getDshWorkspacesFull, saveImageToWorkspace } from './workspace-save.js'
+import { canvasWorkspaceId, deleteImageFromWorkspace, getDshWorkspaceRoots, getDshWorkspacesFull, saveImageToWorkspace } from './workspace-save.js'
 import { xaiToolParameters } from './xai-params.js'
 import { compatRequestQuality, gifRequestFields, officialQualityOptions, outputRequestFields, validateGifFrameSize, validateOfficialSize } from './openai-output.js'
 import { gifFrameDurationMs, readGifInfo } from './gif-info.js'
@@ -253,7 +254,21 @@ function providerOverrideOf(value: unknown): ImageProvider | undefined {
 function configForToolCall(config: Config, provider: ImageProvider | undefined, channel: string | undefined): Config {
   const selected = provider ?? config.provider ?? 'google'
   if (channel !== undefined && selected !== 'openai-compat') throw new Error('The channel argument is only supported with provider=openai-compat.')
-  return selected === 'openai-compat' ? withOpenAICompatChannel(config, channel) : config
+  if (selected !== 'openai-compat') return config
+  const relay = withOpenAICompatChannel(config, channel)
+  const selection = resolveCompatModelSelection(relay.openaiCompatModel, relay.openaiCompatModels, relay.openaiCompatExcludedModels)
+  // An empty selection asks the relay for its server default. Clear a stale excluded id before applying overrides.
+  return { ...relay, openaiCompatModel: selection.model }
+}
+
+/** The saved default for a tool call that omits `model`; explicit overrides bypass exclusions. */
+function effectiveToolModel(config: Config, provider: ImageProvider): string | undefined {
+  if (!isOfficialImageProvider(provider)) return undefined
+  const model = resolveOfficialModelSelection(config, provider).model
+  if (model.length === 0) {
+    throw new Error(`No usable ${provider} image model is configured. Add or enable one in the Image Generation plugin settings.`)
+  }
+  return model
 }
 
 export function apply(ctx: Context, config: Config = {}): void {
@@ -275,6 +290,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   // rewritten, so both rows coexist after any upgrade.
   let current: () => Config = () => migrateOpenAICompatConfig(plainConfig(config))
   const knownWorkspaceRoots = new Set<string>()
+  const allowedWorkspaceRoots = async () => {
+    const discovered = await getDshWorkspaceRoots(ctx)
+    return new Set([...knownWorkspaceRoots, ...discovered, process.cwd()])
+  }
   const deliverables = registerImageDeliverables(ctx, ctx.logger)
   // Host-side mirror of the workbench infinite canvas: fed by the canvas-state
   // route, read by the canvas tools, the edit_image canvas_selection source,
@@ -297,7 +316,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     const revision = ++imageContextRevision
     const config = current()
     try {
-      const description = await describeStudio(ctx, config, subscriptionManager)
+      // The prompt context keeps listing API-key and subscription channels only; no ComfyUI probe here.
+      const description = await describeStudio(ctx, config, subscriptionManager, { comfyui: false })
       const providers = description.providers.filter(profile => profile.configured).map(profile => profile.provider === 'openai-compat' && profile.channel !== undefined
         ? `${profile.provider} (channel: ${profile.channel})`
         : profile.provider)
@@ -458,10 +478,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     webCtx.effect(() => register({
       kind: 'exact', path: DELETE_ROUTE,
       handler: (req, res) => serveDelete(req, res, {
-        deleteWorkspaceImage: async filePath => {
-          const discovered = await getDshWorkspaceRoots().catch(() => [])
-          return deleteImageFromWorkspace(filePath, new Set([...knownWorkspaceRoots, ...discovered, process.cwd()]))
-        },
+        deleteWorkspaceImage: async filePath => deleteImageFromWorkspace(filePath, await allowedWorkspaceRoots()),
       }),
     }), 'dsh-image-gen: delete route')
     webCtx.effect(() => register({
@@ -481,11 +498,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             data: options.data,
           })
         },
-        getActiveWorkspaceRoot: () => Array.from(knownWorkspaceRoots)[0] || process.cwd(),
-        getAllowedWorkspaceRoots: async () => {
-          const discovered = await getDshWorkspaceRoots().catch(() => [])
-          return new Set([...knownWorkspaceRoots, ...discovered, process.cwd()])
-        },
+        getAllowedWorkspaceRoots: allowedWorkspaceRoots,
         isSaveEnabled: () => current().saveToWorkspace !== false,
       }),
     }), 'dsh-image-gen: save workspace route')
@@ -584,12 +597,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // views, and dead screenshots never reach the disk.
     persistSelectionImage: image => ctx.attachments.saveImage({ data: image.data, mediaType: image.mediaType, name: 'canvas-selection' }),
     mutations: canvasMutations,
-    resolveWorkspaceId: async cwd => {
-      if (cwd === undefined || cwd.length === 0) return undefined
-      const workspaces = await getDshWorkspacesFull().catch(() => [])
-      const normalized = cwd.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase()
-      return workspaces.find(ws => ws.path.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase() === normalized)?.workspaceId
-    },
+    resolveWorkspaceId: async (cwd, sessionId) => canvasWorkspaceId(await getDshWorkspacesFull(ctx), cwd, sessionId),
   })
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
@@ -598,7 +606,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       handler: (req, res) => serveStudio(req, res, {
         describe: async () => {
           const base = await describeStudio(ctx, current(), subscriptionManager)
-          const workspaces = await getDshWorkspacesFull().catch(() => [])
+          const workspaces = await getDshWorkspacesFull(ctx)
           const activeRoot = Array.from(knownWorkspaceRoots)[0] || workspaces[0]?.path || process.cwd()
           return {
             ...base,
@@ -610,10 +618,12 @@ export function apply(ctx: Context, config: Config = {}): void {
           const fallbackRoot = Array.from(knownWorkspaceRoots)[0] || process.cwd()
           return generateFromStudio(ctx, current(), input, signal, fallbackRoot, subscriptionManager)
         },
-        maxBodyBytes: Math.ceil(ctx.attachments.imageLimits.maxImageBytes * 1.4 * 5) + 256 * 1024,
+        comfyUIOnline: () => comfyUIStudioOnline(current()),
+        maxBodyBytes: Math.ceil(ctx.attachments.imageLimits.maxImageBytes * 1.4 * STUDIO_MAX_REFERENCES) + 256 * 1024,
         timeoutMs: current().cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS,
         channelSelectsGif: input => channelSelectsGif(current(), input),
-      channelPollsTask: input => channelPollsTask(current(), input),
+        channelPollsTask: input => channelPollsTask(current(), input),
+        providerTimeoutMs: input => input.provider === 'comfyui' ? comfyUIStudioTimeoutMs(current(), input) : undefined,
       }),
     }), 'dsh-image-gen: studio route')
     const serveInspiration = createInspirationRoute({
@@ -635,8 +645,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   /** Per-item generation request shared by generate_image and generate_images. */
   const generateSingle = async (rawArgs: SingleGenerationArgs, exec: { agent?: { session: { header: { cwd?: string } } }; signal: AbortSignal }): Promise<GeneratedValue> => {
     const cleaned = cleanImageToolArgs(rawArgs)
-    const requestConfig = configForToolCall(current(), providerOverrideOf(cleaned.provider), cleaned.channel)
-    const active = resolveProvider(withProviderOverrides(requestConfig, providerOverrideOf(cleaned.provider), cleaned.model))
+    const providerOverride = providerOverrideOf(cleaned.provider)
+    const requestConfig = configForToolCall(current(), providerOverride, cleaned.channel)
+    const provider = providerOverride ?? requestConfig.provider ?? 'google'
+    const model = cleaned.model ?? effectiveToolModel(requestConfig, provider)
+    const active = resolveProvider(withProviderOverrides(requestConfig, providerOverride, model))
     const transport = providerTransport(requestConfig.providerProxies, active.provider)
     const args = dropForeignOutputFields(cleaned, active.provider)
     assertGifProvider(args, active.provider)
@@ -931,8 +944,11 @@ export function apply(ctx: Context, config: Config = {}): void {
     output: imageOutput('Edited'),
     async execute(rawArgs, exec): Promise<GeneratedValue> {
       const cleaned = cleanImageToolArgs(rawArgs)
-      const requestConfig = configForToolCall(current(), providerOverrideOf(cleaned.provider), cleaned.channel)
-      const active = resolveProvider(withProviderOverrides(requestConfig, providerOverrideOf(cleaned.provider), cleaned.model, 'edit'))
+      const providerOverride = providerOverrideOf(cleaned.provider)
+      const requestConfig = configForToolCall(current(), providerOverride, cleaned.channel)
+      const provider = providerOverride ?? requestConfig.provider ?? 'google'
+      const model = cleaned.model ?? effectiveToolModel(requestConfig, provider)
+      const active = resolveProvider(withProviderOverrides(requestConfig, providerOverride, model, 'edit'))
       const transport = providerTransport(requestConfig.providerProxies, active.provider)
       // Only Codex edits opt in. Capture explicit frame controls before removing
       // the placeholder fields models also send with ordinary subscription edits.
@@ -1114,7 +1130,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       const workspaceRoot = exec.agent?.session.header.cwd
       if (!workspaceRoot) throw new Error('请先打开工作区以保存拆分后的图层。')
       const config = current()
-      const active = resolveProvider(withProviderOverrides(config, 'seedream', args.model))
+      const model = args.model ?? effectiveToolModel(config, 'seedream')
+      const active = resolveProvider(withProviderOverrides(config, 'seedream', model))
       if (active.provider !== 'seedream') throw new Error('Seedream configuration unavailable')
       const apiKey = await requireApiKey(ctx, 'seedream', 'decompose_image_layers')
       const maxBytes = ctx.attachments.imageLimits.maxImageBytes

@@ -7,7 +7,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { apply } from '../src/index.js'
+import { apply, STUDIO_ROUTE } from '../src/index.js'
 import { gifBytes } from './gif-fixture.js'
 import { CANVAS_MUTATIONS_ROUTE, CUSTOM_CHANNEL_LIVE_TEST_ROUTE, GALLERY_ROUTE, THUMB_ROUTE, VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, VIDEO_CREDENTIAL_COPY_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE, ZIP_ROUTE } from '../src/shared.js'
 import { createImageResultDefinition, imageResultsFromPtcDispatch } from '../src/client/image-result-node.js'
@@ -458,6 +458,26 @@ describe('image tool registration', () => {
     vi.stubGlobal('fetch', fetchMock)
     await toolByName(tools, 'generate_image').execute({ prompt: 'one' }, { signal: new AbortController().signal } as never)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves the current DSH 0.4 workspace list and its main directory through Studio (#253)', async () => {
+    const { ctx } = harnessContext()
+    const directory = join(tmpdir(), 'studio-project')
+    const registry = {
+      list: () => [{ id: 'w', title: 'Project', defaultEnvironmentId: 'env', sessionIds: ['s'] }],
+      environments: { mainDirectory: (id: string) => id === 'env' ? directory : undefined },
+    }
+    vi.spyOn(ctx, 'get').mockImplementation(name => name === 'workspaceRegistry' ? registry : undefined)
+    apply(ctx)
+    const route = vi.mocked(ctx.webServer.register).mock.calls.find(([item]) => item.path === STUDIO_ROUTE)![0]
+    const end = vi.fn()
+    const writeHead = vi.fn()
+    await route.handler({ method: 'GET', headers: {} } as never, { writeHead, end } as never)
+    expect(writeHead).toHaveBeenCalledWith(200, expect.anything())
+    expect(JSON.parse(end.mock.calls[0]![0])).toMatchObject({
+      workspaceRoot: directory,
+      workspaces: [{ workspaceId: 'w', title: 'Project', path: directory, sessionIds: ['s'] }],
+    })
   })
 
   it('mounts the image and video routes when a webServer is present', () => {

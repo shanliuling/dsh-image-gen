@@ -256,7 +256,7 @@ export function createVideoPlans(ctx: Context, current: () => Config) {
         throw new Error('Video channel endpoint or credential changed. Review and save the plan again before submitting.')
       }
       const workspaceId = plan.input.workspaceId
-      const workspace = workspaceId ? (await getDshWorkspacesFull()).find(w => w.workspaceId === workspaceId) : undefined
+      const workspace = workspaceId ? (await getDshWorkspacesFull(ctx)).find(w => w.workspaceId === workspaceId) : undefined
       if (workspaceId && !workspace) throw new Error('Workspace unavailable')
       const reuse = new Map<number, VideoAsset>()
       for (const clip of existing.originals ?? []) {
@@ -333,7 +333,7 @@ export function registerPlanTool(ctx: Context, current: () => Config, plans: Vid
         if (shots && (!times || times.reduce((a, b) => a + b, 0) !== total) || !shots && args.shot_seconds || args.total_seconds !== undefined && total <= 0) {
           throw new Error('Provide a valid total_seconds and one description for each clip. Check the model duration limits.')
         }
-        const workspace = prev ? undefined : (await getDshWorkspacesFull()).find(w => w.sessionIds.includes(exec.agent!.session.header.id))
+        const workspace = prev ? undefined : (await getDshWorkspacesFull(ctx)).find(w => w.sessionIds.includes(exec.agent!.session.header.id))
         const workspaceId = prev?.input.workspaceId ?? workspace?.workspaceId
         const input: VideoStudioInput = {
           ...(prev?.input.reference ? { reference: prev.input.reference } : {}),

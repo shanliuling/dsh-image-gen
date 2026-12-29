@@ -22,7 +22,7 @@ import {
   withOpenAICompatChannel,
   withProviderOverrides,
 } from '../src/config.js'
-import { mergeComfyUIPrompt, resolveComfyUIWorkflows, resolveOpenAICompatChannel, resolveOpenAICompatChannels, resolveOpenAICompatModels, uniqueComfyUIWorkflowName } from '../src/shared.js'
+import { mergeComfyUIPrompt, resolveComfyUIWorkflows, resolveModelExclusions, resolveOpenAICompatChannel, resolveOpenAICompatChannels, resolveOpenAICompatModels, uniqueComfyUIWorkflowName } from '../src/shared.js'
 
 /** DSH 0.1.7 resolves `.volatile()` schema fields to boxes; unwrap for assertions. */
 function unwrap<T extends Record<string, unknown>>(value: T): T {
@@ -148,6 +148,9 @@ describe('openai-compat provider', () => {
 
   it('normalizes multiple models and keeps the legacy default selectable', () => {
     expect(unwrap(Config({})).openaiCompatModels).toEqual([])
+    expect(unwrap(Config({})).openaiCompatExcludedModels).toEqual([])
+    expect(unwrap(Config({})).imageModelsExcluded).toEqual({})
+    expect(unwrap(Config({ openaiCompatChannels: [{ id: 'relay', keyRef: 'K' }] })).openaiCompatChannels?.[0]?.excludedModels).toEqual([])
     expect(resolveOpenAICompatModels({ openaiCompatModel: ' image-2 ' })).toEqual(['image-2'])
     expect(resolveOpenAICompatModels({
       openaiCompatModel: 'image-2',
@@ -157,6 +160,7 @@ describe('openai-compat provider', () => {
       openaiCompatModel: 'image-2',
       openaiCompatModels: ['image-2.5'],
     })).toEqual(['image-2', 'image-2.5'])
+    expect(resolveModelExclusions([' hidden ', 'selected', ''], ['selected'])).toEqual(['hidden'])
   })
 
   it('projects a named channel without changing the legacy default channel', () => {
@@ -166,20 +170,23 @@ describe('openai-compat provider', () => {
       openaiCompatBaseURL: 'https://legacy.example/v1',
       openaiCompatModel: 'legacy-model',
       openaiCompatModels: ['legacy-model'],
+      openaiCompatExcludedModels: ['legacy-hidden'],
       openaiCompatChannels: [{
         id: 'relay-b', label: 'Relay B', keyRef: '', baseURL: 'https://relay-b.example/v1', model: 'relay-b-model',
         models: ['relay-b-model', 'relay-b-pro'], editModel: 'relay-b-edit', quality: 'high', qualityOptions: ['low', 'high'],
+        excludedModels: ['relay-b-hidden'],
         extraBody: { watermark: false }, editSizeMode: 'selected', editFormat: 'jsonImageUrlArray', editExtra: { prompt_extend: true },
         sizes: { '16:9': { '2K': '2048x1152' } },
       }],
     }
     expect(resolveOpenAICompatChannels(config)).toMatchObject([
-      { id: 'default', label: 'Legacy relay', keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', baseURL: 'https://legacy.example/v1', model: 'legacy-model' },
-      { id: 'relay-b', label: 'Relay B', keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY_RELAY_B', baseURL: 'https://relay-b.example/v1', model: 'relay-b-model' },
+      { id: 'default', label: 'Legacy relay', keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', baseURL: 'https://legacy.example/v1', model: 'legacy-model', excludedModels: ['legacy-hidden'] },
+      { id: 'relay-b', label: 'Relay B', keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY_RELAY_B', baseURL: 'https://relay-b.example/v1', model: 'relay-b-model', excludedModels: ['relay-b-hidden'] },
     ])
     const scoped = withOpenAICompatChannel(config, 'relay-b')
     expect(scoped).toMatchObject({
       openaiCompatLabel: 'Relay B', openaiCompatBaseURL: 'https://relay-b.example/v1', openaiCompatModel: 'relay-b-model',
+      openaiCompatExcludedModels: ['relay-b-hidden'],
       openaiCompatModels: ['relay-b-model', 'relay-b-pro'], openaiCompatEditModel: 'relay-b-edit', openaiCompatQuality: 'high',
       openaiCompatQualityOptions: ['low', 'high'], openaiCompatExtraBody: { watermark: false }, openaiCompatEditSizeMode: 'selected',
       openaiCompatEditFormat: 'jsonImageUrlArray', openaiCompatEditExtra: { prompt_extend: true }, openaiCompatActiveChannel: 'relay-b',

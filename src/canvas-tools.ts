@@ -50,8 +50,8 @@ export interface CanvasToolsDeps {
   persistSelectionImage(image: CanvasSelectionImage): Promise<ImageAttachmentRef>
   /** Host-to-browser mutation queue used by orchestration tools. */
   mutations?: CanvasMutationQueue
-  /** Optional mapping from session cwd to the active DSH workspaceId. */
-  resolveWorkspaceId?: (cwd: string | undefined) => Promise<string | undefined>
+  /** Resolve session ownership first, then fall back to the legacy working directory. */
+  resolveWorkspaceId?: (cwd: string | undefined, sessionId?: string) => Promise<string | undefined>
 }
 
 const NOT_CONNECTED_ERROR = 'Infinite Canvas is not open right now. Ask the user to open the Infinite Canvas tab (in the right sidebar or Visual Studio tab) first, then retry.'
@@ -142,7 +142,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
     },
     async execute(_args, exec): Promise<CanvasStateValue> {
       const cwd = exec.agent?.session.header.cwd
-      const workspaceId = await deps.resolveWorkspaceId?.(cwd)
+      const workspaceId = await deps.resolveWorkspaceId?.(cwd, exec.agent?.session.header.id)
       const entry = mirror.latest(workspaceId)
       return {
         digest: mirror.digest(),
@@ -222,7 +222,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
     },
     async execute(rawArgs, exec): Promise<ViewCanvasValue> {
       const cwd = exec.agent?.session.header.cwd
-      const workspaceId = await deps.resolveWorkspaceId?.(cwd)
+      const workspaceId = await deps.resolveWorkspaceId?.(cwd, exec.agent?.session.header.id)
       const entry = mirror.latest(workspaceId)
       const image = entry?.selectionImage ?? mirror.latestSelectionImage()
       const attachment = image === undefined ? undefined : await deps.persistSelectionImage(image)
@@ -331,7 +331,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
         }
       }
       const cwd = exec.agent?.session.header.cwd
-      const workspaceId = await deps.resolveWorkspaceId?.(cwd)
+      const workspaceId = await deps.resolveWorkspaceId?.(cwd, exec.agent?.session.header.id)
       const entry = mirror.latest(workspaceId)
       if (entry === undefined) {
         return {
@@ -461,7 +461,7 @@ export function registerCanvasTools(ctx: Context, mirror: CanvasMirror, deps: Ca
         }
       }
       const cwd = exec.agent?.session.header.cwd
-      const workspaceId = await deps.resolveWorkspaceId?.(cwd)
+      const workspaceId = await deps.resolveWorkspaceId?.(cwd, exec.agent?.session.header.id)
       const entry = mirror.latest(workspaceId)
       if (entry === undefined) {
         return {

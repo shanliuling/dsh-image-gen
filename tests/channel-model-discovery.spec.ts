@@ -116,6 +116,20 @@ describe('workbench channel model discovery', () => {
     expect(result.pending).toEqual([])
   })
 
+  it('keeps explicitly removed relay models out of the cached catalog and workbench options', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog('flux-pro-1.1', 'seedream-4.0')))
+    const config = relayConfig(['my-custom-image-model'])
+    config.openaiCompatChannels![0]!.excludedModels = ['seedream-4.0']
+    const channel = config.openaiCompatChannels![0]!
+    await primeChannelModels(keyCtx('sk-relay'), config, channel)
+    const result = withCachedChannelModels(config)
+    expect(result.config.openaiCompatChannels?.[0]?.models).toEqual(['my-custom-image-model', 'flux-pro-1.1'])
+    const profile = { provider: 'openai-compat', channel: 'relay', model: 'flux-pro-1.1' } as any
+    const widened = widenProfileModels(profile, config)
+    expect(widened.profile.modelOptions.map((o: any) => o.value)).toContain('flux-pro-1.1')
+    expect(widened.profile.modelOptions.map((o: any) => o.value)).not.toContain('seedream-4.0')
+  })
+
   it('keeps the typed ids when the relay is unreachable, and does not retry every render', async () => {
     const fetchMock = vi.fn(async () => { throw new Error('ECONNREFUSED') })
     vi.stubGlobal('fetch', fetchMock)
@@ -186,6 +200,20 @@ describe('workbench channel model discovery', () => {
     expect(models).toEqual(['glm-image', 'cogview-4'])
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://relay.example.com/v1/models')
     expect((fetchMock.mock.calls[0][1]?.headers as Record<string, string>).authorization).toBe('Bearer sk-zhipu')
+  })
+
+  it('keeps explicitly removed official models out of live discovery', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog('glm-image', 'cogview-4', 'glm-4-air')))
+    const config = {
+      provider: 'zhipu',
+      zhipuBaseURL: 'https://relay.example.com/v1',
+      imageModelsExcluded: { zhipu: ['cogview-4'] },
+    } as Config
+    await discoverOfficialModels(keyCtx('sk-zhipu'), config, 'zhipu')
+    const widened = withCachedOfficialModels('zhipu', config, ['glm-image'], 'sk-zhipu')
+    expect(widened.modelOptions).toEqual(['glm-image'])
+    const profile = { provider: 'zhipu', model: 'glm-image', modelOptions: [{ value: 'glm-image', label: 'glm-image' }] } as any
+    expect(widenProfileModels(profile, config).profile.modelOptions.map((o: any) => o.value)).toEqual(['glm-image'])
   })
 
   it('has no catalog to offer for a provider that does not publish one', async () => {

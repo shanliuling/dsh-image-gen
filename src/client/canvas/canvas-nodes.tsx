@@ -7,8 +7,8 @@
  * NoteNode (sticky note with inline double-click editing),
  * GeoNode (simple frame/ellipse annotation).
  */
-import { createContext, memo, useContext, useEffect, useState, type FC } from 'react'
-import { Handle, NodeResizer, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
+import { createContext, memo, useContext, useEffect, useRef, useState, type FC, type PointerEvent as ReactPointerEvent } from 'react'
+import { Handle, NodeResizer, Position, useReactFlow, type NodeProps, type NodeTypes } from '@xyflow/react'
 import {
   Clapperboard,
   Copy,
@@ -24,8 +24,10 @@ import {
 import type { VideoAsset } from '../../shared.js'
 import { fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
+import { arrowHeadGeometry, type ArrowEndpoints } from './canvas-arrow.js'
 import { renderStrokeSvgPath } from './canvas-stroke.js'
 import type {
+  CanvasArrowNode,
   CanvasDrawNode,
   CanvasEraseTarget,
   CanvasGeoNode,
@@ -58,6 +60,9 @@ export interface CanvasNodeActions {
   onDeleteNode(nodeId: string): void
   onUpdateNoteText(nodeId: string, text: string): void
   onUpdateTextNode(nodeId: string, text: string): void
+  onBeginArrowEndpointDrag(): void
+  onUpdateArrowEndpoints(nodeId: string, endpoints: ArrowEndpoints): void
+  onEndArrowEndpointDrag(nodeId: string): void
   onSwitchImageVersion(nodeId: string, index: number): void
   onSwitchVideoVersion(nodeId: string, index: number): void
   onExtractVideoFrame(nodeId: string, mode: 'tail' | 'current', chainNextVideo: boolean): void
@@ -88,6 +93,9 @@ export const CanvasNodeActionsContext = createContext<CanvasNodeActions>({
   onDeleteNode: () => {},
   onUpdateNoteText: () => {},
   onUpdateTextNode: () => {},
+  onBeginArrowEndpointDrag: () => {},
+  onUpdateArrowEndpoints: () => {},
+  onEndArrowEndpointDrag: () => {},
   onSwitchImageVersion: () => {},
   onSwitchVideoVersion: () => {},
   onExtractVideoFrame: () => {},
@@ -493,6 +501,113 @@ const GeoNodeComponent: FC<NodeProps<CanvasGeoNode>> = memo(({ data, selected })
   )
 })
 
+const ArrowNodeComponent: FC<NodeProps<CanvasArrowNode>> = memo(({ id, data, width, height, selected, positionAbsoluteX, positionAbsoluteY }) => {
+  const {
+    lang,
+    onBeginArrowEndpointDrag,
+    onUpdateArrowEndpoints,
+    onEndArrowEndpointDrag,
+  } = useContext(CanvasNodeActionsContext)
+  const reactFlow = useReactFlow()
+  const dragRef = useRef<{ which: 'start' | 'end'; fixedX: number; fixedY: number } | null>(null)
+  const w = Math.max(32, width ?? 160)
+  const h = Math.max(32, height ?? 80)
+  const strokeWidth = Math.max(1.5, data.strokeWidth)
+  const head = arrowHeadGeometry(data.startX, data.startY, data.endX, data.endY, strokeWidth)
+
+  const beginDrag = (which: 'start' | 'end') => (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    event.stopPropagation()
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const nodePos = reactFlow.getNode(id)?.position ?? { x: positionAbsoluteX, y: positionAbsoluteY }
+    const fixedX = nodePos.x + (which === 'start' ? data.endX : data.startX)
+    const fixedY = nodePos.y + (which === 'start' ? data.endY : data.startY)
+    dragRef.current = { which, fixedX, fixedY }
+    onBeginArrowEndpointDrag()
+  }
+
+  const moveDrag = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    const active = dragRef.current
+    if (active === null) return
+    event.stopPropagation()
+    const world = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+    const endpoints: ArrowEndpoints = active.which === 'start'
+      ? { x1: world.x, y1: world.y, x2: active.fixedX, y2: active.fixedY }
+      : { x1: active.fixedX, y1: active.fixedY, x2: world.x, y2: world.y }
+    if (Math.hypot(endpoints.x2 - endpoints.x1, endpoints.y2 - endpoints.y1) >= 6) {
+      onUpdateArrowEndpoints(id, endpoints)
+    }
+  }
+
+  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (dragRef.current === null) return
+    event.stopPropagation()
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    dragRef.current = null
+    onEndArrowEndpointDrag(id)
+  }
+
+  return (
+    <div className={`dsh-ig-rf-node dsh-ig-rf-arrow-node${selected ? ' is-selected' : ''}`} style={{ width: w, height: h }}>
+      <svg className="dsh-ig-rf-arrow-svg" viewBox={`0 0 ${w} ${h}`} width={w} height={h}>
+        <line
+          className="dsh-ig-rf-arrow-hit"
+          x1={data.startX}
+          y1={data.startY}
+          x2={data.endX}
+          y2={data.endY}
+          stroke="transparent"
+          strokeWidth={Math.max(18, strokeWidth + 14)}
+          strokeLinecap="round"
+        />
+        <line
+          className="dsh-ig-rf-arrow-shaft"
+          x1={data.startX}
+          y1={data.startY}
+          x2={head?.shaftEndX ?? data.endX}
+          y2={head?.shaftEndY ?? data.endY}
+          stroke={data.color}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+        />
+        {head !== null && (
+          <polygon
+            className="dsh-ig-rf-arrow-head"
+            points={`${head.tipX},${head.tipY} ${head.leftX},${head.leftY} ${head.rightX},${head.rightY}`}
+            fill={data.color}
+          />
+        )}
+      </svg>
+      {selected && (
+        <>
+          <button
+            type="button"
+            className="dsh-ig-rf-arrow-handle nodrag nopan"
+            style={{ left: data.startX, top: data.startY }}
+            aria-label={pickLocaleText(lang, { zh: '拖动箭头起点', en: 'Drag arrow start' })}
+            onPointerDown={beginDrag('start')}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          />
+          <button
+            type="button"
+            className="dsh-ig-rf-arrow-handle nodrag nopan"
+            style={{ left: data.endX, top: data.endY }}
+            aria-label={pickLocaleText(lang, { zh: '拖动箭头终点', en: 'Drag arrow end' })}
+            onPointerDown={beginDrag('end')}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          />
+        </>
+      )}
+    </div>
+  )
+})
+
 export const CANVAS_NODE_TYPES: NodeTypes = {
   image: ImageNodeComponent,
   video: VideoNodeComponent,
@@ -502,4 +617,5 @@ export const CANVAS_NODE_TYPES: NodeTypes = {
   note: NoteNodeComponent,
   text: TextNodeComponent,
   geo: GeoNodeComponent,
+  arrow: ArrowNodeComponent,
 }

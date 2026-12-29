@@ -136,6 +136,17 @@ describe('image tool defaults and placeholders', () => {
     expect(generate).toHaveBeenCalledTimes(4)
     expect(generate.mock.calls.every(([call]) => call.size === '1024x1024')).toBe(true)
   })
+  it('does not revive an excluded relay default on generation or edit, and honors explicit overrides', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ data: [{ b64_json: 'iVBORw0KGgo=' }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const h = harness()
+    h.config.openaiCompatExcludedModels = ['relay-generate']
+    delete h.config.openaiCompatEditModel
+    for (const name of ['generate_image', 'edit_image'] as const) {
+      expect(await h.tool(name).execute({ prompt: 'boat' }, h.exec)).toMatchObject({ model: '' })
+      expect(await h.tool(name).execute({ prompt: 'boat', model: 'relay-generate' }, h.exec)).toMatchObject({ model: 'relay-generate' })
+    }
+  })
   it('keeps the configured provider, omits blank size/quality and selects the edit model only for edits', async () => {
     const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json({ data: [{ b64_json: 'iVBORw0KGgo=' }] }))
     vi.stubGlobal('fetch', fetchMock)

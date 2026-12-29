@@ -475,22 +475,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const clearStudioDraft = useCallback(() => setStudioDraft(undefined), [])
   const clearStudioReference = useCallback(() => setStudioReference(undefined), [])
 
-  // Hide chat input composer while browsing gallery/studio. Only in the
-  // conversation-view variant: the sidebar variant shares the screen with the
-  // native conversation, whose composer is the whole point of the split.
-  useEffect(() => {
-    if (inSidebar) return undefined
-    const seat = document.querySelector('[data-composer-seat]') as HTMLElement | null
-    if (seat) {
-      const prevDisplay = seat.style.display
-      seat.style.display = 'none'
-      return () => {
-        seat.style.display = prevDisplay
-      }
-    }
-    return undefined
-  }, [inSidebar])
-
   // Load items from IndexedDB
   useEffect(() => {
     let active = true
@@ -1367,7 +1351,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   })
 
   return (
-    <div className={`dsh-ig-gallery-page${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-conversation-composer-overlay="">
+    <div className={`dsh-ig-gallery-page${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-conversation-composer-overlay={inSidebar ? undefined : ''}>
       {/* 1. Top Navigation Tabs */}
       <header className="dsh-ig-studio-tabs-bar">
         <button

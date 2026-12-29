@@ -29,10 +29,13 @@ import {
   resolveOpenAICompatChannel,
   resolveOpenAICompatChannels,
   resolveOpenAICompatModels,
+  resolveCompatModelSelection,
+  resolveOfficialModelSelection,
   studioWatermarkCapability,
   studioModelForMode,
   studioModelOptionsForMode,
   type CloudImageProvider,
+  type ResolvedModelSelection,
   type StudioConfigResponse,
   type StudioGenerateRequest,
   type StudioGenerateResponse,
@@ -52,6 +55,7 @@ import { vaultConfigOf, type VaultConfig } from './vault-store.js'
 import { refreshProfileModels, widenProfileModels, withCachedChannelModels } from './channel-model-discovery.js'
 import { compatEditExtraBody, compatEditFormat, selectedWatermark, watermarkProfile } from './watermark.js'
 import { customImageProtocolSupportsEditing, customImageProtocolUsesToken, hasCustomImageProtocol } from './custom-image-protocol.js'
+import { comfyUIStudioProfile, generateComfyUIFromStudio } from './studio-comfyui.js'
 
 const LEGACY_OPENAI_TABLE: Record<string, Record<string, string>> = {
   '1:1': { '1K': '1024x1024' },
@@ -217,6 +221,7 @@ export async function describeStudio(
   ctx: Context,
   config: Config,
   subscriptions?: SubscriptionManager | undefined,
+  options?: { comfyui?: boolean },
 ): Promise<StudioConfigResponse> {
   const effectiveConfig = withCachedChannelModels(config).config
   const compatChannels = resolveOpenAICompatChannels(effectiveConfig)
@@ -252,9 +257,12 @@ export async function describeStudio(
     const signedIn = subStatuses.find(entry => entry[0] === provider)?.[1] === true
     return subscriptionStudioProfile(provider, signedIn)
   })
-  const profiles = [...cloudProfiles, ...subProfiles]
+  // The UI checks reachability separately so a slow local server cannot delay cloud rows.
+  const comfyProfile = options?.comfyui === false ? undefined : comfyUIStudioProfile(config, false)
+  const profiles = [...cloudProfiles, ...subProfiles, ...(comfyProfile === undefined ? [] : [comfyProfile])]
   const preferred = config.provider
-  const activeProvider = isStudioPreferred(preferred)
+  // ComfyUI has no row until a workflow is imported, so the saved default only counts when its row exists.
+  const activeProvider = isStudioPreferred(preferred) && profiles.some(profile => profile.provider === preferred)
     ? preferred
     : profiles.find(profile => profile.configured)?.provider ?? 'google'
   const activeChannel = activeProvider === 'openai-compat'
@@ -329,6 +337,9 @@ export async function generateFromStudio(
     assertAllowed(subProfile, input, input.output?.format === 'gif')
     return generateSubscriptionFromStudio(ctx, subscriptions, input, signal, vaultConfigOf(config))
   }
+  if (input.provider === 'comfyui') {
+    return generateComfyUIFromStudio(ctx, config, input, signal, reference => readStudioReference(ctx, reference, signal))
+  }
   const channel = input.provider === 'openai-compat' ? resolveOpenAICompatChannel(config, input.channel) : undefined
   const requestConfig = input.provider === 'openai-compat' ? withOpenAICompatChannel(config, input.channel) : config
   const profile = widenProfileModels(studioProfile(requestConfig, input.provider, true, channel?.id), requestConfig).profile
@@ -337,9 +348,9 @@ export async function generateFromStudio(
   assertAllowed(profile, { ...input, model }, input.output?.format === 'gif' || channelGif)
   const active = resolveProvider(withProviderOverrides(requestConfig, input.provider, model))
   const transport = providerTransport(requestConfig.providerProxies, active.provider)
-  if (active.provider === 'comfyui') throw new Error('ComfyUI 暂未接入工作台')
+  if (active.provider === 'comfyui') throw new Error('ComfyUI 应通过工作流渠道执行')
   if (isSubscriptionProvider(active.provider)) throw new Error('订阅生图应通过订阅渠道执行')
-  // ComfyUI is rejected above; subscription channels were routed earlier; narrow for the closures below.
+  // ComfyUI and subscription channels were routed earlier; narrow for the closures below.
   const wired = active
   const credential = await requireApiKey(ctx, input.provider, undefined, channel?.keyRef)
 
@@ -707,41 +718,52 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
   }
   if (active.provider === 'comfyui') throw new Error('Invalid cloud provider profile')
   const model = active.model
+  if (provider === 'openai-compat') {
+    // A blank stored default is valid for a relay. When it has a selectable
+    // model list, the workbench uses the first allowed model as its effective
+    // default so the composer and Studio agree on what is usable.
+    return compatibleStudioProfile(config, model, configured)
+  }
+  const selection = resolveOfficialModelSelection(config, provider)
+  const effectiveModel = selection.model
+  const profileConfigured = configured && effectiveModel.length > 0
   if (provider === 'google') {
     const cap = CLOUD_CAPABILITIES.google
-    return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, model))
-  }
-  if (provider === 'openai-compat') {
-    // An empty model is valid at request time (the relay falls back to its
-    // server-side default), but the workbench still shows a row with no model
-    // picked as not fully configured because it has no model to offer.
-    return compatibleStudioProfile(config, model, configured && model.length > 0)
+    return profile(provider, effectiveModel, profileConfigured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(selection))
   }
   if (provider === 'openai') {
-    const table = officialSizeTable(config, model)
+    const table = officialSizeTable(config, effectiveModel)
     const order = Object.keys(table)
     const groups = openAICompatTable({ openaiCompatSizes: table }).sort((a, b) => order.indexOf(a.ratio) - order.indexOf(b.ratio))
     const resolutionOptions = Object.fromEntries(groups.map(group => [group.ratio, group.tiers.map(entry => ({ value: entry.tier, label: `${entry.tier} · ${entry.size}` }))]))
     const defaultRatio = groups.some(group => group.ratio === '1:1') ? '1:1' : groups[0]?.ratio ?? '1:1'
-    return { ...profile(provider, model, configured, groups.map(group => option(group.ratio)), officialQualityOptions(model), defaultRatio, 'auto', selectedImageModelOptions(config, provider, model)),
+    return { ...profile(provider, effectiveModel, profileConfigured, groups.map(group => option(group.ratio)), officialQualityOptions(effectiveModel), defaultRatio, 'auto', selectedImageModelOptions(selection)),
       resolutionOptions, defaultResolution: resolutionOptions[defaultRatio]?.[0]?.value ?? '1K' }
   }
   // Every remaining cloud row reads its picker shape from the capability table.
-  const cap = cloudCapability(provider as Exclude<CloudImageProvider, 'openai-compat'>, model)
-  return profile(provider, model, configured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(config, provider, model))
+  const cap = cloudCapability(provider, effectiveModel)
+  return profile(provider, effectiveModel, profileConfigured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(selection))
 }
 
 /** Saved official model choices are optional. An empty list keeps the single-model UI. */
-function selectedImageModelOptions(config: Config, provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): StudioOption[] | undefined {
-  const selected = config.imageModels?.[provider]
-  if (selected === undefined || selected.length === 0) return undefined
-  return resolveOpenAICompatModels({ openaiCompatModel: model, openaiCompatModels: selected }).map(value => ({ value, label: value }))
+function selectedImageModelOptions(selection: ResolvedModelSelection): StudioOption[] | undefined {
+  if (selection.models.length === 0) return undefined
+  return resolveOpenAICompatModels({
+    ...(selection.model.length > 0 ? { openaiCompatModel: selection.model } : {}),
+    openaiCompatModels: selection.models,
+  }).map(value => ({ value, label: value }))
 }
 
 /** Output capabilities remain visible before credentials, address or model are configured. */
 function compatibleStudioProfile(config: Config, model: string, configured: boolean): StudioProviderProfile {
   const groups = openAICompatTable(config)
-  const modelOptions = resolveOpenAICompatModels({ ...config, openaiCompatModel: model }).map(value => ({ value, label: value }))
+  const selection = resolveCompatModelSelection(model, config.openaiCompatModels, config.openaiCompatExcludedModels)
+  const effectiveModel = selection.model
+  const profileConfigured = configured && effectiveModel.length > 0
+  const modelOptions = resolveOpenAICompatModels({
+    ...(effectiveModel.length > 0 ? { openaiCompatModel: effectiveModel } : {}),
+    openaiCompatModels: selection.models,
+  }).map(value => ({ value, label: value }))
   const customProtocol = hasCustomImageProtocol(config.openaiCompatCustomProtocol)
     ? config.openaiCompatCustomProtocol
     : undefined
@@ -752,6 +774,8 @@ function compatibleStudioProfile(config: Config, model: string, configured: bool
   const supportsEditing = customProtocol === undefined
     ? true
     : customImageProtocolSupportsEditing(customProtocol)
+  const editConfigured = supportsEditing && configured
+    && ((config.openaiCompatEditModel?.trim().length ?? 0) > 0 || effectiveModel.length > 0)
   const capabilityProfile = {
     modelOptions,
     ...(includeQuality ? {
@@ -763,13 +787,14 @@ function compatibleStudioProfile(config: Config, model: string, configured: bool
   // Empty table keeps the historical resolution value for persisted selections.
   if (config.openaiCompatSizes === undefined || Object.keys(config.openaiCompatSizes).length === 0) {
     return {
-      ...profile('openai-compat', model, configured, ['1:1', '3:2', '2:3'].map(option), [{ value: 'standard', label: '标准（推荐）' }], '1:1', 'standard'),
+      ...profile('openai-compat', effectiveModel, profileConfigured, ['1:1', '3:2', '2:3'].map(option), [{ value: 'standard', label: '标准（推荐）' }], '1:1', 'standard'),
       supportsEditing,
+      configuredForEdit: editConfigured,
       ...capabilityProfile,
       resolutionOptions: Object.fromEntries(groups.map(group => [group.ratio, [{ value: 'standard', label: `标准 · ${group.tiers[0]!.size}` }]])),
     }
   }
-  return { ...openAICompatStudioProfile(config, model, configured), supportsEditing, ...capabilityProfile }
+  return { ...openAICompatStudioProfile(config, effectiveModel, profileConfigured), supportsEditing, configuredForEdit: editConfigured, ...capabilityProfile }
 }
 
 function profile(

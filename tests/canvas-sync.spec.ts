@@ -504,4 +504,57 @@ describe('React Flow canvas selection sync', () => {
     ])
     stop()
   })
+
+  it('syncs standalone annotation arrows with kind=arrow and zero workflow edges, refreshing when endpoints move', async () => {
+    vi.useFakeTimers()
+    let nodes: CanvasNode[] = [
+      {
+        id: 'arrow-1',
+        type: 'arrow',
+        position: { x: 0, y: 0 },
+        width: 140,
+        height: 90,
+        selected: true,
+        data: { kind: 'arrow', startX: 16, startY: 16, endX: 124, endY: 74, color: '#ef4444', strokeWidth: 3 },
+      },
+    ]
+    const listeners = new Set<() => void>()
+    const pushes: Array<{ edgeCount?: number; nodes?: Array<{ id?: string; kind: string }> }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === CANVAS_STATE_ROUTE && init?.method === 'POST') {
+        pushes.push(JSON.parse(String(init.body)) as { edgeCount?: number; nodes?: Array<{ id?: string; kind: string }> })
+        return Response.json({ ok: true })
+      }
+      return Response.json({ maxImageBytes: 5_000_000, known: true })
+    }))
+
+    const stop = startCanvasSync({
+      id: 'rf-arrow-node',
+      getNodes: () => nodes,
+      getSelectedNodes: () => nodes,
+      getEdges: () => [],
+      subscribe: listener => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+    })
+
+    await vi.advanceTimersByTimeAsync(700)
+    const first = pushes.at(-1)
+    expect(first?.edgeCount).toBe(0)
+    expect(first?.nodes).toEqual([expect.objectContaining({ id: 'arrow-1', kind: 'arrow' })])
+
+    const countBefore = pushes.length
+    nodes = [
+      {
+        ...nodes[0]!,
+        type: 'arrow',
+        data: { kind: 'arrow', startX: 16, startY: 16, endX: 100, endY: 40, color: '#ef4444', strokeWidth: 3 },
+      },
+    ]
+    for (const listener of listeners) listener()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(pushes.length).toBeGreaterThan(countBefore)
+    stop()
+  })
 })

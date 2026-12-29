@@ -19,7 +19,8 @@ export interface SaveWorkspaceRouteDeps {
     mediaType: ImageAttachmentRef['mediaType']
     data: Uint8Array
   }): Promise<string>
-  getActiveWorkspaceRoot(): string
+  getActiveWorkspaceRoot?(): string
+  /** Ordered by preference: session directories, registered workspaces, then the process directory. */
   getAllowedWorkspaceRoots(): Promise<Iterable<string>> | Iterable<string>
   isSaveEnabled(): boolean
 }
@@ -185,11 +186,11 @@ export async function serveSaveWorkspace(
       res.end(JSON.stringify({ ok: true, savedTo: undefined }))
       return
     }
+    const allowedRoots = Array.from(await deps.getAllowedWorkspaceRoots())
     const rawTarget = typeof raw.workspaceRoot === 'string' && raw.workspaceRoot.trim()
       ? raw.workspaceRoot.trim()
-      : deps.getActiveWorkspaceRoot()
-
-    const allowedRoots = await deps.getAllowedWorkspaceRoots()
+      : deps.getActiveWorkspaceRoot?.() ?? allowedRoots[0]
+    if (!rawTarget) return jsonError(res, 403, 'workspace-root-not-allowed')
     let targetRoot: string
     try {
       targetRoot = await assertWorkspaceAllowed(rawTarget, allowedRoots)

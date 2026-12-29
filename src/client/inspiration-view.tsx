@@ -356,7 +356,7 @@ export const InspirationView: FC<{
   }, [source, visibleCases])
   const visibleGroupSignature = visibleGroups.map(group => group.name).join('\u0000')
 
-  // 点击导航：清掉单分类下拉（保证目标区可见），等待筛选与虚拟列表补齐后平滑滚动
+  // 点击导航：清掉单分类筛选，等列表补齐后直接跳转，避免沿途触发缩略图加载
   const jumpToCategory = (name: string) => {
     if (category !== '') setCategory('')
     setPendingJump(name)
@@ -371,7 +371,7 @@ export const InspirationView: FC<{
       return
     }
     const raf = requestAnimationFrame(() => {
-      document.getElementById(`dsh-ig-cat-${encodeURIComponent(pendingJump)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      document.getElementById(`dsh-ig-cat-${encodeURIComponent(pendingJump)}`)?.scrollIntoView({ behavior: 'instant', block: 'start' })
       setPendingJump('')
     })
     return () => cancelAnimationFrame(raf)
@@ -589,7 +589,7 @@ export const InspirationView: FC<{
           className={`dsh-ig-inspiration-catnav-chip ${category === '' && activeCategory === '' ? 'is-active' : ''}`}
           onClick={() => {
             if (category !== '') setCategory('')
-            listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            listRef.current?.scrollIntoView({ behavior: 'instant', block: 'start' })
           }}
         >
           <span>{t('allCategories')}</span>

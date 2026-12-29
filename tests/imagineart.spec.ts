@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { editImagineArtImage, generateImagineArtImage, imagineArtAspectRatio } from '../src/imagineart.js'
 import { parseImagineArtImageModelIds } from '../src/test-route.js'
+import { resolveOfficialModelSelection } from '../src/shared.js'
 
 const signal = new AbortController().signal
 const baseURL = 'https://api.imagine.art/v1'
@@ -335,5 +336,21 @@ describe('parseImagineArtImageModelIds', () => {
         { id: 'z-image-turbo', type: 'image', inputs: [{ name: 'prompt', required: true }] },
       ],
     })).toEqual(['imagineart-2.0', 'z-image-turbo'])
+  })
+})
+
+describe('resolveOfficialModelSelection for imagineart', () => {
+  it('reads the stored model and applies the selected/excluded lists', () => {
+    expect(resolveOfficialModelSelection({
+      imagineartModel: 'imagineart-1.5',
+      imageModels: { imagineart: ['imagineart-1.5', 'z-image-turbo'] },
+      imageModelsExcluded: { imagineart: ['z-image-turbo'] },
+    }, 'imagineart')).toEqual({
+      model: 'imagineart-1.5',
+      models: ['imagineart-1.5'],
+      excluded: ['z-image-turbo'],
+    })
+    // No stored field keeps the built-in default selectable.
+    expect(resolveOfficialModelSelection({}, 'imagineart').model).toBe('imagineart-2.0')
   })
 })

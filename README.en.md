@@ -17,6 +17,7 @@
   <a href="https://github.com/shanliuling/dsh-image-gen/stargazers"><img src="https://img.shields.io/github/stars/shanliuling/dsh-image-gen?style=flat-square" alt="GitHub stars" /></a>
   <a href="https://dshmarket.com/categories/workflow/"><img src="https://img.shields.io/badge/DSH%20Market-Workflow%20%232-A45023?style=flat-square" alt="DSH Market Workflow downloads #2" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-f5c542?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="https://qm.qq.com/q/tSdwksCXrW"><img src="https://img.shields.io/badge/QQ%20Group-2152028059-12B7F5?style=flat-square" alt="QQ Group 2152028059" /></a>
 </p>
 
 <p>
@@ -119,7 +120,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 </details>
 
-<sub>Also built in: character consistency · Seedream layer decomposition · OpenAI SVG vector output · multiple local ComfyUI workflows · UI in English / 中文 / Français / Русский</sub>
+<sub>Also built in: character consistency · Seedream layer decomposition · OpenAI SVG vector output · multiple local ComfyUI workflows (also in Studio and multi-model compare) · UI in English / 中文 / Français / Русский</sub>
 
 ## 🚀 Up and running in 30 seconds
 
@@ -129,6 +130,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 - **ChatGPT / Grok / Google subscriber** → click **Sign in** and start with zero API keys
 - **Have an API key** → paste it → **Test connection** → **Fetch models**
+  - Recognized image models are added to **Selectable models** automatically. Click a model in **Other models** to add it, then click it again in **Selectable models** to make it the default. After saving, these models appear in the Studio and composer model pickers. Use `×` to remove a model (removing the current default advances the default to the next selectable model); later fetches or automatic discovery will not add it back.
 - **New relay** → drop its API docs into chat and **let AI write the config and live-test it**
 
 <table>
@@ -165,6 +167,12 @@ Want hands-on sliders or storyboards? Open **Gallery → Studio / Canvas** at th
 | **Video engines** | Seedance · Kling · Wan · Gemini Omni · any OpenAI-compatible or AI-configured custom relay · local ComfyUI |
 
 Capability matrix, default models, sizes, and relay setup → [Provider reference](docs/providers.en.md)
+
+## 💬 QQ Group
+
+Scan the QR code or click to join [2152028059](https://qm.qq.com/q/tSdwksCXrW).
+
+<a href="https://qm.qq.com/q/tSdwksCXrW"><img src="docs/assets/readme/qq-group.webp" alt="dsh-image-gen QQ Group 2152028059 QR code" width="200" /></a>
 
 ## 📚 More
 

@@ -52,7 +52,7 @@ export function hasSubscriptionRatioMismatch(item: GalleryItem): boolean {
   return Math.abs((width / height) / (parts[0]! / parts[1]!) - 1) > 0.12
 }
 
-export const FieldSelect: FC<{ label: string; value: string; options: Array<{ value: string; label: string }>; onChange(value: string): void }> = ({ label, value, options, onChange }) => <label className="dsh-ig-field-select"><span>{label}</span><select value={value} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+export const FieldSelect: FC<{ label: string; value: string; options: Array<{ value: string; label: string }>; onChange(value: string): void; disabled?: boolean; title?: string }> = ({ label, value, options, onChange, disabled, title }) => <label className="dsh-ig-field-select" {...(title === undefined ? {} : { title })}><span>{label}</span><select value={value} disabled={disabled === true} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
 
 const LOCALIZED_QUALITIES: Record<string, { zh: string; en: string; fr: string; ru: string }> = {
   standard: { zh: '标准（推荐）', en: 'Standard (Recommended)', fr: 'Standard (recommandé)', ru: 'Стандарт (рек.)' },
@@ -63,6 +63,7 @@ const LOCALIZED_QUALITIES: Record<string, { zh: string; en: string; fr: string; 
   xhigh: { zh: '超高', en: 'Extra High', fr: 'Très haute', ru: 'Очень высокое' },
   max: { zh: '最高', en: 'Max', fr: 'Maximum', ru: 'Максимум' },
   hd: { zh: '高清', en: 'HD', fr: 'HD', ru: 'HD' },
+  workflow: { zh: '工作流默认', en: 'Workflow default', fr: 'Défaut du workflow', ru: 'По умолчанию workflow' },
 }
 
 export function localizeRatioOptions(options: Array<{ value: string; label: string }>, lang: UiLanguage): Array<{ value: string; label: string }> {
@@ -85,6 +86,23 @@ export function localizeQualityOptions(options: Array<{ value: string; label: st
 export function studioProfileLabel(profile: Pick<StudioProviderProfile, 'provider' | 'channel' | 'label'>, lang: UiLanguage): string {
   if (profile.channel !== undefined) return localizeChannelLabel(profile.label, lang)
   return lang === 'zh' ? profile.label : providerDisplayName(profile.provider, lang)
+}
+
+export type ComfyUIStatusKey =
+  | 'comfyuiChecking'
+  | 'comfyuiNoGenerateWorkflow'
+  | 'comfyuiNoEditWorkflow'
+  | 'comfyuiNotConnected'
+
+/** 按探测状态与当前模式返回 ComfyUI 不可用时的文案键，避免图生图模式下误报“请切换到图生图”。 */
+export function comfyUIStatusKey(
+  pending: boolean,
+  online: boolean | undefined,
+  mode: 'generate' | 'edit',
+): ComfyUIStatusKey {
+  if (pending) return 'comfyuiChecking'
+  if (online === true) return mode === 'edit' ? 'comfyuiNoEditWorkflow' : 'comfyuiNoGenerateWorkflow'
+  return 'comfyuiNotConnected'
 }
 
 /** Re-localize the host's `standard · WxH` tier label; other tier labels are language-neutral. */

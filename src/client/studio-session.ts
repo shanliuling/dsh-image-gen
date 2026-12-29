@@ -18,7 +18,7 @@
  */
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { GalleryItem } from './gallery-store.js'
-import { STUDIO_WATERMARK_VALUES, studioModelOptionsForMode, studioTargetKey, studioWatermarkCapability, type StudioConfigResponse, type StudioProvider, type StudioProviderProfile, type StudioWatermark } from '../shared.js'
+import { STUDIO_WATERMARK_VALUES, studioModelOptionsForMode, studioProfileConfigured, studioTargetKey, studioWatermarkCapability, type StudioConfigResponse, type StudioProvider, type StudioProviderProfile, type StudioWatermark } from '../shared.js'
 
 export type StudioBatchKind = 'multi-model' | 'multi-image'
 
@@ -263,10 +263,10 @@ export function resolveStudioProviderPicker(
   mode: 'generate' | 'edit' = 'generate',
 ): { options: StudioProviderProfile[]; showFilter: boolean } {
   const eligible = mode === 'edit' ? profiles.filter(item => item.supportsEditing) : profiles
-  const showFilter = eligible.some(item => item.configured)
+  const showFilter = eligible.some(item => studioProfileConfigured(item, mode))
   const includeAll = showAll || !showFilter
   return {
-    options: eligible.filter(item => includeAll || item.configured || studioTargetKey(item.provider, item.channel) === selectedKey),
+    options: eligible.filter(item => includeAll || studioProfileConfigured(item, mode) || studioTargetKey(item.provider, item.channel) === selectedKey),
     showFilter,
   }
 }

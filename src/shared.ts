@@ -59,6 +59,7 @@ export const IMPORT_ROUTE = pluginRoute('import')
 export const DELETE_ROUTE = pluginRoute('delete')
 /** Same-origin route used by the browser image workbench. */
 export const STUDIO_ROUTE = pluginRoute('studio')
+export const STUDIO_MAX_REFERENCES = 5
 /** Same-origin route for built-in prompt inspiration metadata and images. */
 export const INSPIRATION_ROUTE = pluginRoute('inspiration')
 /** Browser route used for saving generated images to workspace on demand. */
@@ -460,6 +461,13 @@ export function isSubscriptionProvider(provider: string): provider is Subscripti
 /** Providers supported by the first browser workbench release. */
 export const CLOUD_IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu', 'imagineart'] as const
 export type CloudImageProvider = typeof CLOUD_IMAGE_PROVIDERS[number]
+/** API-key providers with their own model fields, excluding the relay row. */
+export type OfficialImageProvider = Exclude<CloudImageProvider, 'openai-compat'>
+
+/** True for an API-key provider with its own model fields. */
+export function isOfficialImageProvider(provider: string): provider is OfficialImageProvider {
+  return (CLOUD_IMAGE_PROVIDERS as readonly string[]).includes(provider) && provider !== 'openai-compat'
+}
 
 /** Normalize the relay model list while keeping the legacy default model selectable. */
 export function resolveOpenAICompatModels(config: {
@@ -470,6 +478,38 @@ export function resolveOpenAICompatModels(config: {
   const models = [...new Set((config.openaiCompatModels ?? []).map(model => model.trim()).filter(Boolean))]
   if (defaultModel.length > 0 && !models.includes(defaultModel)) models.unshift(defaultModel)
   return models
+}
+
+/** Normalize explicit removals, dropping ids that are currently selectable. */
+export function resolveModelExclusions(excluded: readonly string[] | undefined, selectable: readonly string[] | undefined): string[] {
+  const selected = new Set(uniqueModelIds(selectable))
+  return uniqueModelIds(excluded).filter(model => !selected.has(model))
+}
+
+function uniqueModelIds(models: readonly string[] | undefined): string[] {
+  return [...new Set((models ?? []).map(model => model.trim()).filter(Boolean))]
+}
+
+export interface ResolvedModelSelection {
+  model: string
+  models: string[]
+  excluded: string[]
+}
+
+/** Resolve the saved default, allowed list, and exclusions of a relay channel. */
+export function resolveCompatModelSelection(
+  model: string | undefined,
+  models: readonly string[] | undefined,
+  excluded: readonly string[] | undefined,
+): ResolvedModelSelection {
+  const blocked = new Set(uniqueModelIds(excluded))
+  const allowed = uniqueModelIds(models).filter(model => !blocked.has(model))
+  const stored = model?.trim() ?? ''
+  return {
+    model: stored.length > 0 && !blocked.has(stored) ? stored : allowed[0] ?? '',
+    models: allowed,
+    excluded: [...blocked],
+  }
 }
 
 import { validateCustomImageProtocol, type CustomImageProtocol } from './custom-image-protocol.js'
@@ -486,6 +526,8 @@ export interface OpenAICompatChannel {
   baseURL: string
   model: string
   models?: string[]
+  /** Models the user removed from the selectable list; discovery must not add them back. */
+  excludedModels?: string[]
   editModel?: string
   videoModel?: string
   videoExtraBody?: Record<string, unknown>
@@ -506,6 +548,8 @@ export interface OpenAICompatChannelSource {
   openaiCompatBaseURL?: string
   openaiCompatModel?: string
   openaiCompatModels?: readonly string[]
+  /** Legacy default channel models the user removed; discovery must not add them back. */
+  openaiCompatExcludedModels?: readonly string[]
   openaiCompatSupportsGif?: boolean
   openaiCompatEditModel?: string
   openaiCompatVideoModel?: string
@@ -545,6 +589,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
     baseURL: source.openaiCompatBaseURL ?? '',
     model: source.openaiCompatModel ?? '',
     models: [...source.openaiCompatModels ?? []],
+    excludedModels: [...source.openaiCompatExcludedModels ?? []],
     ...(source.openaiCompatSupportsGif ? { supportsGif: true } : {}),
     editModel: source.openaiCompatEditModel ?? '',
     videoModel: source.openaiCompatVideoModel?.trim() ?? '',
@@ -574,6 +619,7 @@ export function resolveOpenAICompatChannels(source: OpenAICompatChannelSource): 
       baseURL: typeof entry.baseURL === 'string' ? entry.baseURL : '',
       model: typeof entry.model === 'string' ? entry.model : '',
       models: Array.isArray(entry.models) ? entry.models.filter((model): model is string => typeof model === 'string') : [],
+      excludedModels: Array.isArray(entry.excludedModels) ? entry.excludedModels.filter((model): model is string => typeof model === 'string') : [],
       ...(entry.supportsGif === true ? { supportsGif: true } : {}),
       editModel: typeof entry.editModel === 'string' ? entry.editModel : '',
       videoModel: typeof entry.videoModel === 'string' ? entry.videoModel.trim() : '',
@@ -606,12 +652,12 @@ export function resolveOpenAICompatChannel(source: OpenAICompatChannelSource, ch
 }
 
 /**
- * Providers the browser workbench can drive: the BYOK cloud set plus the
- * logged-in subscription channels. ComfyUI stays out; it has its own workflow
- * pipeline and no shared request shape.
+ * Providers the browser workbench can drive: the BYOK cloud set, the
+ * logged-in subscription channels, and ComfyUI, whose "models" are the
+ * imported named workflows (see `StudioProviderProfile.workflows`).
  */
-export const STUDIO_PROVIDERS = [...CLOUD_IMAGE_PROVIDERS, ...SUBSCRIPTION_PROVIDERS] as const
-export type StudioProvider = CloudImageProvider | SubscriptionProvider
+export const STUDIO_PROVIDERS = [...CLOUD_IMAGE_PROVIDERS, ...SUBSCRIPTION_PROVIDERS, 'comfyui'] as const
+export type StudioProvider = CloudImageProvider | SubscriptionProvider | 'comfyui'
 
 export function studioTargetKey(provider: StudioProvider, channel?: string): string {
   return channel === undefined ? provider : `${provider}:${channel}`
@@ -794,6 +840,19 @@ export interface StudioWatermarkCapability {
   reason?: 'channel-unconfirmed' | 'model-unconfirmed' | 'account-unconfirmed' | 'edit-format' | 'no-api-control'
 }
 
+/**
+ * What one imported ComfyUI workflow takes from a workbench request: how many
+ * reference images fill its {{image}} inputs (0 = text-to-image only) and
+ * whether {{width}}/{{height}} let the ratio picker set the frame size.
+ */
+export interface StudioWorkflowInfo {
+  name: string
+  images: number
+  size: boolean
+  /** False when the workflow has no {{seed}} input: it reports no seed and cannot be re-run with one. */
+  seed?: boolean
+}
+
 /** Browser-safe provider description. Credentials and endpoints never cross this boundary. */
 export interface StudioProviderProfile {
   provider: StudioProvider
@@ -808,6 +867,8 @@ export interface StudioProviderProfile {
   /** Selectable generation models; absent means the single default model. */
   modelOptions?: StudioOption[]
   configured: boolean
+  /** The separate editing model can be ready even when generation has no selectable default. */
+  configuredForEdit?: boolean
   supportsEditing: boolean
   ratioOptions: StudioOption[]
   qualityOptions: StudioOption[]
@@ -822,18 +883,49 @@ export interface StudioProviderProfile {
   /** Generation options retained for clients predating operation-specific capabilities. */
   watermarkOptions?: StudioOption[]
   watermarkCapabilities?: Record<'generate' | 'edit', StudioWatermarkCapability>
+  /** ComfyUI only: the imported workflows offered as "models", with their placeholder slots. */
+  workflows?: StudioWorkflowInfo[]
 }
 
 /** A model picker/request must use the same operation-specific default. */
 export function studioModelForMode(profile: StudioProviderProfile, mode: 'generate' | 'edit'): string {
+  if (profile.workflows !== undefined) {
+    // A ComfyUI workflow either takes reference images or it does not, so
+    // each mode has its own list; keep the default when it fits the mode.
+    const options = studioModelOptionsForMode(profile, mode)
+    return options.some(option => option.value === profile.model) ? profile.model : options[0]?.value ?? profile.model
+  }
   return mode === 'edit' ? profile.editModel ?? profile.model : profile.model
 }
 
 export function studioModelOptionsForMode(profile: StudioProviderProfile, mode: 'generate' | 'edit'): StudioOption[] {
+  if (profile.workflows !== undefined) {
+    return profile.workflows
+      .filter(workflow => mode === 'edit' ? workflow.images > 0 : workflow.images === 0)
+      .map(workflow => ({ value: workflow.name, label: workflow.name }))
+  }
   if (mode === 'edit' && profile.editModel !== undefined) {
     return [{ value: profile.editModel, label: profile.editModel }]
   }
   return profile.modelOptions ?? [{ value: profile.model, label: profile.model }]
+}
+
+/** Whether a provider profile can serve the requested operation. */
+export function studioProfileConfigured(profile: StudioProviderProfile | undefined, mode: 'generate' | 'edit' = 'generate'): boolean {
+  if (profile === undefined || !studioProfileSupportsMode(profile, mode)) return false
+  if (mode === 'edit') return profile.configuredForEdit ?? profile.configured
+  return profile.configured
+}
+
+/** The ComfyUI workflow a request names, when the profile is a ComfyUI one. */
+export function studioWorkflow(profile: Pick<StudioProviderProfile, 'workflows'> | undefined, model: string): StudioWorkflowInfo | undefined {
+  return profile?.workflows?.find(workflow => workflow.name === model)
+}
+
+/** Whether a profile can run the given mode at all (a ComfyUI install may only have image-input workflows). */
+export function studioProfileSupportsMode(profile: StudioProviderProfile, mode: 'generate' | 'edit'): boolean {
+  if (profile.workflows !== undefined) return studioModelOptionsForMode(profile, mode).length > 0
+  return mode === 'generate' || profile.supportsEditing
 }
 
 export function studioWatermarkCapability(profile: StudioProviderProfile | undefined, mode: 'generate' | 'edit'): StudioWatermarkCapability {
@@ -902,6 +994,8 @@ export interface StudioGenerateRequest {
   references?: StudioReference[]
   count?: number | undefined
   workspaceRoot?: string | undefined
+  /** ComfyUI only: reuse this {{seed}} instead of a random one (re-run a result). */
+  seed?: number | undefined
 }
 
 /** One individual generated image item in a workbench batch. */
@@ -912,6 +1006,8 @@ export interface StudioGeneratedItem {
   savedTo?: string | undefined
   /** Raw bytes kept in the vault when the attachment layer normalized an animated result. */
   original?: { key: string; bytes: number; mediaType: ImageMediaType } | undefined
+  /** ComfyUI only: the concrete {{seed}} the workflow ran with. */
+  seed?: number | undefined
 }
 
 /** One completed workbench request. */
@@ -1030,11 +1126,16 @@ const RETIRED_SEEDREAM_MODELS: Readonly<Record<string, string>> = {
   'doubao-seedream-4-5-251128': DEFAULT_SEEDREAM_MODEL,
 }
 
-/** The Seedream model a request should use: a retired one is replaced, anything else is kept. */
+/** Canonical request id for an official model; retired Seedream ids map onward and empty stays empty. */
+export function canonicalOfficialModelId(provider: OfficialImageProvider, model: string | undefined): string {
+  const trimmed = model?.trim() ?? ''
+  return provider === 'seedream' && trimmed.length > 0 ? RETIRED_SEEDREAM_MODELS[trimmed] ?? trimmed : trimmed
+}
+
+/** The Seedream model a request should use: an explicit empty value still resolves to the built-in default. */
 export function currentSeedreamModel(model: string | undefined): string {
-  const trimmed = model?.trim()
-  if (trimmed === undefined || trimmed.length === 0) return DEFAULT_SEEDREAM_MODEL
-  return RETIRED_SEEDREAM_MODELS[trimmed] ?? trimmed
+  const id = canonicalOfficialModelId('seedream', model)
+  return id.length > 0 ? id : DEFAULT_SEEDREAM_MODEL
 }
 export const DEFAULT_DASHSCOPE_MODEL = 'qwen-image-3.0'
 
@@ -1165,6 +1266,56 @@ export const DEFAULT_MODELS: Record<ImageProvider, string> = {
   'chatgpt-sub': DEFAULT_SUBSCRIPTION_MODELS['chatgpt-sub'],
   'grok-sub': DEFAULT_SUBSCRIPTION_MODELS['grok-sub'],
   'google-sub': DEFAULT_SUBSCRIPTION_MODELS['google-sub'],
+}
+
+/** Settings fields that resolve an official provider's selectable model set. */
+export interface OfficialModelSettings {
+  googleModel?: string
+  openaiModel?: string
+  seedreamModel?: string
+  dashscopeModel?: string
+  xaiModel?: string
+  zhipuModel?: string
+  imagineartModel?: string
+  imageModels?: Partial<Record<OfficialImageProvider, readonly string[]>>
+  imageModelsExcluded?: Partial<Record<OfficialImageProvider, readonly string[]>>
+}
+
+const OFFICIAL_MODEL_FIELDS = {
+  google: 'googleModel',
+  openai: 'openaiModel',
+  seedream: 'seedreamModel',
+  dashscope: 'dashscopeModel',
+  xai: 'xaiModel',
+  zhipu: 'zhipuModel',
+  imagineart: 'imagineartModel',
+} as const satisfies Record<OfficialImageProvider, keyof OfficialModelSettings>
+
+/**
+ * Resolve an official provider's default, selectable list, and exclusions.
+ * A missing stored field keeps the built-in default; an explicit empty value
+ * uses the first allowed selected model (or no model at all).
+ */
+export function resolveOfficialModelSelection(
+  settings: OfficialModelSettings,
+  provider: OfficialImageProvider,
+): ResolvedModelSelection {
+  const stored = settings[OFFICIAL_MODEL_FIELDS[provider]]
+  const storedMissing = typeof stored !== 'string'
+  const canonical = (models: readonly string[] | undefined): string[] => [...new Set((models ?? [])
+    .map(model => canonicalOfficialModelId(provider, model))
+    .filter(Boolean))]
+  const excluded = canonical(settings.imageModelsExcluded?.[provider])
+  const blocked = new Set(excluded)
+  const models = canonical(settings.imageModels?.[provider]).filter(model => !blocked.has(model))
+  const fallback = storedMissing
+    ? canonicalOfficialModelId(provider, DEFAULT_MODELS[provider])
+    : canonicalOfficialModelId(provider, stored)
+  return {
+    model: fallback.length > 0 && !blocked.has(fallback) ? fallback : models[0] ?? '',
+    models,
+    excluded,
+  }
 }
 
 /**

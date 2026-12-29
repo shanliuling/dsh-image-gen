@@ -3,8 +3,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  assertWorkspaceAllowed,
+  canvasWorkspaceId,
   deleteImageByAttachmentIdFromWorkspace,
   deleteImageFromWorkspace,
+  getDshWorkspaceRoots,
+  getDshWorkspacesFull,
   saveImageToWorkspace,
   workspaceImageDir,
   workspaceImageName,
@@ -416,6 +420,70 @@ describe('assertWorkspaceAllowed security gate', () => {
 })
 
 describe('getDshWorkspaceRoots & dynamic deletion', () => {
+  it('reads v3 main directories for Studio, workspace saves and deletion, skipping broken environments', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-v3-'))
+    vi.stubEnv('DSH_HOME', home)
+    try {
+      const folder = join(home, 'workspace')
+      const extra = join(home, 'extra')
+      await mkdir(folder)
+      await mkdir(extra)
+      await mkdir(join(home, 'storages'))
+      await writeFile(join(home, 'storages', 'workspace.json'), JSON.stringify({
+        version: 3,
+        tables: {
+          workspaces: {
+            missing: { defaultEnvironmentId: 'missing' },
+            empty: { defaultEnvironmentId: 'empty' },
+            valid: { title: 'Test', sessionIds: ['s', null], defaultEnvironmentId: 'env' },
+          },
+          environments: {
+            empty: { resources: [] },
+            env: { resources: [{ kind: 'dir', path: folder }, { kind: 'dir', path: extra }] },
+          },
+        },
+      }))
+      expect(await getDshWorkspacesFull()).toEqual([{ workspaceId: 'valid', title: 'Test', path: folder, sessionIds: ['s'] }])
+      const roots = await getDshWorkspaceRoots()
+      expect(roots).toEqual([folder])
+      await expect(assertWorkspaceAllowed(extra, roots)).rejects.toThrow()
+      const saved = await saveImageToWorkspace({
+        workspaceRoot: await assertWorkspaceAllowed(folder, roots),
+        attachmentId: 'sha256:' + 'a'.repeat(64),
+        mediaType: 'image/png',
+        data: new Uint8Array([1]),
+      })
+      expect(await deleteImageFromWorkspace(saved, roots)).toBe(true)
+      const emptyRegistry = { get: () => ({ list: () => [] }) }
+      expect(await getDshWorkspaceRoots(emptyRegistry)).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('reads the live registry, tolerates an unavailable environment and prefers session ownership for shared folders', async () => {
+    const registry = {
+      list: () => [
+        { id: 'legacy', path: root, sessionIds: ['first'] },
+        { id: 'broken', defaultEnvironmentId: 'missing' },
+        { id: 'active', defaultEnvironmentId: 'env', title: 'Active', sessionIds: ['second'] },
+      ],
+      environments: {
+        mainDirectory(id: string) {
+          if (id !== 'env') throw new Error('Unknown environment')
+          return root
+        },
+      },
+    }
+    const rows = await getDshWorkspacesFull({ get: name => name === 'workspaceRegistry' ? registry : undefined })
+    expect(rows.map(ws => ws.workspaceId)).toEqual(['legacy', 'active'])
+    expect(rows[1]).toEqual({ workspaceId: 'active', path: root, title: 'Active', sessionIds: ['second'] })
+    expect(canvasWorkspaceId(rows, root, 'second')).toBe('active')
+    expect(canvasWorkspaceId(rows, undefined, 'second')).toBe('active')
+    expect(canvasWorkspaceId(rows, root)).toBe('legacy')
+  })
+
   it('discovers workspace roots from .dsh/storages/workspace.json and allows deletion', async () => {
     const fakeHome = await mkdtemp(join(tmpdir(), 'dsh-fake-home-'))
     const fakeWs = await mkdtemp(join(tmpdir(), 'dsh-fake-ws-'))
@@ -438,7 +506,6 @@ describe('getDshWorkspaceRoots & dynamic deletion', () => {
         },
       }), 'utf8')
 
-      const { getDshWorkspaceRoots } = await import('../src/workspace-save.js')
       const roots = await getDshWorkspaceRoots()
       expect(roots).toContain(fakeWs)
 
@@ -482,7 +549,6 @@ describe('getDshWorkspaceRoots & dynamic deletion', () => {
       await mkdir(join(fakePlatformHome, '.dsh', 'storages'), { recursive: true })
       await writeFile(join(fakePlatformHome, '.dsh', 'storages', 'workspace.json'), JSON.stringify({ tables: { workspaces: {} } }), 'utf8')
 
-      const { getDshWorkspaceRoots } = await import('../src/workspace-save.js')
       expect(await getDshWorkspaceRoots()).toEqual([fakeWs])
     } finally {
       if (savedDshHome === undefined) delete process.env.DSH_HOME

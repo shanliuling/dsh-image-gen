@@ -629,7 +629,7 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
         if (!exec.agent?.session.header.cwd) throw new Error('Cannot save path without a session workspace')
       }
       const session = exec.agent?.session.header
-      const workspace = session?.id && (await getDshWorkspacesFull()).find(ws => ws.sessionIds.includes(session.id))
+      const workspace = session?.id && (await getDshWorkspacesFull(ctx)).find(ws => ws.sessionIds.includes(session.id))
       const { first_frame: firstFrame, last_frame: lastFrame, ...rest } = args
       const { task, run } = await prepareVideo(ctx, current(), owner, {
         // Both are validated as host attachment references before anything is sent.
