@@ -692,19 +692,28 @@ function credentialsFromLegacyConnection(value: unknown): CredentialsRemote | un
 interface ProbeOutcome {
   ok: boolean
   reachableOnly?: boolean
-  reason?: 'missing-key' | 'unauthorized' | 'invalid-response' | 'error'
+  reason?: 'missing-key' | 'unauthorized' | 'invalid-response' | 'host-unreachable' | 'error'
   message?: string
+  models?: unknown
+  otherModels?: unknown
 }
 
 async function requestProbe(payload: Record<string, string>): Promise<ProbeOutcome> {
+  // A rejected browser request never yielded a provider result from DSH.
+  let response: Response
   try {
-    const response = await fetch(TEST_CONNECTION_ROUTE, {
+    response = await fetch(TEST_CONNECTION_ROUTE, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
     })
-    if (!response.ok) throw new Error('HTTP ' + response.status)
-    return await response.json() as ProbeOutcome
-  } catch (cause) {
-    return { ok: false, reason: 'error', message: cause instanceof Error ? cause.message : String(cause) }
+  } catch {
+    return { ok: false, reason: 'host-unreachable' }
+  }
+  if (!response.ok) return { ok: false, reason: 'error', message: 'HTTP ' + response.status }
+  try {
+    const result = await response.json() as ProbeOutcome | null
+    return typeof result?.ok === 'boolean' ? result : { ok: false, reason: 'invalid-response' }
+  } catch {
+    return { ok: false, reason: 'invalid-response' }
   }
 }
 
@@ -2221,9 +2230,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return undefined
   }
 
-  /** Localize the host's missing-address error while preserving upstream details. */
-  const providerErrorMessage = (message: string | undefined): string =>
-    message === 'Base URL is not configured' ? t('savedEndpointMissing') : message ?? t('testFailed')
+  const probeErrorMessage = ({ reason, message }: ProbeOutcome): string => {
+    if (reason === 'host-unreachable') return t('hostUnreachable')
+    if (reason === 'missing-key') return t('badgeMissing')
+    if (reason === 'unauthorized') return t('testUnauthorized')
+    if (reason === 'invalid-response') return t('testInvalidResponse')
+    if (message === 'Base URL is not configured') return t('savedEndpointMissing')
+    if (message === 'fetch failed' || message === 'Failed to fetch') return t('providerUnreachable')
+    return message ?? t('testFailed')
+  }
 
   // Omitting the relay id means "the current chat channel" to the host.
   // Settings actions always belong to the specific row the user opened.
@@ -2240,6 +2255,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
     updateRow(target, { testing: true, testResult: undefined, message: '', messageIsError: false })
     const testResult = await requestProbe(imageProbeTarget(provider, channel))
+    if (testResult.reason === 'host-unreachable') {
+      updateRow(target, { testing: false, message: t('hostUnreachable'), messageIsError: true })
+      return
+    }
     updateRow(target, { testing: false, testResult })
   }
 
@@ -2276,15 +2295,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
     updateRow(target, { fetchingModels: true, modelFetchMessage: '', modelFetchIsError: false })
     try {
-      const response = await fetch(TEST_CONNECTION_ROUTE, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...imageProbeTarget(provider, channel), action: 'models' }),
-      })
-      if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
-      const payload = await response.json() as { ok: boolean; models?: unknown; otherModels?: unknown; reason?: string; message?: string }
+      const payload = await requestProbe({ ...imageProbeTarget(provider, channel), action: 'models' })
+      if (!isCurrentRequest()) return
       if (payload.ok && Array.isArray(payload.models)) {
-        if (!isCurrentRequest()) return
         const official = provider === 'openai-compat' ? undefined : provider
         const normalize = (id: string): string => official === undefined ? id.trim() : canonicalOfficialModelId(official, id)
         const models = [...new Set(payload.models
@@ -2314,15 +2327,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             modelFetchIsError: models.length === 0 && otherModels.length === 0,
           }
         })
-      } else if (payload.reason === 'missing-key') {
-        if (!isCurrentRequest()) return
-        updateRow(target, { modelFetchMessage: t('badgeMissing'), modelFetchIsError: true })
-      } else if (payload.reason === 'unauthorized') {
-        if (!isCurrentRequest()) return
-        updateRow(target, { modelFetchMessage: t('testUnauthorized'), modelFetchIsError: true })
       } else {
-        if (!isCurrentRequest()) return
-        updateRow(target, { modelFetchMessage: providerErrorMessage(payload.message), modelFetchIsError: true })
+        updateRow(target, { modelFetchMessage: probeErrorMessage(payload), modelFetchIsError: true })
       }
     } catch (cause) {
       if (!isCurrentRequest()) return
@@ -2375,10 +2381,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const testResultText = (result: ProbeOutcome | undefined): string => {
     if (result === undefined) return ''
     if (result.ok) return t(result.reachableOnly ? 'testReachableOnly' : 'testOk')
-    if (result.reason === 'missing-key') return t('badgeMissing')
-    if (result.reason === 'unauthorized') return t('testUnauthorized')
-    if (result.reason === 'invalid-response') return t('testInvalidResponse')
-    return `${t('testFailed')}${result.message !== undefined && result.message.length > 0 ? `: ${providerErrorMessage(result.message)}` : ''}`
+    if (result.reason === 'error' && result.message) return `${t('testFailed')}: ${probeErrorMessage(result)}`
+    return probeErrorMessage(result)
   }
 
   const renderRowStatus = (row: ProviderRowState | VideoRowState) => (
