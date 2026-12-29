@@ -1,3 +1,5 @@
+import { StudioViewer } from './studio-viewer.js'
+import { StudioToast, useStudioToast } from './studio-nav.js'
 import { FloatingFocusManager } from '@floating-ui/react'
 import { CanvasRecentGrid } from './gallery-grid.js'
 import { useStudioPanel } from './studio-panel.js'
@@ -14,7 +16,6 @@ import {
   Copy,
   Download,
   Expand,
-  FileText,
   Frame,
   Heart,
   ImagePlus,
@@ -289,7 +290,7 @@ export const StudioView: FC<{
     return () => window.clearInterval(timer)
   }, [isGenerating])
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, flash] = useStudioToast()
 
   // Interactive Pan-Zoom Viewport State
   const [zoom, setZoom] = useState(() => restoredView?.zoom ?? 100)
@@ -1720,10 +1721,6 @@ export const StudioView: FC<{
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [lightboxOpen, currentBatch, selected])
 
-  const flash = (message: string) => {
-    setNotice(message)
-    window.setTimeout(() => setNotice(null), 2_200)
-  }
 
   // After commit: an interrupted render must not expose handlers that close
   // over an uncommitted reference limit to the already-rendered rail.
@@ -2054,7 +2051,7 @@ export const StudioView: FC<{
                     onClick={() => { autoLayoutStudioCanvases() }}
                     title={pickLocaleText(lang, { zh: '自动整理排版 (L)', en: 'Auto layout (L)' })}
                   >
-                    <LayoutGrid size={14} /><span>{pickLocaleText(lang, { zh: '整理排版', en: 'Auto layout' })}</span>
+                    <LayoutGrid size={14} /><span>{pickLocaleText(lang, { zh: '整理排版', en: 'Auto layout' })}</span><kbd className="ig-key" aria-hidden="true">L</kbd>
                   </button>
                   <button type="button" onClick={() => setShowClearCanvasModal(true)} title={t('clearCanvas')}>
                     <Trash2 size={14} /><span>{t('clearCanvas')}</span>
@@ -2457,107 +2454,29 @@ export const StudioView: FC<{
 
       {/* Unified Pure Centered Lightbox Modal (Aligned with Gallery) */}
       {lightboxOpen && selected !== null && (
-        <div className="dsh-ig-lightbox-backdrop" onClick={() => setLightboxOpen(false)}>
-          <div className="dsh-ig-lightbox-topbar">
-            <div className="dsh-ig-lightbox-meta">
-              <span className="dsh-ig-tag">{selected.provider}</span>
-              <span className="dsh-ig-tag dsh-ig-tag-model">{selected.model}</span>
-              {currentBatch && currentBatch.length > 1 && (
-                <span className="dsh-ig-tag">
-                  {currentBatch.findIndex(i => i.id === selected.id) + 1} / {currentBatch.length}
-                </span>
-              )}
-              {selected.attachment.width && selected.attachment.height ? (
-                <span className="dsh-ig-tag">{selected.attachment.width} × {selected.attachment.height}</span>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              className="dsh-ig-lightbox-close-btn"
-              title={t('close')}
-              onClick={() => setLightboxOpen(false)}
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          {currentBatch && currentBatch.length > 1 && (
+        <StudioViewer
+          lang={lang}
+          close={() => setLightboxOpen(false)}
+          prompt={selected.prompt}
+          provider={selected.provider}
+          model={selected.model}
+          size={
+            selected.attachment.width && selected.attachment.height
+              ? selected.attachment.width + ' × ' + selected.attachment.height
+              : ''
+          }
+          position={currentBatch ? currentBatch.findIndex((i) => i.id === selected.id) + 1 : 0}
+          total={currentBatch?.length ?? 0}
+          previous={currentBatch && currentBatch.length > 1 ? () => stepLightbox(-1) : undefined}
+          next={currentBatch && currentBatch.length > 1 ? () => stepLightbox(1) : undefined}
+          actions={
             <>
-              <button
-                type="button"
-                className="dsh-ig-lightbox-nav is-prev"
-                onClick={e => {
-                  e.stopPropagation()
-                  stepLightbox(-1)
-                }}
-                title="上一张"
-              >
-                <ChevronLeft size={24} />
-              </button>
-              <button
-                type="button"
-                className="dsh-ig-lightbox-nav is-next"
-                onClick={e => {
-                  e.stopPropagation()
-                  stepLightbox(1)
-                }}
-                title="下一张"
-              >
-                <ChevronRight size={24} />
-              </button>
-            </>
-          )}
-
-          <div className="dsh-ig-lightbox-img-wrap">
-            {image.url !== null ? (
-              <img
-                key={selected.id}
-                className="dsh-ig-lightbox-img"
-                src={image.url}
-                alt={selected.prompt}
-                onClick={e => e.stopPropagation()}
-              />
-            ) : (
-              <div className="dsh-ig-lightbox-loading">
-                <div className="dsh-ig-lightbox-spinner" />
-              </div>
-            )}
-          </div>
-
-          <div className="dsh-ig-lightbox-bottombar" onClick={e => e.stopPropagation()}>
-            <div className="dsh-ig-lightbox-prompt-text" title={selected.prompt}>
-              {selected.prompt}
-            </div>
-            <div className="dsh-ig-lightbox-actions">
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('copyPpt')}
-                onClick={async () => {
-                  await navigator.clipboard.writeText(selected.prompt)
-                  flash(t('copiedPrompt'))
-                }}
-              >
-                <FileText size={14} />
-                <span>{t('copyPpt')}</span>
-              </button>
-
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('copy')}
-                onClick={() => void copySelected()}
-              >
+              <button type="button" className="dsh-ig-lightbox-btn" title={t('copy')} onClick={() => void copySelected()}>
                 <Copy size={14} />
                 <span>{t('copy')}</span>
               </button>
 
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('download')}
-                onClick={downloadSelected}
-              >
+              <button type="button" className="dsh-ig-lightbox-btn" title={t('download')} onClick={downloadSelected}>
                 <Download size={14} />
                 <span>{t('download')}</span>
               </button>
@@ -2579,12 +2498,32 @@ export const StudioView: FC<{
                 title={selected.isFavorite ? t('favorited') : t('favorite')}
                 onClick={() => void toggleFavorite()}
               >
-                <Heart size={14} fill={selected.isFavorite ? '#ef4444' : 'none'} color={selected.isFavorite ? '#ef4444' : 'currentColor'} />
+                <Heart
+                  size={14}
+                  fill={selected.isFavorite ? '#ef4444' : 'none'}
+                  color={selected.isFavorite ? '#ef4444' : 'currentColor'}
+                />
                 <span>{selected.isFavorite ? t('favorited') : t('favorite')}</span>
               </button>
-            </div>
+            </>
+          }
+        >
+          <div className="dsh-ig-lightbox-img-wrap">
+            {image.url !== null ? (
+              <img
+                key={selected.id}
+                className="dsh-ig-lightbox-img"
+                src={image.url}
+                alt={selected.prompt}
+                onClick={(e) => e.stopPropagation()}
+              />
+            ) : (
+              <div className="dsh-ig-lightbox-loading">
+                <div className="dsh-ig-lightbox-spinner" />
+              </div>
+            )}
           </div>
-        </div>
+        </StudioViewer>
       )}
 
       {showClearCanvasModal && (
@@ -2639,7 +2578,7 @@ export const StudioView: FC<{
       )}
 
       {/* Unified Floating Toast */}
-      {notice !== null && <div className={`dsh-ig-workbench-toast${canvasSurface === 'infinite' ? ' is-canvas' : ''}`}>{notice}</div>}
+      <StudioToast message={notice}/>
     </section>
   )
 }

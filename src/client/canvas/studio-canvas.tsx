@@ -1,3 +1,6 @@
+import { StartBoard, BoardMotion, ZoomReadout } from '../gallery-layout.js'
+import { AnimatePresence } from 'motion/react'
+import { useCanvasDraft } from '../creation-home.js'
 /**
  * Infinite canvas workbench surface backed by React Flow (@xyflow/react) and
  * perfect-freehand. Replaces tldraw while preserving:
@@ -4200,6 +4203,18 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return node.id
   }
 
+  useCanvasDraft(canvasLoaded && workspaceReady, (job) => {
+    if (job.image) {
+      addImageAt(getViewportCenter(), { prompt: job.prompt, ratio: job.size, inputImages: job.refs })
+      return
+    }
+    addVideoAt(getViewportCenter(), {
+      prompt: job.prompt,
+      size: job.size,
+      seconds: String(job.seconds),
+      frames: job.frames,
+    })
+  })
   const createImage = (prompt: string, options: ImageGenerationOptions): void => {
     const id = addImageAt(getViewportCenter(), {
       prompt,
@@ -4336,6 +4351,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       onDragOverCapture={handleDragOverCapture}
       onDropCapture={handleDropCapture}
     >
+      <BoardMotion tool={effectiveTool}/>
       <input
         ref={localImageInputRef}
         type="file"
@@ -4415,13 +4431,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         </div>
       )}
 
-      {canvasLoaded && nodes.length === 0 && !showOverlay && (
-        <div className="dsh-ig-rf-empty">
-          <ImagePlus size={26} strokeWidth={1.5} />
-          <strong>{pickLocaleText(lang, { zh: '在下方输入提示词，生成图片或视频', en: 'Describe an image or video below', fr: 'Décrivez une image ou une vidéo ci-dessous', ru: 'Опишите изображение или видео внизу' })}</strong>
-          <span>{pickLocaleText(lang, { zh: '也可以拖入图片，或双击空白处添加节点', en: 'Drop an image or double-click to add a node', fr: 'Déposez une image ou double-cliquez pour ajouter un nœud', ru: 'Перетащите изображение или дважды нажмите, чтобы добавить узел' })}</span>
-        </div>
-      )}
+      <AnimatePresence>{canvasLoaded && workspaceReady && nodes.length===0 && !showOverlay && effectiveTool==='select' && !quickAdd && (
+        <StartBoard key="start" zh={lang==='zh'} image={()=>addImageAt(getViewportCenter())} video={()=>addVideoAt(getViewportCenter())} upload={()=>localImageInputRef.current?.click()}/>
+      )}</AnimatePresence>
 
       {/* Keep creation commands together so the dock fits short panes. */}
       <div className="dsh-ig-rf-toolbar" role="toolbar" aria-label={pickLocaleText(lang, { zh: '画布工具', en: 'Canvas tools' })}>
@@ -4447,11 +4459,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         </button>
         <span className="dsh-ig-rf-toolbar-sep" />
         <button type="button" title={addLabel} aria-label={addLabel}
-          disabled={!canvasLoaded} aria-haspopup="menu" aria-expanded={quickAdd !== null && !quickAdd.sourceNodeId}
-          className="dsh-ig-rf-add" onClick={event => {
+          disabled={!canvasLoaded} aria-haspopup="menu" aria-expanded={quickAdd !== null && !quickAdd.sourceNodeId} className="dsh-ig-rf-add" onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect()
             if (quickAdd && !quickAdd.sourceNodeId) setQuickAdd(null)
-            else openNodeMenu(rect.left + rect.width / 2, rect.top, true)
+            else {
+              const vertical=getComputedStyle(event.currentTarget.parentElement!).flexDirection==='column'
+              openNodeMenu(vertical?rect.right+20:rect.left+rect.width/2,vertical?rect.top-90:rect.top,true)
+            }
           }}>
           <Plus size={18} />
         </button>
@@ -4461,16 +4475,17 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         <span className="dsh-ig-rf-toolbar-sep" />
         <button type="button" disabled={!canUndo} title={pickLocaleText(lang, { zh: '撤销 (Ctrl+Z)', en: 'Undo (Ctrl+Z)' })} onClick={undo}>
           <Undo2 size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">^Z</kbd>
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">{navigator.platform.includes("Mac")?"⌘Z":"Ctrl Z"}</kbd>
         </button>
         <button type="button" disabled={!canRedo} title={pickLocaleText(lang, { zh: '重做 (Ctrl+Y / Ctrl+Shift+Z)', en: 'Redo (Ctrl+Y / Ctrl+Shift+Z)' })} onClick={redo}>
           <Redo2 size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">^Y</kbd>
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">{navigator.platform.includes("Mac")?"⇧⌘Z":"Ctrl Y"}</kbd>
         </button>
-        <span className="dsh-ig-rf-toolbar-sep" />
+      </div>
+      <div className="sa-camera" role="group" aria-label={lang==='zh'?'视图缩放':'Zoom'}>
         <button type="button" title={pickLocaleText(lang, { zh: '缩小', en: 'Zoom out', fr: 'Réduire', ru: 'Уменьшить' })} onClick={() => void reactFlow.zoomOut()}>
           <ZoomOut size={16} />
-        </button>
+        </button><ZoomReadout/>
         <button type="button" title={pickLocaleText(lang, { zh: '放大', en: 'Zoom in', fr: 'Agrandir', ru: 'Увеличить' })} onClick={() => void reactFlow.zoomIn()}>
           <ZoomIn size={16} />
         </button>

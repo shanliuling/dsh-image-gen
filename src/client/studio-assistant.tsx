@@ -1,3 +1,4 @@
+import { Transfer } from './creation-home.js'
 import { createContext, useContext, useEffect, useRef, type FC, type ReactNode, type Ref } from 'react'
 import { ArrowUpRight, Clapperboard, Frame, MessageCircle, Palette, PanelRightClose, TextCursorInput } from 'lucide-react'
 import type { UiLanguage } from './locale-language.js'
@@ -9,7 +10,7 @@ interface ChatViewProps {
   useSession<T>(select: (state: { blank: boolean; running: boolean; promptAttempted: boolean; openState: string }) => T): T
   useConversation<T>(select: (state: { activeTargets: ReadonlySet<unknown> }) => T): T
   useInput<T>(select: (state: { phase: string; draft: string }) => T): T
-  inputActions: { captureInsertion(): unknown; insertText(text: string, position: unknown): boolean }
+  inputActions: NonNullable<import('./gallery-view.js').GalleryViewTabProps['inputActions']> & { captureInsertion(): unknown; insertText(text: string, position: unknown): boolean }
 }
 
 export type RenderConversation = (
@@ -74,16 +75,16 @@ const topicIcons = [Palette, TextCursorInput, Clapperboard]
 function Frames() {
   return <svg className="ig-assistant-frames" viewBox="0 0 96 72" fill="none" aria-hidden="true">
     <g transform="rotate(-12 40 34)">
-      <rect x="10" y="11" width="59" height="44" rx="8" fill="#a9bffc" />
-      <rect x="14" y="15" width="51" height="36" rx="5" fill="#dbe6ff" />
-      <circle cx="26" cy="26" r="6" fill="#ff9066" />
-      <path d="M14 46 32 32l18 19H19a5 5 0 0 1-5-5Z" fill="#738de4" />
+      <rect x="10" y="11" width="59" height="44" rx="8" fill="var(--igx-dim)" />
+      <rect x="14" y="15" width="51" height="36" rx="5" fill="var(--igx-paper)" />
+      <circle cx="26" cy="26" r="6" fill="var(--igx-fg)" />
+      <path d="M14 46 32 32l18 19H19a5 5 0 0 1-5-5Z" fill="var(--igx-dim)" />
     </g>
     <g transform="rotate(8 58 42)">
       <rect x="28" y="19" width="59" height="45" rx="9" fill="var(--ig-surface)" stroke="var(--ig-surface)" strokeWidth="4" />
-      <rect x="28" y="19" width="59" height="45" rx="9" fill="#4566d6" />
-      <path d="M28 53Q48 28 68 47L84 61q-2 3-7 3H37a9 9 0 0 1-9-9Z" fill="#304da8" />
-      <path d="M53 34q0-3 3-1l12 7q3 1.8 0 3.5l-12 7q-3 2-3-1Z" fill="white" />
+      <rect x="28" y="19" width="59" height="45" rx="9" fill="var(--igx-ink)" />
+      <path d="M28 53Q48 28 68 47L84 61q-2 3-7 3H37a9 9 0 0 1-9-9Z" fill="var(--igx-invert)" opacity=".16" />
+      <path d="M53 34q0-3 3-1l12 7q3 1.8 0 3.5l-12 7q-3 2-3-1Z" fill="var(--igx-invert)" />
     </g>
   </svg>
 }
@@ -93,8 +94,11 @@ export function AssistantChatView({ renderSlot, useSession, useConversation, use
   const t = copy[useContext(Language)]
   const blank = useSession(s => s.blank && !s.running && !s.promptAttempted && s.openState === 'open')
   const idle = useConversation(s => s.activeTargets.size === 0)
-  const empty = useInput(s => s.phase === 'plain' && s.draft === '')
+  const value=useInput(s=>s.draft)
+  const phase=useInput(s=>s.phase)
+  const empty=phase==='plain'&&!value
   return <>
+    <Transfer inputActions={inputActions} value={value} phase={phase}/>
     {blank && idle && <div className="ig-assistant-intro">
       <Frames />
       <h3>{t.welcome}</h3>

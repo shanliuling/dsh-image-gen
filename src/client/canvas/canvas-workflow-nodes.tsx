@@ -1,3 +1,4 @@
+import { imageUrlFor as frameUrl } from '../../shared.js'
 /**
  * Media-first React Flow node components for the canvas video workflow:
  * - VideoNode: unified generation, progress, inline playback, version switching,
@@ -72,7 +73,9 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
   const showActions = selected && singleSelectedId === id
   const versions = data.versions ?? []
   const activeVersionIndex = data.activeVersion ?? Math.max(0, versions.length - 1)
-  const frames = resolveVideoPreviewFrames(id)
+  const existingFrames = resolveVideoPreviewFrames(id)
+  const frames = !existingFrames.firstSrc && data.frames?.firstFrame
+    ? {...existingFrames,firstSrc:frameUrl(data.frames.firstFrame)} : existingFrames
   const specLabel = [data.size, data.seconds ? `${data.seconds}s` : ''].filter(Boolean).join(' · ')
   const [playing, setPlaying] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)

@@ -7,7 +7,7 @@ export const CANVAS_CREATE_CSS = `
 .dsh-ig-rf-composer-head .ig-create-tools>button{padding:0 7px;font-size:12px;height:28px;gap:5px}
 .ig-create-tools>button:hover,.ig-create-tools>button[aria-expanded=true]{background:var(--dsh-ig-hover)}
 .ig-create-tools>button:disabled{opacity:.45;cursor:default}
-.ig-create-tools>button em{background:#345bdf;color:white;font:600 10px/16px system-ui;min-width:16px;border-radius:8px}
+.ig-create-tools>button em{background:var(--igx-ink);color:var(--igx-invert);font:600 10px/16px var(--igx-ui);min-width:16px;border-radius:8px}
 .ig-create-tools .dsh-ig-rf-composer-new{margin-left:5px}
 .ig-create-thumbs{overflow-x:auto;padding:2px;gap:8px}
 .ig-create-thumbs>span{position:relative;display:flex}
@@ -15,19 +15,19 @@ export const CANVAS_CREATE_CSS = `
 .ig-create-thumbs button{position:absolute;top:2px;right:2px;color:#fff;background:#121826c9;border:0;border-radius:6px;cursor:pointer;padding:3px;display:flex}
 .ig-create-thumbs button:first-of-type:not(:last-child){left:2px;right:auto;bottom:2px;top:auto}
 .ig-create-summary img{width:32px;height:32px}
-.ig-create-summary button{background:none;color:var(--ig-muted);font:500 12px system-ui;display:flex;align-items:center;flex:1;gap:10px;border:0;padding:4px;cursor:pointer}
+.ig-create-summary button{background:none;color:var(--ig-muted);font:500 12px var(--igx-ui);display:flex;align-items:center;flex:1;gap:10px;border:0;padding:4px;cursor:pointer}
 .ig-create-summary i{display:flex;gap:3px;flex:1}
 .ig-create-summary b{height:8px;border-radius:2px;background:#6081dc}
 .ig-create-summary b:nth-child(3n+2){background:#36a496}
 .ig-create-summary b:nth-child(3n){background:#a986dc}
 .ig-create-dialog {
   --ig-bg:var(--ig-surface);--ig-line:var(--ig-rule);--ig-fg:var(--ig-ink);--ig-fg-2:var(--ig-muted);
-  --ig-soft:color-mix(in srgb,var(--ig-ink) 5%,var(--ig-surface));--ig-blue:var(--ig-focus);
-  --ig-blue-line:color-mix(in srgb,var(--ig-focus) 42%,transparent);
-  --ig-blue-soft:color-mix(in srgb,var(--ig-focus) 11%,var(--ig-surface));
+  --ig-soft:color-mix(in srgb,var(--ig-ink) 5%,var(--ig-surface));--ig-blue:var(--igx-fg);
+  --ig-blue-line:color-mix(in srgb,var(--igx-fg) 42%,transparent);
+  --ig-blue-soft:color-mix(in srgb,var(--igx-fg) 11%,var(--ig-surface));
   margin:auto;padding:0;border:1px solid var(--ig-rule);border-radius:18px;background:var(--ig-surface);
   color:var(--ig-ink);box-shadow:0 18px 70px #0004;overflow:hidden;width:min(432px,94vw);
-  max-height:92dvh;max-width:96vw;font:400 13px/1.55 system-ui,sans-serif;text-align:left;white-space:normal
+  max-height:92dvh;max-width:96vw;font:400 13px/1.55 var(--igx-ui);text-align:left;white-space:normal
 }
 .ig-create-dialog[open]{animation:dshIgPanelEnter .16s var(--ig-ease)}
 .ig-create-dialog::backdrop{background:rgb(10 14 23 / 44%);backdrop-filter:blur(3px)}
@@ -46,7 +46,7 @@ export const CANVAS_CREATE_CSS = `
 }
 .ig-create-dialog textarea{resize:vertical}
 .ig-create-dialog :is(input,button,select,textarea):focus-visible{outline:2px solid var(--ig-focus);outline-offset:1px}
-.ig-create-dialog input[type=checkbox]{accent-color:#345bdf;width:16px;height:16px;flex:none}
+.ig-create-dialog input[type=checkbox]{accent-color:var(--igx-ink);width:16px;height:16px;flex:none}
 .ig-create-dialog label.ig-create-check{display:flex;gap:10px;align-items:center;cursor:pointer;overflow-wrap:anywhere}
 .ig-create-dialog :is(small,.ig-create-meta){display:block;color:var(--ig-muted);font-size:12px;overflow-wrap:anywhere}
 .ig-create-dialog [role=alert]{font-size:12px;overflow-wrap:anywhere;color:var(--ig-danger,#c15142)}
@@ -55,13 +55,13 @@ export const CANVAS_CREATE_CSS = `
 .ig-create-list>label{border:1px solid var(--ig-rule);border-radius:10px;padding:10px}
 .ig-create-list>label:has(:checked){border-color:var(--ig-blue-line);background:var(--ig-blue-soft)}
 .ig-create-dialog:not(.ig-create-pick) button:not(.ig-board button),.ig-create-dialog .ig-create-title button{
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;font:500 12px/1.45 system-ui;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;font:500 12px/1.45 var(--igx-ui);
   border:1px solid var(--ig-rule);border-radius:8px;padding:6px 11px;background:var(--ig-soft);color:var(--ig-ink);white-space:normal;height:auto
 }
 .ig-create-dialog:not(.ig-create-pick) button:is(:hover,[aria-pressed=true]):not(:disabled,.ig-board button){
-  background:var(--ig-blue-soft);border-color:var(--ig-blue-line);color:var(--ig-focus)
+  background:var(--ig-blue-soft);border-color:var(--ig-blue-line);color:var(--igx-fg)
 }
-.ig-create-dialog .ig-create-inner button.is-primary:not(.ig-board button){background:#345bdf;color:white;border-color:transparent;padding:8px 15px}
+.ig-create-dialog .ig-create-inner button.is-primary:not(.ig-board button){background:var(--igx-ink);color:var(--igx-invert);border-color:transparent;padding:8px 15px}
 .ig-create-dialog button:disabled{opacity:.45;cursor:default}
 .ig-create-dialog .ig-create-title button.ig-create-icon{border:0;background:none;padding:5px;color:var(--ig-muted)}
 .ig-create-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -96,7 +96,7 @@ export const CANVAS_CREATE_CSS = `
 .ig-create-task:last-child{border:0}
 .ig-create-task strong{display:block;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ig-create-task>span{font-size:12px;color:var(--ig-muted)}
-.ig-create-task[data-state=running]>span{color:var(--ig-focus)}
+.ig-create-task[data-state=running]>span{color:var(--igx-fg)}
 .ig-create-task[data-state=failed]>span{color:var(--ig-danger)}
 .ig-create-thumb{height:44px;display:grid;place-items:center;background:var(--ig-soft);border-radius:9px;color:var(--ig-muted)}
 .ig-create-thumb img{width:44px;height:44px;object-fit:cover;border-radius:9px}

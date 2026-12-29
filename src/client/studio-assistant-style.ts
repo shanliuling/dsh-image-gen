@@ -1,13 +1,7 @@
 /** The DSH conversation owns its scrollport, typography, transcript and input. */
 export const ASSISTANT_STYLE = `
-.ig-tabs-only { display:contents }
 .ig-assistant-bar, .ig-assistant { --ig-assistant-blue:#3859bf }
 body[data-ds-dark-theme] :is(.ig-assistant-bar,.ig-assistant) { --ig-assistant-blue:#a9bffc }
-.ig-assistant-bar {
-  display:flex; align-items:center; flex:none; gap:8px; padding-right:14px;
-  border-bottom:1px solid var(--ig-rule); background:var(--ig-surface)
-}
-.ig-assistant-bar .dsh-ig-studio-tabs-bar { flex:1; min-width:0; border:0; padding-right:6px }
 .ig-assistant-toggle, .ig-assistant-header button, .ig-assistant-topics button, .ig-assistant-notice button {
   display:inline-flex; align-items:center; justify-content:center; flex:none; cursor:pointer;
   color:inherit; border:0; background:transparent; padding:0; font:inherit; border-radius:8px;
@@ -45,7 +39,7 @@ body[data-ds-dark-theme] :is(.ig-assistant-bar,.ig-assistant) { --ig-assistant-b
   text-align:center; color:var(--ig-muted); font-size:13px; line-height:1.55
 }
 .ig-assistant .ig-assistant-frames { width:90px; height:68px; margin-bottom:8px }
-.ig-assistant-intro h3 { margin:0; font:600 19px/1.4 system-ui,sans-serif; letter-spacing:-.02em; color:var(--ig-ink) }
+.ig-assistant-intro h3 { margin:0; font:600 19px/1.4 var(--igx-ui); letter-spacing:-.02em; color:var(--ig-ink) }
 .ig-assistant-intro p, .ig-assistant-notice p { margin:0 }
 .ig-assistant-topics { display:grid; gap:8px; width:100%; margin-top:14px }
 .ig-assistant-topics button {
@@ -59,12 +53,11 @@ body[data-ds-dark-theme] :is(.ig-assistant-bar,.ig-assistant) { --ig-assistant-b
 .ig-assistant-notice button { padding:6px; gap:4px; color:var(--ig-assistant-blue) }
 /* The native sidebar shortcut has no session surface to open on a global panel. */
 .ig-assistant .dsh-image-quick-button { display:none !important }
-@container ig (max-width:790px) {
+@container sa-page (max-width:790px) {
   .ig-canvas-split:has(> .ig-assistant) > .ig-canvas-stage { visibility:hidden }
   .ig-assistant { position:absolute; inset:0; width:100%; border-left:0 }
 }
-@container ig (max-width:620px) {
-  .ig-assistant-bar { padding-right:7px; gap:4px }
+@container sa-page (max-width:620px) {
   .ig-assistant-toggle { padding-inline:4px }
   .ig-assistant-toggle span { display:none }
 }

@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState, type FC } from 'react'
+import { animate } from 'motion/mini'
+import { useReducedMotion } from 'motion/react'
+import { Fragment, useLayoutEffect, useRef, useState, type FC } from 'react'
 import {
   autoUpdate, flip, FloatingFocusManager, offset, shift, size, useDismiss,
   useFloating, useInteractions, useListNavigation, useRole,
@@ -157,6 +159,18 @@ export const CanvasQuickAddMenu: FC<CanvasQuickAddMenuProps> = ({
     ]
   }
 
+  const reduce=useReducedMotion()
+  useLayoutEffect(()=>{
+    const el=refs.floating.current
+    if(!isPositioned||!el||reduce)return
+    // Floating UI owns transform. Animate individual scale around the pointer.
+    const box=el.getBoundingClientRect(),bounds=container.getBoundingClientRect()
+    const x=Math.max(0, Math.min(box.width, bounds.x+screenPos.x-box.x))
+    const y=Math.max(0, Math.min(box.height,bounds.y+screenPos.y-box.y))
+    el.style.transformOrigin=x+'px '+y+'px'
+    const control=animate(el,{scale:[.95,1],opacity:[0,1]},{duration:.16,ease:[.2,.78,.18,1]})
+    return ()=>control.stop()
+  },[isPositioned,refs,container,screenPos,reduce])
   if (items.length === 0) return null
 
   const title = sourceNode
@@ -183,8 +197,12 @@ export const CanvasQuickAddMenu: FC<CanvasQuickAddMenuProps> = ({
           {title}
         </div>
         {items.map((item, index) => (
+          <Fragment key={item.action}>
+          {item.action==="note"&&<div role="separator" className="ig-menu-rule"/>}
           <button
             key={item.action}
+            data-action={item.action}
+            aria-keyshortcuts={item.action==="note"?"N":item.action==="text"?"T":undefined}
             type="button"
             {...getItemProps({ role: 'menuitem' })}
             ref={el => { listRef.current[index] = el }}
@@ -206,7 +224,7 @@ export const CanvasQuickAddMenu: FC<CanvasQuickAddMenuProps> = ({
               {item.action !== 'note' && item.action !== 'text' && <small>{item.hint}</small>}
             </span>
             {(item.action === 'note' || item.action === 'text') && <kbd>{item.hint}</kbd>}
-          </button>
+          </button></Fragment>
         ))}
       </div>
     </FloatingFocusManager>

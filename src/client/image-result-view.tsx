@@ -1,3 +1,5 @@
+import { StudioViewer } from './studio-viewer.js'
+import { StudioToast, useStudioToast } from './studio-nav.js'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -405,7 +407,7 @@ function ImageResultCard({
     previewOpenRef.current = open
     setPreviewOpenState(open)
   }
-  const [toast, setToast] = useState<string>()
+  const [toast, setToast] = useStudioToast()
   const [regenerateOpen, setRegenerateOpen] = useState(false)
   const [regeneratePrompt, setRegeneratePrompt] = useState('')
   const [regenerateError, setRegenerateError] = useState<string>()
@@ -472,8 +474,7 @@ function ImageResultCard({
       // Said of the image the edit was made on; a card handed another image meanwhile has nothing to report.
       if (originRef.current !== originId) return
       setPreviewOpen(false)
-      setToast(message)
-      setTimeout(() => { setToast(undefined) }, GIF_EDIT_SENT_TOAST_MS)
+      setToast(message, GIF_EDIT_SENT_TOAST_MS)
     },
     onFallback: (prompt, hint) => {
       setPreviewOpen(false)
@@ -575,8 +576,7 @@ function ImageResultCard({
     if (gif.player !== undefined) {
       const message = await gif.copyFrame()
       if (message === undefined) return
-      setToast(message)
-      setTimeout(() => { setToast(undefined) }, 3500)
+      setToast(message, 3500)
       return
     }
     const targetPromise = fetchStillOriginalDelivery().then(delivered => {
@@ -585,8 +585,7 @@ function ImageResultCard({
       return target
     })
     const ok = await copyImageBlob(targetPromise)
-    setToast(ok ? t('copiedImage') : t('copyFailed'))
-    setTimeout(() => { setToast(undefined) }, 2000)
+    setToast(ok ? t('copiedImage') : t('copyFailed'), 2000)
   }
 
   const download = async (e: React.MouseEvent) => {
@@ -696,14 +695,12 @@ function ImageResultCard({
       const savedOk = await persistGalleryRecord(revisionGalleryRecord(revision))
       const next = appendConversationImageRevision(String(originId), revision)
       setRevisionChain(next)
-      setToast(savedOk ? t('regenerate') : t('regenerateSaveFailed'))
-      setTimeout(() => { setToast(undefined) }, 2000)
+      setToast(savedOk ? t('regenerate') : t('regenerateSaveFailed'), 2000)
     } catch (cause) {
       if (!controller.signal.aborted) {
         const errMsg = cause instanceof Error ? cause.message : String(cause)
         setError(errMsg)
-        setToast(errMsg)
-        setTimeout(() => { setToast(undefined) }, 3500)
+        setToast(errMsg, 3500)
       }
     } finally {
       if (regenerateControllerRef.current === controller) {
@@ -765,7 +762,7 @@ function ImageResultCard({
         <button type="button" className="dsh-ig-tool-btn" title={opensSavedFile ? gif.t('openInSidebar') : openFile !== undefined ? gif.t('notSavedVersion') : t('openNewTab')} disabled={openFile !== undefined && !opensSavedFile} onClick={openNewTab}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </button>
-        {toast ? <div className="dsh-ig-toast">{toast}</div> : null}
+        {toast && <StudioToast message={toast}/>}
       </div>
       {versionTotal > 1 ? <div className="dsh-ig-version-nav" aria-label={t('versionLabel', { current: String(versionCurrent), total: String(versionTotal) })}>
         <button type="button" title={t('versionPrevious')} disabled={revisionChain.currentIndex === 0 || isRegenerating} onClick={(event) => { event.stopPropagation(); selectVersion(revisionChain.currentIndex - 1) }}>‹</button>
@@ -777,7 +774,10 @@ function ImageResultCard({
     {previewOpen && url !== undefined && gif.player !== undefined
       ? <GifEditLightbox edit={edit} gif={gif} player={gif.player} alt={activeAttachment?.name ?? 'Generated image preview'} poster={url} onClose={() => { setPreviewOpen(false) }} onDragStart={onDragStart} />
       : null}
-    {previewOpen && url !== undefined && gif.player === undefined ? <div className="dsh-ig-lightbox-backdrop" onClick={() => { setPreviewOpen(false) }}>
+    {previewOpen && url !== undefined && gif.player === undefined ? <StudioViewer lang={lang} provider={activeResult?.provider ?? ''} model={activeResult?.model ?? ''} prompt={activeResult?.prompt ?? ''} close={() => setPreviewOpen(false)} actions={<>
+      <button className="dsh-ig-lightbox-btn" type="button" onClick={copy}>{t("copyImg")}</button>
+      <button className="dsh-ig-lightbox-btn" type="button" onClick={download}>{t("download")}</button>
+    </>}>
       <div className="dsh-ig-lightbox-img-wrap">
         <img
           className="dsh-ig-lightbox-img"
@@ -787,7 +787,7 @@ function ImageResultCard({
         />
       </div>
       <GifEditDoneDock edit={edit} onFinish={() => { setPreviewOpen(false) }} />
-    </div> : null}
+    </StudioViewer> : null}
     {regenerateOpen && canRegenerate ? <div className="dsh-ig-regenerate-backdrop" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !isRegenerating) setRegenerateOpen(false)
     }}>
@@ -838,15 +838,14 @@ function SvgResultCard({ result, locale, openFile, hidden = false }: {
   const t = pluginT(lang)
   const markup = result.svg ?? ''
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [toast, setToast] = useState<string>()
+  const [toast, setToast] = useStudioToast()
   const savedTo = result.savedTo
   // A percent-encoded data URL avoids base64 limits for large documents and
   // keeps the markup readable in devtools. <img> never runs scripts.
   const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
   const copyMarkup = () => {
     const flash = (message: string) => {
-      setToast(message)
-      setTimeout(() => { setToast(undefined) }, 2000)
+      setToast(message, 2000)
     }
     // navigator.clipboard is missing outside a secure context.
     if (typeof navigator.clipboard?.writeText !== 'function') { flash(t('copyFailed')); return }
@@ -891,14 +890,17 @@ function SvgResultCard({ result, locale, openFile, hidden = false }: {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </button>
           : null}
-        {toast ? <div className="dsh-ig-toast">{toast}</div> : null}
+        {toast && <StudioToast message={toast}/>}
       </div>
     </div>
-    {previewOpen ? <div className="dsh-ig-lightbox-backdrop" onClick={() => { setPreviewOpen(false) }}>
+    {previewOpen ? <StudioViewer lang={lang} provider="SVG" prompt={result.prompt} close={() => setPreviewOpen(false)} actions={<>
+      <button type="button" className="dsh-ig-lightbox-btn" onClick={copyMarkup}>{t("svgCopy")}</button>
+      <button type="button" className="dsh-ig-lightbox-btn" onClick={download}>{t("svgDownload")}</button>
+    </>}>
       <div className="dsh-ig-lightbox-img-wrap">
         <img className="dsh-ig-lightbox-img" src={url} alt={result.prompt || 'Generated SVG preview'} onClick={(event) => { event.stopPropagation() }} />
       </div>
-    </div> : null}
+    </StudioViewer> : null}
   </section>
 }
 

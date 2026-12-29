@@ -1,3 +1,7 @@
+import { CREATION_STYLE } from './creation-style.js'
+import { GALLERY_STYLE } from './gallery-style.js'
+import { STUDIO_CHROME } from './studio-chrome.js'
+import { STUDIO_SYSTEM } from './studio-system.js'
 import { videoDefinition, VideoResultNode, VideoToolRow, watchVideoJob } from './video-view.js'
 import { videoPlanDefinition, VideoPlanCard } from './video-plan-card.js'
 import { AskAiCompatGroupHeader, customChannelProposalDefinition, CustomChannelProposalCard } from './custom-channel-card.js'
@@ -330,10 +334,10 @@ export function apply(ctx: Context): void {
     if (conversation === undefined || typeof conversation.createDrafts !== 'function' || typeof inputActions?.setDraft !== 'function' || typeof inputActions.addAttachments !== 'function') {
       throw new Error('当前会话不可用，请重启 DSH 后再试')
     }
-    const drafts = conversation.createDrafts(sessionId, files)
+    const drafts = files.length ? conversation.createDrafts(sessionId, files) : []
     const attachmentIds = drafts.map(draft => draft.id)
     try {
-      if (!inputActions.addAttachments(attachmentIds)) throw new Error('当前会话正在提交，请稍后再试')
+      if (attachmentIds.length && !inputActions.addAttachments(attachmentIds)) throw new Error('当前会话正在提交，请稍后再试')
       inputActions.setDraft(prompt)
       // The recipe is staged in the composer. The user can review or edit it
       // before sending, so the handoff does not wait for model completion.
@@ -379,6 +383,7 @@ export function apply(ctx: Context): void {
     style.dataset.plugin = 'dsh-image-gen'
     style.textContent = `${PLUGIN_STYLE}\n${GIF_STYLE}\n${STUDIO_STYLE}\n${INSPIRATION_STYLE}\n${PROVIDER_PILL_STYLE}\n${RF_CSS}\n${CANVAS_THEME_CSS}`
     style.textContent += VIDEO_BOARD_STYLE + ASSISTANT_STYLE
+    style.textContent += '\n' + CREATION_STYLE + GALLERY_STYLE + STUDIO_SYSTEM + STUDIO_CHROME
     document.head.appendChild(style)
     return () => {
       style.remove()

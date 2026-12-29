@@ -234,11 +234,6 @@ export const PLUGIN_STYLE = `
 /* Native Workspace Gallery & Studio View (Renders seamlessly inside DSH Session View) */
 .dsh-ig-gallery-page{width:100%;height:100%;background:var(--dsw-alias-bg-layer-1,#ffffff);display:flex;flex-direction:column;overflow:hidden;flex:1}
 
-/* 1. Top Navigation Tab Bar */
-.dsh-ig-studio-tabs-bar{display:flex;overflow-x:auto;scrollbar-width:thin;white-space:nowrap;align-items:center;gap:6px;padding:6px 24px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);flex-shrink:0}
-.dsh-ig-studio-tab-btn{appearance:none;-webkit-appearance:none;border:0;background:transparent;display:inline-flex;align-items:center;gap:7px;padding:7px 14px;font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary,#64748b);cursor:pointer;border-radius:6px;transition:color .15s ease,background-color .15s ease}
-.dsh-ig-studio-tab-btn:hover{color:var(--dsw-alias-label-primary,#0f172a);background:var(--dsw-alias-bg-layer-2,#f1f5f9)}
-.dsh-ig-studio-tab-btn.is-active{color:var(--dsw-alias-brand-primary,#2563eb);font-weight:600;background:rgba(37,99,235,0.08)}
 
 /* 2. Secondary Filter & Search Toolbar */
 .dsh-ig-studio-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 24px;background:var(--dsw-alias-bg-layer-1,#ffffff);border-bottom:1px solid var(--dsw-alias-border-l2,#f1f5f9);flex-shrink:0;flex-wrap:wrap;row-gap:8px;min-width:0}
@@ -295,7 +290,7 @@ button.dsh-ig-video-parts:is(:hover,:focus-visible){background:var(--dsw-alias-b
 .dsh-ig-page-in-sidebar .dsh-ig-library-controls{padding-inline:14px}
 .dsh-ig-page-in-sidebar .dsh-ig-library-filters button{padding-inline:8px}
 @media(max-width:680px){
-  .dsh-ig-gallery-page .dsh-ig-studio-tabs-bar,.dsh-ig-gallery-page .dsh-ig-studio-toolbar,.dsh-ig-library-controls,.dsh-ig-gallery-page .dsh-ig-gallery-page-body:not(.is-workbench){padding-inline:12px}
+  .dsh-ig-gallery-page .dsh-ig-studio-toolbar,.dsh-ig-library-controls,.dsh-ig-gallery-page .dsh-ig-gallery-page-body:not(.is-workbench){padding-inline:12px}
   .dsh-ig-library-filters button{padding-inline:8px}
   .dsh-ig-gallery-page .dsh-ig-gallery-grid{grid-template-columns:repeat(auto-fill,minmax(min(155px,100%),1fr));gap:12px}
   .dsh-ig-gallery-page .dsh-ig-lightbox-img-wrap{padding:8px 40px}
@@ -430,8 +425,8 @@ button.dsh-ig-video-parts:is(:hover,:focus-visible){background:var(--dsw-alias-b
 .dsh-ig-modal-btn-cancel:hover{background:var(--dsw-alias-bg-layer-3,rgba(255,255,255,0.08))}
 .dsh-ig-modal-btn-danger{background:#dc2626;border:1px solid #dc2626;color:#fff}
 .dsh-ig-modal-btn-danger:hover{background:#b91c1c;border-color:#b91c1c}
-.dsh-ig-modal-btn-primary{background:linear-gradient(135deg,#3b82f6,#2563eb);border:1px solid #2563eb;color:#fff;display:inline-flex;align-items:center;gap:6px}
-.dsh-ig-modal-btn-primary:hover:not(:disabled){background:linear-gradient(135deg,#2563eb,#1d4ed8)}
+.dsh-ig-modal-btn-primary{background:var(--igx-ink);border:1px solid transparent;color:var(--igx-invert);display:inline-flex;align-items:center;gap:6px}
+.dsh-ig-modal-btn-primary:hover:not(:disabled){background:color-mix(in srgb,var(--igx-ink) 84%,var(--igx-bg))}
 .dsh-ig-modal-btn-primary:disabled{opacity:0.5;cursor:not-allowed}
 .dsh-ig-regenerate-modal-box{max-width:520px}
 .dsh-ig-regenerate-modal-icon{width:36px;height:36px;border-radius:50%;background:rgba(59,130,246,0.15);color:#3b82f6;display:flex;align-items:center;justify-content:center;flex-shrink:0}

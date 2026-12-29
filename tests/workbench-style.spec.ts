@@ -3,8 +3,34 @@
  * rule text itself; the behaviour was reproduced in Chromium with tldraw 5.3.0.
  */
 import { describe, expect, it } from 'vitest'
+import { CREATION_STYLE } from '../src/client/creation-style.js'
+import { GALLERY_STYLE } from '../src/client/gallery-style.js'
+import { INSPIRATION_STYLE } from '../src/client/inspiration-style.js'
 import { PLUGIN_STYLE } from '../src/client/plugin-style.js'
+import { STUDIO_CHROME } from '../src/client/studio-chrome.js'
 import { STUDIO_STYLE } from '../src/client/studio-style.js'
+import { STUDIO_SYSTEM } from '../src/client/studio-system.js'
+
+describe('gallery theme', () => {
+  const styles = [STUDIO_SYSTEM, STUDIO_CHROME, GALLERY_STYLE, CREATION_STYLE, INSPIRATION_STYLE].join('\n')
+
+  it('uses the host font and defines every shared token in both themes', () => {
+    const shared = /\bbody\s*\{([^}]+)\}/.exec(STUDIO_SYSTEM)?.[1] ?? ''
+    expect(shared).toMatch(/--igx-ui:\s*var\(--dsw-font-family/)
+    expect(shared).toMatch(/--igx-fg:\s*var\(--dsw-alias-label-primary/)
+    const defined = new Set([...shared.matchAll(/(--igx-[\w-]+)\s*:/g)].map(match => match[1]))
+    const used = [...styles.matchAll(/var\((--igx-[\w-]+)/g)].map(match => match[1])
+    expect(used.filter(token => !defined.has(token))).toEqual([])
+  })
+
+  it('keeps navigation icons in sync with labels and pairs solid buttons with inverse text', () => {
+    expect(styles).not.toMatch(/\.dsh-ig-studio-tab-btn\.is-active\s*>?\s*svg\s*\{[^}]*\bcolor:/)
+    const solid = [...styles.matchAll(/\{([^{}]*background:\s*var\(--igx-ink\)[^{}]*)\}/g)]
+    for (const [, rule] of solid) {
+      if (/(?:^|;)\s*color:/.test(rule)) expect(rule).toMatch(/color:\s*var\(--igx-invert\)/)
+    }
+  })
+})
 
 describe('workbench styles (#130)', () => {
   it('keeps the reduced-motion override off the canvas', () => {
