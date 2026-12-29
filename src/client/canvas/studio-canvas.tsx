@@ -22,7 +22,6 @@ import {
 import {
   Background,
   BackgroundVariant,
-  Controls,
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
@@ -43,17 +42,17 @@ import {
   FolderKanban,
   Hand,
   ImagePlus,
-  LayoutGrid,
   LoaderCircle,
   LocateFixed,
   Maximize2,
+  ZoomIn,
+  ZoomOut,
   MousePointer2,
   Pencil,
   Redo2,
   Sparkles,
-  StickyNote,
+  Plus,
   Square as StopSquare,
-  Type,
   Undo2,
   Upload,
   X,
@@ -126,6 +125,7 @@ import {
   type CanvasNodeActions,
   type CanvasSectionStats,
 } from './canvas-nodes.js'
+import { axisShift } from './canvas-placement.js'
 import { CanvasQuickAddMenu, type QuickAddAction } from './canvas-quick-add.js'
 import { applyCanvasMutationBatch, type DefaultVideoChannelHint } from './canvas-mutation-applier.js'
 import {
@@ -418,6 +418,10 @@ function blobToBase64Raw(blob: Blob): Promise<string> {
   })
 }
 
+function cameraDuration(ms: number): number {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms
+}
+
 function draftImageBox(ratio: string): { w: number; h: number } {
   switch (ratio) {
     case '16:9': return { w: 320, h: 180 }
@@ -504,7 +508,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const batchAbortRef = useRef<AbortController | null>(null)
   const [promptImagePickerNodeId, setPromptImagePickerNodeId] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState<{
-    sourceNodeId: string
+    sourceNodeId?: string
     screenPos: { x: number; y: number }
     flowPos: { x: number; y: number }
   } | null>(null)
@@ -866,7 +870,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         setCanRedo(false)
         setNodes([])
         setEdges([])
-        void reactFlow.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 150 })
+        void reactFlow.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: cameraDuration(150) })
         const msg: CanvasBroadcastMessage = {
           type: 'cleared',
           sender: instanceIdRef.current,
@@ -963,7 +967,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               ...(focusTargets === undefined ? {} : { nodes: focusTargets }),
               padding: 0.25,
               maxZoom: 1.25,
-              duration: 240,
+              duration: cameraDuration(240),
             })
           })
           // Asynchronously populate preview data URLs for any attachment-backed nodes.
@@ -1083,7 +1087,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               nodes: focusIds.map(id => ({ id })),
               padding: 0.35,
               maxZoom: 1.5,
-              duration: 240,
+              duration: cameraDuration(240),
             })
           })
         }
@@ -1188,7 +1192,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             nodes: focusIds.map(id => ({ id })),
             padding: 0.35,
             maxZoom: 1.5,
-            duration: 240,
+            duration: cameraDuration(240),
           })
         })
       }
@@ -1314,7 +1318,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               nodes: focusIds.map(id => ({ id })),
               padding: 0.32,
               maxZoom: 1.25,
-              duration: 240,
+              duration: cameraDuration(240),
             })
           })
         }
@@ -1328,7 +1332,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     applyNodesWithHistory(prev => autoLayoutCanvas(prev, edgesRef.current))
     onToast?.(pickLocaleText(lang, { zh: '已自动整理画布排版', en: 'Canvas layout organized' }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ padding: 0.24, duration: 240 })
+      void reactFlow.fitView({ padding: 0.24, duration: cameraDuration(240) })
     })
   }, [applyNodesWithHistory, lang, onToast, reactFlow])
   handleAutoLayoutRef.current = handleAutoLayout
@@ -1372,10 +1376,62 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleGroupSelectionRef = useRef(handleGroupSelectionIntoSection)
   handleGroupSelectionRef.current = handleGroupSelectionIntoSection
 
+  // Only reveal explicitly created nodes. Restoring a workspace, undoing and
+  // selecting existing nodes must preserve the user's camera.
+  const revealNewNode = useRef<string | null>(null)
+  useEffect(() => {
+    const canvas = wrapperRef.current
+    if (!canvas || !revealNewNode.current) return
+    const node = nodes.find(n => n.id === revealNewNode.current)
+    if (!node) return
+    revealNewNode.current = null
+    const { x, y, zoom } = reactFlow.getViewport()
+    const capsule = canvas.querySelector<HTMLElement>('.dsh-ig-rf-capsule')
+    const bottom = (capsule?.offsetTop ?? canvas.clientHeight - 60) - 12
+    const dx = axisShift(node.position.x * zoom + x, (node.width ?? 0) * zoom, 24, canvas.clientWidth - 24)
+    const dy = axisShift(node.position.y * zoom + y, (node.height ?? 0) * zoom, capsule ? 136 : 60, bottom)
+    if (dx || dy) void reactFlow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: cameraDuration(165) })
+  }, [nodes, reactFlow])
+
+  const addNoteAt = useCallback((center: { x: number; y: number }): void => {
+    const position = findFreePosition({ x: center.x - 110, y: center.y - 70 }, { w: 220, h: 140 }, nodesRef.current)
+    const note: CanvasNoteNode = {
+      id: createId('note'),
+      type: 'note',
+      position,
+      width: 220,
+      height: 140,
+      style: { width: 220, height: 140 },
+      data: { kind: 'note', text: '', bgColor: '#fef3c7' },
+    }
+    revealNewNode.current = note.id
+    applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), { ...note, selected: true }])
+    setTool('select')
+  }, [applyNodesWithHistory])
+
+  const addTextAt = useCallback((center: { x: number; y: number }): void => {
+    const position = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
+    const textNode: CanvasTextNode = {
+      id: createId('text'),
+      type: 'text',
+      position,
+      width: 220,
+      height: 52,
+      style: { width: 220, height: 52 },
+      data: { kind: 'text', text: '', fontSize: 18 },
+    }
+    revealNewNode.current = textNode.id
+    applyNodesWithHistory(prev => {
+      const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
+      return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
+    })
+    setTool('select')
+  }, [applyNodesWithHistory])
+
   // Keyboard shortcuts (guarded against editable inputs / note textarea).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (eraseSession !== null || isEditableElement(event.target)) return
+      if (event.defaultPrevented || event.isComposing || quickAdd !== null || eraseSession !== null || isEditableElement(event.target)) return
       const key = event.key.toLowerCase()
       if ((event.ctrlKey || event.metaKey) && key === 'z') {
         event.preventDefault()
@@ -1408,42 +1464,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       else if (key === 'd') setTool('draw')
       else if (key === 'e') setTool('eraser')
       else if (key === 'a') setTool('arrow')
-      else if (key === 'n') {
-        const center = getViewportCenter()
-        const notePos = findFreePosition({ x: center.x - 110, y: center.y - 70 }, { w: 220, h: 140 }, nodesRef.current)
-        const note: CanvasNoteNode = {
-          id: createId('note'),
-          type: 'note',
-          position: notePos,
-          width: 220,
-          height: 140,
-          style: { width: 220, height: 140 },
-          data: { kind: 'note', text: '', bgColor: '#fef3c7' },
-        }
-        applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), { ...note, selected: true }])
-        setTool('select')
-      } else if (key === 't') {
-        const center = getViewportCenter()
-        const pos = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
-        const textNode: CanvasTextNode = {
-          id: createId('text'),
-          type: 'text',
-          position: pos,
-          width: 220,
-          height: 52,
-          style: { width: 220, height: 52 },
-          data: { kind: 'text', text: '', fontSize: 18 },
-        }
-        applyNodesWithHistory(prev => {
-          const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
-          return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
-        })
-        setTool('select')
-      } else if (key === 'l') {
+      else if (key === 'n') addNoteAt(getViewportCenter())
+      else if (key === 't') addTextAt(getViewportCenter())
+      else if (key === 'l') {
         event.preventDefault()
         handleAutoLayout()
       } else if (key === 'f') {
-        void reactFlow.fitView({ padding: 0.28, duration: 200 })
+        void reactFlow.fitView({ padding: 0.28, duration: cameraDuration(200) })
       }
     }
     const onKeyUp = (event: KeyboardEvent): void => {
@@ -1455,7 +1482,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [applyNodesWithHistory, eraseSession, getViewportCenter, handleAutoLayout, reactFlow, redo, undo])
+  }, [addNoteAt, addTextAt, eraseSession, getViewportCenter, handleAutoLayout, quickAdd, reactFlow, redo, undo])
 
   // Clipboard image paste (Ctrl+V).
   useEffect(() => {
@@ -2031,7 +2058,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setCapsuleFocusTrigger(c => c + 1)
     onToast?.(pickLocaleText(lang, { zh: '已创建角色 / 风格卡，可继续补充设定词', en: 'Created character / style card' }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: promptNode.id }], padding: 0.3, maxZoom: 1.25, duration: 220 })
+      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: promptNode.id }], padding: 0.3, maxZoom: 1.25, duration: cameraDuration(220) })
     })
   }, [lang, onToast, pushHistorySnapshot, reactFlow, setNodes])
 
@@ -2566,7 +2593,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setEdges(prev => [...prev, edge])
     setCapsuleFocusTrigger(c => c + 1)
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: videoId }], padding: 0.25, maxZoom: 1.25, duration: 220 })
+      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: videoId }], padding: 0.25, maxZoom: 1.25, duration: cameraDuration(220) })
     })
   }, [defaultVideoSource, lang, pushHistorySnapshot, reactFlow, setEdges, setNodes, videoChannels])
 
@@ -2655,7 +2682,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         ? pickLocaleText(lang, { zh: '已抽尾帧并创建下一镜', en: 'Extracted tail frame & chained next shot' })
         : pickLocaleText(lang, { zh: '已抽取视频帧到画布', en: 'Extracted video frame' }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: addedNodes.map(n => ({ id: n.id })), padding: 0.28, maxZoom: 1.25, duration: 220 })
+        void reactFlow.fitView({ nodes: addedNodes.map(n => ({ id: n.id })), padding: 0.28, maxZoom: 1.25, duration: cameraDuration(220) })
       })
       void focusId
     } catch (err) {
@@ -2835,7 +2862,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleAutoLayoutSection = useCallback((sectionId: string) => {
     applyNodesWithHistory(prev => autoLayoutCanvas(prev, edgesRef.current, { onlySectionId: sectionId }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: sectionId }], padding: 0.18, maxZoom: 1.1, duration: 240 })
+      void reactFlow.fitView({ nodes: [{ id: sectionId }], padding: 0.18, maxZoom: 1.1, duration: cameraDuration(240) })
     })
   }, [applyNodesWithHistory, reactFlow])
 
@@ -3047,7 +3074,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         nodes: [{ id: sourceNode.id }, { id: derivedId }],
         padding: 0.28,
         maxZoom: 1.4,
-        duration: 240,
+        duration: cameraDuration(240),
       })
     })
     startCanvasMaskJob({
@@ -3232,31 +3259,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return node
   }, [defaultVideoSource, lang, pushHistorySnapshot, setEdges, setNodes, videoChannels])
 
-  const handleQuickAddPick = useCallback((action: QuickAddAction) => {
-    const pending = quickAdd
-    setQuickAdd(null)
-    if (pending === null) return
-    const sourceNode = nodesRef.current.find(n => n.id === pending.sourceNodeId)
-    if (sourceNode === undefined) return
-    if (action === 'video-from-image' && sourceNode.type === 'image') {
-      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
-      createDraftVideoNode(pending.flowPos, ratio, { sourceId: sourceNode.id, role: 'first' })
-    } else if (action === 'image-from-image' && sourceNode.type === 'image') {
-      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
-      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
-      createDraftImageNode(pending.flowPos, ratio, pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'reference' })
-    } else if (action === 'image-from-style' && sourceNode.type === 'prompt') {
-      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
-      createDraftImageNode(pending.flowPos, '16:9', pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'style' })
-    } else if (action === 'video-from-style' && sourceNode.type === 'prompt') {
-      createDraftVideoNode(pending.flowPos, '16:9', { sourceId: sourceNode.id, role: 'style' })
-    } else if (action === 'tail-to-video') {
-      void handleExtractVideoFrame(sourceNode.id, 'tail', true)
-    } else if (action === 'tail-to-image') {
-      void handleExtractVideoFrame(sourceNode.id, 'tail', false)
-    }
-  }, [createDraftImageNode, createDraftVideoNode, handleExtractVideoFrame, lang, quickAdd])
-
   const selectedCompletedVideos = useMemo(() => {
     const picked = nodes.filter((n): n is CanvasVideoNode =>
       n.selected === true && n.type === 'video' && n.data.status === 'completed' && n.data.asset !== undefined,
@@ -3343,7 +3345,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       setCapsuleFocusTrigger(c => c + 1)
       onToast?.(pickLocaleText(lang, { zh: '已将涂鸦转为参考图节点，可继续生图或做视频', en: 'Converted sketch to image node' }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: [{ id: bakedId }], padding: 0.35, maxZoom: 1.25, duration: 220 })
+        void reactFlow.fitView({ nodes: [{ id: bakedId }], padding: 0.35, maxZoom: 1.25, duration: cameraDuration(220) })
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : pickLocaleText(lang, { zh: '转换草图失败', en: 'Sketch export failed' })
@@ -3472,7 +3474,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         en: `Assembled ${orderedClips.length} clips into film${selection.mute ? ' (muted)' : ''}`,
       }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: [{ id: filmId }], padding: 0.3, maxZoom: 1.25, duration: 220 })
+        void reactFlow.fitView({ nodes: [{ id: filmId }], padding: 0.3, maxZoom: 1.25, duration: cameraDuration(220) })
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : pickLocaleText(lang, { zh: '合成失败', en: 'Merge failed' })
@@ -3593,7 +3595,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const focusSet = new Set(ids)
     setNodes(prev => prev.map(n => ({ ...n, selected: focusSet.has(n.id) })))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: ids.map(id => ({ id })), padding: 0.25, maxZoom: 1.25, duration: 240 })
+      void reactFlow.fitView({ nodes: ids.map(id => ({ id })), padding: 0.25, maxZoom: 1.25, duration: cameraDuration(240) })
     })
   }, [reactFlow, reworkPlan.images.ordered, reworkPlan.videos.ready, setNodes])
 
@@ -4046,41 +4048,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           ru: 'Ошибка синхронизации выделения',
         })
 
-  const addNoteAtCenter = (): void => {
-    const center = getViewportCenter()
-    const position = findFreePosition({ x: center.x - 110, y: center.y - 70 }, { w: 220, h: 140 }, nodesRef.current)
-    const note: CanvasNoteNode = {
-      id: createId('note'),
-      type: 'note',
-      position,
-      width: 220,
-      height: 140,
-      style: { width: 220, height: 140 },
-      data: { kind: 'note', text: '', bgColor: '#fef3c7' },
-    }
-    applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), { ...note, selected: true }])
-    setTool('select')
-  }
-
-  const addTextAtCenter = (): void => {
-    const center = getViewportCenter()
-    const position = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
-    const textNode: CanvasTextNode = {
-      id: createId('text'),
-      type: 'text',
-      position,
-      width: 220,
-      height: 52,
-      style: { width: 220, height: 52 },
-      data: { kind: 'text', text: '', fontSize: 18 },
-    }
-    applyNodesWithHistory(prev => {
-      const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
-      return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
-    })
-    setTool('select')
-  }
-
   const handleLocalImageFilesChange = useCallback((event: ReactChangeEvent<HTMLInputElement>): void => {
     const files = [...(event.target.files ?? [])].filter(file => file.type.startsWith('image/'))
     event.target.value = ''
@@ -4131,7 +4098,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               nodes: [...freshIds].map(id => ({ id })),
               padding: 0.3,
               maxZoom: 1.25,
-              duration: 220,
+              duration: cameraDuration(220),
             })
           })
         }
@@ -4139,26 +4106,23 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       .catch(() => setLandingError(true))
   }, [applyNodesWithHistory, getViewportCenter, lang, onToast, reactFlow])
 
-  const addBlankImageAtCenter = (): void => {
-    const center = getViewportCenter()
+  const addBlankImageAt = (center: { x: number; y: number }): void => {
     const count = nodesRef.current.filter(n => n.type === 'image').length + 1
     const position = findFreePosition({ x: center.x - 160, y: center.y - 90 }, { w: 320, h: 180 }, nodesRef.current)
-    createDraftImageNode(
+    revealNewNode.current = createDraftImageNode(
       position,
       '16:9',
       pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }),
-    )
+    ).id
   }
 
-  const addBlankVideoAtCenter = (): void => {
-    const center = getViewportCenter()
+  const addBlankVideoAt = (center: { x: number; y: number }): void => {
     const dim = videoNodeDisplaySize('16:9')
     const position = findFreePosition({ x: center.x - dim.w / 2, y: center.y - dim.h / 2 }, dim, nodesRef.current)
-    createDraftVideoNode(position, '16:9')
+    revealNewNode.current = createDraftVideoNode(position, '16:9').id
   }
 
-  const addPromptCardAtCenter = (): void => {
-    const center = getViewportCenter()
+  const addPromptCardAt = (center: { x: number; y: number }): void => {
     const count = nodesRef.current.filter(n => n.type === 'prompt').length + 1
     const position = findFreePosition({ x: center.x - 124, y: center.y - 105 }, { w: 248, h: 210 }, nodesRef.current)
     const promptNode: CanvasPromptNode = {
@@ -4175,21 +4139,66 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         prompt: '',
       },
     }
+    revealNewNode.current = promptNode.id
     applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), promptNode])
     setCapsuleFocusTrigger(c => c + 1)
     setTool('select')
   }
 
-  const containerSize = {
-    w: wrapperRef.current?.clientWidth ?? 1200,
-    h: wrapperRef.current?.clientHeight ?? 800,
+  const handleQuickAddPick = (action: QuickAddAction): void => {
+    const pending = quickAdd
+    setQuickAdd(null)
+    if (pending === null) return
+    if (!pending.sourceNodeId) {
+      if (action === 'image') addBlankImageAt(pending.flowPos)
+      else if (action === 'video') addBlankVideoAt(pending.flowPos)
+      else if (action === 'note') addNoteAt(pending.flowPos)
+      else if (action === 'text') addTextAt(pending.flowPos)
+      else if (action === 'prompt') addPromptCardAt(pending.flowPos)
+      return
+    }
+    const sourceNode = nodesRef.current.find(n => n.id === pending.sourceNodeId)
+    if (sourceNode === undefined) return
+    if (action === 'video-from-image' && sourceNode.type === 'image') {
+      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
+      createDraftVideoNode(pending.flowPos, ratio, { sourceId: sourceNode.id, role: 'first' })
+    } else if (action === 'image-from-image' && sourceNode.type === 'image') {
+      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
+      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
+      createDraftImageNode(pending.flowPos, ratio, pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'reference' })
+    } else if (action === 'image-from-style' && sourceNode.type === 'prompt') {
+      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
+      createDraftImageNode(pending.flowPos, '16:9', pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'style' })
+    } else if (action === 'video-from-style' && sourceNode.type === 'prompt') {
+      createDraftVideoNode(pending.flowPos, '16:9', { sourceId: sourceNode.id, role: 'style' })
+    } else if (action === 'tail-to-video') {
+      void handleExtractVideoFrame(sourceNode.id, 'tail', true)
+    } else if (action === 'tail-to-image') {
+      void handleExtractVideoFrame(sourceNode.id, 'tail', false)
+    }
   }
+
+  const openNodeMenu = (clientX: number, clientY: number, fromDock = false): void => {
+    const rect = wrapperRef.current?.getBoundingClientRect()
+    if (!rect || !canvasLoaded || eraseSession !== null || isConnecting) return
+    setQuickAdd({
+      screenPos: { x: clientX - rect.left, y: clientY - rect.top },
+      flowPos: fromDock ? getViewportCenter() : reactFlow.screenToFlowPosition({ x: clientX, y: clientY }),
+    })
+  }
+  const addLabel = pickLocaleText(lang, { zh: '添加节点', en: 'Add node', fr: 'Ajouter un nœud', ru: 'Добавить узел' })
 
   return (
     <div
       ref={wrapperRef}
       className="dsh-ig-rf-canvas"
       data-tool={effectiveTool}
+      onDoubleClick={event => {
+        if (event.button !== 0 || effectiveTool !== 'select' || !(event.target instanceof Element)
+          || !event.target.classList.contains('react-flow__pane')) return
+        event.preventDefault()
+        openNodeMenu(event.clientX, event.clientY)
+      }}
       data-connecting={isConnecting ? 'true' : undefined}
       onDragOverCapture={handleDragOverCapture}
       onDropCapture={handleDropCapture}
@@ -4216,6 +4225,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onConnectStart={handleConnectStart}
           onConnectEnd={handleConnectEnd}
           connectionRadius={44}
+          zoomOnDoubleClick={effectiveTool !== 'select'}
+          onPaneContextMenu={event => {
+            if (showOverlay) return
+            event.preventDefault()
+            openNodeMenu(event.clientX, event.clientY)
+          }}
+          onMoveStart={() => setQuickAdd(null)}
           panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
           selectionOnDrag={effectiveTool === 'select'}
           selectionMode={SelectionMode.Partial}
@@ -4230,7 +4246,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-          <Controls showInteractive={false} position="bottom-left" />
         </ReactFlow>
       </CanvasNodeActionsContext.Provider>
 
@@ -4267,48 +4282,48 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         </div>
       )}
 
-      {/* Left vertical floating toolbar */}
+      {canvasLoaded && nodes.length === 0 && !showOverlay && (
+        <div className="dsh-ig-rf-empty">
+          <ImagePlus size={26} strokeWidth={1.5} />
+          <strong>{pickLocaleText(lang, { zh: '双击空白处添加节点', en: 'Double-click to add a node', fr: 'Double-cliquez pour ajouter un nœud', ru: 'Дважды нажмите, чтобы добавить узел' })}</strong>
+          <span>{pickLocaleText(lang, { zh: '也可以拖入图片，或使用下方的 +', en: 'Drop an image here or use + below', fr: 'Déposez une image ou utilisez +', ru: 'Перетащите изображение или нажмите +' })}</span>
+        </div>
+      )}
+
+      {/* Keep creation commands together so the dock fits short panes. */}
       <div className="dsh-ig-rf-toolbar" role="toolbar" aria-label={pickLocaleText(lang, { zh: '画布工具', en: 'Canvas tools' })}>
-        <button type="button" className={tool === 'select' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '选择 (V)', en: 'Select (V)' })} onClick={() => setTool('select')}>
+        <button type="button" aria-pressed={tool === 'select'} className={tool === 'select' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '选择 (V)', en: 'Select (V)' })} onClick={() => setTool('select')}>
           <MousePointer2 size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">V</kbd>
         </button>
-        <button type="button" className={tool === 'hand' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '抓手 (H / 空格)', en: 'Hand (H / Space)' })} onClick={() => setTool('hand')}>
+        <button type="button" aria-pressed={tool === 'hand'} className={tool === 'hand' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '抓手 (H / 空格)', en: 'Hand (H / Space)' })} onClick={() => setTool('hand')}>
           <Hand size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">H</kbd>
         </button>
-        <button type="button" className={tool === 'draw' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '画笔 (D)', en: 'Draw (D)' })} onClick={() => setTool('draw')}>
+        <button type="button" aria-pressed={tool === 'draw'} className={tool === 'draw' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '画笔 (D)', en: 'Draw (D)' })} onClick={() => setTool('draw')}>
           <Pencil size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">D</kbd>
         </button>
-        <button type="button" className={tool === 'eraser' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '橡皮擦 (E)', en: 'Eraser (E)' })} onClick={() => setTool('eraser')}>
+        <button type="button" aria-pressed={tool === 'eraser'} className={tool === 'eraser' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '橡皮擦 (E)', en: 'Eraser (E)' })} onClick={() => setTool('eraser')}>
           <Eraser size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">E</kbd>
         </button>
-        <button type="button" className={tool === 'arrow' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '箭头标注 (A)', en: 'Arrow (A)' })} onClick={() => setTool('arrow')}>
+        <button type="button" aria-pressed={tool === 'arrow'} className={tool === 'arrow' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '箭头标注 (A)', en: 'Arrow (A)' })} onClick={() => setTool('arrow')}>
           <ArrowUpRight size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">A</kbd>
         </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '便签 (N)', en: 'Note (N)' })} onClick={addNoteAtCenter}>
-          <StickyNote size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">N</kbd>
-        </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '文字标注 (T)', en: 'Text label (T)' })} onClick={addTextAtCenter}>
-          <Type size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">T</kbd>
-        </button>
         <span className="dsh-ig-rf-toolbar-sep" />
-        <button type="button" title={pickLocaleText(lang, { zh: '新建图片节点', en: 'New image node' })} onClick={addBlankImageAtCenter}>
-          <ImagePlus size={15} />
+        <button type="button" title={addLabel} aria-label={addLabel}
+          disabled={!canvasLoaded} aria-haspopup="menu" aria-expanded={quickAdd !== null && !quickAdd.sourceNodeId}
+          className="dsh-ig-rf-add" onClick={event => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            if (quickAdd && !quickAdd.sourceNodeId) setQuickAdd(null)
+            else openNodeMenu(rect.left + rect.width / 2, rect.top, true)
+          }}>
+          <Plus size={18} />
         </button>
         <button type="button" title={pickLocaleText(lang, { zh: '从本地插入图片', en: 'Insert image from disk' })} onClick={() => localImageInputRef.current?.click()}>
           <Upload size={15} />
-        </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '新建视频镜头节点', en: 'New video node' })} onClick={addBlankVideoAtCenter}>
-          <Clapperboard size={15} />
-        </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '新建风格/角色卡', en: 'New style/character card' })} onClick={addPromptCardAtCenter}>
-          <Sparkles size={15} />
         </button>
         <span className="dsh-ig-rf-toolbar-sep" />
         <button type="button" disabled={!canUndo} title={pickLocaleText(lang, { zh: '撤销 (Ctrl+Z)', en: 'Undo (Ctrl+Z)' })} onClick={undo}>
@@ -4319,11 +4334,14 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           <Redo2 size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">^Y</kbd>
         </button>
-        <button type="button" disabled={nodes.length < 2} title={pickLocaleText(lang, { zh: '自动整理排版 (L)', en: 'Auto layout (L)' })} onClick={handleAutoLayout}>
-          <LayoutGrid size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">L</kbd>
+        <span className="dsh-ig-rf-toolbar-sep" />
+        <button type="button" title={pickLocaleText(lang, { zh: '缩小', en: 'Zoom out', fr: 'Réduire', ru: 'Уменьшить' })} onClick={() => void reactFlow.zoomOut()}>
+          <ZoomOut size={16} />
         </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '适应视图 (F)', en: 'Fit view (F)' })} onClick={() => void reactFlow.fitView({ padding: 0.28, duration: 200 })}>
+        <button type="button" title={pickLocaleText(lang, { zh: '放大', en: 'Zoom in', fr: 'Agrandir', ru: 'Увеличить' })} onClick={() => void reactFlow.zoomIn()}>
+          <ZoomIn size={16} />
+        </button>
+        <button type="button" title={pickLocaleText(lang, { zh: '适应视图 (F)', en: 'Fit view (F)' })} onClick={() => void reactFlow.fitView({ padding: 0.28, duration: cameraDuration(200) })}>
           <Maximize2 size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">F</kbd>
         </button>
@@ -4648,12 +4666,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       )}
 
       {/* Drag-from-+ empty-space quick-add menu */}
-      {quickAdd !== null && quickAddSourceNode !== undefined && (
+      {quickAdd !== null && wrapperRef.current && (!quickAdd.sourceNodeId || quickAddSourceNode !== undefined) && (
         <CanvasQuickAddMenu
           lang={lang}
           sourceNode={quickAddSourceNode}
           screenPos={quickAdd.screenPos}
-          containerSize={containerSize}
+          container={wrapperRef.current}
           onPick={handleQuickAddPick}
           onClose={() => setQuickAdd(null)}
         />

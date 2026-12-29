@@ -1,13 +1,16 @@
-/**
- * Floating Quick-Add popover shown when dragging from a node's right `+` source
- * handle and dropping onto empty canvas space.
- */
-import { useEffect, useRef, type FC } from 'react'
-import { Clapperboard, Frame, ImagePlus, Scissors } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type FC } from 'react'
+import {
+  autoUpdate, flip, FloatingFocusManager, offset, shift, size, useDismiss,
+  useFloating, useInteractions, useListNavigation, useRole,
+} from '@floating-ui/react'
+import { Clapperboard, Frame, ImagePlus, Scissors, Sparkles, StickyNote, Type } from 'lucide-react'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import type { CanvasNode } from './canvas-types.js'
 
+export type BlankNodeKind = 'image' | 'video' | 'note' | 'text' | 'prompt'
+
 export type QuickAddAction =
+  | BlankNodeKind
   | 'video-from-image'
   | 'image-from-image'
   | 'tail-to-video'
@@ -20,14 +23,14 @@ interface QuickAddItem {
   label: string
   hint: string
   disabled?: boolean
-  icon: 'video' | 'image' | 'tail-video' | 'tail-image'
+  icon: BlankNodeKind | 'tail-video' | 'tail-image'
 }
 
 export interface CanvasQuickAddMenuProps {
   lang: UiLanguage
-  sourceNode: CanvasNode
+  sourceNode: CanvasNode | undefined
   screenPos: { x: number; y: number }
-  containerSize: { w: number; h: number }
+  container: HTMLElement
   onPick(action: QuickAddAction): void
   onClose(): void
 }
@@ -36,30 +39,67 @@ export const CanvasQuickAddMenu: FC<CanvasQuickAddMenuProps> = ({
   lang,
   sourceNode,
   screenPos,
-  containerSize,
+  container,
   onPick,
   onClose,
 }) => {
-  const ref = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent): void => {
-      if (ref.current?.contains(event.target as Node)) return
+  const [activeIndex, setActiveIndex] = useState<number | null>(null)
+  const listRef = useRef<(HTMLButtonElement | null)[]>([])
+  const boundary = { boundary: container, padding: { top: 58, right: 8, bottom: 8, left: 8 } }
+  const { refs, floatingStyles, context, isPositioned } = useFloating({
+    open: true,
+    onOpenChange: (open, _event, reason) => {
+      if (open) return
+      if (reason === 'escape-key') container.querySelector<HTMLButtonElement>('.dsh-ig-rf-add')?.focus({ preventScroll: true })
       onClose()
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [onClose])
+    },
+    placement: 'bottom-start',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(5), flip(boundary), shift({ ...boundary, crossAxis: true }),
+      size({ ...boundary, apply({ availableWidth, availableHeight, elements }) {
+        Object.assign(elements.floating.style, {
+          maxWidth: Math.max(0, availableWidth) + 'px',
+          maxHeight: Math.max(0, availableHeight) + 'px',
+        })
+      } }),
+    ],
+  })
+  useLayoutEffect(() => {
+    refs.setPositionReference({
+      contextElement: container,
+      getBoundingClientRect() {
+        const rect = container.getBoundingClientRect()
+        return new DOMRect(rect.left + screenPos.x, rect.top + screenPos.y, 0, 0)
+      },
+    })
+  }, [refs, container, screenPos])
+  const dismiss = useDismiss(context, {
+    outsidePress: event => !(event.target instanceof Element && container.contains(event.target)
+      && event.target.closest('.dsh-ig-rf-add')),
+  })
+  const role = useRole(context, { role: 'menu' })
+  const navigation = useListNavigation(context, {
+    listRef, activeIndex, onNavigate: setActiveIndex, loop: true, focusItemOnOpen: true,
+  })
+  const { getFloatingProps, getItemProps } = useInteractions([dismiss, role, navigation])
 
   let items: QuickAddItem[] = []
-  if (sourceNode.type === 'image') {
+  if (!sourceNode) {
+    items = [
+      { action: 'image', icon: 'image',
+        label: pickLocaleText(lang, { zh: '图片', en: 'Image', fr: 'Image', ru: 'Изображение' }),
+        hint: pickLocaleText(lang, { zh: '新建图片草稿', en: 'Start an image draft', fr: 'Créer un brouillon', ru: 'Создать черновик' }) },
+      { action: 'video', icon: 'video',
+        label: pickLocaleText(lang, { zh: '视频镜头', en: 'Video shot', fr: 'Plan vidéo', ru: 'Видеокадр' }),
+        hint: pickLocaleText(lang, { zh: '新建镜头草稿', en: 'Start a shot draft', fr: 'Créer un plan', ru: 'Создать черновик кадра' }) },
+      { action: 'prompt', icon: 'prompt',
+        label: pickLocaleText(lang, { zh: '角色或风格卡', en: 'Character or style', fr: 'Personnage ou style', ru: 'Персонаж или стиль' }),
+        hint: pickLocaleText(lang, { zh: '保存可复用的提示词和参考图', en: 'Reuse prompts and references', fr: 'Réutiliser les références', ru: 'Сохранить референсы' }) },
+      { action: 'note', icon: 'note', label: pickLocaleText(lang, { zh: '便签', en: 'Note', fr: 'Note', ru: 'Заметка' }), hint: 'N' },
+      { action: 'text', icon: 'text', label: pickLocaleText(lang, { zh: '文字标注', en: 'Text label', fr: 'Texte', ru: 'Текст' }), hint: 'T' },
+    ]
+  } else if (sourceNode.type === 'image') {
     const isGif = sourceNode.data.attachment?.mediaType === 'image/gif' || sourceNode.data.src.startsWith('data:image/gif')
     const hasMedia = sourceNode.data.src.length > 0 || sourceNode.data.attachment !== undefined
     items = [
@@ -119,42 +159,56 @@ export const CanvasQuickAddMenu: FC<CanvasQuickAddMenuProps> = ({
 
   if (items.length === 0) return null
 
-  const menuW = 248
-  const menuH = items.length * 54 + 34
-  const left = Math.max(12, Math.min(screenPos.x, Math.max(12, containerSize.w - menuW - 12)))
-  const top = Math.max(12, Math.min(screenPos.y, Math.max(12, containerSize.h - menuH - 12)))
-
+  const title = sourceNode
+    ? pickLocaleText(lang, { zh: '连接到新节点', en: 'Connect to new node', fr: 'Relier à un nouveau nœud', ru: 'Соединить с новым узлом' })
+    : pickLocaleText(lang, { zh: '添加节点', en: 'Add node', fr: 'Ajouter un nœud', ru: 'Добавить узел' })
   return (
-    <div
-      ref={ref}
-      className="dsh-ig-rf-quick-add"
-      style={{ left, top, width: menuW }}
-      role="menu"
-      aria-label={pickLocaleText(lang, { zh: '快捷新建节点', en: 'Quick add node' })}
-    >
-      <div className="dsh-ig-rf-quick-add-title">
-        {pickLocaleText(lang, { zh: '连接到新节点', en: 'Connect to new node' })}
+    <FloatingFocusManager context={context} modal={false} initialFocus={-1} returnFocus={false}>
+      <div
+        ref={refs.setFloating}
+        className="dsh-ig-rf-quick-add"
+        style={{ ...floatingStyles, visibility: isPositioned ? 'visible' : 'hidden' }}
+        {...getFloatingProps({
+          'aria-label': title,
+          onKeyDown(event) {
+            if (sourceNode || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+            const key = event.key.toLowerCase()
+            if (key !== 'n' && key !== 't') return
+            event.preventDefault()
+            onPick(key === 'n' ? 'note' : 'text')
+          },
+        })}
+      >
+        <div className="dsh-ig-rf-quick-add-title">
+          {title}
+        </div>
+        {items.map((item, index) => (
+          <button
+            key={item.action}
+            type="button"
+            {...getItemProps({ role: 'menuitem' })}
+            ref={el => { listRef.current[index] = el }}
+            tabIndex={activeIndex === index ? 0 : -1}
+            disabled={item.disabled === true}
+            onClick={() => onPick(item.action)}
+          >
+            <span className="dsh-ig-rf-quick-add-icon">
+              {item.icon === 'video' ? <Clapperboard size={14} />
+                : item.icon === 'tail-video' ? <Scissors size={14} />
+                : item.icon === 'tail-image' ? <Frame size={14} />
+                : item.icon === 'prompt' ? <Sparkles size={15} />
+                : item.icon === 'note' ? <StickyNote size={15} />
+                : item.icon === 'text' ? <Type size={15} />
+                : <ImagePlus size={15} />}
+            </span>
+            <span className="dsh-ig-rf-quick-add-copy">
+              <strong>{item.label}</strong>
+              {item.action !== 'note' && item.action !== 'text' && <small>{item.hint}</small>}
+            </span>
+            {(item.action === 'note' || item.action === 'text') && <kbd>{item.hint}</kbd>}
+          </button>
+        ))}
       </div>
-      {items.map(item => (
-        <button
-          key={item.action}
-          type="button"
-          role="menuitem"
-          disabled={item.disabled === true}
-          onClick={() => onPick(item.action)}
-        >
-          <span className="dsh-ig-rf-quick-add-icon">
-            {item.icon === 'video' ? <Clapperboard size={14} />
-              : item.icon === 'tail-video' ? <Scissors size={14} />
-              : item.icon === 'tail-image' ? <Frame size={14} />
-              : <ImagePlus size={14} />}
-          </span>
-          <span className="dsh-ig-rf-quick-add-copy">
-            <strong>{item.label}</strong>
-            <small>{item.hint}</small>
-          </span>
-        </button>
-      ))}
-    </div>
+    </FloatingFocusManager>
   )
 }

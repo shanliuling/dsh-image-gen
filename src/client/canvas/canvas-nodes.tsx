@@ -8,6 +8,7 @@
  * GeoNode (simple frame/ellipse annotation).
  */
 import { createContext, memo, useContext, useEffect, useRef, useState, type FC, type PointerEvent as ReactPointerEvent } from 'react'
+import { CanvasNodeToolbar } from './node-toolbar.js'
 import { Handle, NodeResizer, Position, useReactFlow, type NodeProps, type NodeTypes } from '@xyflow/react'
 import {
   Clapperboard,
@@ -211,7 +212,7 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
   const isDraft = resolvedSrc.length === 0 && data.attachment === undefined && data.src.length === 0
   const isGenerating = data.generating !== undefined && data.generating.error === undefined
   const isGif = data.attachment?.mediaType === 'image/gif' || data.src.startsWith('data:image/gif')
-  const showActions = selected && singleSelectedId === id && data.locked !== true && !isDraft
+  const showActions = selected && singleSelectedId === id && data.locked !== true
   const canEdit = !isGif && editTarget !== undefined && editTarget.profile.supportsEditing
   const canSendToVideo = !isGif && data.attachment !== undefined && onSendToVideo !== undefined
   const versions = data.versions ?? []
@@ -284,78 +285,80 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
 
       {/* Quick actions bar positioned above the card so it never collides with bottom capsule */}
       {showActions && (
-        <div className="dsh-ig-rf-node-actions is-above nodrag nopan" onPointerDown={e => e.stopPropagation()}>
-          <button
-            type="button"
-            disabled={!canEdit}
-            title={canEdit ? eraseLabel : unsupportedTitle}
-            onClick={() => onStartMaskEdit(id, 'erase')}
-          >
-            <Eraser size={12} /><span>{eraseLabel}</span>
-          </button>
-          <button
-            type="button"
-            disabled={!canEdit}
-            title={canEdit ? redrawLabel : unsupportedTitle}
-            onClick={() => onStartMaskEdit(id, 'redraw')}
-          >
-            <PencilLine size={12} /><span>{redrawLabel}</span>
-          </button>
-          {!isGif && (
+        <CanvasNodeToolbar id={id}>
+          {!isDraft && (<>
             <button
               type="button"
-              title={pickLocaleText(lang, { zh: '设为可复用的角色 / 风格卡', en: 'Use as character / style card' })}
-              onClick={() => onCreatePromptFromImage(id)}
+              disabled={!canEdit}
+              title={canEdit ? eraseLabel : unsupportedTitle}
+              onClick={() => onStartMaskEdit(id, 'erase')}
             >
-              <Sparkles size={12} /><span>{pickLocaleText(lang, { zh: '设为角色卡', en: 'As Card' })}</span>
+              <Eraser size={12} /><span>{eraseLabel}</span>
             </button>
-          )}
-          {!isGif && (
             <button
               type="button"
-              title={pickLocaleText(lang, { zh: '在画布中以此图为首帧创建视频节点', en: 'Create video node with this first frame' })}
-              onClick={() => onQuickCreateVideoFromImage(id)}
+              disabled={!canEdit}
+              title={canEdit ? redrawLabel : unsupportedTitle}
+              onClick={() => onStartMaskEdit(id, 'redraw')}
             >
-              <Clapperboard size={12} /><span>{videoLabel}</span>
+              <PencilLine size={12} /><span>{redrawLabel}</span>
             </button>
-          )}
-          <span className="dsh-ig-rf-actions-sep" />
-          {canSendToVideo && (
+            {!isGif && (
+              <button
+                type="button"
+                title={pickLocaleText(lang, { zh: '设为可复用的角色 / 风格卡', en: 'Use as character / style card' })}
+                onClick={() => onCreatePromptFromImage(id)}
+              >
+                <Sparkles size={12} /><span>{pickLocaleText(lang, { zh: '设为角色卡', en: 'As Card' })}</span>
+              </button>
+            )}
+            {!isGif && (
+              <button
+                type="button"
+                title={pickLocaleText(lang, { zh: '在画布中以此图为首帧创建视频节点', en: 'Create video node with this first frame' })}
+                onClick={() => onQuickCreateVideoFromImage(id)}
+              >
+                <Clapperboard size={12} /><span>{videoLabel}</span>
+              </button>
+            )}
+            <span className="dsh-ig-rf-actions-sep" />
+            {canSendToVideo && (
+              <button
+                type="button"
+                title={studioVideoLabel}
+                aria-label={studioVideoLabel}
+                onClick={() => onSendToVideo(id)}
+              >
+                <ExternalLink size={12} />
+              </button>
+            )}
+            {onSendToStudioEdit !== undefined && !isGif && (
+              <button
+                type="button"
+                title={editStudioLabel}
+                aria-label={editStudioLabel}
+                onClick={() => onSendToStudioEdit(id)}
+              >
+                <ImagePlus size={12} />
+              </button>
+            )}
             <button
               type="button"
-              title={studioVideoLabel}
-              aria-label={studioVideoLabel}
-              onClick={() => onSendToVideo(id)}
+              title={copyLabel}
+              aria-label={copyLabel}
+              onClick={() => onCopyImage(id)}
             >
-              <ExternalLink size={12} />
+              <Copy size={12} />
             </button>
-          )}
-          {onSendToStudioEdit !== undefined && !isGif && (
             <button
               type="button"
-              title={editStudioLabel}
-              aria-label={editStudioLabel}
-              onClick={() => onSendToStudioEdit(id)}
+              title={downloadLabel}
+              aria-label={downloadLabel}
+              onClick={() => onDownloadImage(id)}
             >
-              <ImagePlus size={12} />
+              <Download size={12} />
             </button>
-          )}
-          <button
-            type="button"
-            title={copyLabel}
-            aria-label={copyLabel}
-            onClick={() => onCopyImage(id)}
-          >
-            <Copy size={12} />
-          </button>
-          <button
-            type="button"
-            title={downloadLabel}
-            aria-label={downloadLabel}
-            onClick={() => onDownloadImage(id)}
-          >
-            <Download size={12} />
-          </button>
+          </>)}
           <button
             type="button"
             title={deleteLabel}
@@ -364,7 +367,7 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
           >
             <Trash2 size={12} />
           </button>
-        </div>
+        </CanvasNodeToolbar>
       )}
 
       {isDraft ? (

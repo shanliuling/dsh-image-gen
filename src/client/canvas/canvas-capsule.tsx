@@ -1,3 +1,5 @@
+import { FloatingFocusManager, FloatingPortal } from '@floating-ui/react'
+import { useStudioPanel } from '../studio-panel.js'
 /**
  * Ultra-thin Floating Island Capsule Control Bar for the selected canvas node.
  * Keeps canvas cards clean and media-first while offering one-click `+ 角色/风格`
@@ -87,69 +89,54 @@ const StylePickerTrigger: FC<{
   attachedIds: ReadonlySet<string>
   onToggle(promptNodeId: string): void
 }> = ({ lang, allPromptNodes, attachedIds, onToggle }) => {
-  const [open, setOpen] = useState(false)
-  const wrapRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent): void => {
-      if (wrapRef.current?.contains(event.target as Node)) return
-      setOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [open])
+  const { open, trigger, panel, context, root } = useStudioPanel('top-start')
 
   if (allPromptNodes.length === 0) return null
 
   return (
-    <div ref={wrapRef} className="dsh-ig-rf-style-picker-wrap">
+    <div className="dsh-ig-rf-style-picker-wrap">
       <button
         type="button"
         className={`dsh-ig-rf-chip-add${open ? ' is-open' : ''}`}
-        onClick={() => setOpen(v => !v)}
+        {...trigger}
       >
         <Plus size={10} />
         <span>{pickLocaleText(lang, { zh: '角色/风格', en: 'Style' })}</span>
       </button>
       {open && (
-        <div className="dsh-ig-rf-style-popover" role="menu">
-          <div className="dsh-ig-rf-style-popover-title">
-            {pickLocaleText(lang, { zh: '挂载角色 / 风格卡', en: 'Attach character / style' })}
-          </div>
-          {allPromptNodes.map(p => {
-            const active = attachedIds.has(p.id)
-            const thumb = promptNodeThumb(p)
-            return (
-              <button
-                key={p.id}
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={active}
-                className={active ? 'is-active' : ''}
-                onClick={() => onToggle(p.id)}
-              >
-                <span className="dsh-ig-rf-style-popover-thumb">
-                  {thumb !== undefined ? <img src={thumb} alt="" /> : <Sparkles size={12} />}
-                </span>
-                <span className="dsh-ig-rf-style-popover-copy">
-                  <strong>{p.data.title || pickLocaleText(lang, { zh: '未命名设定卡', en: 'Untitled' })}</strong>
-                  <small>{p.data.prompt.trim() || pickLocaleText(lang, { zh: '暂无设定词', en: 'No prompt' })}</small>
-                </span>
-                <span className="dsh-ig-rf-style-popover-check">
-                  {active ? <Check size={12} /> : null}
-                </span>
-              </button>
-            )
-          })}
-        </div>
+        <FloatingPortal root={root}>
+          <FloatingFocusManager context={context} modal={false}>
+            <div {...panel} className="dsh-ig-rf-style-popover" aria-label={pickLocaleText(lang, { zh: '挂载角色 / 风格卡', en: 'Attach character / style' })}>
+              <div className="dsh-ig-rf-style-popover-title">
+                {pickLocaleText(lang, { zh: '挂载角色 / 风格卡', en: 'Attach character / style' })}
+              </div>
+              {allPromptNodes.map(p => {
+                const active = attachedIds.has(p.id)
+                const thumb = promptNodeThumb(p)
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={active ? 'is-active' : ''}
+                    onClick={() => onToggle(p.id)}
+                  >
+                    <span className="dsh-ig-rf-style-popover-thumb">
+                      {thumb !== undefined ? <img src={thumb} alt="" /> : <Sparkles size={12} />}
+                    </span>
+                    <span className="dsh-ig-rf-style-popover-copy">
+                      <strong>{p.data.title || pickLocaleText(lang, { zh: '未命名设定卡', en: 'Untitled' })}</strong>
+                      <small>{p.data.prompt.trim() || pickLocaleText(lang, { zh: '暂无设定词', en: 'No prompt' })}</small>
+                    </span>
+                    <span className="dsh-ig-rf-style-popover-check">
+                      {active ? <Check size={12} /> : null}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </FloatingFocusManager>
+        </FloatingPortal>
       )}
     </div>
   )

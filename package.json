@@ -131,6 +131,8 @@
     "@deepseek-ai/dsh-tools": "0.1.7-rc.2",
     "@deepseek-ai/dsh-workspace": "0.1.7-rc.2",
     "@deepseek-ai/schemastery": "3.18.4",
+    "@floating-ui/react": "0.27.19",
+    "@tanstack/react-virtual": "3.14.10",
     "@types/node": "^22.20.0",
     "@types/react": "~18.3.1",
     "@xyflow/react": "^13.1.0",

@@ -1351,7 +1351,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   })
 
   return (
-    <div className={`dsh-ig-gallery-page${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-conversation-composer-overlay={inSidebar ? undefined : ''}>
+    <div className={`dsh-ig-gallery-page${activeTab === 'canvas' ? ' is-canvas' : ''}${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-conversation-composer-overlay={inSidebar ? undefined : ''}>
       {/* 1. Top Navigation Tabs */}
       <header className="dsh-ig-studio-tabs-bar">
         <button

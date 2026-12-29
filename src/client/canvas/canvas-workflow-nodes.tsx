@@ -5,6 +5,7 @@
  * - PromptNode: reusable amber style/character prompt card connectable downstream.
  */
 import { memo, useContext, useEffect, useRef, useState, type FC } from 'react'
+import { CanvasNodeToolbar } from './node-toolbar.js'
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import {
   AlertTriangle,
@@ -95,10 +96,7 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
 
       {/* Quick actions bar floated above the meta chip so it never collides with bottom capsule */}
       {showActions && (
-        <div
-          className="dsh-ig-rf-node-actions is-above is-video-actions nodrag nopan"
-          onPointerDown={e => e.stopPropagation()}
-        >
+        <CanvasNodeToolbar id={id}>
           {isCompleted && data.asset !== undefined && (
             <>
               <button
@@ -147,7 +145,7 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
           >
             <Trash2 size={12} />
           </button>
-        </div>
+        </CanvasNodeToolbar>
       )}
 
       {/* Minimal top floating meta strip */}
