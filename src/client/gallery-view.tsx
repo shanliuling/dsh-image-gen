@@ -217,7 +217,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     }
   }, [])
 
-  const liveWorkspaces = useWorkspaces ? useWorkspaces((s: any) => s?.items) : null
+  const workspaceList = useWorkspaces ? useWorkspaces((s: any) => s) : null
+  const liveWorkspaces = workspaceList?.items
   const liveSessions = useSessions ? useSessions((s: any) => s) : null
   const selectedSession = useSyncExternalStore(
     props.selection?.subscribe ?? (() => () => {}),
@@ -1711,6 +1712,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               panelId={panelId}
               lang={lang}
               sessionId={chatSession}
+              loading={workspaceList?.phase === 'pending' || liveSessions?.phase === 'pending'}
               title={chatSession ? liveSessions?.byId?.[chatSession]?.title : undefined}
               onClose={closeAssistant}
             />}

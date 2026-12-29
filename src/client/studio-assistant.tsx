@@ -31,6 +31,7 @@ export function assistantSession(selected: string | undefined, workspace: Assist
 const copy = {
   zh: {
     label: 'AI 助手', close: '收起 AI 助手', full: '打开完整会话', untitled: '新会话',
+    loading: '正在加载会话…',
     choose: '请在 DSH 侧边栏选择当前工作区的会话，再打开视觉创作。',
     unavailable: '当前 DSH 不支持内嵌对话，请打开完整会话。',
     welcome: '一起构思画面', hint: '选个起点，再补充你的想法。',
@@ -39,6 +40,7 @@ const copy = {
   },
   en: {
     label: 'AI assistant', close: 'Close AI assistant', full: 'Open full conversation', untitled: 'New conversation',
+    loading: 'Loading conversation…',
     choose: 'Select a conversation in this workspace in the DSH sidebar, then reopen Visual Studio.',
     unavailable: 'Embedded chat is unavailable in this version of DSH. Open the full conversation instead.',
     welcome: 'Shape your next idea', hint: 'Choose a starting point for your draft.',
@@ -47,6 +49,7 @@ const copy = {
   },
   fr: {
     label: 'Assistant IA', close: 'Fermer l’assistant', full: 'Ouvrir la conversation', untitled: 'Nouvelle conversation',
+    loading: 'Chargement de la conversation…',
     choose: 'Choisissez une conversation de cet espace dans DSH, puis rouvrez le studio.',
     unavailable: 'Ce DSH ne prend pas en charge la discussion intégrée. Ouvrez la conversation complète.',
     welcome: 'Imaginons la suite', hint: 'Choisissez une piste pour votre brouillon.',
@@ -55,6 +58,7 @@ const copy = {
   },
   ru: {
     label: 'ИИ-помощник', close: 'Закрыть помощника', full: 'Открыть чат', untitled: 'Новый чат',
+    loading: 'Загрузка чата…',
     choose: 'Выберите чат в этой рабочей области DSH и снова откройте студию.',
     unavailable: 'Встроенный чат недоступен в этой версии DSH. Откройте полный чат.',
     welcome: 'Обсудим идею', hint: 'Выберите тему для черновика.',
@@ -124,6 +128,7 @@ export function AssistantToggle({ lang, open, onToggle, panelId, buttonRef }: {
 
 interface AssistantProps {
   lang: UiLanguage
+  loading: boolean
   panelId: string
   sessionId: string | undefined
   title: string | undefined
@@ -132,7 +137,7 @@ interface AssistantProps {
   onOpenFull(): void
 }
 
-export function StudioAssistant({ lang, panelId, sessionId, title, renderFactorySlot, onClose, onOpenFull }: AssistantProps) {
+export function StudioAssistant({ lang, loading, panelId, sessionId, title, renderFactorySlot, onClose, onOpenFull }: AssistantProps) {
   const t = copy[lang]
   const closeRef = useRef<HTMLButtonElement>(null)
   useEffect(() => { closeRef.current?.focus({ preventScroll: true }) }, [])
@@ -140,6 +145,16 @@ export function StudioAssistant({ lang, panelId, sessionId, title, renderFactory
     <Frame size={24} aria-hidden="true" /><p>{message}</p>
     <button type="button" onClick={onOpenFull}>{t.full}<ArrowUpRight size={15} aria-hidden="true" /></button>
   </div>
+  const content = () => {
+    if (sessionId === undefined) {
+      if (loading) return <div className="ig-assistant-notice" role="status"><Frames />{t.loading}</div>
+      return notice(t.choose)
+    }
+    return renderFactorySlot('conversation.content', {
+      // Dock the native input even in a blank conversation. Workspace choice stays with DSH.
+      variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: async () => {},
+    }, { slots: { views: AssistantChatView }, fallback: notice(t.unavailable) })
+  }
   return <aside id={panelId} className="ig-assistant nokey" tabIndex={-1} aria-label={t.label}>
     <div className="ig-assistant-header">
       <MessageCircle size={16} aria-hidden="true" />
@@ -147,11 +162,6 @@ export function StudioAssistant({ lang, panelId, sessionId, title, renderFactory
       <button type="button" onClick={onOpenFull} aria-label={t.full} title={t.full}><ArrowUpRight size={17} /></button>
       <button type="button" ref={closeRef} onClick={onClose} aria-label={t.close} title={t.close}><PanelRightClose size={16} /></button>
     </div>
-    <Language.Provider value={lang}>
-      {sessionId === undefined ? notice(t.choose) : renderFactorySlot('conversation.content', {
-        // Dock the native input even in a blank conversation. Workspace choice stays with DSH.
-        variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: async () => {},
-      }, { slots: { views: AssistantChatView }, fallback: notice(t.unavailable) })}
-    </Language.Provider>
+    <Language.Provider value={lang}>{content()}</Language.Provider>
   </aside>
 }

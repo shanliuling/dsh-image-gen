@@ -17,14 +17,17 @@ describe('studio assistant', () => {
     expect(assistantSession('a', null)).toBeUndefined()
   })
 
-  const panel = (sessionId: string | undefined, renderFactorySlot: RenderConversation) =>
+  const panel = (sessionId: string | undefined, renderFactorySlot: RenderConversation, loading = false) =>
     renderToStaticMarkup(createElement(StudioAssistant, {
-      sessionId, renderFactorySlot, lang: 'zh', panelId: 'chat', title: undefined,
+      sessionId, renderFactorySlot, loading, lang: 'zh', panelId: 'chat', title: undefined,
       onClose: vi.fn(), onOpenFull: vi.fn(),
     }))
 
   it('skips the factory without a confirmed conversation', () => {
     const factory = vi.fn()
+    const pending = panel(undefined, factory, true)
+    expect(pending).toContain('正在加载会话')
+    expect(pending).not.toContain('选择当前工作区的会话')
     expect(panel(undefined, factory)).toContain('选择当前工作区的会话')
     expect(factory).not.toHaveBeenCalled()
   })

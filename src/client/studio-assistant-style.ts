@@ -44,7 +44,7 @@ body[data-ds-dark-theme] :is(.ig-assistant-bar,.ig-assistant) { --ig-assistant-b
   flex:1 0 auto; align-self:center; box-sizing:border-box; width:min(100%,340px); padding:24px;
   text-align:center; color:var(--ig-muted); font-size:13px; line-height:1.55
 }
-.ig-assistant-intro .ig-assistant-frames { width:90px; height:68px; margin-bottom:8px }
+.ig-assistant .ig-assistant-frames { width:90px; height:68px; margin-bottom:8px }
 .ig-assistant-intro h3 { margin:0; font:600 19px/1.4 system-ui,sans-serif; letter-spacing:-.02em; color:var(--ig-ink) }
 .ig-assistant-intro p, .ig-assistant-notice p { margin:0 }
 .ig-assistant-topics { display:grid; gap:8px; width:100%; margin-top:14px }
