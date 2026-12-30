@@ -153,9 +153,10 @@ const StylePickerTrigger: FC<{
 const FavoritePromptPopover: FC<{
   lang: UiLanguage
   currentPrompt: string
+  pickDisabled?: boolean | undefined
   onSave(text: string): void
   onPick(text: string): void
-}> = ({ lang, currentPrompt, onSave, onPick }) => {
+}> = ({ lang, currentPrompt, pickDisabled = false, onSave, onPick }) => {
   const panel = useStudioPanel('top-end')
   const [prompts, setPrompts] = useState<FavoritePrompt[]>([])
   const [folders, setFolders] = useState<FavoriteFolder[]>([])
@@ -167,8 +168,10 @@ const FavoritePromptPopover: FC<{
     const load = () => {
       void Promise.all([getFavoritePrompts(), getFavoriteFolders()]).then(([nextPrompts, nextFolders]) => {
         if (!active) return
+        const promptFolders = nextFolders.filter(folder => folder.kind === 'prompt')
         setPrompts(nextPrompts)
-        setFolders(nextFolders.filter(folder => folder.kind === 'prompt'))
+        setFolders(promptFolders)
+        setActiveFolder(prev => (prev !== '' && !promptFolders.some(folder => folder.id === prev) ? '' : prev))
       })
     }
     load()
@@ -243,8 +246,10 @@ const FavoritePromptPopover: FC<{
                     <button
                       type="button"
                       className="dsh-ig-rf-fav-pick"
+                      disabled={pickDisabled}
                       title={item.text}
                       onClick={() => {
+                        if (pickDisabled) return
                         onPick(item.text)
                         panel.setOpen(false)
                       }}
@@ -312,6 +317,8 @@ export interface CanvasCapsuleProps {
   onSaveFavoritePrompt?: ((text: string) => void) | undefined
   /** One-shot prompt injected from favorite prompts or inspiration handoff. */
   externalPrompt?: { id: number; text: string } | undefined
+  /** Acknowledge that the one-shot external prompt was consumed so it is not replayed. */
+  onExternalPromptApplied?: ((id: number) => void) | undefined
 }
 
 export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
@@ -352,6 +359,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   onOpenInspiration,
   onSaveFavoritePrompt,
   externalPrompt,
+  onExternalPromptApplied,
 }) => {
   // Unsubmitted prompts belong to the composer, not to the graph or its undo history.
   const [mode, setMode] = useState<'image' | 'video'>('image')
@@ -366,13 +374,19 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
     promptRef.current?.focus({ preventScroll: true })
   }, [focusTrigger])
 
+  const isSelectedNodeBusy = node?.type === 'image'
+    ? (node.data.generating !== undefined && node.data.generating.error === undefined) || node.data.pending?.status === 'running'
+    : node?.type === 'video'
+      ? node.data.status === 'submitting' || node.data.status === 'processing' || node.data.status === 'downloading'
+      : false
+
   useEffect(() => {
     if (externalPrompt === undefined || appliedExternalPromptIdRef.current === externalPrompt.id) return
     appliedExternalPromptIdRef.current = externalPrompt.id
     if (node?.type === 'image') {
-      onUpdateImageNode(node.id, { prompt: externalPrompt.text })
+      if (!isSelectedNodeBusy) onUpdateImageNode(node.id, { prompt: externalPrompt.text })
     } else if (node?.type === 'video') {
-      onUpdateVideoNode(node.id, { prompt: externalPrompt.text })
+      if (!isSelectedNodeBusy) onUpdateVideoNode(node.id, { prompt: externalPrompt.text })
     } else if (node?.type === 'prompt') {
       onUpdatePromptNode(node.id, { prompt: externalPrompt.text })
     } else if (mode === 'video') {
@@ -380,8 +394,11 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
     } else {
       setImageDraft(prev => ({ ...prev, prompt: externalPrompt.text }))
     }
-    requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }))
-  }, [externalPrompt, mode, node, onUpdateImageNode, onUpdatePromptNode, onUpdateVideoNode])
+    onExternalPromptApplied?.(externalPrompt.id)
+    if (!isSelectedNodeBusy) {
+      requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }))
+    }
+  }, [externalPrompt, isSelectedNodeBusy, mode, node, onExternalPromptApplied, onUpdateImageNode, onUpdatePromptNode, onUpdateVideoNode])
 
   const zh = lang === 'zh'
   const [editor, setEditor] = useState<'story' | 'frames'>()
@@ -419,6 +436,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   const tasksLabel = pickLocaleText(lang, { zh: '任务中心', en: 'Tasks', fr: 'Tâches', ru: 'Задачи' })
   const inspirationLabel = pickLocaleText(lang, { zh: '找灵感', en: 'Ideas', fr: 'Idées', ru: 'Идеи' })
   const applyPickedPrompt = (text: string): void => {
+    if (isSelectedNodeBusy) return
     if (node?.type === 'image') onUpdateImageNode(node.id, { prompt: text })
     else if (node?.type === 'video') onUpdateVideoNode(node.id, { prompt: text })
     else if (node?.type === 'prompt') onUpdatePromptNode(node.id, { prompt: text })
@@ -426,7 +444,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
     else setImageDraft(prev => ({ ...prev, prompt: text }))
     requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }))
   }
-  const header = (tools?: ReactNode, currentPromptText?: string) => (
+  const header = (tools?: ReactNode, currentPromptText?: string, pickDisabled = false) => (
     <div className="dsh-ig-rf-composer-head">
       {node ? (
         <span className="dsh-ig-rf-composer-subject" title={title}>
@@ -453,6 +471,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
           <FavoritePromptPopover
             lang={lang}
             currentPrompt={currentPromptText ?? ''}
+            pickDisabled={pickDisabled}
             onSave={onSaveFavoritePrompt}
             onPick={applyPickedPrompt}
           />
@@ -584,7 +603,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
         {header(<ImageTools key={selected?.id ?? 'draft'} picker={picker} active={choice} choices={imageChoices}
           refs={refCount} base={options} output={output} seed={selected?.data.resultSeed} locked={locked}
           promptReady={hasPrompt} update={update} add={referenceInput.add}
-          compare={jobs => onCompare(selected?.id, promptValue, jobs)} />, promptValue)}
+          compare={jobs => onCompare(selected?.id, promptValue, jobs)} />, promptValue, isBusy)}
         {currentImages.length > 0 && <InputImages images={currentImages} zh={zh} locked={locked}
           update={inputImages => { referenceInput.clearError(); update({ inputImages }) }}/>}
         {referenceInput.busy && <small role="status">{zh ? '正在添加参考图…' : 'Adding references…'}</small>}
@@ -825,7 +844,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
           disabled={!activeChannel || isRunning} onClick={() => setEditor('frames')}><ImagePlus size={15}/><span>{zh ? '帧与参考图' : 'Frames'}</span></button>
         <button type="button" title={zh ? '分镜编排' : 'Storyboard'} aria-label={zh ? '分镜编排' : 'Storyboard'}
           disabled={!activeChannel || isRunning} onClick={() => setEditor('story')}><PanelsTopLeft size={15}/><span>{zh ? '分镜' : 'Storyboard'}</span></button>
-      </>, data.prompt)}
+      </>, data.prompt, isRunning)}
       {editor && activeChannel && videoInput && <CanvasStoryboard key={selected?.id ?? 'draft'} picker={picker}
         input={{ ...videoInput, prompt: data.prompt }} channel={activeChannel} initialBoard={editor === 'story'}
         planId={selected?.data.planId} reuse={data.reuseDraft} linked={linked}

@@ -314,6 +314,7 @@ interface MenuAnchor {
   bottom?: number
   top?: number
   opensDown: boolean
+  maxHeight: number
 }
 
 interface TipAnchor {
@@ -323,8 +324,8 @@ interface TipAnchor {
 }
 
 /**
- * Compute the fixed-position popover anchor right-aligned to the Dock so it
- * opens cleanly above the composer without colliding with viewport edges.
+ * Compute the fixed-position popover anchor right-aligned to the Dock, choosing
+ * whichever vertical side has more room and capping height to the available space.
  */
 function anchorOf(dock: HTMLElement | null): MenuAnchor | undefined {
   const rect = dock?.getBoundingClientRect()
@@ -333,10 +334,15 @@ function anchorOf(dock: HTMLElement | null): MenuAnchor | undefined {
   const origin = fixedOriginNear(host)
   const width = Math.min(MENU_WIDTH, Math.max(220, window.innerWidth - 24))
   const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12)) - origin.left
-  if (rect.top >= MENU_MAX_HEIGHT + 16) {
-    return { left, bottom: origin.bottom - rect.top + 8, opensDown: false }
+  const spaceAbove = Math.max(0, rect.top - 16)
+  const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 16)
+  const opensDown = spaceAbove < MENU_MAX_HEIGHT && spaceBelow > spaceAbove
+  const available = opensDown ? spaceBelow : spaceAbove
+  const maxHeight = available > 0 ? Math.min(MENU_MAX_HEIGHT, available) : MENU_MAX_HEIGHT
+  if (!opensDown) {
+    return { left, bottom: origin.bottom - rect.top + 8, opensDown: false, maxHeight }
   }
-  return { left, top: rect.bottom + 8 - origin.top, opensDown: true }
+  return { left, top: rect.bottom + 8 - origin.top, opensDown: true, maxHeight }
 }
 
 /** Compute the fixed-position anchor for the zero-layout-shift hover preview pill. */
@@ -851,7 +857,10 @@ export function ImageProviderPill(props: ProviderPillFace) {
               className="dsh-ig-pill-menu"
               role="dialog"
               aria-label={t('menuTitle')}
-              style={{ transformOrigin: menuStyle.opensDown ? 'top right' : 'bottom right' }}
+              style={{
+                transformOrigin: menuStyle.opensDown ? 'top right' : 'bottom right',
+                maxHeight: menuStyle.maxHeight,
+              }}
               initial={reduce ? false : { opacity: 0, y: menuStyle.opensDown ? -6 : 8, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, y: menuStyle.opensDown ? -4 : 4, scale: 0.98 }}

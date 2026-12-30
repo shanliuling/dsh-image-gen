@@ -40,6 +40,7 @@ export const CANVAS_CREATE_CSS = `
   flex:1;min-width:0;padding:6px 8px;border:0;background:transparent;color:var(--ig-ink);text-align:left;
   font:inherit;cursor:pointer;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
 }
+.dsh-ig-rf-fav-pick:disabled{opacity:.48;cursor:not-allowed}
 .dsh-ig-rf-fav-del{
   flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-right:3px;
   border:0;border-radius:6px;background:transparent;color:var(--ig-muted);opacity:0;cursor:pointer;

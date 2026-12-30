@@ -454,8 +454,10 @@ interface StudioCanvasProps {
   onSendToStudioEdit?: ((file: File) => void) | undefined
   onOpenInspiration?: (() => void) | undefined
   onSaveFavoritePrompt?: ((text: string) => void) | undefined
-  externalPrompt?: { id: number; text: string } | undefined
-  incomingFiles?: { id: number; files: readonly File[]; prompt?: string | undefined } | undefined
+  externalPrompt?: { id: number; text: string; workspaceId?: string | undefined } | undefined
+  onExternalPromptApplied?: ((id: number) => void) | undefined
+  incomingFiles?: { id: number; files: readonly File[]; prompt?: string | undefined; workspaceId?: string | undefined } | undefined
+  onIncomingFilesApplied?: ((id: number) => void) | undefined
   onOpenSettings?: (() => void) | undefined
   onToast?: ((message: string) => void) | undefined
 }
@@ -474,7 +476,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   onOpenInspiration,
   onSaveFavoritePrompt,
   externalPrompt,
+  onExternalPromptApplied,
   incomingFiles,
+  onIncomingFilesApplied,
   onOpenSettings,
   onToast,
 }) => {
@@ -4294,31 +4298,51 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   }
 
   const appliedIncomingFilesIdRef = useRef<number | null>(null)
+  const incomingLangRef = useRef(lang)
+  incomingLangRef.current = lang
+  const incomingToastRef = useRef(onToast)
+  incomingToastRef.current = onToast
+  const incomingAppliedRef = useRef(onIncomingFilesApplied)
+  incomingAppliedRef.current = onIncomingFilesApplied
+
   useEffect(() => {
     if (!canvasLoaded || !workspaceReady || incomingFiles === undefined) return
+    if (incomingFiles.workspaceId !== undefined && incomingFiles.workspaceId !== workspaceId) return
     if (appliedIncomingFilesIdRef.current === incomingFiles.id) return
-    appliedIncomingFilesIdRef.current = incomingFiles.id
     let cancelled = false
+    const handoffId = incomingFiles.id
+    const startGeneration = getTlLandingGeneration()
+    const startBucket = bucketKey
     void (async () => {
       try {
         const refs: ImageAttachmentRef[] = []
         for (const file of incomingFiles.files.slice(0, STUDIO_MAX_REFERENCES)) {
-          if (cancelled) return
+          if (cancelled || startGeneration !== getTlLandingGeneration() || activeBucketRef.current !== startBucket) return
           refs.push(await uploadImageFile(file))
         }
-        if (cancelled) return
+        if (cancelled || activeBucketRef.current !== startBucket) return
+        if (startGeneration !== getTlLandingGeneration()) {
+          // Canvas was explicitly cleared while uploading; discard this stale handoff.
+          appliedIncomingFilesIdRef.current = handoffId
+          incomingAppliedRef.current?.(handoffId)
+          return
+        }
+        appliedIncomingFilesIdRef.current = handoffId
         addImageAt(getViewportCenter(), {
           prompt: incomingFiles.prompt ?? '',
           ...(refs.length > 0 ? { inputImages: refs } : {}),
         })
+        incomingAppliedRef.current?.(handoffId)
       } catch (err) {
-        if (!cancelled) {
-          onToast?.(err instanceof Error ? err.message : pickLocaleText(lang, { zh: '参考图导入失败', en: 'Failed to import references' }))
+        if (!cancelled && startGeneration === getTlLandingGeneration() && activeBucketRef.current === startBucket) {
+          appliedIncomingFilesIdRef.current = handoffId
+          incomingAppliedRef.current?.(handoffId)
+          incomingToastRef.current?.(err instanceof Error ? err.message : pickLocaleText(incomingLangRef.current, { zh: '参考图导入失败', en: 'Failed to import references' }))
         }
       }
     })()
     return () => { cancelled = true }
-  }, [canvasLoaded, workspaceReady, incomingFiles, lang, onToast])
+  }, [bucketKey, canvasLoaded, incomingFiles, workspaceId, workspaceReady])
 
   useCanvasDraft(canvasLoaded && workspaceReady, (job) => {
     if (job.image) {
@@ -4982,7 +5006,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onOpenSettings={onOpenSettings}
           onOpenInspiration={onOpenInspiration}
           onSaveFavoritePrompt={onSaveFavoritePrompt}
-          externalPrompt={externalPrompt}
+          externalPrompt={externalPrompt !== undefined && (externalPrompt.workspaceId === undefined || externalPrompt.workspaceId === workspaceId) ? externalPrompt : undefined}
+          onExternalPromptApplied={onExternalPromptApplied}
         />
       )}
 

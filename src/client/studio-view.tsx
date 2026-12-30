@@ -329,8 +329,14 @@ export const StudioView: FC<{
   const picker = useStudioPanel('bottom-start')
   const workspacePicker = useStudioPanel('bottom-start')
   const canvasHandoffIdRef = useRef(0)
-  const [canvasExternalPrompt, setCanvasExternalPrompt] = useState<{ id: number; text: string } | undefined>(undefined)
-  const [canvasIncomingFiles, setCanvasIncomingFiles] = useState<{ id: number; files: readonly File[]; prompt?: string | undefined } | undefined>(undefined)
+  const [canvasExternalPrompt, setCanvasExternalPrompt] = useState<{ id: number; text: string; workspaceId?: string | undefined } | undefined>(undefined)
+  const [canvasIncomingFiles, setCanvasIncomingFiles] = useState<{ id: number; files: readonly File[]; prompt?: string | undefined; workspaceId?: string | undefined } | undefined>(undefined)
+  const clearCanvasExternalPrompt = useCallback((id: number) => {
+    setCanvasExternalPrompt(prev => (prev?.id === id ? undefined : prev))
+  }, [])
+  const clearCanvasIncomingFiles = useCallback((id: number) => {
+    setCanvasIncomingFiles(prev => (prev?.id === id ? undefined : prev))
+  }, [])
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -371,14 +377,14 @@ export const StudioView: FC<{
     if (isInfinite) {
       // When paired with incoming reference files, the reference effect carries the prompt together.
       if (initialReference !== undefined || (initialReferences !== undefined && initialReferences.length > 0)) return
-      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: initialPrompt })
+      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: initialPrompt, workspaceId: workspace?.workspaceId })
       onInitialPromptApplied?.()
       return
     }
     setMode('generate')
     setPrompt(initialPrompt)
     onInitialPromptApplied?.()
-  }, [initialPrompt, initialReference, initialReferences, isInfinite, onInitialPromptApplied])
+  }, [initialPrompt, initialReference, initialReferences, isInfinite, onInitialPromptApplied, workspace?.workspaceId])
 
   // Narrow-column auto-fold: the right-sidebar seat is far narrower than the
   // conversation-view tab, and the form + canvas need the width more than the
@@ -1073,7 +1079,7 @@ export const StudioView: FC<{
 
   const applyFavoritePrompt = (fav: FavoritePrompt) => {
     if (isInfinite) {
-      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: fav.text })
+      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: fav.text, workspaceId: workspace?.workspaceId })
       recent.setOpen(false)
       flash(t('favPromptApplied'))
       return
@@ -1138,7 +1144,7 @@ export const StudioView: FC<{
     if (initialReference === undefined || appliedReferenceRef.current === initialReference) return
     appliedReferenceRef.current = initialReference
     if (isInfinite) {
-      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: [initialReference], prompt: initialPrompt })
+      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: [initialReference], prompt: initialPrompt, workspaceId: workspace?.workspaceId })
       onInitialReferenceApplied?.()
       if (initialPrompt !== undefined) onInitialPromptApplied?.()
       return
@@ -1146,7 +1152,7 @@ export const StudioView: FC<{
     void addReferenceFiles([initialReference])
     setMode('edit')
     onInitialReferenceApplied?.()
-  }, [initialReference, initialPrompt, isInfinite, onInitialReferenceApplied, onInitialPromptApplied])
+  }, [initialReference, initialPrompt, isInfinite, onInitialReferenceApplied, onInitialPromptApplied, workspace?.workspaceId])
 
   // A handoff from a recipe is a complete reference set. Replace any
   // references restored from the previous Studio session before adding it,
@@ -1156,7 +1162,7 @@ export const StudioView: FC<{
     if (initialReferences === undefined || initialReferences.length === 0 || appliedReferencesRef.current === initialReferences) return
     appliedReferencesRef.current = initialReferences
     if (isInfinite) {
-      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: initialReferences, prompt: initialPrompt })
+      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: initialReferences, prompt: initialPrompt, workspaceId: workspace?.workspaceId })
       onInitialReferencesApplied?.()
       if (initialPrompt !== undefined) onInitialPromptApplied?.()
       return
@@ -1167,7 +1173,7 @@ export const StudioView: FC<{
     void addReferenceFiles(initialReferences)
     setMode('edit')
     onInitialReferencesApplied?.()
-  }, [initialReferences, initialPrompt, isInfinite, onInitialReferencesApplied, onInitialPromptApplied])
+  }, [initialReferences, initialPrompt, isInfinite, onInitialReferencesApplied, onInitialPromptApplied, workspace?.workspaceId])
 
   const removeReference = (id: string) => {
     const target = referencesRef.current.find(item => item.id === id)
@@ -2233,7 +2239,9 @@ export const StudioView: FC<{
               onOpenInspiration={onOpenInspiration}
               onSaveFavoritePrompt={text => { void handleFavoritePrompt(text) }}
               externalPrompt={canvasExternalPrompt}
+              onExternalPromptApplied={clearCanvasExternalPrompt}
               incomingFiles={canvasIncomingFiles}
+              onIncomingFilesApplied={clearCanvasIncomingFiles}
               onOpenSettings={onOpenSettings}
               onToast={flash}
             />

@@ -2112,7 +2112,8 @@ button.dsh-ig-rf-capsule-primary:enabled{color:var(--igx-invert)}
 @container ig-canvas (max-height:400px){
   .dsh-ig-rf-empty{display:none}
   .dsh-ig-rf-capsule{padding:8px;gap:4px}
-  .dsh-ig-rf-capsule-textarea{height:auto;min-height:32px;max-height:68px}
+  .dsh-ig-rf-capsule-textarea,
+  .dsh-ig-rf-capsule.is-prompt .dsh-ig-rf-capsule-textarea{height:auto;min-height:32px;max-height:68px}
 }
 @media(prefers-reduced-motion:reduce){
   .dsh-ig-rf-composer-mode::before{transition:none}
