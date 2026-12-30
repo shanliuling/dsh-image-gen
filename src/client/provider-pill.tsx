@@ -1032,8 +1032,8 @@ export const PROVIDER_PILL_STYLE = `
 .dsh-ig-dock-seg[data-active=true]{background:color-mix(in srgb,var(--igx-fg,#111827) 10%,transparent);color:var(--igx-fg,var(--dsw-alias-label-primary,#111827))}
 .dsh-ig-dock-sep{width:1px;height:13px;margin:0 2px;background:var(--igx-line,var(--dsw-alias-border-l2,#e5e7eb));flex:none}
 .dsh-ig-dock-studio{width:26px;padding:0}
-.dsh-ig-dock-studio[data-studio-open=true]{background:var(--igx-ink,var(--dsw-alias-label-primary,#111827));color:var(--igx-invert,var(--dsw-alias-bg-layer-3,#fff))}
-.dsh-ig-dock-studio[data-studio-open=true]:hover:not(:disabled){background:color-mix(in srgb,var(--igx-ink,#111827) 85%,var(--igx-invert,#fff));color:var(--igx-invert,var(--dsw-alias-bg-layer-3,#fff))}
+.dsh-ig-dock-studio[data-studio-open=true],button.dsh-ig-dock-studio[data-studio-open=true]:enabled{background:var(--igx-ink,var(--dsw-alias-label-primary,#111827));color:var(--igx-invert,var(--dsw-alias-bg-layer-3,#fff))}
+.dsh-ig-dock-studio[data-studio-open=true]:hover:not(:disabled),button.dsh-ig-dock-studio[data-studio-open=true]:hover:enabled{background:color-mix(in srgb,var(--igx-ink,#111827) 85%,var(--igx-invert,#fff));color:var(--igx-invert,var(--dsw-alias-bg-layer-3,#fff))}
 .dsh-ig-dock-studio-standalone{width:28px;height:28px;border:1px solid var(--igx-line,var(--dsw-alias-border-l2,#e5e7eb));background:var(--igx-float,var(--dsw-alias-bg-layer-3,#fff))}
 .dsh-ig-dock-dot{width:5.5px;height:5.5px}
 .dsh-ig-dock-tip-anchor{position:fixed;z-index:1001;pointer-events:none}

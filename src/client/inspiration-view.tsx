@@ -5,7 +5,7 @@ import { copyStudioText, StudioNoticePortal } from './studio-dialog.js'
 import { StudioViewer } from './studio-viewer.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FC } from 'react'
 import { readBrowse, saveBrowse } from './inspiration-browse.js'
-import { AlertTriangle, Check, Clipboard, ExternalLink, Frame, ImagePlus, LoaderCircle, Maximize2, Search, Shuffle, Sparkles, Star, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, Clipboard, ExternalLink, Frame, LoaderCircle, Maximize2, Search, Shuffle, Sparkles, Star, Trash2, X } from 'lucide-react'
 import { INSPIRATION_ROUTE } from '../shared.js'
 import { type InspirationCase, type InspirationCatalog } from '../inspiration.js'
 import { clearInspirationImageCache, evictInspirationImage, fetchInspirationImage } from './inspiration-image-cache.js'
@@ -162,13 +162,12 @@ export const InspirationView: FC<{
   home:HomeBridge
   locale?: LocaleService | undefined
   onUsePrompt(prompt: string): void
-  onUseReference?: ((file: File, prompt: string) => void) | undefined
   onSendToCanvas?: ((item: { id: string; title: string; prompt: string; file?: File | undefined; asStyleCard?: boolean | undefined }) => void) | undefined
   characterRecipe?: CharacterRecipeSelection | undefined
   onCharacterRecipeChange?(selection: CharacterRecipeSelection): void
   onUseCharacterRecipe?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
   onUseCharacterRecipeToSession?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
-}> = ({ workspace = '', sidebar = false, home, locale, onUsePrompt, onUseReference, onSendToCanvas, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe, onUseCharacterRecipeToSession }) => {
+}> = ({ workspace = '', sidebar = false, home, locale, onUsePrompt, onSendToCanvas, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe, onUseCharacterRecipeToSession }) => {
   const [initial] = useState(() => readBrowse(workspace, sidebar))
   const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
@@ -405,19 +404,6 @@ export const InspirationView: FC<{
       showToast('已添加风格参考，原有内容已保留')
     } catch {
       showToast('未能读取案例图片，请重试。', true)
-    } finally {
-      setReferenceBusy(false)
-    }
-  }
-  const useSelectedReference = async () => {
-    if (selected === null || source === null || onUseReference === undefined) return
-    setReferenceBusy(true)
-    try {
-      const blob = await fetchInspirationImage(source.id, selected.id, source.imageRevision ?? source.version)
-      const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png'
-      onUseReference(new File([blob], `inspiration-${selected.id}.${ext}`, { type: blob.type.startsWith('image/') ? blob.type : 'image/webp' }), selected.prompt)
-    } catch {
-      showToast(t('referenceFailed'), true)
     } finally {
       setReferenceBusy(false)
     }
@@ -934,12 +920,6 @@ export const InspirationView: FC<{
                 <div className="dsh-ig-inspiration-actions">
                   <button type="button" onClick={() => void copyPrompt()}>{copied ? <Check size={14} /> : <Clipboard size={14} />}{copied ? t('copied') : t('copy')}</button>
                   {selected.sourceUrl ?? selected.githubUrl ? <a className="dsh-ig-inspiration-source-link" href={selected.sourceUrl ?? selected.githubUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />{t('source')}</a> : <span /> }
-                  <button type="button" className="dsh-ig-inspiration-use is-secondary" onClick={() => onUsePrompt(selected.prompt)}><Sparkles size={14} />使用提示词 · 图片工作台</button>
-                  {onUseReference !== undefined ? (
-                    <button type="button" className="dsh-ig-inspiration-use is-secondary" disabled={referenceBusy} onClick={() => { void useSelectedReference() }}>
-                      <ImagePlus size={14} />{referenceBusy ? t('referenceLoading') : t('useReference')}
-                    </button>
-                  ) : null}
                   {onSendToCanvas !== undefined ? (
                     <button type="button" className="dsh-ig-inspiration-use is-secondary" disabled={referenceBusy} onClick={() => { void sendSelectedToCanvas() }}>
                       <Frame size={14} />{referenceBusy ? t('sendToCanvasLoading') : t('sendToCanvas')}

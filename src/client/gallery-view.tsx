@@ -480,13 +480,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     setActiveTab('canvas')
   }, [])
 
-  const useInspirationReference = useCallback((file: File, prompt: string) => {
-    setStudioDraft(prompt)
-    setStudioReference(file)
-    setStudioReferences(undefined)
-    setActiveTab('canvas')
-  }, [])
-
   const sendInspirationToCanvas = useCallback((item: { id: string; title: string; prompt: string; file?: File | undefined; asStyleCard?: boolean | undefined }) => {
     void (async () => {
       let imageDataUrl: string | undefined
@@ -1887,7 +1880,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           <InspirationView key={JSON.stringify([owner, inSidebar])} workspace={owner ?? ''} sidebar={!!inSidebar} home={home}
             locale={locale}
             onUsePrompt={useInspirationPrompt}
-            onUseReference={useInspirationReference}
             onSendToCanvas={sendInspirationToCanvas}
             characterRecipe={characterRecipe}
             onCharacterRecipeChange={setCharacterRecipe}

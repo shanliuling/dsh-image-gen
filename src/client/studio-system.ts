@@ -80,6 +80,7 @@ body .dsh-ig-gallery-page .sa-shelf .dsh-ig-studio-search-input:focus{border-col
  outline:2px solid var(--igx-blue);outline-offset:2px
 }
 :is(.dsh-ig-card,.dsh-ig-custom-card,.dsh-ig-workbench,.ig-plan-card,.dsh-ig-container,.dsh-ig-regenerate-dialog,.dsh-ig-gallery-page) :is(button,select,input,textarea){accent-color:var(--igx-ink);font-family:var(--igx-ui)}
+body :is(.dsh-ig-gallery-page,.dsh-ig-card,.dsh-ig-custom-card,.dsh-ig-workbench,.ig-plan-card,.dsh-ig-fav-dialog,.dsh-ig-regenerate-dialog,.ig-create-dialog) select option{background-color:var(--igx-panel);color:var(--igx-fg)}
 body :is(.dsh-ig-workbench,.ig-vs,.ig-plan-card,.dsh-ig-card,.dsh-ig-custom-card,.dsh-ig-fav-dialog,.dsh-ig-gallery-page){
  --ig-blue:var(--igx-fg);--ig-blue-line:color-mix(in srgb,var(--igx-fg) 34%,transparent);--ig-blue-soft:var(--igx-hover);--ig-fg-3:var(--igx-dim);--ig-line:var(--igx-line);--ig-soft:var(--igx-hover);--ig-fg:var(--igx-fg);--ig-fg-2:var(--igx-dim);--ig-muted:var(--igx-dim);
  --ig-bg:var(--igx-stage);--ig-bg-panel:var(--igx-panel);--ig-bg-thumb:var(--igx-stage);color:var(--igx-fg)
