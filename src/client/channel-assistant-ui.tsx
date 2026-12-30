@@ -162,6 +162,7 @@ function Review({ proposal, assistant, zh }: { proposal: Proposal; assistant: Ch
   const fields = (Object.keys(changes) as Parameter[]).filter(k => !task ||
     (task.allowed.includes(k) && task.values[k] !== changes[k]))
   const selected: ParameterChanges = Object.fromEntries(fields.filter(k => !skip.includes(k)).map(k => [k, changes[k]]))
+  const formatConflict = task?.hasFormatConflict(selected)
   return <section className="dsh-ig-ai-guide">
     <strong>{zh ? '建议修改' : 'Suggested settings'}{task && ' · ' + task.provider}</strong>
     {fields.map(k => <label key={k} className="dsh-ig-change">
@@ -169,13 +170,15 @@ function Review({ proposal, assistant, zh }: { proposal: Proposal; assistant: Ch
         onChange={e => setSkip(e.target.checked ? skip.filter(v => v !== k) : [...skip, k])} />
       {task ? changeSummary(k, task.values, changes, zh) : labels[k][zh ? 0 : 1] + ' ' + formatValue(changes[k], zh)}
     </label>)}
-    {task && fields.length > 0 && !status && <button type="button" className="dsh-ig-save" disabled={!Object.keys(selected).length}
+    {task && fields.length > 0 && !status && <button type="button" className="dsh-ig-save" disabled={formatConflict || !Object.keys(selected).length}
       onClick={() => setStatus(assistant.review(request, selected)
         ? (zh ? '已送回设置页' : 'Returned to settings')
         : (zh ? '无法打开设置，未应用。' : 'Unable to open settings. No changes applied.'))}>
       {zh ? '应用所选并返回设置' : 'Apply selected and open settings'}
     </button>}
     <span role="status">{status || (!task ? (zh ? '请求已结束，无法重复应用。' : 'Request closed.') :
+      formatConflict ? (zh ? '所选模型会自动选择编辑格式。请取消勾选「编辑格式」后再应用。'
+        : 'The selected model sets the edit format automatically. Uncheck “Edit format” to apply the model.') :
       !fields.length ? (zh ? '没有可应用的改动' : 'No applicable changes') : '')}</span>
   </section>
 }

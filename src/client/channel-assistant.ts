@@ -27,6 +27,7 @@ export interface ChannelTask {
   target: string
   /** Local staleness check only. Never sent to the model. */
   baseline: string
+  hasFormatConflict(changes: ParameterChanges): boolean
   allowed: readonly Parameter[]
   values: ParameterChanges
   failure?: string | undefined
@@ -47,13 +48,17 @@ export function taskForRow(mode: ChannelTask['mode'], provider: string, target: 
   if (mode === 'video' && provider === 'dashscope' && typeof fields.extraText === 'string') {
     try { extra = JSON.parse(fields.extraText || '{}') ?? {} } catch { /* Invalid JSON stays local. */ }
   }
-  const allowed = allowedParameters(mode, provider).filter(key => key !== 'editFormat' || automaticCompatFormat(fields) === 'multipart')
+  // Keep the endpoint and unfiltered model names local, including when previewing a new model.
+  const formatContext = { baseURL: fields.baseURL, model: fields.model, editModel: fields.editModel }
+  const hasFormatConflict = (changes: ParameterChanges) =>
+    changes.editFormat !== undefined && automaticCompatFormat({ ...formatContext, ...changes }) !== 'multipart'
+  const allowed = allowedParameters(mode, provider).filter(key => key !== 'editFormat' || automaticCompatFormat(formatContext) === 'multipart')
   for (const k of allowed) {
     const v = Object.hasOwn(fields, k) ? fields[k] : extra[k]
     if (validParameter(k, v)) values[k] = v as string | boolean | number
   }
-  const baseline = JSON.stringify([fields.baseURL, fields.keyRef, fields.model, fields.models, fields.excludedModels, fields.customProtocolText, fields.extraText, values])
-  return { mode, provider, target, values, allowed, baseline, failure }
+  const baseline = JSON.stringify([formatContext, fields.keyRef, fields.models, fields.excludedModels, fields.customProtocolText, fields.extraText, values])
+  return { mode, provider, target, values, allowed, baseline, hasFormatConflict, failure }
 }
 
 export function publicDoc(raw: string): string {
@@ -158,6 +163,7 @@ export function createChannelAssistant(get: (name: 'sessions' | 'uiWorkspace' | 
       const { allowed } = task
       if (!Object.keys(changes).every(key => allowed.includes(key as Parameter))) return false
       parseUpdate({ request, changes })
+      if (task.hasFormatConflict(changes)) return false
       returned = { task, changes }
       try {
         if (!navigate()) { returned = undefined; return false }

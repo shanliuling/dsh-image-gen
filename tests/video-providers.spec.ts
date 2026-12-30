@@ -321,6 +321,16 @@ describe('video frame requests', () => {
       { type: 'last_frame', url: lastUrl }], settings: { duration: 5 } })
   })
 
+  it.each(['doubao-seedance-2-0', 'doubao-seedance-2-5-260628', 'seedance-2.6'])('allows automatic duration for %s only without an explicit clip length', async model => {
+    const ark = await serve(() => ({ id: 'job' }))
+    const api = seedanceApi({ base: ark.url + '/api/v3', key })
+    const automatic = { prompt: input.prompt, model, extra: { duration: -1 } }
+    await api.submit(automatic, signal)
+    await expect(api.submit({ ...automatic, seconds: '5' }, signal)).rejects.toThrow('duration')
+    await expect(api.submit({ ...automatic, model: 'seedance-1.5' }, signal)).rejects.toThrow('duration')
+    expect(ark.seen.map(request => request.body.duration)).toEqual([-1])
+  })
+
   it.each(['doubao-seedance-2-5-260628', 'seedance-2.6'])('follows the first frame and rejects conflicting extras for %s', async model => {
     const ark = await serve(() => ({ id: 'job' }))
     const api = seedanceApi({ base: ark.url + '/api/v3', key })

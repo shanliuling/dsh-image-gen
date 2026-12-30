@@ -6,6 +6,7 @@ export type VideoFrameSupport = 'none' | 'first' | 'first-last'
 
 export interface VideoCapability {
   duration: { min: number; max: number; step: number }
+  automaticDuration?: boolean
   frames: VideoFrameSupport
   requiresFirstFrame?: boolean
   followFrameRatio?: boolean
@@ -32,9 +33,9 @@ const TABLE: readonly Entry[] = [
   { provider: 'google', match: /^(?:models\/)?gemini-omni-(?:1\.1-flash|1\.2-flash)(?:-preview)?$/,
     duration: { min: 3, max: 15, step: 1 }, frames: 'none', reference: true, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?2[-_.]?[56](?:[-_.]|$)/,
-    duration: { min: 4, max: 30, step: 1 }, frames: 'first-last', followFrameRatio: true, reference: false, imageTypes: JPEG_PNG_WEBP },
+    duration: { min: 4, max: 30, step: 1 }, automaticDuration: true, frames: 'first-last', followFrameRatio: true, reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?2[-_.]?0(?:[-_.]|$)/,
-    duration: { min: 4, max: 15, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+    duration: { min: 4, max: 15, step: 1 }, automaticDuration: true, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?1[-_.]?5(?:[-_.]|$)/,
     duration: { min: 4, max: 12, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?1[-_.]?0(?:[-_.]|$)/,
@@ -84,13 +85,16 @@ export function supportsVideoFrames(provider?: VideoProvider, model = '', custom
 /** An advanced duration must not override the selected clip or exceed the model's range. */
 export function checkVideoDuration(provider: VideoProvider, model: string, duration: unknown, seconds?: string): void {
   if (duration === undefined) return
-  const range = videoCapability(provider, model)?.duration
-  if (!range) return
+  const capability = videoCapability(provider, model)
+  if (!capability) return
+  const range = capability.duration
   const n = typeof duration === 'number' || typeof duration === 'string' ? Number(duration) : NaN
-  if (!Number.isInteger(n) || n < range.min || n > range.max || (n - range.min) % range.step !== 0) {
+  // Ark uses -1 to choose the length automatically. An explicit clip still takes precedence.
+  const automatic = capability.automaticDuration && n === -1
+  if (!automatic && (!Number.isInteger(n) || n < range.min || n > range.max || (n - range.min) % range.step !== 0)) {
     throw new Error('duration must be ' + range.min + '–' + range.max + ' seconds (step ' + range.step + ').')
   }
-  if (seconds && n !== Number(seconds)) throw new Error('Remove duration from advanced parameters or match the selected clip length.')
+  if (seconds && (automatic || n !== Number(seconds))) throw new Error('Remove duration from advanced parameters or match the selected clip length.')
 }
 
 export interface FrameSelection {

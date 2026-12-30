@@ -282,6 +282,27 @@ describe('test connection route', () => {
     await expect((await checkVideo('openai-compat:solo')).json()).resolves.toEqual({ ok: true })
   })
 
+  it('keeps video draft probes independent of saved and inherited credential conflicts', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    const keyRef = 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED'
+    await startServer({ key: 'saved-secret', config: () => ({ videoChannels: {
+      'openai-compat:default': { baseURL: 'https://a.example/v1', model: 'v', keyRef },
+      'openai-compat:other': { baseURL: 'https://b.example/v1', model: 'v', keyRef },
+    } }) })
+    const draft = { address: 'https://trial.example/v1', key: 'trial-secret' }
+    for (const sourceId of ['openai-compat:default', 'openai-compat:new']) {
+      const result = await draftRequest({ action: 'video', sourceId, draft })
+      expect(await result.json()).toEqual({ ok: true })
+      expect(request.mock.calls.at(-1)).toMatchObject(['https://trial.example/v1/models', {
+        headers: { authorization: 'Bearer trial-secret' },
+      }])
+    }
+    expect(await (await checkVideo('openai-compat:default')).json()).toMatchObject({
+      ok: false, message: expect.stringMatching(/shares credential slot/),
+    })
+    expect(probeCalls).toEqual([])
+  })
+
   it('does not attempt an upstream video request without a stored key', async () => {
     const request = stubProbeFetch(async () => Response.json({ data: [] }))
     await startServer({})

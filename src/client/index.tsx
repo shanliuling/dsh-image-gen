@@ -2563,10 +2563,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       } else {
         Object.assign(patch, changes)
         const image = row as ProviderRowState
-        if (changes.editFormat && automaticCompatFormat({ ...image, ...changes }) !== 'multipart') {
-          setSuggestion({ text: lang === 'zh' ? '所选模型的编辑格式由渠道自动决定。请只应用模型改动。' : 'This model sets the edit format automatically. Apply the model change alone.' })
-          return
-        }
         // Saving a new default also changes the available and excluded lists.
         // Include both in the undo snapshot and the subsequent edit guard.
         if (typeof changes.model === 'string') {

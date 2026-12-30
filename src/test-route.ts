@@ -389,8 +389,11 @@ export interface TestRouteDeps {
 async function probeVideoConnection(row: VideoRow, config: Config, deps: TestRouteDeps, draftKey?: string): Promise<ProbeResult> {
   const { provider, baseURL } = row
   if (!baseURL) return { ok: false, reason: 'error', message: 'Base URL is not configured' }
-  const conflict = videoCredentialConflicts(videoRows(config)).get(row.id)
-  if (conflict) return { ok: false, reason: 'error', message: videoCredentialConflictMessage(row.id, conflict) }
+  // A complete draft supplies its own key, even when a new relay borrows the default row.
+  if (draftKey === undefined) {
+    const conflict = videoCredentialConflicts(videoRows(config)).get(row.id)
+    if (conflict) return { ok: false, reason: 'error', message: videoCredentialConflictMessage(row.id, conflict) }
+  }
   // Checked before the credential is read, so a plaintext endpoint never receives it.
   if (provider !== 'comfyui') {
     try { assertSecureVideoEndpoint(baseURL) } catch (error) { return { ok: false, reason: 'error', message: (error as Error).message } }

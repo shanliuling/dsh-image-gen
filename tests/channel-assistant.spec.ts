@@ -1,7 +1,9 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { createChannelAssistant, instruction, publicDoc, taskForRow } from '../src/client/channel-assistant.js'
 import { parseUpdate } from '../src/channel-update.js'
-import { changeSummary, channelUpdateDefinition } from '../src/client/channel-assistant-ui.js'
+import { changeSummary, ChannelUpdateCard, channelUpdateDefinition } from '../src/client/channel-assistant-ui.js'
 
 const id = 'b8431052-0ce4-4506-aae7-d3c61b5f7533'
 const task = taskForRow('image', 'openai-compat', 'openai-compat:private', {
@@ -74,6 +76,29 @@ describe('DSH channel assistant', () => {
     expect(editable).toContain('editFormat')
     expect(editable).not.toContain('modelscopeAsync')
     expect(() => parseUpdate({ request: id, changes: { editFormat: 'modelscopeAsync' } })).toThrow()
+  })
+
+  it.each(['model', 'editModel'])('lets the user deselect a conflicting format and apply %s on the same card once', field => {
+    const { assistant, navigate } = harness()
+    const baseURL = 'https://token.sensenova.cn/v1'
+    const current = taskForRow('image', 'openai-compat', 'openai-compat', { baseURL, model: 'old', editFormat: 'multipart' })
+    const modelOnly = { [field]: 'sensenova-u1.5-lite' }
+    const changes = { ...modelOnly, editFormat: 'openrouterJson' }
+    expect(instruction('image', id, current)).not.toContain('sensenova.cn')
+    assistant.remember(id, current)
+    expect(assistant.review(id, changes)).toBe(false)
+    expect(navigate).not.toHaveBeenCalled()
+    expect(assistant.take()).toBeUndefined()
+    const html = renderToStaticMarkup(createElement(ChannelUpdateCard, {
+      assistant, node: { data: { seq: 1, request: id, changes } },
+    }))
+    expect(html).toMatch(/取消勾选|[Uu]ncheck/)
+    expect(html).toMatch(/<button[^>]*disabled/)
+    expect(html).not.toMatch(/<input[^>]*disabled/)
+    expect(assistant.review(id, modelOnly)).toBe(true)
+    expect(assistant.take()).toEqual({ task: current, changes: modelOnly })
+    expect(assistant.review(id, modelOnly)).toBe(false)
+    expect(navigate).toHaveBeenCalledTimes(1)
   })
 
   it('submits once to a new session in the active workspace, then accepts a selection only once', async () => {
