@@ -144,7 +144,7 @@ export const GALLERY_STYLE = `
 @container ig-canvas (min-width:780px) and (min-height:610px){
   [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-toolbar{top:50%;transform:translateY(-50%);left:18px;bottom:auto;flex-direction:column;overflow:visible}
 [data-room=canvas] .dsh-ig-rf-toolbar .dsh-ig-rf-toolbar-sep{width:21px;height:1px}
-[data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-capsule{bottom:21px;width:min(770px,calc(100% - 170px))}
+[data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-capsule{bottom:21px;width:min(840px,calc(100% - 170px))}
 }
 @container ig-canvas (max-width:1160px){
   .sa-camera{bottom:14px;right:14px}

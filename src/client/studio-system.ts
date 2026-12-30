@@ -164,6 +164,7 @@ body .dsh-ig-rf-canvas :is(.dsh-ig-rf-node-meta,.dsh-ig-rf-node-title){color:var
 body .dsh-ig-rf-canvas .dsh-ig-rf-node-spec{color:var(--igx-dim)}
 body .dsh-ig-gallery-page .dsh-ig-rf-canvas .dsh-ig-rf-capsule{background:var(--igx-panel);border-color:var(--igx-line);box-shadow:var(--igx-shadow)}
 body .dsh-ig-gallery-page .dsh-ig-rf-canvas .dsh-ig-rf-capsule:focus-within{border-color:var(--igx-blue);box-shadow:0 0 0 3px var(--igx-tint),var(--igx-shadow)}
+body .dsh-ig-gallery-page .dsh-ig-rf-canvas .dsh-ig-rf-capsule :is(.dsh-ig-rf-capsule-textarea,.dsh-ig-rf-capsule-title-input):focus-visible{outline:none}
 body .dsh-ig-card,body .dsh-ig-custom-card,body .ig-plan-card{background:var(--igx-bg);color:var(--igx-fg);border-color:var(--igx-line);border-radius:var(--igx-r)}
 body .dsh-ig-card :is(.dsh-ig-section,.dsh-ig-provider-row,.dsh-ig-provider-group,.dsh-ig-settings-summary,.dsh-ig-compat-channel-row,.dsh-ig-workflow-row,.dsh-ig-provider-body),body .dsh-ig-custom-card :is(.dsh-ig-custom-card-preview,.dsh-ig-custom-card-details){
  background:var(--igx-panel);border-color:var(--igx-line);border-radius:var(--igx-r)
