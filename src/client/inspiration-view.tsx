@@ -124,7 +124,9 @@ const COPY = {
     search: '搜索案例、Prompt、风格…', results: '找到 {count} 个案例', noResults: '没有匹配的素材，换个关键词或筛选条件试试。',
     selectHint: '选择一张素材，查看完整 Prompt 并带回工作台。', prompt: '完整 Prompt', copy: '复制 Prompt', copied: '已复制', use: '使用这个 Prompt', source: '查看原来源',
     useReference: '提示词 + 参考图', referenceLoading: '获取参考图中…', referenceFailed: '参考图获取失败，请重试',
-    sendToCanvas: '发到画布（风格卡 + 生图）', sendToCanvasLoading: '准备画布素材中…',
+    sendToCanvas: '发到画布做同款', sendToCanvasLoading: '准备画布素材中…',
+    useAsStyleRef: '设为风格参考 · 搭配主体 / 问 AI', useAsStyleRefLoading: '添加风格参考中…',
+    quickStyleRef: '风格参考',
     loading: '正在读取素材库…', loadFailed: '素材库读取失败，请稍后重试。', copyFailed: '复制失败', retry: '重新加载', imageFailed: '图片暂时无法读取', featured: '精选', updated: '素材已更新（{count} 条）', updateFailed: '更新失败，仍在使用当前内置素材。',
     allLoaded: '已展示全部 {count} 个案例', onlyFavorites: '仅看收藏', noFavorites: '暂无收藏的灵感案例，浏览时点击星标即可收藏。',
     favorite: '收藏', favorited: '已收藏', zoomHint: '点击放大查看', close: '关闭',
@@ -142,7 +144,9 @@ const COPY = {
     search: 'Search examples, prompts, styles…', results: '{count} examples', noResults: 'No matching examples. Try another keyword or filter.',
     selectHint: 'Choose an example to read its full prompt and use it in Studio.', prompt: 'Full prompt', copy: 'Copy prompt', copied: 'Copied', use: 'Use this prompt', source: 'View source',
     useReference: 'Prompt + reference', referenceLoading: 'Fetching image…', referenceFailed: 'Failed to load the reference image',
-    sendToCanvas: 'Send to canvas (Style + Draft)', sendToCanvasLoading: 'Preparing for canvas…',
+    sendToCanvas: 'Recreate in canvas', sendToCanvasLoading: 'Preparing for canvas…',
+    useAsStyleRef: 'Use as style ref · Combine / Ask AI', useAsStyleRefLoading: 'Adding style reference…',
+    quickStyleRef: 'Style ref',
     loading: 'Loading inspiration…', loadFailed: 'Could not load the inspiration library.', copyFailed: 'Failed to copy', retry: 'Retry', imageFailed: 'Image is temporarily unavailable', featured: 'Featured', updated: 'Updated ({count} examples)', updateFailed: 'Update failed. The current bundled library is still available.',
     allLoaded: 'All {count} examples displayed', onlyFavorites: 'Favorites only', noFavorites: 'No favorited examples yet. Click the star icon on any card to save.',
     favorite: 'Favorite', favorited: 'Favorited', zoomHint: 'Click to zoom in', close: 'Close',
@@ -914,15 +918,23 @@ export const InspirationView: FC<{
                   <span>{translateTag(selected.category, language)}</span>
                   {selected.styles.slice(0, 3).map(item => <span key={item}>{translateTag(item, language)}</span>)}
                 </div>
-                <button className="ig-home-remix" disabled={referenceBusy} onClick={()=>void remix(selected)}><Sparkles size={15}/>{referenceBusy?'准备中…':'做同款'}</button>
+                {onSendToCanvas !== undefined ? (
+                  <button type="button" className="ig-home-remix" disabled={referenceBusy} onClick={() => { void sendSelectedToCanvas() }}>
+                    <Frame size={15} />{referenceBusy ? t('sendToCanvasLoading') : t('sendToCanvas')}
+                  </button>
+                ) : (
+                  <button type="button" className="ig-home-remix" disabled={referenceBusy} onClick={() => void remix(selected)}>
+                    <Sparkles size={15} />{referenceBusy ? t('useAsStyleRefLoading') : t('useAsStyleRef')}
+                  </button>
+                )}
                 <div className="dsh-ig-inspiration-prompt-label"><span>{t('prompt')}</span><span>{selected.prompt.length}</span></div>
                 <p className="dsh-ig-inspiration-prompt">{selected.prompt}</p>
                 <div className="dsh-ig-inspiration-actions">
                   <button type="button" onClick={() => void copyPrompt()}>{copied ? <Check size={14} /> : <Clipboard size={14} />}{copied ? t('copied') : t('copy')}</button>
                   {selected.sourceUrl ?? selected.githubUrl ? <a className="dsh-ig-inspiration-source-link" href={selected.sourceUrl ?? selected.githubUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />{t('source')}</a> : <span /> }
                   {onSendToCanvas !== undefined ? (
-                    <button type="button" className="dsh-ig-inspiration-use is-secondary" disabled={referenceBusy} onClick={() => { void sendSelectedToCanvas() }}>
-                      <Frame size={14} />{referenceBusy ? t('sendToCanvasLoading') : t('sendToCanvas')}
+                    <button type="button" className="dsh-ig-inspiration-use is-secondary" disabled={referenceBusy} onClick={() => { void remix(selected) }}>
+                      <Sparkles size={14} />{referenceBusy ? t('useAsStyleRefLoading') : t('useAsStyleRef')}
                     </button>
                   ) : null}
                 </div>
@@ -936,10 +948,17 @@ export const InspirationView: FC<{
     {lightboxCase !== null && (
       <StudioViewer lang={language} title={lightboxCase.title} prompt={selected?.prompt ?? ''}
         close={() => setLightboxCase(null)} actions={selected && (
-          <button type="button" className="dsh-ig-lightbox-btn" disabled={referenceBusy}
-            onClick={() => { setLightboxCase(null); void remix(selected) }}>
-            <Sparkles size={15}/>{language === 'zh' ? '做同款' : 'Use this style'}
-          </button>
+          onSendToCanvas !== undefined ? (
+            <button type="button" className="dsh-ig-lightbox-btn" disabled={referenceBusy}
+              onClick={() => { setLightboxCase(null); void sendSelectedToCanvas() }}>
+              <Frame size={15} />{t('sendToCanvas')}
+            </button>
+          ) : (
+            <button type="button" className="dsh-ig-lightbox-btn" disabled={referenceBusy}
+              onClick={() => { setLightboxCase(null); void remix(selected) }}>
+              <Sparkles size={15} />{t('useAsStyleRef')}
+            </button>
+          )
         )}>
           <div className="dsh-ig-lightbox-img-wrap ig-viewer-art" onClick={e=>e.stopPropagation()}>
             <InspirationImage sourceId={lightboxCase.sourceId} caseId={lightboxCase.caseId} revision={lightboxCase.revision} alt={lightboxCase.alt} retryLabel={t('retry')} />
@@ -1140,7 +1159,7 @@ const InspirationCard: FC<{
 }> = ({ item, sourceId, sourceRevision, selected, isFavorited, language, featuredLabel, retryLabel, order, rearrange, onRemix, onSelect, onToggleFavorite }) => (
     <motion.div layout={order<24?"position":false} layoutDependency={rearrange} initial={order<20?{opacity:0,y:13}:false} animate={{opacity:1,y:0}} transition={{opacity:{duration:.26,delay:Math.min(order,10)*.018},y:{duration:.38,delay:Math.min(order,10)*.018,ease:[.22,.8,.21,1]},layout:{duration:.38,ease:[.24,.79,.23,1]}}} whileTap={{scale:.985}} role="button" tabIndex={0} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();onSelect()}}} className={`dsh-ig-inspiration-card ${selected ? 'is-selected' : ''}`} onClick={onSelect}>
     <div className="dsh-ig-inspiration-visual">
-      <button type="button" className="ig-idea-quick" onClick={e=>{e.stopPropagation();onRemix()}}>做同款 <ArrowUpRight size={14}/></button>
+      <button type="button" className="ig-idea-quick" onClick={e=>{e.stopPropagation();onRemix()}}>{language === 'zh' ? COPY.zh.quickStyleRef : COPY.en.quickStyleRef} <ArrowUpRight size={14}/></button>
       {item.featured && <span className="dsh-ig-inspiration-featured"><Sparkles size={10} />{featuredLabel}</span>}
       <button
         type="button"
