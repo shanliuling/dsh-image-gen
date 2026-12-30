@@ -17,7 +17,10 @@ let mounted: ReturnType<typeof root>
 afterEach(() => { act(() => mounted.unmount()); document.body.replaceChildren() })
 
 it.each(['append', 'limit', 'workspace', 'reset'])('reconciles a slow picker with concurrent edits (%s)', async scenario => {
-  const local = new File(['local'], 'local.png', { type: 'image/png' })
+  const file = (name: string) => new File([name], name + '.png', { type: 'image/png' })
+  const original = file('original')
+  const replacement = file('replacement')
+  const latest = scenario === 'limit' ? [replacement, file('b'), file('c'), file('d')] : [replacement]
   let resolve!: (file: File) => void
   vi.mocked(fetchAttachmentBlob).mockReturnValueOnce(new Promise(done => { resolve = done }))
   let current = emptyHome()
@@ -32,25 +35,27 @@ it.each(['append', 'limit', 'workspace', 'reset'])('reconciles a slow picker wit
   }
   mounted = root()
   act(() => mounted.render(createElement(Host, { workspace: 'a' })))
-  function upload(count: number) {
+  function upload(files: File[]) {
     const input = document.querySelector('input[type=file]')!
-    Object.defineProperty(input, 'files', { configurable: true, value: Array(count).fill(local) })
+    Object.defineProperty(input, 'files', { configurable: true, value: files })
     act(() => { input.dispatchEvent(new Event('change', { bubbles: true })) })
   }
-  upload(1)
+  upload([original])
   const click = (selector: string) => act(() => document.querySelector<HTMLButtonElement>(selector)!.click())
   click('.ig-home-pick button')
   click('button[title=hat]')
   click('[aria-label="关闭素材库"]')
   click('[title="移除图片"]')
-  upload(scenario === 'limit' ? 4 : 1)
+  upload(latest)
   if (scenario === 'workspace') act(() => mounted.render(createElement(Host, { workspace: 'b' })))
   if (scenario === 'reset') act(() => reset())
-  await act(async () => resolve(local))
+  await act(async () => resolve(file('hat')))
+  expect(current.files).not.toContain(original)
+  if (scenario !== 'reset') expect(current.files[0]).toBe(replacement)
   if (scenario === 'limit') {
-    expect(current.files).toHaveLength(4)
+    expect(current.files.map(f => f.name)).toEqual(latest.map(f => f.name))
     expect(document.body.textContent).toContain('最多添加四张')
   } else {
-    expect(current.files.map(f => f.name)).toEqual(scenario === 'append' ? ['local.png', 'hat.png'] : scenario === 'reset' ? [] : ['local.png'])
+    expect(current.files.map(f => f.name)).toEqual(scenario === 'append' ? ['replacement.png', 'hat.png'] : scenario === 'reset' ? [] : ['replacement.png'])
   }
 })

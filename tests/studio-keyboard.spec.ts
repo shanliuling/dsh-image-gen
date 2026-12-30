@@ -6,7 +6,7 @@ import { CanvasDialog } from '../src/client/canvas/canvas-dialog.js'
 import { Overlay } from '../src/client/studio-motion.js'
 import { StudioViewer } from '../src/client/studio-viewer.js'
 import { StudioToast } from '../src/client/studio-nav.js'
-import { copyStudioText, useStudioDialog } from '../src/client/studio-dialog.js'
+import { copyStudioText, StudioNoticePortal, useStudioDialog } from '../src/client/studio-dialog.js'
 import { GeneratedImagesCard } from '../src/client/image-result-view.js'
 import { VideoResultNode } from '../src/client/video-view.js'
 
@@ -98,6 +98,18 @@ it('moves parent notices between the page, viewer and top confirmation', () => {
     expect(region.textContent).toContain('notice')
     expect(region.parentElement).toBe(level === 2 ? find('#front') : level ? find('.ig-viewer') : document.body)
   }
+})
+
+it('keeps the inspiration page error visible during detail failure and restores its inline position on close', () => {
+  function Detail({ open }: { open: boolean }) {
+    return h('section', { id: 'ideas' },
+      open && h(Overlay, { label: 'detail', close: vi.fn(), children: h('button') }),
+      h(StudioNoticePortal, { inline: true, children: h('div', { role: 'status' }, 'style load failed') }))
+  }
+  act(() => root.render(h(Detail, { open: true })))
+  expect(find('dialog [role=status]').textContent).toBe('style load failed')
+  act(() => root.render(h(Detail, { open: false })))
+  expect(find('[role=status]').parentElement).toBe(find('#ideas'))
 })
 
 it.each([true, false])('selects prompt text inside the modal and cleans up after legacy copy (%s)', async ok => {
