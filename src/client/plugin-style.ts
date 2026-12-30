@@ -306,6 +306,8 @@ button.dsh-ig-video-parts:is(:hover,:focus-visible){background:var(--dsw-alias-b
 .dsh-ig-gallery-empty-title{font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary,inherit);margin-bottom:4px}
 .dsh-ig-gallery-empty-desc{font-size:13px;max-width:360px;line-height:1.5}
 
+dialog:is(.dsh-ig-lightbox-backdrop,.dsh-ig-modal-backdrop,.ig-home-overlay){width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;margin:0;border:0;color:inherit}
+dialog:is(.dsh-ig-lightbox-backdrop,.dsh-ig-modal-backdrop,.ig-home-overlay)::backdrop{background:transparent}
 /* Pure Centered Lightbox */
 .dsh-ig-lightbox-backdrop{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.88);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:0;box-sizing:border-box;cursor:zoom-out;animation:dsh-ig-fade .15s ease-out}
 .dsh-ig-lightbox-topbar{position:relative;width:100%;box-sizing:border-box;padding:16px 24px 4px;display:flex;flex-shrink:0;align-items:center;justify-content:space-between;z-index:10;pointer-events:none}

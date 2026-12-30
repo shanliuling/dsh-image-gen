@@ -122,6 +122,7 @@ function ImageCollectionCard({ results, locale, sessionId, openFile, failures = 
 }) {
   const [selected, setSelected] = useState(0)
   const [focus, setFocus] = useState(false)
+  const collectionRef = useRef<HTMLDivElement>(null)
   const [versions, setVersions] = useState<Record<string, ConversationImageRevision | undefined>>({})
   const displayed: ImageResultPresentation[] = results.map(r => {
     if (!isRasterResult(r)) return r
@@ -284,7 +285,9 @@ function ImageCollectionCard({ results, locale, sessionId, openFile, failures = 
       <button type="button" disabled={current === 0} onClick={() => move(current - 1)} aria-label={zh ? '上一张图片' : 'Previous image'}><ChevronLeft size={15}/></button>
       <span aria-live="polite">{position} / {slots.length}</span>
       <button type="button" disabled={current >= results.length - 1} onClick={() => move(current + 1)} aria-label={zh ? '下一张图片' : 'Next image'}><ChevronRight size={15}/></button>
-      {focused && <button className="ig-grid-back" type="button" onClick={() => { setFocus(false); if (selectedResult.svg || displayed[current]?.original?.mediaType === 'image/gif') {
+      {focused && <button className="ig-grid-back" type="button" onClick={event => {
+        if (event.detail === 0) collectionRef.current?.querySelector<HTMLButtonElement>('.ig-grid-tile[aria-pressed=true]')?.focus()
+        setFocus(false); if (selectedResult.svg || displayed[current]?.original?.mediaType === 'image/gif') {
         const first = displayed.findIndex(r => r.attachment && r.original?.mediaType !== 'image/gif')
         if (first >= 0) setSelected(first)
       } }} disabled={!pictures.length} aria-label={zh ? '组图' : 'Grid'}><Grid2X2 size={14}/></button>}
@@ -299,11 +302,10 @@ function ImageCollectionCard({ results, locale, sessionId, openFile, failures = 
     changed(id, revision) { setVersions(all => ({ ...all, [id]: revision })) },
   }
   const grid = <ChatGrid slots={slots} current={current} zh={zh} select={move} compact={focused}/>
-  return <div className="dsh-ig-image-collection ig-chat">
-    {!focused && grid}
+  return <div className="dsh-ig-image-collection ig-chat" ref={collectionRef}>
+    {grid}
     {results.map((result, index) => <ResultCard key={resultIdentity(result) + ':' + index} result={result} locale={locale}
       collection={collection} sessionId={sessionId} openFile={openFile} hidden={index !== current} />)}
-    {focused && grid}
     {selectedResult.svg && <div className="ig-chat-row">{navigation}{collection.downloadAll}</div>}
     {downloadStatus && <div className="ig-chat-note" role="status">{downloadStatus}</div>}
   </div>

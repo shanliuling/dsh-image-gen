@@ -262,6 +262,8 @@ export function Creation({
     setError('')
     return () => { selection.current++ }
   }, [home.workspace, session, d.identity])
+  // The opener loses focus while disabled during async preview rendering.
+  const proofButton = useRef<HTMLButtonElement>(null)
   const [proof, setProof] = useState('')
   useEffect(
     () => () => {
@@ -349,22 +351,12 @@ export function Creation({
   const list = items.filter((x) =>
     (x.prompt + ' ' + x.model + ' ' + (x.attachment.name || '')).toLowerCase().includes(q.toLowerCase()),
   )
-  useEffect(() => {
-    const end = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPanel('')
-        setProof('')
-      }
-    }
-    document.addEventListener('keydown', end)
-    return () => document.removeEventListener('keydown', end)
-  }, [])
   return (
     <>
       <AnimatePresence>
         {proof && (
-          <Overlay key="proof" close={() => setProof('')}>
-            <div className="ig-idea-proof" role="dialog" aria-label="本地排版预览" onClick={(e) => e.stopPropagation()}>
+          <Overlay returnFocus={proofButton} label="本地排版预览" key="proof" close={() => setProof('')}>
+            <div className="ig-idea-proof" onClick={(e) => e.stopPropagation()}>
               <button className="ig-home-x" aria-label="关闭预览" onClick={() => setProof('')}>
                 <X size={18} />
               </button>
@@ -585,7 +577,7 @@ export function Creation({
               </>
             )}
             {!ai && (
-              <button className="ig-idea-preview" disabled={busy} onClick={() => void viewProof()}>
+              <button ref={proofButton} className="ig-idea-preview" disabled={busy} onClick={() => void viewProof()}>
                 {video ? '预览分镜' : '预览构图'}
               </button>
             )}
@@ -604,11 +596,9 @@ export function Creation({
       </div>
       <AnimatePresence>
         {panel === 'library' && (
-          <Overlay key="library" close={() => setPanel('')}>
+          <Overlay label="从素材库选图" key="library" close={() => setPanel('')}>
             <section
               className="ig-home-library"
-              role="dialog"
-              aria-label="从素材库选图"
               onClick={(e) => e.stopPropagation()}
             >
               <header>

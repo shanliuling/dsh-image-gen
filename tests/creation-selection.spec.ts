@@ -8,6 +8,8 @@ import { fetchAttachmentBlob } from '../src/client/image-cache.js'
 
 vi.mock('../src/client/image-cache.js', () => ({ fetchAttachmentBlob: vi.fn() }))
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+HTMLDialogElement.prototype.showModal = function () { this.open = true }
+HTMLDialogElement.prototype.close = function () { this.open = false }
 URL.createObjectURL = () => 'blob:sample'
 URL.revokeObjectURL = () => {}
 const root = () => createRoot(document.body.appendChild(document.createElement('div')))

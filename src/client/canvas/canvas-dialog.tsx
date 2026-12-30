@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useStudioDialog } from '../studio-dialog.js'
+import { useRef, useState, type ReactNode } from 'react'
 import { ImagePlus, X } from 'lucide-react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { UiLanguage } from '../locale-language.js'
@@ -14,15 +15,9 @@ export interface MediaPicker {
 export function CanvasDialog({ label, onClose, children, variant, lang }: {
   label: string; onClose(): void; children: ReactNode; variant: string; lang: UiLanguage
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const dialog = ref.current!
-    dialog.showModal()
-    return () => { dialog.close() }
-  }, [])
-  return <dialog ref={ref} aria-label={label} className={'ig-create-dialog ig-create-' + variant}
-    onCancel={e => { e.preventDefault(); onClose() }}
-    onKeyDown={e => e.stopPropagation()}
+  const dialog = useStudioDialog(onClose)
+  return <dialog {...dialog} aria-label={label} className={'ig-create-dialog ig-create-' + variant}
+    onKeyDown={event => { event.stopPropagation(); dialog.onKeyDown(event) }}
     onPointerDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose() }}>
     <div className="ig-create-inner">
       <header className="ig-create-title"><strong>{label}</strong>

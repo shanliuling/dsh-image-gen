@@ -67,7 +67,7 @@ export const CHAT_MEDIA_STYLE = `
 .ig-grid-failed button,.ig-chat-grid .ig-grid-toggle{background:var(--chat-base);color:var(--chat-fg);font-size:12px}
 .ig-grid-failed button:hover,.ig-chat-grid .ig-grid-toggle:hover{background:var(--chat-tint);color:var(--chat-active)}
 .ig-chat-grid .ig-grid-toggle{grid-column:1/-1;justify-self:center}
-.ig-chat-grid.is-strip{display:flex;align-items:center;overflow:auto;scrollbar-width:thin;padding:5px;gap:9px}
+.ig-chat-grid.is-strip{order:1;display:flex;align-items:center;overflow:auto;scrollbar-width:thin;padding:5px;gap:9px}
 .ig-chat-grid.is-strip>:is(.ig-grid-tile,.ig-grid-failed){width:84px;min-height:0;flex:none;aspect-ratio:1.44;border-radius:8px}
 .ig-chat-grid.is-strip .ig-grid-failed{width:108px}
 .ig-chat-grid.is-strip .ig-grid-failed>svg,.ig-chat-grid.is-strip .ig-grid-failed>span:not(.ig-grid-index){display:none}

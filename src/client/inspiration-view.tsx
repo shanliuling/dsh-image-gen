@@ -404,14 +404,6 @@ export const InspirationView: FC<{
       setReferenceBusy(false)
     }
   }
-  useEffect(() => {
-    if (!selected || lightboxCase) return
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelected(null)
-    }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [lightboxCase, selected])
   const useSelectedReference = async () => {
     if (selected === null || source === null || onUseReference === undefined) return
     setReferenceBusy(true)
@@ -606,16 +598,6 @@ export const InspirationView: FC<{
     observer.observe(el)
     return () => observer.disconnect()
   }, [matchingCases.length, visibleCases.length])
-
-  // ESC 关闭大图预览
-  useEffect(() => {
-    if (lightboxCase === null) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxCase(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightboxCase])
 
   const refresh = async () => {
     if (refreshing) return
@@ -897,8 +879,8 @@ export const InspirationView: FC<{
             </>
           )}
         </div>
-        <AnimatePresence>{selected&&<Overlay key="detail" close={()=>setSelected(null)}>
-        <aside className="dsh-ig-inspiration-inspector" role="dialog" aria-label="灵感详情" onClick={e=>e.stopPropagation()}>
+        <AnimatePresence>{selected&&<Overlay label="灵感详情" key="detail" close={()=>setSelected(null)}>
+        <aside className="dsh-ig-inspiration-inspector" onClick={e=>e.stopPropagation()}>
         <button className="ig-home-x" aria-label="关闭详情" onClick={()=>setSelected(null)}><X size={17}/></button>
               <div
                 className="dsh-ig-inspiration-inspector-image"
