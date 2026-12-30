@@ -158,6 +158,10 @@ it('joins only the exact workspace asset, preserving explicit next-generation se
   expect(after[0]?.image).toMatchObject(before[0]!.image!)
   expect(after[0]?.image).toMatchObject({ ratio: '1:1', quality: '2K', generationTarget: 'openai-compat:east', imageSettings: { seed: '0' } })
   expect(canvasTasks([node as never], [], [item as never], 'other')[0]?.image?.quality).toBeUndefined()
+  for (const imageSettings of [undefined, { inheritSaved: false }, { inheritSaved: false, seed: '9' }]) {
+    const reset = structuredClone({ ...node, data: { ...node.data, imageSettings } })
+    expect(canvasTasks([reset as never], [], [item as never], 'ws')[0]?.image?.imageSettings).toEqual(imageSettings)
+  }
   const edited = { ...node, data: { ...node.data, ratio: '3:4', quality: '1K', generationTarget: 'openai-compat:west', imageSettings: { seed: '8' } } }
   expect(canvasTasks([edited as never], [], [item as never], 'ws')[0]?.image).toMatchObject({
     ratio: '3:4', quality: '1K', generationTarget: 'openai-compat:west', imageSettings: { seed: '8', resolution: item.resolution },

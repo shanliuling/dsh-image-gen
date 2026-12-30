@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  conversationImage,
   findReferenceImage,
   findReferenceImages,
   parseImageAttachmentRef,
@@ -28,6 +29,20 @@ function imageRef(id: string, mediaType: ImageAttachmentRef['mediaType'] = 'imag
 function messages(content: unknown[]): Message[] {
   return [{ role: 'assistant', content }] as unknown as Message[]
 }
+
+it('merges consistent optional fields across chat copies in either order and rejects conflicting copies', () => {
+  const full = { ...imageRef('cat'), originalDimensions: { width: 64, height: 48 } }
+  const { name, originalDimensions, ...minimal } = full
+  const chat = (...refs: ImageAttachmentRef[]) => refs.map(attachment => userMessage([{ type: 'image', attachment }]))
+  for (const history of [chat(minimal, full), chat(full, minimal), chat({ ...minimal, name }, { ...minimal, originalDimensions })]) {
+    expect(conversationImage(history, full)).toEqual(full)
+    expect(conversationImage(history, { attachmentId: full.attachmentId })).toEqual(full)
+    expect(() => conversationImage(history, { ...full, name: 'forged' })).toThrow(/ambiguous/)
+  }
+  for (const mismatch of [{ name: 'different' }, { originalDimensions: { width: 80, height: 48 } }]) {
+    expect(() => conversationImage(chat(minimal, full, { ...full, ...mismatch }), full)).toThrow(/ambiguous/)
+  }
+})
 
 function userMessage(content: unknown[]): Message {
   return { id: 'message-id', role: 'user', content, source: { kind: 'user' } } as unknown as Message

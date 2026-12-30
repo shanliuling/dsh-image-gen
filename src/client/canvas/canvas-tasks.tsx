@@ -48,12 +48,14 @@ export function canvasTasks(nodes: readonly CanvasNode[], tasks: readonly VideoS
       const item = d.galleryId && history.get(d.galleryId)
       const saved = item ? galleryDraft(item) : undefined
       const target = d.generationTarget ?? d.provider
+      const reset = d.imageSettings?.inheritSaved === false
+        || (Object.hasOwn(d, 'imageSettings') && d.imageSettings === undefined)
       const image: ImageDraft = {
         prompt: d.prompt ?? saved?.prompt, ratio: d.ratio ?? saved?.ratio, quality: d.quality ?? saved?.quality,
         batchCount: d.batchCount, inputImages: d.inputImages,
         generationTarget: item && (!target || target === item.provider) ? saved?.generationTarget : target,
         generationModel: d.generationModel ?? d.model ?? saved?.generationModel,
-        imageSettings: saved ? { ...saved.imageSettings, ...d.imageSettings } : d.imageSettings,
+        imageSettings: saved && !reset ? { ...saved.imageSettings, ...d.imageSettings } : d.imageSettings,
       }
       rows.push({
         id: node.id, nodeId: node.id, title: d.prompt || d.title || d.name || node.id,

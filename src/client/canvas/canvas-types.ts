@@ -59,6 +59,8 @@ export interface CanvasAgentRevision {
 }
 
 export interface CanvasImageSettings {
+  /** Persist resets through serialization and subsequent edits. */
+  inheritSaved?: false
   resolution?: string | undefined
   generationQuality?: string | undefined
   watermark?: StudioWatermark | undefined

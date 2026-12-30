@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { canvasImageResult } from '../src/client/canvas/canvas-image-job.js'
-import { getGalleryItems } from '../src/client/gallery-store.js'
+import { canvasImageResult, storeImageReceipt, unverifiedLocalBatch } from '../src/client/canvas/canvas-image-job.js'
+import { getGalleryItems, saveGalleryItem } from '../src/client/gallery-store.js'
 
-vi.mock('../src/client/gallery-store.js', () => ({ getGalleryItems: vi.fn(async () => []) }))
+vi.mock('../src/client/gallery-store.js', () => ({ getGalleryItems: vi.fn(async () => []), saveGalleryItem: vi.fn(async () => true) }))
 
 afterEach(() => {
   vi.mocked(getGalleryItems).mockReset().mockResolvedValue([])
+  vi.mocked(saveGalleryItem).mockClear()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -106,6 +107,44 @@ it('uncaches unknown results after four lost lookups and rechecks the original i
   expect(await canvasImageResult(id, () => true)).toMatchObject({ payload: { attachment: { attachmentId: 'cat' } } })
   expect(fetch.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['POST', 'GET', 'GET', 'GET', 'GET', 'GET'])
   expect(fetch.mock.calls.every(([, init]) => init.headers['x-canvas-job'] === id)).toBe(true)
+})
+
+it('stores a completed submission in its original workspace after losing the observer', async () => {
+  const id = '5'.repeat(32)
+  const items = ['cat', 'hat'].map(attachmentId => ({ attachment: { attachmentId } }))
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...items[0], items })))
+  const result = await canvasImageResult(id, () => false, '{}', 'original')
+  if (!result || !('payload' in result)) throw new Error('missing receipt')
+  await storeImageReceipt(id, result, { workspaceId: 'original', provider: 'google', model: 'test', prompt: 'cat' })
+  expect(vi.mocked(saveGalleryItem).mock.calls.map(([item]) => [item.workspaceId, item.id])).toEqual([
+    ['original', 'canvas-' + id + '-0'], ['original', 'canvas-' + id + '-1'],
+  ])
+})
+
+it('keeps a partial local batch recheckable until the actual server successes arrive', async () => {
+  vi.useFakeTimers()
+  const id = '6'.repeat(32)
+  const items = ['cat', 'hat'].map(attachmentId => ({ attachment: { attachmentId } }))
+  const first = 'canvas-' + id + '-0'
+  vi.mocked(getGalleryItems).mockResolvedValue([{ ...items[0], id: first, provider: 'google' } as never])
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ pending: true }))
+  for (let i = 0; i < 4; i++) fetch.mockRejectedValueOnce(new Error('offline'))
+  fetch.mockResolvedValueOnce(Response.json({ items, requestedCount: 4, failedCount: 2 }))
+  vi.stubGlobal('fetch', fetch)
+  const submission = canvasImageResult(id, () => true, '{}')
+  await vi.advanceTimersByTimeAsync(8000)
+  const local = await submission
+  if (!local || !('payload' in local)) throw new Error('missing local fallback')
+  expect(unverifiedLocalBatch(id, local.localIds, 4)).toBe(true)
+  expect(unverifiedLocalBatch(id, [first], 1)).toBe(false)
+  expect(unverifiedLocalBatch(id, ['canvas-' + id + '-1'], 1)).toBe(true)
+  await storeImageReceipt(id, local, { provider: 'google', model: 'test', prompt: 'cat' })
+  expect(saveGalleryItem).not.toHaveBeenCalled()
+  const full = await canvasImageResult(id, () => true)
+  if (!full || !('payload' in full)) throw new Error('missing full receipt')
+  expect(unverifiedLocalBatch(id, full.localIds, 4)).toBe(false)
+  expect(full.payload.items).toEqual(items)
+  expect(fetch.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['POST', 'GET', 'GET', 'GET', 'GET', 'GET'])
 })
 
 it('stops observing a deleted node, distinguishes expired receipts and definite rejections', async () => {

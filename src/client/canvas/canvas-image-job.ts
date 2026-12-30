@@ -1,14 +1,17 @@
 import { STUDIO_ROUTE, isStudioProvider, type StudioGenerateResponse } from '../../shared.js'
-import { getGalleryItems } from '../gallery-store.js'
+import { getGalleryItems, saveGalleryItem, type GalleryItem } from '../gallery-store.js'
 
 export function imageJobId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export type UnknownResult = 'missing' | 'unreachable' | 'attachment'
+export type UnknownResult = 'missing' | 'unreachable' | 'attachment' | 'partial'
 type Result = { payload: StudioGenerateResponse; localIds?: string[] } | { unknown: UnknownResult } | { error: string }
 
 export function imageJobNotice(reason: UnknownResult, zh: boolean) {
+  if (reason === 'partial') return zh
+    ? '已找回本地图片，批量结果尚未确认。请在任务中心重新查询，避免重复扣费。'
+    : 'Local images found. Check the original batch again in Tasks to avoid a second charge.'
   const detail = reason === 'missing'
     ? (zh ? '未找到回执，可能已过期或服务已重启。' : 'Receipt missing. It may have expired or the server restarted.')
     : reason === 'attachment'
@@ -29,10 +32,37 @@ export function canvasImageResult(id: string, current: () => boolean, body?: str
   const pending = requestImage(id, () => true, workspaceId, body)
   submissions.set(key, pending)
   void pending.then(result => {
-    if (!result || 'unknown' in result) submissions.delete(key)
+    if (!result || 'unknown' in result || ('localIds' in result && result.localIds)) submissions.delete(key)
     else setTimeout(() => submissions.delete(key), 60 * 60 * 1000)
   })
   return pending
+}
+
+type Receipt = Extract<Result, { payload: StudioGenerateResponse }>
+type GalleryContext = Pick<GalleryItem, 'workspaceId' | 'prompt' | 'provider' | 'channel' | 'model'
+  | 'aspectRatio' | 'imageSize' | 'resolution' | 'generationQuality' | 'watermark'>
+
+/** Store durable attachment references even if the initiating canvas closed during generation. */
+export async function storeImageReceipt(id: string, { payload, localIds }: Receipt, context: GalleryContext) {
+  const baseTs = payload.createdAt ?? Date.now()
+  const validItems = (payload.items?.length ? payload.items : [payload]).filter(item => item.attachment)
+  const entries = await Promise.all(validItems.map(async (item, idx) => {
+    const galleryId = localIds?.[idx] ?? `canvas-${id}-${idx}`
+    const createdAt = baseTs + idx
+    if (!localIds) {
+      await saveGalleryItem({
+        ...context, id: galleryId, createdAt, attachment: item.attachment,
+        seed: item.seed, original: item.original, output: item.output,
+      })
+    }
+    return { attachment: item.attachment, galleryId, createdAt, seed: item.seed }
+  }))
+  return { baseTs, validItems, entries }
+}
+
+/** Only a server receipt can confirm fewer successes than the requested upper bound. */
+export function unverifiedLocalBatch(id: string, localIds: string[] | undefined, count: number) {
+  return !!localIds && (localIds.length < count || localIds.some((key, i) => key !== `canvas-${id}-${i}`))
 }
 
 // Gallery writes finish independently. Even index zero says nothing about

@@ -484,7 +484,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
                 onChange={e => {
                   const next = imageChoices[Number(e.target.value)]
                   if (!next) return
-                  update({ generationTarget: next.target, generationModel: next.model, imageSettings: undefined })
+                  update({ generationTarget: next.target, generationModel: next.model, imageSettings: { inheritSaved: false } })
                 }}
                 aria-label={pickLocaleText(lang, { zh: '选择图片模型', en: 'Image model' })}
               >

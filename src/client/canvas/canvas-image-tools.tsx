@@ -138,7 +138,7 @@ export function ImageTools({ picker, choices, active, base, output, refs, seed, 
         </>}
         {output.issue && <div role="alert">{output.issue}</div>}
       </div>
-      <footer><button type="button" onClick={() => update({ imageSettings: undefined })}>{zh ? '恢复默认' : 'Reset'}</button>
+      <footer><button type="button" onClick={() => update({ imageSettings: { inheritSaved: false } })}>{zh ? '恢复默认' : 'Reset'}</button>
         <button type="button" className="is-primary" onClick={close}>{zh ? '完成' : 'Done'}</button></footer>
     </CanvasDialog>}
     {panel === 'compare' && <CanvasDialog lang={lang} label={compareLabel} variant="options" onClose={close}>

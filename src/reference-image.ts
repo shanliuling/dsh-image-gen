@@ -122,9 +122,20 @@ export function conversationImage(messages: readonly Message[], value: unknown):
   if (!input || typeof input.attachmentId !== 'string' || !input.attachmentId.trim()) throw new Error(missingChatImage)
   const id = input.attachmentId
   const matches = messages.flatMap(m => collectInBlocks(m.content)).filter(ref => attachmentIdsEqual(ref.attachmentId, id))
-  const ref = parseImageAttachmentRef(matches[0])
-  if (!ref || matches.some(other => other.width !== ref.width || other.height !== ref.height ||
-    other.mediaType !== ref.mediaType || other.bytes !== ref.bytes)) throw new Error(missingChatImage)
+  let ref: ImageAttachmentRef | undefined
+  for (const match of matches) {
+    const copy = parseImageAttachmentRef(match)
+    if (!copy) throw new Error(missingChatImage)
+    if (ref) {
+      const a = ref.originalDimensions, b = copy.originalDimensions
+      if (copy.width !== ref.width || copy.height !== ref.height || copy.mediaType !== ref.mediaType ||
+        copy.bytes !== ref.bytes || (copy.name !== undefined && ref.name !== undefined && copy.name !== ref.name) ||
+        (a && b && (a.width !== b.width || a.height !== b.height))) throw new Error(missingChatImage)
+    }
+    // Parsing omits absent optional fields. Keep the first trusted id for equivalent aliases.
+    ref = { ...copy, ...ref }
+  }
+  if (!ref) throw new Error(missingChatImage)
   for (const [key, field] of Object.entries(input)) {
     if (key === 'attachmentId') continue
     if (key === 'originalDimensions') {
