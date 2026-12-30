@@ -616,6 +616,7 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       model: { type: 'string', description: 'Optional video model override. With provider=comfyui, the name of an imported workflow.' },
       size: { type: 'string', description: 'Aspect ratio or dimensions, e.g. 9:16. Use the same value for clips that will be joined.' },
       seconds: { type: 'string', description: 'Duration per clip in seconds, e.g. 8. For shots this applies to EACH clip, not the total.' },
+      reference: { type: 'object', additionalProperties: true, description: 'Soft visual reference for a channel supporting reference images. Use the host attachment of the supplied conversation image. Do not combine with first_frame or last_frame.' },
       first_frame: { type: 'object', additionalProperties: true, description: 'Exact first frame: the host image attachment reference of an image already in this conversation. Never a file path or URL. Only for channels that take frames.' },
       last_frame: { type: 'object', additionalProperties: true, description: 'Exact last frame, with first_frame. Only a single clip can end on one.' },
       path: { type: 'string', description: 'Optional relative .mp4 export path inside the workspace.' },
@@ -630,10 +631,11 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       }
       const session = exec.agent?.session.header
       const workspace = session?.id && (await getDshWorkspacesFull(ctx)).find(ws => ws.sessionIds.includes(session.id))
-      const { first_frame: firstFrame, last_frame: lastFrame, ...rest } = args
+      const { first_frame: firstFrame, last_frame: lastFrame, reference, ...rest } = args
       const { task, run } = await prepareVideo(ctx, current(), owner, {
-        // Both are validated as host attachment references before anything is sent.
-        ...rest, ...(firstFrame !== undefined ? { firstFrame: firstFrame as unknown as VideoStudioInput['firstFrame'] } : {}),
+        // All image slots are validated by readVideoFrames before submitting.
+        ...rest, ...(reference !== undefined ? { reference: reference as unknown as VideoStudioInput['reference'] } : {}),
+        ...(firstFrame !== undefined ? { firstFrame: firstFrame as unknown as VideoStudioInput['firstFrame'] } : {}),
         ...(lastFrame !== undefined ? { lastFrame: lastFrame as unknown as VideoStudioInput['lastFrame'] } : {}),
         ...(workspace ? { workspaceId: workspace.workspaceId } : {}),
       })

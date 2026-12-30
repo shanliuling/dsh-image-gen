@@ -269,6 +269,27 @@ describe('video generation from a configured source', () => {
     expect('downloaded_bytes' in snapshot({ ...task, status: 'completed' })).toBe(false)
   })
 
+  it('validates a chat reference against the host before scheduling the video tool', async () => {
+    await credential('GEMINI_API_KEY', 'google-test-key-123')
+    const tools: ToolDefinition[] = []
+    const start = vi.fn(() => 'job-test')
+    const ref = { attachmentId: 'sha256:frame', bytes: 5, width: 32, height: 48, mediaType: 'image/jpeg' }
+    const readImage = vi.fn(async () => ({ ref, data: Buffer.from('frame') }))
+    const host = { ...ctx, effect() {}, get: (name: string) => name === 'jobs' ? { start } : undefined,
+      attachments: { ...ctx.attachments, readImage, imageLimits: { maxImageBytes: 1024 } },
+      tools: { register: (t: ToolDefinition) => tools.push(t) } } as unknown as Context
+    registerVideoTools(host, () => ({ googleVideoModel: 'gemini-omni-1.2-flash' }))
+    const tool = tools.find(t => t.name === 'generate_video')!
+    const exec = { agent: { id: 'session', session: { header: { id: 's-test', cwd: home } } }, callId: 'c', rootCallId: 'c', signal: new AbortController().signal } as never
+    const args = { provider: 'google', prompt: 'move', reference: ref }
+    await expect(tool.execute({ ...args, first_frame: ref }, exec)).rejects.toThrow(/cannot be combined/)
+    await expect(tool.execute({ ...args, reference: { path: 'camera.jpg' } }, exec)).rejects.toThrow(/Invalid video reference/)
+    expect(start).not.toHaveBeenCalled()
+    await expect(tool.execute(args, exec)).resolves.toMatchObject({ job_id: 'job-test' })
+    expect(readImage).toHaveBeenCalledOnce()
+    expect(start).toHaveBeenCalledOnce()
+  })
+
   function chat(relay: string) {
     const tools: ToolDefinition[] = []
     const waits: string[] = []

@@ -40,6 +40,7 @@ export function checkVideoFrames(input: FrameInput, provider: VideoProvider, mod
     shotFrames: slots?.some(slot => slot != null) ?? false, shotCount: input.shots?.length ?? 1,
   }, customProtocol)
   if (problem) throw new Error(problem)
+  if (input.reference !== undefined) input.reference = videoReference(input.reference, provider, model, customProtocol)
   if (input.firstFrame !== undefined) input.firstFrame = attachment(input.firstFrame, 'first frame', provider, model, customProtocol)
   if (input.lastFrame !== undefined) input.lastFrame = attachment(input.lastFrame, 'last frame', provider, model, customProtocol)
   if (slots) input.shotFrames = slots.map(slot => slot == null ? null : attachment(slot, 'first frame', provider, model, customProtocol))

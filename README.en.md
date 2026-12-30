@@ -83,7 +83,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
   <tr>
     <td width="50%" valign="top">
       <b>🖼️ Chat batch images &amp; video + 1500+ prompt recipes</b><br />
-      <sub>Turn one message into up to 10 cohesive images or direct text/image-to-video clips, or invoke 1500+ built-in styles and character recipes; failed shots retry automatically.</sub><br /><br />
+      <sub>Turn one message into up to 10 cohesive images or direct text/image-to-video clips, or invoke 1500+ built-in styles and character recipes. Retry individual failed images from their tiles.</sub><br /><br />
       <img src="docs/assets/readme/chat-batch.webp" alt="Chat batch images, video generation, and 1500+ inspiration recipes" width="100%" />
     </td>
     <td width="50%" valign="top">
@@ -155,6 +155,12 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 Turn this character into a waving animated GIF
 Open the canvas and lay out a 20-second ginger cat café opening film, 4 shots, warm Ghibli palette
 ```
+
+**Keep creating in chat**
+
+- On DSH versions with composer support, use the image icon to pick a model, aspect ratio, image count or video duration. These choices apply to the draft and leave saved defaults alone.
+- Select a tile and choose **Edit image** or **Make video**. When the model accepts both frames, pick another image from the set and swap their order. Reference-only models label the image as a visual reference.
+- **Retry** adds just the failed item to the draft. Review these drafts before sending. **Regenerate** calls the model directly after confirmation and lets you compare versions with a slider. Open **Actions and details** for the prompt and batch download.
 
 Want hands-on sliders or storyboards? Open **Gallery → Studio / Canvas** at the top of the chat.
 

@@ -874,6 +874,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         return {
           kind: 'dsh-image-gen-batch',
           images: value.images.map(image => imageOutput('Generated').presentationMeta({ prompt: image.prompt }, image)),
+          // Keep original positions without adding raw provider errors to the visible card.
+          ...(value.failures.length ? { failures: value.failures.map(({ index, prompt }) => ({ index, prompt })) } : {}),
         }
       },
     },

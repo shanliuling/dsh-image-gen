@@ -448,7 +448,10 @@ describe('DSH client compatibility', () => {
     const shortcut = () => harness.slotInjections.filter(injection => injection.name === 'conversation.input.right')
       .flatMap(injection => { injection.factory(); return harness.slotRegistrations.filter(({ options }) => options.id === 'image-studio') })
     expect(shortcut()).toHaveLength(0)
-    expect(harness.slotInjections.some(injection => injection.name === 'conversation.input.left')).toBe(false)
+    const left = harness.slotInjections.find(injection => injection.name === 'conversation.input.left')
+    left?.factory()
+    expect(harness.slotRegistrations.filter(({ options }) => options.name === 'conversation.input.left')
+      .map(({ options }) => options.id)).toEqual(['dsh-image-gen.create'])
 
     harness.ctx.provide('sidebarRight', { openTab: vi.fn(), close: vi.fn(), active: vi.fn() })
     await vi.waitFor(() => expect(shortcut().length).toBeGreaterThan(0))

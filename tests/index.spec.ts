@@ -999,7 +999,9 @@ describe('image tool registration', () => {
     const content = tool.output.render({ prompts }, value as never)
     expect(content.filter(block => block.type === 'image')).toEqual(images.map(image => ({ type: 'image', attachment: image.attachment })))
     const meta = tool.output.presentationMeta?.({ prompts }, value as never)
-    expect(meta).toMatchObject({ kind: 'dsh-image-gen-batch', images })
+    const failures = [{ index: 1, prompt: 'failed prompt' }]
+    expect(meta).toMatchObject({ kind: 'dsh-image-gen-batch', images, failures })
+    expect(JSON.stringify(meta)).not.toContain('quota')
 
     const definition = createImageResultDefinition()
     const native = { type: 'tool/result', seq: 10, data: { turn: 1, meta } }
@@ -1013,7 +1015,7 @@ describe('image tool registration', () => {
       const context = { key: `images:${identity!.id}`, id: identity!.id, matches: [match] }
       const state = definition.start(context, match, {})
       expect(definition.buildViewNode({ ...context, state })).toMatchObject({
-        anchorSeq: event.seq, location: { kind: 'session' }, data: { results: images },
+        anchorSeq: event.seq, location: { kind: 'session' }, data: { results: images, failures },
       })
     }
     expect(tool.presentResult?.({ prompts }, { meta } as never)).toMatchObject({

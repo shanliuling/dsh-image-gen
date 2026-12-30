@@ -1,3 +1,5 @@
+import { ChatLauncher } from './chat-create.js'
+import { CHAT_MEDIA_STYLE } from './chat-media-style.js'
 import { CREATION_STYLE } from './creation-style.js'
 import { GALLERY_STYLE } from './gallery-style.js'
 import { STUDIO_CHROME } from './studio-chrome.js'
@@ -322,6 +324,11 @@ export function apply(ctx: Context): void {
     ?? degradedScope<ImageSettings>()
   const locale = ctx.get('locale') as LocaleService | undefined
   const promotion = { enabled: false }
+  const chatFace = () => ({
+    locale,
+    draftOwner: ctx.get('conversation') as CharacterConversationFace | undefined,
+    openSettings: openPluginSettings,
+  })
   const selection = createCanvasSessionSelection()
   const useCharacterRecipeInSession = async (
     sessionId: string,
@@ -383,7 +390,7 @@ export function apply(ctx: Context): void {
     style.dataset.plugin = 'dsh-image-gen'
     style.textContent = `${PLUGIN_STYLE}\n${GIF_STYLE}\n${STUDIO_STYLE}\n${INSPIRATION_STYLE}\n${PROVIDER_PILL_STYLE}\n${RF_CSS}\n${CANVAS_THEME_CSS}`
     style.textContent += VIDEO_BOARD_STYLE + ASSISTANT_STYLE
-    style.textContent += '\n' + CREATION_STYLE + GALLERY_STYLE + STUDIO_SYSTEM + STUDIO_CHROME
+    style.textContent += '\n' + CREATION_STYLE + GALLERY_STYLE + STUDIO_SYSTEM + STUDIO_CHROME + CHAT_MEDIA_STYLE
     document.head.appendChild(style)
     return () => {
       style.remove()
@@ -417,7 +424,7 @@ export function apply(ctx: Context): void {
       ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
         name: 'conversation.chat.node',
         key: IMAGE_RESULT_NODE_KIND,
-        inject: () => ({ locale }),
+        inject: chatFace,
       }, PromotedImageResultNode))
       owner.effect(() => uiConversation.events.register(videoDefinition), 'dsh-image-gen: video result node')
       owner.effect(() => uiConversation.events.register(videoPlanDefinition), 'dsh-image-gen: video plan node')
@@ -480,6 +487,10 @@ export function apply(ctx: Context): void {
       inject: injectSettingsFace,
     }, ImageGenerationSettingsCard))
   }
+  ;(ctx.slots.inject as SlotInject)('conversation.input.left', () => register({
+    name: 'conversation.input.left', id: 'dsh-image-gen.create', order: 30, inject: chatFace,
+  }, ChatLauncher))
+
   // Composer shortcut (DSH slot 'conversation.input.right', rendered right
   // before the model select): an icon that opens or closes the right-sidebar
   // studio. Registered only when the host exposes `sidebarRight`, so older
@@ -552,17 +563,17 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('tool.call.toolview', () => register({
     name: 'tool.call.toolview',
     key: 'generate_image',
-    inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
+    inject: (): ImageCardFace => ({ ...chatFace(), promoted: promotion.enabled }),
   }, GeneratedImageCard))
   ctx.slots.inject('tool.call.toolview', () => register({
     name: 'tool.call.toolview',
     key: 'generate_images',
-    inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
+    inject: (): ImageCardFace => ({ ...chatFace(), promoted: promotion.enabled }),
   }, GeneratedImagesCard))
   ctx.slots.inject('tool.call.toolview', () => register({
     name: 'tool.call.toolview',
     key: 'edit_image',
-    inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
+    inject: (): ImageCardFace => ({ ...chatFace(), promoted: promotion.enabled }),
   }, GeneratedImageCard))
 
   for (const key of ['generate_video', 'video_result', 'merge_videos', 'plan_video']) {
