@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CanvasDialog } from '../src/client/canvas/canvas-dialog.js'
 import { Overlay } from '../src/client/studio-motion.js'
 import { StudioViewer } from '../src/client/studio-viewer.js'
-import { useStudioDialog } from '../src/client/studio-dialog.js'
+import { StudioToast } from '../src/client/studio-nav.js'
+import { copyStudioText, useStudioDialog } from '../src/client/studio-dialog.js'
 import { GeneratedImagesCard } from '../src/client/image-result-view.js'
 import { VideoResultNode } from '../src/client/video-view.js'
 
@@ -71,6 +72,51 @@ it('cycles both ways and returns focus after leaving an inspiration overlay', ()
   expect(close).toHaveBeenCalledOnce()
   act(() => root.render(null))
   expect(document.activeElement).toBe(opener)
+})
+
+it('hands off focus to the editor only when completion requests it during exit', () => {
+  const button = document.body.appendChild(document.createElement('button'))
+  const editor = document.body.appendChild(document.createElement('textarea'))
+  const target = { current: null as HTMLElement | null }
+  button.focus()
+  act(() => root.render(h(Overlay, { label: 'gallery', close: vi.fn(), returnFocus: target, children: h('button') })))
+  target.current = editor
+  act(() => root.render(null))
+  expect(document.activeElement).toBe(editor)
+})
+
+it('moves parent notices between the page, viewer and top confirmation', () => {
+  function Parent({ level }: { level: number }) {
+    const dialog = useStudioDialog(vi.fn(), level === 2)
+    return h('div', null, h(StudioToast, { message: 'notice' }),
+      level > 0 && h(StudioViewer, { lang: 'zh', prompt: 'cat', close: vi.fn(), children: null }),
+      level === 2 && h('dialog', { ...dialog, id: 'front' }, h('button')))
+  }
+  for (const level of [0, 1, 2, 1, 0]) {
+    act(() => root.render(h(Parent, { level })))
+    const region = find('[role=status]')
+    expect(region.textContent).toContain('notice')
+    expect(region.parentElement).toBe(level === 2 ? find('#front') : level ? find('.ig-viewer') : document.body)
+  }
+})
+
+it.each([true, false])('selects prompt text inside the modal and cleans up after legacy copy (%s)', async ok => {
+  act(() => root.render(h(Overlay, { label: 'copy', close: vi.fn(), children: h('button') })))
+  const original = document.activeElement
+  const copy = vi.fn(() => {
+    const field = find('dialog textarea') as HTMLTextAreaElement
+    expect(document.activeElement).toBe(field)
+    expect(field.value.substring(field.selectionStart, field.selectionEnd)).toBe('new prompt')
+    return ok
+  })
+  Object.defineProperty(document, 'execCommand', { value: copy, configurable: true })
+  try {
+    if (ok) await copyStudioText('new prompt')
+    else await expect(copyStudioText('new prompt')).rejects.toThrow('copy-failed')
+    expect(copy).toHaveBeenCalledWith('copy')
+    expect(document.activeElement).toBe(original)
+    expect(document.querySelector('textarea')).toBeNull()
+  } finally { Reflect.deleteProperty(document, 'execCommand') }
 })
 
 it('restores a preview opener even when it lost focus during async rendering', () => {

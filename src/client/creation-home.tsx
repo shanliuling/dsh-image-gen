@@ -263,6 +263,7 @@ export function Creation({
     return () => { selection.current++ }
   }, [home.workspace, session, d.identity])
   // The opener loses focus while disabled during async preview rendering.
+  const libraryFocus = useRef<HTMLElement | null>(null)
   const proofButton = useRef<HTMLButtonElement>(null)
   const [proof, setProof] = useState('')
   useEffect(
@@ -305,6 +306,7 @@ export function Creation({
       if (old.files.length + files.length > 4) return { ...old, fileLimit: true }
       return { ...old, files: [...old.files, ...files], fileLimit: false }
     })
+    libraryFocus.current = box.current
     setPanel('')
     box.current?.focus()
   }
@@ -460,6 +462,7 @@ export function Creation({
           <div className="ig-home-pick">
             <button
               onClick={() => {
+                libraryFocus.current = null
                 setPanel('library')
                 setQ('')
               }}
@@ -596,7 +599,7 @@ export function Creation({
       </div>
       <AnimatePresence>
         {panel === 'library' && (
-          <Overlay label="从素材库选图" key="library" close={() => setPanel('')}>
+          <Overlay returnFocus={libraryFocus} label="从素材库选图" key="library" close={() => setPanel('')}>
             <section
               className="ig-home-library"
               onClick={(e) => e.stopPropagation()}

@@ -1,4 +1,4 @@
-import { useStudioDialog } from './studio-dialog.js'
+import { copyStudioText, useStudioDialog } from './studio-dialog.js'
 import { useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Clapperboard, Copy, ImageIcon, PanelRight, PanelRightClose, X } from 'lucide-react'
 import { galleryT } from './gallery-i18n.js'
@@ -48,7 +48,7 @@ export function StudioViewer({
   const label = title || (video ? t('videos') : t('images'))
   async function copyPrompt() {
     try {
-      await navigator.clipboard.writeText(prompt)
+      await copyStudioText(prompt)
       notify(t('copiedPrompt'))
     } catch {
       notify(t('copyFailed'))
