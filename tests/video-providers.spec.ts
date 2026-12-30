@@ -321,16 +321,28 @@ describe('video frame requests', () => {
       { type: 'last_frame', url: lastUrl }], settings: { duration: 5 } })
   })
 
-  it('keeps the Wan ratio only for text and wan3.0', async () => {
+  it.each(['doubao-seedance-2-5-260628', 'seedance-2.6'])('follows the first frame and rejects conflicting extras for %s', async model => {
+    const ark = await serve(() => ({ id: 'job' }))
+    const api = seedanceApi({ base: ark.url + '/api/v3', key })
+    const framed = { ...input, model, firstFrame: first }
+    await api.submit({ ...input, model }, signal)
+    await api.submit(framed, signal)
+    await api.submit({ ...framed, lastFrame: last }, signal)
+    await expect(api.submit({ ...framed, extra: { ratio: '1:1' } }, signal)).rejects.toThrow('adaptive')
+    await expect(api.submit({ ...framed, extra: { duration: 99 } }, signal)).rejects.toThrow('duration')
+    expect(ark.seen.map(seen => seen.body.ratio)).toEqual(['16:9', 'adaptive', 'adaptive'])
+  })
+
+  it('requires a starting image for Wan 2.7 i2v and retains ratio for Wan 3.0', async () => {
     const dashscope = await serve(() => ({ output: { task_id: 't1', task_status: 'PENDING' } }))
     const api = wanApi({ base: dashscope.url + '/api/v1', key })
     const model = { ...input, model: 'wan2.7-i2v' }
-    await api.submit(model, signal)
+    await expect(api.submit(model, signal)).rejects.toThrow('first frame')
+    await expect(api.submit({ ...model, firstFrame: first, extra: { duration: 12 } }, signal)).rejects.toThrow('duration')
     await api.submit({ ...model, firstFrame: first }, signal)
     await api.submit({ ...model, firstFrame: first, lastFrame: last }, signal)
     await api.submit({ ...model, model: 'wan3.0-video', firstFrame: first }, signal)
     expect(dashscope.seen.map(seen => seen.body)).toEqual([
-      { model: 'wan2.7-i2v', input: { prompt: 'a cat' }, parameters: { ratio: '16:9', duration: 5 } },
       { model: 'wan2.7-i2v', input: { prompt: 'a cat', media: [{ type: 'first_frame', url: firstUrl }] }, parameters: { duration: 5 } },
       { model: 'wan2.7-i2v', input: { prompt: 'a cat', media: [{ type: 'first_frame', url: firstUrl }, { type: 'last_frame', url: lastUrl }] }, parameters: { duration: 5 } },
       { model: 'wan3.0-video', input: { prompt: 'a cat', media: [{ type: 'first_frame', url: firstUrl }] }, parameters: { ratio: '16:9', duration: 5 } },

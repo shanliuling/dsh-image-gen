@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement, ReactNode } from 'react'
 import { ImageGenerationSettingsCard } from '../src/client/index.js'
+import { createChannelAssistant } from '../src/client/channel-assistant.js'
 import { DEFAULT_OPENAI_MODEL } from '../src/shared.js'
 
 // Exercise rendered handlers without a DOM. Run host effects only on demand.
 const hooks = vi.hoisted(() => ({
   values: [] as unknown[], cursor: 0, scopeEffects: [] as Array<() => unknown>,
   snapshotEffects: [] as Array<() => unknown>,
+  autoEffect: undefined as undefined | (() => unknown),
+  assistantEffect: undefined as undefined | (() => unknown),
   credentialEffects: [] as Array<() => unknown>,
   refs: [] as Array<{ current: unknown }>, refCursor: 0,
 }))
@@ -23,6 +26,8 @@ vi.mock('react', async importOriginal => {
         hooks.scopeEffects.push(setup)
         return
       }
+      if (dependency && typeof dependency === 'object' && 'openai-compat' in dependency && 'google' in dependency) hooks.autoEffect = setup
+      if (dependency && typeof dependency === 'object' && 'take' in dependency) hooks.assistantEffect = setup
       const snapshot = dependency as { writable?: unknown; value?: unknown } | undefined
       if (snapshot !== null && typeof snapshot === 'object' && 'writable' in snapshot && 'value' in snapshot) hooks.snapshotEffects.push(setup)
     },
@@ -70,7 +75,9 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
   })
   /** Simulate an unsolicited host snapshot push (independent of a write resolving). */
   const hostSet = (field: string, value: unknown): void => { stored = { ...stored, [field]: value } }
+  const assistant = createChannelAssistant(() => undefined, { getSnapshot: () => ({}), subscribe: () => () => {} }, () => true)
   const props = {
+    assistant,
     scope: {
       getSnapshot: () => ({ writable: true, value: stored, ...state }),
       subscribe: vi.fn(), set: setSetting,
@@ -125,6 +132,19 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
     expandAdvanced: () => {
       const disclosure = elements(render()).find(element => element.props['data-advanced-disclosure'] !== undefined)!
       if (disclosure.props['aria-expanded'] !== true) disclosure.props.onClick()
+    },
+    applyAiModel: (model: string) => {
+      const id = '0e5621da-b93b-487b-b7d0-26d165b37b52'
+      const task = find(element => element.props.task?.target === provider).props.task
+      assistant.remember(id, task)
+      expect(assistant.review(id, { model })).toBe(true)
+      hooks.assistantEffect!()
+    },
+    undoAi: () => elements(render()).find(element => element.type === 'button' && text(element) === '撤销')?.props.onClick(),
+    runAutosave: () => {
+      hooks.autoEffect = undefined
+      render()
+      return (hooks.autoEffect as (() => unknown) | undefined)?.()
     },
     cardText: () => text(render()),
     settingInput: (label: string) => {
@@ -289,6 +309,18 @@ describe('settings card credential actions', () => {
     expect(form.setSetting).not.toHaveBeenCalledWith('provider', 'google')
   })
 
+  it('selects a named image relay and restores the former relay if switching providers fails', async () => {
+    const form = formHarness('zh', { provider: 'google', openaiCompatChannels: [
+      { id: 'studio', label: 'Studio', baseURL: 'https://studio.example/v1', model: 'm', keyRef: 'STUDIO' },
+    ] })
+    form.setSetting.mockImplementationOnce(async () => {}).mockRejectedValueOnce(new Error('switch failed'))
+    form.defaultSelect().props.onChange({ target: { value: 'openai-compat:studio' } })
+    await vi.waitFor(() => expect(form.cardText()).toContain('switch failed'))
+    expect(form.setSetting.mock.calls).toEqual([
+      ['openaiCompatActiveChannel', 'studio'], ['provider', 'openai-compat'], ['openaiCompatActiveChannel', 'default'],
+    ])
+  })
+
   it.each(['zh', 'en'])('saves and reopens the global cloud timeout in %s', async lang => {
     const form = formHarness(lang)
     const label = lang === 'zh' ? '云端生成超时（秒）' : 'Cloud generation timeout (seconds)'
@@ -321,6 +353,56 @@ describe('settings card credential actions', () => {
     form.settingInput(label).props.onBlur()
     expect(form.settingInput(label).props.value).toBe((cloudTimeoutMs ?? 150_000) / 1000)
     expect(form.setSetting).not.toHaveBeenCalled()
+  })
+
+  it('autosaves ordinary parameters only and leaves secrets and endpoint changes pending', async () => {
+    const form = formHarness('zh', { openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'm' })
+    await form.probeKeys('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY')
+    form.field('图生图模型', 'edit-model')
+    expect(form.runAutosave()).toBeTypeOf('function')
+    await vi.waitFor(() => expect(form.setSetting).toHaveBeenCalledWith('openaiCompatEditModel', 'edit-model'))
+    expect(form.setSetting).toHaveBeenCalledTimes(1)
+    form.typeKey('pending-key')
+    expect(form.runAutosave()).toBeUndefined()
+    form.typeKey('')
+    form.typeURL('https://other.example/v1')
+    expect(form.runAutosave()).toBeUndefined()
+    expect(form.setKey).not.toHaveBeenCalled()
+  })
+
+  it('keeps a failed autosave editable without repeatedly sending the rejected draft', async () => {
+    const form = formHarness()
+    await form.probeKeys('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY')
+    form.setSetting.mockRejectedValueOnce(new Error('save rejected'))
+    form.field('图生图模型', 'draft')
+    form.runAutosave()
+    await vi.waitFor(() => expect(form.rowText()).toContain('save rejected'))
+    expect(form.runAutosave()).toBeUndefined()
+    expect(form.settingInput('图生图模型').props.value).toBe('draft')
+    expect(form.setSetting).toHaveBeenCalledTimes(1)
+    expect(form.disabled('保存')).toBe(false)
+    form.field('图生图模型', 'retry')
+    form.runAutosave()
+    await vi.waitFor(() => expect(form.stored().openaiCompatEditModel).toBe('retry'))
+  })
+
+  it('undoes the AI default model together with its selectable and excluded lists after autosave', async () => {
+    const initial = { openaiCompatBaseURL: 'https://relay.example/v1', openaiCompatModel: 'old',
+      openaiCompatModels: ['old', 'keep'], openaiCompatExcludedModels: ['new'] }
+    const form = formHarness('zh', initial)
+    form.syncScope()
+    await form.probeKeys('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY')
+    form.applyAiModel('new')
+    form.runAutosave()
+    await vi.waitFor(() => expect(form.stored()).toMatchObject({
+      openaiCompatModel: 'new', openaiCompatModels: ['new', 'old', 'keep'], openaiCompatExcludedModels: [],
+    }))
+    form.syncScope()
+    expect(form.cardText()).toContain('撤销')
+    form.undoAi()
+    form.runAutosave()
+    await vi.waitFor(() => expect(form.stored()).toMatchObject(initial))
+    expect(form.setKey).not.toHaveBeenCalled()
   })
 
   it('keeps unsaved provider drafts when a proxy-only snapshot lands', () => {
@@ -450,20 +532,20 @@ describe('settings card credential actions', () => {
     await vi.waitFor(() => expect(form.rowText()).toContain('尺寸'))
     expect(form.setSetting).not.toHaveBeenCalled()
   })
-  it.each(['拉取模型', '测试连接'])('asks to save before %s without sending a request or storing the draft', async action => {
+  it.each(['拉取模型', '测试连接'])('uses the typed key for %s without storing the draft', async action => {
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async (): Promise<Record<string, unknown>> => ({ ok: false, reason: 'missing-key' }) }))
     vi.stubGlobal('fetch', fetch)
     const form = formHarness()
     form.typeKey('  sk-draft  ')
     form.click(action)
-    await vi.waitFor(() => expect(form.rowText()).toContain('请先保存 API Key'))
-    expect(fetch).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(String(fetch.mock.calls[0]![1].body)).draft).toEqual({ key: 'sk-draft', address: 'https://relay.example/v1' })
     expect(form.setKey).not.toHaveBeenCalled()
     expect(form.keyValue()).toBe('  sk-draft  ')
   })
 
-  it('also blocks probing a replacement key when a previous key was saved', async () => {
-    const fetch = vi.fn()
+  it('probes a replacement key without replacing the saved credential', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }))
     vi.stubGlobal('fetch', fetch)
     const form = formHarness('en')
     form.typeKey('sk-old')
@@ -471,8 +553,7 @@ describe('settings card credential actions', () => {
     await vi.waitFor(() => expect(form.keyValue()).toBe(''))
     form.typeKey('sk-replacement')
     form.click('Test connection')
-    expect(form.rowText()).toContain('Save the API key first')
-    expect(fetch).not.toHaveBeenCalled()
+    expect(JSON.parse(fetch.mock.calls[0]![1].body).draft.key).toBe('sk-replacement')
     expect(form.setKey).toHaveBeenCalledTimes(1)
   })
 
@@ -790,7 +871,7 @@ describe('settings card credential actions', () => {
     expect(form.disabled('拉取模型')).toBe(false)
   })
 
-  it('preserves the draft and earlier model error when saving fails', async () => {
+  it('preserves a failed key draft but clears the model error for the previous key', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ ok: false, reason: 'missing-key' }) })))
     const form = formHarness()
     form.click('拉取模型')
@@ -799,7 +880,7 @@ describe('settings card credential actions', () => {
     form.setSetting.mockRejectedValueOnce(new Error('Settings unavailable'))
     form.save()
     await vi.waitFor(() => expect(form.rowText()).toContain('Settings unavailable'))
-    expect(form.rowText()).toContain('Key 未配置')
+    expect(form.rowText()).not.toContain('Key 未配置')
     expect(form.keyValue()).toBe('sk-draft')
     expect(form.setKey).not.toHaveBeenCalled()
   })
@@ -918,7 +999,7 @@ describe('settings card compat channels', () => {
     const form = formHarness('zh')
     elements(form.builtInRow()).find(element => element.props.className === 'dsh-ig-provider-head')!.props.onClick()
     elements(form.builtInRow()).find(element => element.type === 'button' && text(element) === action)!.props.onClick()
-    await vi.waitFor(() => expect(text(form.builtInRow())).toContain('请先保存 API Key'))
+    await vi.waitFor(() => expect(text(form.builtInRow())).toContain('请先填写 API Key'))
     expect(fetch).not.toHaveBeenCalled()
   })
 })
@@ -981,6 +1062,19 @@ describe('settings card endpoint actions', () => {
     expect(form.unsetKey).not.toHaveBeenCalled()
   })
 
+  it('keeps a saved key and endpoint if validation fails while replacing them', async () => {
+    const form = formHarness()
+    await form.probeKeys('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY')
+    form.typeURL('https://replacement.example/v1')
+    form.typeKey('new-key')
+    form.field('自定义分辨率表', 'invalid')
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('JSON'))
+    expect(form.unsetKey).not.toHaveBeenCalled()
+    expect(form.setKey).not.toHaveBeenCalled()
+    expect(form.setSetting).not.toHaveBeenCalled()
+  })
+
   it('fails closed when the existing relay credential cannot be checked', async () => {
     const form = formHarness('zh')
     form.describeKeys.mockRejectedValueOnce(new Error('credential probe failed'))
@@ -1023,7 +1117,7 @@ describe('settings card endpoint actions', () => {
     const form = formHarness('zh', {})
     form.typeURL('https://relay.example/v1')
     form.click(action)
-    expect(form.rowText()).toContain('接口地址尚未保存，请先点击保存')
+    expect(form.rowText()).toContain('接口地址尚未保存。填入对应密钥')
     expect(fetch).not.toHaveBeenCalled()
     expect(form.setSetting).not.toHaveBeenCalled()
   })
@@ -1060,7 +1154,7 @@ describe('settings card endpoint actions', () => {
     form.save()
     await vi.waitFor(() => expect(form.rowText()).toContain('设置未能保存'))
     form.click('拉取模型')
-    expect(form.rowText()).toContain('接口地址尚未保存，请先点击保存')
+    expect(form.rowText()).toContain('接口地址尚未保存。填入对应密钥')
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -1078,7 +1172,7 @@ describe('settings card endpoint actions', () => {
     const form = formHarness('en', {}, 'openai')
     form.typeURL('https://relay.example/v1')
     form.click('Test connection')
-    expect(form.rowText()).toContain('The endpoint address has not been saved')
+    expect(form.rowText()).toContain('Enter a key for the new address')
     expect(fetch).not.toHaveBeenCalled()
     form.typeURL('  https://api.openai.com/v1  ')
     form.click('Test connection')
@@ -1294,7 +1388,7 @@ describe('settings card video sources', () => {
     expect(form.unsetKey).not.toHaveBeenCalled()
   })
 
-  it('tests only saved video endpoints and credentials, and explains reachability-only results', async () => {
+  it('tests a draft video endpoint only with its own key and explains reachability-only results', async () => {
     const request = vi.fn(async () => Response.json({ ok: true, reachableOnly: true }))
     vi.stubGlobal('fetch', request)
     const form = formHarness('zh', { videoChannels: { kling: { baseURL: 'https://video.example', model: 'kling' } } })
@@ -1305,8 +1399,11 @@ describe('settings card video sources', () => {
     expect(form.videoText('kling')).toContain('接口地址尚未保存')
     form.videoTypeKey('kling', 'draft-key')
     form.videoAction('kling', '测试连接')
-    expect(form.videoText('kling')).toContain('请先保存 API Key')
-    expect(request).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      body: JSON.stringify({ action: 'video', sourceId: 'kling', draft: { key: 'draft-key', address: 'https://other.example' } }),
+    }))
+    await vi.waitFor(() => expect(form.videoText('kling')).toContain('仅确认服务可达'))
+    expect(form.setKey).not.toHaveBeenCalled()
     form.videoSave('kling')
     await vi.waitFor(() => expect(form.videoText('kling')).toContain('已保存'))
     form.videoAction('kling', '测试连接')

@@ -1,6 +1,8 @@
 /** Values shared by the Host and browser Bundle faces. */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 
+export const UPDATE_KIND = 'dsh-channel-update'
+
 function pluginRoute(route: string): string {
   const path = 'plugins/dsh-image-gen/' + route
   return typeof document === 'undefined' ? '/' + path : new URL(path, document.baseURI).pathname

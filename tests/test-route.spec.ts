@@ -178,6 +178,41 @@ describe('test connection route', () => {
     if (running) await new Promise<void>(resolve => running.close(() => resolve()))
   })
 
+  const draftRequest = (body: unknown) => fetch(serverUrl, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+
+  it('uses only the supplied trial credential for an unsaved image or video channel', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [{ id: 'gpt-image-1' }] }))
+    await startServer({ key: 'saved-secret' })
+    const draft = { address: 'https://trial.example/v1', key: 'trial-secret' }
+    for (const fields of [{ provider: 'openai-compat', action: 'models', channel: 'new' }, { action: 'video', sourceId: 'openai-compat:new' }]) {
+      const result = await draftRequest({ ...fields, draft })
+      expect(await result.json()).toMatchObject({ ok: true })
+      expect(request.mock.calls.at(-1)?.[0]).toBe('https://trial.example/v1/models')
+      expect(JSON.stringify(request.mock.calls.at(-1)?.[1])).toContain('trial-secret')
+    }
+    expect(probeCalls).toEqual([])
+  })
+
+  it('rejects HTTP 200 error envelopes as failed model discovery', async () => {
+    stubProbeFetch(async () => Response.json({ error: 'invalid key', data: [] }))
+    await startServer({ key: 'stored' })
+    const result = await draftRequest({ provider: 'openai', action: 'models' })
+    expect(await result.json()).toEqual({ ok: false, reason: 'invalid-response' })
+  })
+
+  it('rejects partial drafts, URL secrets and remote plaintext before any provider call', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    await startServer({ key: 'saved-secret' })
+    for (const address of ['https://demo.example?key=secret', 'http://demo.example', 'https://user:pass@demo.example']) {
+      expect((await draftRequest({ provider: 'openai', draft: { address, key: 'draft' } })).status).toBe(400)
+    }
+    expect((await draftRequest({ provider: 'openai', draft: { address: 'https://example.org' } })).status).toBe(400)
+    expect(probeCalls).toEqual([])
+    expect(request).toHaveBeenCalledTimes(4)
+  })
+
   const checkVideo = async (sourceId: string) => fetch(serverUrl, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action: 'video', sourceId }),

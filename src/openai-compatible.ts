@@ -278,7 +278,12 @@ export async function editOpenAICompatibleImage(input: WithProviderTransport & {
     delete body.image
     delete body.image2
     delete body.image3
-    for (const [index, source] of input.sourceImages.entries()) body[index === 0 ? 'image' : `image${String(index + 1)}`] = toDataUrl(source)
+    const endpoint = new URL(input.baseURL)
+    if (endpoint.origin === 'https://api.siliconflow.cn' && endpoint.pathname.replace(/\/+$/, '') === '/v1' && !endpoint.search && !endpoint.hash) {
+      body.images = input.sourceImages.map(source => ({ url: toDataUrl(source) }))
+    } else {
+      for (const [index, source] of input.sourceImages.entries()) body[index === 0 ? 'image' : `image${String(index + 1)}`] = toDataUrl(source)
+    }
     const response = await guardedFetch('siliconflow image edit request', input.signal, () => (input.transport?.fetch ?? fetch)(imageEndpoint(input.baseURL, 'generations'), {
       method: 'POST', redirect: 'error', signal: input.signal,
       headers: { authorization: `Bearer ${input.apiKey}`, 'content-type': 'application/json' },
