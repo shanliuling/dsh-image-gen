@@ -1,6 +1,6 @@
 import { stageCreation, type HomeDraft, type CanvasRequest } from './creation-draft.js'
 import { motion, AnimatePresence, Pill, Overlay } from './studio-motion.js'
-import { useState, useRef, useEffect, useContext, createContext } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useContext, createContext } from 'react'
 import {
   Plus,
   Library,
@@ -256,6 +256,12 @@ export function Creation({
     [q, setQ] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  const selection = useRef(0)
+  useLayoutEffect(() => {
+    setBusy(false)
+    setError('')
+    return () => { selection.current++ }
+  }, [home.workspace, session, d.identity])
   const [proof, setProof] = useState('')
   useEffect(
     () => () => {
@@ -267,7 +273,7 @@ export function Creation({
     box = useRef<HTMLTextAreaElement>(null)
   const update = (patch: Partial<HomeDraft>) => {
     setError('')
-    setDraft((old) => ({ ...old, ...patch }))
+    setDraft(old => ({ ...old, fileLimit: false, ...patch }))
   }
   const ai = d.mode === 'ai' || d.mode === 'product',
     video = d.mode === 'video',
@@ -291,20 +297,26 @@ export function Creation({
       )
     )
       return setError('请选择小于 20 MB 的 PNG、JPG、WebP 或 GIF 图片。')
-    if (files.length + d.files.length > 4) return setError('最多添加四张图片，原图已保留。')
-    update({ files: [...d.files, ...files] })
+    setError('')
+    setDraft(old => {
+      if (old.identity !== d.identity) return old
+      if (old.files.length + files.length > 4) return { ...old, fileLimit: true }
+      return { ...old, files: [...old.files, ...files], fileLimit: false }
+    })
     setPanel('')
     box.current?.focus()
   }
   const pick = async (item: GalleryItem) => {
+    const ticket = ++selection.current
     setBusy(true)
     try {
       const b = await fetchAttachmentBlob(item.attachment)
+      if (ticket !== selection.current) return
       add([new File([b], item.attachment.name || '素材库图片.png', { type: b.type })])
     } catch {
-      setError('无法读取这张图片，请重新选择。')
+      if (ticket === selection.current) setError('无法读取这张图片，请重新选择。')
     } finally {
-      setBusy(false)
+      if (ticket === selection.current) setBusy(false)
     }
   }
   const viewProof = async () => {
@@ -416,7 +428,7 @@ export function Creation({
                 <Chip
                   key={f.name + ':' + f.lastModified + ':' + index}
                   file={f}
-                  remove={() => update({ files: d.files.filter((_, i) => i !== index) })}
+                  remove={() => setDraft(old => ({ ...old, fileLimit: false, files: old.files.filter((_, i) => i !== index) }))}
                 />
               ))}
               {d.style && (
@@ -490,9 +502,9 @@ export function Creation({
             </motion.div>
           )}
         </AnimatePresence>
-        {(error || (shop && !d.files.length) || (video && d.files.length > 1)) && (
+        {(error || d.fileLimit || (shop && !d.files.length) || (video && d.files.length > 1)) && (
           <div className="ig-home-error">
-            {error || (shop ? '请先添加一张商品图。' : '请保留一张首帧图，多余的图片不会自动删除。')}
+            {error || (d.fileLimit ? '最多添加四张图片，原图已保留。' : shop ? '请先添加一张商品图。' : '请保留一张首帧图，多余的图片不会自动删除。')}
           </div>
         )}
         {d.files[0]?.name === '米白夹克.png' && (

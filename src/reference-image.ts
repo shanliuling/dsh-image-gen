@@ -114,6 +114,29 @@ export async function resolveReferenceImages(input: {
   }))
 }
 
+const missingChatImage = 'Invalid video reference image or ambiguous attachment in this chat. Ask the user to select the picture in chat. Do not inspect files or run commands.'
+
+/** Resolve only from this session. Never repair contradictory metadata or accept a path. */
+export function conversationImage(messages: readonly Message[], value: unknown): ImageAttachmentRef {
+  const input = record(value)
+  if (!input || typeof input.attachmentId !== 'string' || !input.attachmentId.trim()) throw new Error(missingChatImage)
+  const id = input.attachmentId
+  const matches = messages.flatMap(m => collectInBlocks(m.content)).filter(ref => attachmentIdsEqual(ref.attachmentId, id))
+  const ref = parseImageAttachmentRef(matches[0])
+  if (!ref || matches.some(other => other.width !== ref.width || other.height !== ref.height ||
+    other.mediaType !== ref.mediaType || other.bytes !== ref.bytes)) throw new Error(missingChatImage)
+  for (const [key, field] of Object.entries(input)) {
+    if (key === 'attachmentId') continue
+    if (key === 'originalDimensions') {
+      const size = parseDimensions(field)
+      if (!size || size.width !== ref.originalDimensions?.width || size.height !== ref.originalDimensions.height) throw new Error(missingChatImage)
+    } else if (!['width', 'height', 'bytes', 'mediaType', 'name'].includes(key) || field !== ref[key as keyof ImageAttachmentRef]) {
+      throw new Error(missingChatImage)
+    }
+  }
+  return ref
+}
+
 /** Index only images visible in the active conversation. Repeated references keep their original slot. */
 export function conversationFrame(messages: readonly Message[], index: number): ImageAttachmentRef {
   const images = new Map<string, ImageAttachmentRef>()
@@ -124,7 +147,7 @@ export function conversationFrame(messages: readonly Message[], index: number): 
     }
   }
   const frame = [...images.values()][index === -1 ? images.size - 1 : index - 1]
-  if (Number.isInteger(index) && frame) return frame
+  if (Number.isInteger(index) && frame) return conversationImage(messages, { attachmentId: frame.attachmentId })
   throw new Error('Conversation image not found. Ask the user to select or attach the picture in chat. Do not inspect files or run commands. No video was submitted.')
 }
 

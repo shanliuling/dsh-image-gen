@@ -64,7 +64,7 @@ export function videoRole(channel: ChatChannel, image?: ImageAttachmentRef) {
   if (!image) return 'text'
   const known = videoCapability(channel.provider, channel.model)
   const support = channel.capabilities ?? known
-  if (!support || !(known?.imageTypes ?? ['image/jpeg', 'image/png', 'image/webp']).includes(image.mediaType)) return
+  if (!support || !(support.imageTypes ?? known?.imageTypes ?? ['image/jpeg', 'image/png', 'image/webp']).includes(image.mediaType)) return
   if (support.frames === 'first-last' || support.frames === 'first') return support.frames
   if (support.reference) return 'reference'
   return

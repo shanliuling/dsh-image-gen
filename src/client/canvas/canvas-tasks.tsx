@@ -8,9 +8,8 @@ import type { CanvasNode } from './canvas-types.js'
 import type { ImageDraft, VideoDraft } from './canvas-composer.js'
 import { draftFromInput } from './canvas-output.js'
 import { taskMessage, taskStatusCode } from './task-message.js'
-import { CanvasDialog } from './canvas-dialog.js'
-
 import { imageJobNotice, type UnknownResult } from './canvas-image-job.js'
+import { CanvasDialog } from './canvas-dialog.js'
 
 type State = 'unknown' | 'running' | 'failed' | 'completed'
 type Row = {
@@ -30,7 +29,15 @@ type Row = {
   resume?: boolean | undefined
 }
 
-export function canvasTasks(nodes: readonly CanvasNode[], tasks: readonly VideoStudioTask[]): Row[] {
+function galleryDraft(item: GalleryItem): ImageDraft {
+  return { prompt: item.prompt, generationModel: item.model, ratio: item.aspectRatio, quality: item.imageSize,
+    generationTarget: item.channel ? item.provider + ':' + item.channel : item.provider,
+    imageSettings: { resolution: item.resolution, generationQuality: item.generationQuality, watermark: item.watermark, seed: item.seed?.toString() } }
+}
+
+export function canvasTasks(nodes: readonly CanvasNode[], tasks: readonly VideoStudioTask[],
+  images: readonly GalleryItem[] = [], workspaceId?: string): Row[] {
+  const history = new Map(images.filter(item => item.workspaceId === workspaceId && item.provider !== 'import').map(item => [item.id, item]))
   const rows: Row[] = []
   const plans = new Map(tasks.filter(t => t.planId).map(t => [t.planId, t]))
   for (const node of nodes) {
@@ -38,15 +45,24 @@ export function canvasTasks(nodes: readonly CanvasNode[], tasks: readonly VideoS
       const d = node.data
       if (!d.generating && !d.pending && !d.versions?.length && !d.galleryId) continue
       const error = d.generating?.error ?? d.pending?.error
+      const item = d.galleryId && history.get(d.galleryId)
+      const saved = item ? galleryDraft(item) : undefined
+      const target = d.generationTarget ?? d.provider
+      const image: ImageDraft = {
+        prompt: d.prompt ?? saved?.prompt, ratio: d.ratio ?? saved?.ratio, quality: d.quality ?? saved?.quality,
+        batchCount: d.batchCount, inputImages: d.inputImages,
+        generationTarget: item && (!target || target === item.provider) ? saved?.generationTarget : target,
+        generationModel: d.generationModel ?? d.model ?? saved?.generationModel,
+        imageSettings: saved ? { ...saved.imageSettings, ...d.imageSettings } : d.imageSettings,
+      }
       rows.push({
         id: node.id, nodeId: node.id, title: d.prompt || d.title || d.name || node.id,
         unknown: d.generating?.unknown && d.generating.job ? { id: d.generating.job.id, reason: d.generating.unknown } : undefined,
         state: d.generating?.unknown ? 'unknown' : error ? 'failed' : d.generating || d.pending ? 'running' : 'completed', error,
-        detail: [d.generationModel ?? d.model, d.ratio, d.quality].filter(Boolean).join(' · '),
+        detail: [image.generationModel, image.ratio, image.quality].filter(Boolean).join(' · '),
         time: d.generating?.startedAt ?? d.pending?.startedAt ?? d.versions?.at(-1)?.createdAt ?? 0,
         thumb: d.src || (d.attachment && thumbUrlFor(d.attachment, 96)),
-        image: { prompt: d.prompt, ratio: d.ratio, quality: d.quality, batchCount: d.batchCount, generationTarget: d.generationTarget ?? d.provider,
-          generationModel: d.generationModel ?? d.model, imageSettings: d.imageSettings, inputImages: d.inputImages },
+        image,
       })
     }
     if (node.type === 'video' && node.data.status !== 'idle') {
@@ -63,6 +79,14 @@ export function canvasTasks(nodes: readonly CanvasNode[], tasks: readonly VideoS
           story: d.story, frames: d.frames },
       })
     }
+  }
+  const seen = new Set(nodes.flatMap(n => n.type === 'image' ? [n.data.galleryId] : []))
+  for (const item of history.values()) {
+    if (seen.has(item.id)) continue
+    rows.push({
+      id: 'image:' + item.id, state: 'completed', title: item.prompt, detail: item.model, time: item.createdAt,
+      thumb: thumbUrlFor(item.attachment, 96), image: galleryDraft(item),
+    })
   }
   return rows
 }
@@ -92,27 +116,16 @@ export function CanvasTasks({ lang, workspaceId, nodes, locate, checkImage, resu
   useEffect(() => {
     live.current = true
     const load = () => { void getGalleryItems().then(items => {
-      if (live.current) setImages(items.filter(item => item.workspaceId === workspaceId && item.provider !== 'import'))
+      if (live.current) setImages(items)
     }).catch(() => { if (live.current) setError(zh ? '无法读取图片记录' : 'Image history unavailable') }) }
     load()
     const stop = subscribeGallery(load)
     return () => { live.current = false; stop() }
   }, [workspaceId, zh])
   const tasks = library.tasks.filter(t => t.workspaceId === workspaceId)
-  const all = canvasTasks(nodes, tasks)
-  const seenImages = new Set(nodes.flatMap(n => n.type === 'image' ? [n.data.galleryId] : []))
+  const all = canvasTasks(nodes, tasks, images, workspaceId)
   const seenPlans = new Set(nodes.flatMap(n => n.type === 'video' ? [n.data.planId] : []))
   const seenVideos = new Set(nodes.flatMap(n => n.type === 'video' ? [n.data.asset?.id] : []))
-  for (const item of images) {
-    if (seenImages.has(item.id)) continue
-    all.push({
-      id: 'image:' + item.id, state: 'completed', title: item.prompt, detail: item.model, time: item.createdAt,
-      thumb: thumbUrlFor(item.attachment, 96),
-      image: { prompt: item.prompt, generationModel: item.model, ratio: item.aspectRatio, quality: item.imageSize,
-        generationTarget: item.channel ? item.provider + ':' + item.channel : item.provider,
-        imageSettings: { resolution: item.resolution, generationQuality: item.generationQuality, watermark: item.watermark, seed: item.seed?.toString() } },
-    })
-  }
   for (const entry of studioEntries(library.items.filter(v => v.workspaceId === workspaceId), tasks)) {
     const { asset, task } = entry
     if ((!asset && !task) || (task?.planId && seenPlans.has(task.planId)) || (asset && seenVideos.has(asset.id))) continue

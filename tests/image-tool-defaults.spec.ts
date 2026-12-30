@@ -279,6 +279,20 @@ describe('video prompt context', () => {
     return { text: contexts.find(entry => entry.name === 'dsh-image-gen:video')!.text, warn }
   }
 
+  it('describes exact, soft, text-only and unknown image support including named overrides', () => {
+    const wan = videoContext({ dashscopeVideoModel: 'wan3.0-video' }).text()
+    expect(wan).toContain('first_frame_index')
+    expect(wan).toContain('Never search code')
+    const omni = videoContext({ googleVideoModel: 'gemini-omni-1.2-flash' }).text()
+    expect(omni).toContain('soft reference')
+    expect(omni).not.toContain('first_frame_index')
+    expect(videoContext({ dashscopeVideoModel: 'wan2.7-t2v' }).text()).toContain('Text-to-video only')
+    expect(videoContext({ dashscopeVideoModel: 'unknown' }).text()).toContain('Image support is unknown')
+    const mixed = videoContext({ videoSource: 'google', googleVideoModel: 'gemini-omni-1.2-flash', dashscopeVideoModel: 'wan3.0-video' }).text()
+    expect(mixed).toContain('Selected: google')
+    expect(mixed).toContain('wan3.0-video: For an exact first frame')
+  })
+
   it('keeps the agent turn working when two video channels share a credential slot', () => {
     const { text } = videoContext({ saveToWorkspace: false, videoChannels: {
       'openai-compat:a': { model: 'one', baseURL: 'https://a.example/v1', keyRef: 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED' },

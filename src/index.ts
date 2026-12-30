@@ -55,6 +55,7 @@ import { CLOUD_CAPABILITIES } from './capabilities.js'
 import { resolveWebAdmission, withWebAdmission, type WebAdmission } from './web-route.js'
 import { registerImageDeliverables, type ImageDeliverableNote } from './deliverables.js'
 import { registerVideoTools } from './video-tools.js'
+import { videoCapability, videoImageGuidance } from './video-capabilities.js'
 import { selectVideoSource, videoKey, videoSources } from './video-sources.js'
 import { durationRange } from './video-plan.js'
 import { createVideoPlans, registerPlanTool } from './video-plans.js'
@@ -576,15 +577,21 @@ export function apply(ctx: Context, config: Config = {}): void {
     })
   })
   function videoToolContext(config: Config): string {
-    if (!videoSources(config).some(source => source.ready)) return ''
+    const sources = videoSources(config).filter(source => source.ready)
+    if (!sources.length) return ''
+    const instructions = sources.map(source => {
+      const capability = videoCapability(source.provider, source.model, source.customProtocol)
+      return `${source.id} / ${source.model}: ${videoImageGuidance(capability)}`
+    })
     let limits = 'Clip limits unknown. Follow model defaults for unspecified durations.'
     try {
       const source = selectVideoSource(config)
       const r = durationRange(source.provider, source.model)
+      instructions.unshift(`Selected: ${source.id} / ${source.model}.`)
       if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
     } catch { /* The tool will ask the user to choose the channel. */ }
     return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
-      + 'To animate a chat picture use generate_video first_frame_index (1 for the first distinct image in conversation order, -1 for the latest distinct image). Never search code, run commands or inspect files to obtain image metadata. If the picture is ambiguous or unavailable, ask the user to select it in chat. '
+      + instructions.join(' ') + ' If the user names a different model, use only that provider and model’s declared capabilities. For an unlisted model or unclear selection, ask before using images. Never search code, run commands, inspect files or guess image metadata. If the picture is ambiguous or unavailable, ask the user to select it in chat. '
       + (hasVideoPlanner
         ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
         : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')

@@ -1,3 +1,4 @@
+import { imageUrlFor } from '../src/shared.js'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -19,6 +20,7 @@ import type {
   CanvasVideoNode,
 } from '../src/client/canvas/canvas-types.js'
 import {
+  videoPreviewFrames,
   buildInitialFramesDraft,
   composeEffectivePrompt,
   findDownstreamVideoIds,
@@ -132,6 +134,19 @@ function mockRequest(method: string, url: string, body?: unknown, contentType = 
     result: () => ({ statusCode, body: raw ? JSON.parse(raw) as { error?: string } : undefined }),
   }
 }
+
+it('merges linked and picked video previews per slot and removes just the cleared slot', () => {
+  const firstFrame = { attachmentId: 'hat' } as ImageAttachmentRef
+  const lastFrame = { attachmentId: 'grass' } as ImageAttachmentRef
+  for (const firstSrc of ['connected-hat', undefined]) {
+    for (const lastSrc of ['connected-grass', undefined]) {
+      expect(videoPreviewFrames({ firstSrc, lastSrc }, { firstFrame, lastFrame })).toEqual({
+        firstSrc: firstSrc ?? imageUrlFor(firstFrame), lastSrc: lastSrc ?? imageUrlFor(lastFrame),
+      })
+    }
+  }
+  expect(videoPreviewFrames({}, { firstFrame }).lastSrc).toBeUndefined()
+})
 
 describe('canvas-video-workflow pure graph helpers', () => {
   it('sorts nodes in reading order with 120px row tolerance and id tie-break', () => {

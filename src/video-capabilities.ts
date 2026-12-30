@@ -71,6 +71,18 @@ export function videoCapability(provider?: VideoProvider, model = '', customProt
   return TABLE.find(entry => entry.provider === provider && entry.match.test(name))
 }
 
+/** Explain the selected contract without applying it to explicit overrides. */
+export function videoImageGuidance(capability?: VideoCapability): string {
+  const instructions = []
+  if (capability && capability.frames !== 'none') {
+    instructions.push('For an exact first frame use first_frame_index (1 for the first distinct chat image, -1 for the latest).')
+    if (capability.frames === 'first-last') instructions.push('A single clip can also take last_frame with the first frame.')
+  }
+  if (capability?.reference) instructions.push('Use reference with the chat attachmentId for a soft reference, never promise an exact frame or combine it with frame inputs.')
+  if (!instructions.length) instructions.push(capability ? 'Text-to-video only. Omit all image inputs.' : 'Image support is unknown. Do not assume it or send images.')
+  return instructions.join(' ')
+}
+
 export function supportsVideoReference(provider?: VideoProvider, model = '', customProtocol?: CustomVideoProtocol): boolean {
   return videoCapability(provider, model, customProtocol)?.reference === true
 }

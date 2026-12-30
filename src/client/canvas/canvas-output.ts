@@ -73,7 +73,18 @@ export function clipInput(draft: VideoDraft, channel: Channel, prompt: string, s
   }
 }
 
-export type FrameLinks = { firstFrame?: boolean; lastFrame?: boolean }
+export type FrameLinks = { firstFrame?: boolean; lastFrame?: boolean; mediaTypes?: (string | undefined)[] }
+
+export function videoImageIssue(input: VideoStudioInput, channel: Channel, zh: boolean, links: FrameLinks) {
+  const allowed = channel.capabilities?.imageTypes ?? videoCapability(channel.provider, channel.model)?.imageTypes
+  const types = [input.firstFrame, input.lastFrame, input.reference, ...input.shotFrames ?? []].map(ref => ref?.mediaType)
+  const unsupported = [...types, ...links.mediaTypes ?? []].find(type => type &&
+    (type === 'image/gif' || (allowed?.length && !allowed.includes(type))))
+  if (!unsupported) return ''
+  const name = (type: string) => type === 'image/webp' ? 'WebP' : type.replace(/^image\//, '').toUpperCase()
+  const formats = (allowed?.length ? allowed : ['image/png', 'image/jpeg', 'image/webp']).map(name).join(' / ')
+  return zh ? `当前模型不支持 ${name(unsupported)}，请改用 ${formats}` : `Unsupported ${name(unsupported)}. Use ${formats}`
+}
 
 export function frameConflict(input: VideoStudioInput, links: FrameLinks) {
   return !!((links.firstFrame && input.firstFrame) || (links.lastFrame && input.lastFrame)
@@ -86,9 +97,8 @@ export function videoIssue(input: VideoStudioInput, channel: Channel, zh: boolea
   const last = input.lastFrame || links.lastFrame
   const frames = first || input.shotFrames?.some(Boolean)
   if (frameConflict(input, links)) return zh ? '图片与画布连线冲突，请移除重复的图片或解除连线' : 'Remove duplicate images or detach the linked frames'
-  if ([input.firstFrame, input.lastFrame, input.reference, ...input.shotFrames ?? []].some(img => img?.mediaType === 'image/gif')) {
-    return zh ? '视频输入不支持 GIF，请改用 PNG、JPEG 或 WebP' : 'Use PNG, JPEG or WebP for video inputs'
-  }
+  const format = videoImageIssue(input, channel, zh, links)
+  if (format) return format
   if (last && (input.shots || !first || cap?.frames !== 'first-last')) {
     return zh ? '尾帧需要支持首尾帧的单镜头和一张首帧图' : 'A last frame requires one supported clip and a first frame'
   }

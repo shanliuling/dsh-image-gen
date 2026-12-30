@@ -4,7 +4,7 @@
  */
 import type { Edge } from '@xyflow/react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { VideoStudioInput } from '../../shared.js'
+import { imageUrlFor, type VideoStudioInput } from '../../shared.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import type {
   CanvasEdgeData,
@@ -126,6 +126,15 @@ export interface ResolvedUpstreamInputs {
   lastFrame?: BoundNodeRef<CanvasImageNode> | undefined
   referenceImages: BoundNodeRef<CanvasImageNode>[]
   combinedStylePrefix: string
+}
+
+/** Each linked slot takes precedence independently. Conflicts are still rejected on submit. */
+export function videoPreviewFrames(links: { firstSrc?: string | undefined; lastSrc?: string | undefined },
+  frames?: Pick<VideoStudioInput, 'firstFrame' | 'lastFrame'>) {
+  return {
+    firstSrc: links.firstSrc ?? (frames?.firstFrame && imageUrlFor(frames.firstFrame)),
+    lastSrc: links.lastSrc ?? (frames?.lastFrame && imageUrlFor(frames.lastFrame)),
+  }
 }
 
 /** Resolve all semantic upstream bindings (style cards, frames, reference images) for a node. */

@@ -51,7 +51,7 @@ import {
 import { ImageTools, InputImages, useReferenceInput } from './canvas-image-tools.js'
 import { CanvasStoryboard } from './canvas-storyboard.js'
 import type { MediaPicker } from './canvas-dialog.js'
-import { clipInput, imageOutput, reusableShots, videoIssue } from './canvas-output.js'
+import { clipInput, imageOutput, reusableShots, videoImageIssue, videoIssue } from './canvas-output.js'
 
 const IMAGE_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4'] as const
 
@@ -586,24 +586,27 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
 
   const videoInput = activeChannel && clipInput(data, activeChannel, composeEffectivePrompt(upstream.combinedStylePrefix, data.prompt), currentRatio, currentSeconds)
   const reused = videoInput && activeChannel ? reusableShots(data.reuseDraft, videoInput, activeChannel.model) : []
-  const linked = { firstFrame: !!upstream.firstFrame, lastFrame: !!upstream.lastFrame }
+  const styleRef = upstream.styleReferenceImages[0]?.node.data
+  const channelRefCapable = (activeChannel?.capabilities ?? videoCapability(activeChannel?.provider, activeChannel?.model))?.reference
+  const willSendStyleRef = !!styleRef && !data.frames?.reference && !data.frames?.firstFrame && !data.frames?.lastFrame
+    && !data.story?.shotFrames?.some(Boolean) && !upstream.firstFrame && !upstream.lastFrame && channelRefCapable
+  const mediaType = (src = '') => /^data:(image\/[^;,]+)/i.exec(src)?.[1]?.toLowerCase()
+  const linked = {
+    firstFrame: !!upstream.firstFrame, lastFrame: !!upstream.lastFrame,
+    mediaTypes: [upstream.firstFrame, upstream.lastFrame].map(link =>
+      link?.node.data.attachment?.mediaType ?? mediaType(link?.node.data.src)),
+  }
+  if (willSendStyleRef) linked.mediaTypes.push(styleRef.attachment?.mediaType ?? mediaType(styleRef.imageSrc))
   const shots = data.story?.shots.length ?? 0
   const total = data.story?.shotSeconds.reduce((a, b) => a + b, 0) ?? 0
-  const firstGif = upstream.firstFrame?.node.data.attachment?.mediaType === 'image/gif'
-    || upstream.firstFrame?.node.data.src.startsWith('data:image/gif') === true
-  const lastGif = upstream.lastFrame?.node.data.attachment?.mediaType === 'image/gif'
-    || upstream.lastFrame?.node.data.src.startsWith('data:image/gif') === true
-
-  let validationIssue = ''
-  if (firstGif || lastGif) {
-    validationIssue = pickLocaleText(lang, { zh: '首尾帧不支持 GIF，请改用 PNG/JPEG/WebP', en: 'GIF cannot be used as video frame' })
-  } else if (upstream.lastFrame && !upstream.firstFrame && !data.frames?.firstFrame) {
+  let validationIssue = videoInput && activeChannel ? videoImageIssue(videoInput, activeChannel, zh, linked) : ''
+  if (!validationIssue && upstream.lastFrame && !upstream.firstFrame && !data.frames?.firstFrame) {
     validationIssue = pickLocaleText(lang, { zh: '尾帧需要同时绑定首帧', en: 'Last frame requires a first frame' })
-  } else if (activeChannel && upstream.lastFrame && !channelSupportsFrames(activeChannel, 'last')) {
+  } else if (!validationIssue && activeChannel && upstream.lastFrame && !channelSupportsFrames(activeChannel, 'last')) {
     validationIssue = pickLocaleText(lang, { zh: '当前渠道不支持首尾帧，请切换渠道或移除尾帧', en: 'Channel does not support last frame' })
-  } else if (activeChannel && upstream.firstFrame && !channelSupportsFrames(activeChannel, 'first')) {
+  } else if (!validationIssue && activeChannel && upstream.firstFrame && !channelSupportsFrames(activeChannel, 'first')) {
     validationIssue = pickLocaleText(lang, { zh: '当前渠道不支持首帧图生视频，请切换渠道或移除首帧', en: 'Channel does not support first frame' })
-  } else if (videoChannels && !activeChannel?.configured) {
+  } else if (!validationIssue && videoChannels && !activeChannel?.configured) {
     validationIssue = pickLocaleText(lang, { zh: '请先在插件设置中配置视频生成渠道', en: 'Configure a video channel in settings first' })
   }
 
@@ -738,10 +741,6 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
 
       {(upstream.combinedStylePrefix.length > 0 || upstream.styleReferenceImages.length > 0) && (() => {
         const effectiveVideoPrompt = composeEffectivePrompt(upstream.combinedStylePrefix, data.prompt)
-        const channelRefCapable = activeChannel?.capabilities
-          ? activeChannel.capabilities.reference
-          : videoCapability(activeChannel?.provider, activeChannel?.model)?.reference === true
-        const willSendStyleRef = upstream.styleReferenceImages.length > 0 && !data.frames?.reference && !data.frames?.firstFrame && !data.story?.shotFrames?.some(Boolean) && !upstream.firstFrame && !upstream.lastFrame && channelRefCapable
         return (
           <div className="dsh-ig-rf-capsule-preview" title={effectiveVideoPrompt}>
             <span>{effectiveVideoPrompt}</span>

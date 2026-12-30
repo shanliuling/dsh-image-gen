@@ -2883,8 +2883,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
 
   const resolveVideoPreviewFrames = useCallback((nodeId: string): { firstSrc?: string | undefined; lastSrc?: string | undefined } => {
     const upstream = resolveUpstreamInputs(nodeId, nodesRef.current, edgesRef.current)
-    const firstSrc = upstream.firstFrame?.node.data.src || undefined
-    const lastSrc = upstream.lastFrame?.node.data.src || undefined
+    const preview = (node?: CanvasImageNode) => node?.data.src || (node?.data.attachment && thumbUrlFor(node.data.attachment, 320))
+    const firstSrc = preview(upstream.firstFrame?.node)
+    const lastSrc = preview(upstream.lastFrame?.node)
     return {
       ...(firstSrc !== undefined ? { firstSrc } : {}),
       ...(lastSrc !== undefined ? { lastSrc } : {}),
