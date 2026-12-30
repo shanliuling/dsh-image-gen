@@ -24,6 +24,9 @@ ${CANVAS_CREATE_CSS}
 }
 .is-infinite .dsh-ig-rf-canvas{min-height:0}
 .dsh-ig-rf-canvas .react-flow__attribution{display:none}
+/* Reuse the scaled viewport only during a pinch. Repaint at the final zoom for crisp text. */
+.dsh-ig-rf-canvas[data-pinching] .react-flow__viewport{will-change:transform}
+.dsh-ig-rf-canvas[data-pinching] .dsh-ig-rf-section-header{backdrop-filter:none}
 .dsh-ig-rf-canvas .react-flow__pane{cursor:default}
 .dsh-ig-rf-canvas[data-tool="hand"] .react-flow__pane{cursor:grab}
 .dsh-ig-rf-canvas[data-tool="hand"] .react-flow__pane.dragging{cursor:grabbing}
