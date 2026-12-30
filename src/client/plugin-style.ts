@@ -261,6 +261,8 @@ button.dsh-ig-video-parts:is(:hover,:focus-visible){background:var(--dsw-alias-b
   .dsh-ig-gallery-page .dsh-ig-lightbox-nav-next{right:3px}
 }
 .dsh-ig-gallery-page-body{flex:1;overflow-y:auto;padding:20px 24px}
+.ig-image-missing{display:flex;flex-direction:column;gap:5px;align-items:center;justify-content:center;width:100%;height:100%;color:var(--igx-dim,currentColor);font-size:12px;line-height:1.3;background:var(--igx-hover,rgba(127,127,127,.08))}
+.ig-image-missing u{color:var(--igx-fg,currentColor);text-underline-offset:2px}
 .dsh-ig-gallery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:18px}
 .dsh-ig-gallery-sentinel{grid-column:1/-1;height:1px;width:100%}
 .dsh-ig-gallery-card{background:var(--dsw-alias-bg-layer-2,#ffffff);border:1px solid var(--dsw-alias-border-l2,#e2e8f0);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;cursor:pointer;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease;content-visibility:auto;contain-intrinsic-size:auto 280px}

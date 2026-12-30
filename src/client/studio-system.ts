@@ -50,8 +50,18 @@ body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-quick-add{animation:none;ba
 @container ig-canvas (max-width:779px) or (max-height:609px){
  body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-toolbar{max-width:calc(100% - 218px);left:10px}
 }
-@container ig-canvas (max-width:530px){
- body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-toolbar{max-width:calc(100% - 166px)}
+@container ig-canvas (max-width:710px){
+ body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-toolbar{max-width:calc(100% - 148px);gap:1px;padding:4px}
+ body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-toolbar button{width:clamp(26px,calc((100cqw - 175px)/9),36px);height:32px;padding:0}
+ body [data-room=canvas] .dsh-ig-rf-canvas :is(.dsh-ig-rf-toolbar,.sa-camera) kbd,
+ body [data-room=canvas] .sa-camera .sa-zoom{display:none}
+ body [data-room=canvas] .sa-camera button:has(kbd){width:32px}
+ body [data-room=canvas] .sa-camera{right:10px;gap:0}
+}
+@container ig-canvas (max-width:408px){
+ body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-toolbar{flex-wrap:wrap;justify-content:center}
+ body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-capsule{bottom:94px}
+ body [data-room=canvas] .dsh-ig-rf-toolbar-sep{display:none}
 }
 @container ig-canvas (min-height:610px) and (min-width:780px) and (max-width:1200px){
  body [data-room=canvas] .dsh-ig-rf-canvas .dsh-ig-rf-capsule{bottom:70px}

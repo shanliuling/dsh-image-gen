@@ -102,7 +102,7 @@ import {
   type BatchRunProgress,
 } from './canvas-batch-runner.js'
 import { CanvasTasks } from './canvas-tasks.js'
-import { clipInput, draftFromInput, imageOutput, reusableShots, videoIssue } from './canvas-output.js'
+import { clipInput, draftFromInput, frameConflict, imageOutput, reusableShots, videoIssue } from './canvas-output.js'
 import { runComparisonJobs } from '../multi-model-compare.js'
 import { CanvasCapsule } from './canvas-capsule.js'
 import { activeVideoChannel, videoParameters, type ImageDraft, type ImageGenerationOptions, type VideoDraft } from './canvas-composer.js'
@@ -130,7 +130,7 @@ import {
   type CanvasNodeActions,
   type CanvasSectionStats,
 } from './canvas-nodes.js'
-import { revealCard } from './canvas-placement.js'
+import { canvasArea, fitCanvas, MIN_CANVAS_ZOOM, revealCard } from './canvas-placement.js'
 import { CanvasQuickAddMenu, type QuickAddAction } from './canvas-quick-add.js'
 import { applyCanvasMutationBatch, type DefaultVideoChannelHint } from './canvas-mutation-applier.js'
 import {
@@ -574,6 +574,51 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const drawStartRef = useRef<{ x: number; y: number } | null>(null)
   const erasingRef = useRef(false)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const fittingAll = useRef(false)
+  const fitContent = useCallback(({ nodes: targets, duration, maxZoom = 1.25 }: {
+    nodes?: { id: string }[]; duration: number; maxZoom?: number
+  }) => {
+    const canvas = wrapperRef.current
+    if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return
+    const ids = targets && new Set(targets.map(item => item.id))
+    const visible = reactFlow.getNodes().filter(n => !n.hidden && (!ids || ids.has(n.id)))
+    if (!visible.length) return
+    const area = canvasArea(canvas, visible.some(n => n.selected && (n.type === 'image' || n.type === 'video')))
+    if (area.bottom <= area.top || area.right <= area.left) return
+    const bounds = reactFlow.getNodesBounds(visible)
+    fittingAll.current = !targets
+    void reactFlow.setViewport(fitCanvas(bounds, area, maxZoom), { duration })
+  }, [reactFlow])
+
+  // Keep a saved camera when it still shows a complete card. A much smaller
+  // sidebar can otherwise reopen on an empty patch of the same workspace.
+  useEffect(() => {
+    const canvas = wrapperRef.current
+    if (!canvasLoaded || !canvas || !workspaceReady) return
+    let handle = 0
+    const check = () => {
+      cancelAnimationFrame(handle)
+      handle = requestAnimationFrame(() => {
+        const area = canvasArea(canvas)
+        if (area.bottom <= area.top || area.right <= area.left) return
+        const view = reactFlow.getViewport()
+        const visible = !fittingAll.current && reactFlow.getNodes().some(n => {
+          if (n.hidden || n.type === 'section') return false
+          const width = n.measured?.width ?? n.width
+          const height = n.measured?.height ?? n.height
+          if (!width || !height) return false
+          const x = n.position.x * view.zoom + view.x
+          const y = n.position.y * view.zoom + view.y
+          return x >= area.left - 1 && y >= area.top - 1
+            && x + width * view.zoom <= area.right + 1 && y + height * view.zoom <= area.bottom + 1
+        })
+        if (!visible) fitContent({ duration: 0 })
+      })
+    }
+    const observer = new ResizeObserver(check)
+    observer.observe(canvas)
+    return () => { observer.disconnect(); cancelAnimationFrame(handle) }
+  }, [canvasLoaded, workspaceReady, reactFlow, fitContent])
   const localImageInputRef = useRef<HTMLInputElement | null>(null)
 
   const notifySync = useCallback(() => {
@@ -846,6 +891,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         suppressBroadcastRef.current = true
         setNodes(orderSectionsFirst(pruneOrphanSectionRefs(liveNodes)))
         setEdges(liveEdges)
+        fittingAll.current = false
         void reactFlow.setViewport(doc.viewport, { duration: 0 })
         // Crash-safe recovery: only resume read-only polling on persisted planIds, never resubmit generate.
         for (const node of liveNodes) {
@@ -974,9 +1020,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               ? result.revisedNodeIds.map(id => ({ id }))
               : undefined
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               ...(focusTargets === undefined ? {} : { nodes: focusTargets }),
-              padding: 0.25,
               maxZoom: 1.25,
               duration: cameraDuration(240),
             })
@@ -1094,9 +1139,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }
         if (focusIds.length > 0) {
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               nodes: focusIds.map(id => ({ id })),
-              padding: 0.35,
               maxZoom: 1.5,
               duration: cameraDuration(240),
             })
@@ -1199,9 +1243,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       })
       if (focusIds.length > 0) {
         requestAnimationFrame(() => {
-          void reactFlow.fitView({
+          fitContent({
             nodes: focusIds.map(id => ({ id })),
-            padding: 0.35,
             maxZoom: 1.5,
             duration: cameraDuration(240),
           })
@@ -1325,9 +1368,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         if (selectId !== undefined) setCapsuleFocusTrigger(c => c + 1)
         if (focusIds.length > 0) {
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               nodes: focusIds.map(id => ({ id })),
-              padding: 0.32,
               maxZoom: 1.25,
               duration: cameraDuration(240),
             })
@@ -1343,7 +1385,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     applyNodesWithHistory(prev => autoLayoutCanvas(prev, edgesRef.current))
     onToast?.(pickLocaleText(lang, { zh: '已自动整理画布排版', en: 'Canvas layout organized' }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ padding: 0.24, duration: cameraDuration(240) })
+      fitContent({ duration: cameraDuration(240) })
     })
   }, [applyNodesWithHistory, lang, onToast, reactFlow])
   handleAutoLayoutRef.current = handleAutoLayout
@@ -1387,8 +1429,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleGroupSelectionRef = useRef(handleGroupSelectionIntoSection)
   handleGroupSelectionRef.current = handleGroupSelectionIntoSection
 
-  // Only reveal explicitly created nodes. Restoring a workspace, undoing and
-  // selecting existing nodes must preserve the user's camera.
+  // Only new cards request a minimal pan. Selecting a card or undoing keeps the camera.
   const revealNewNode = useRef<string | null>(null)
   useEffect(() => {
     const canvas = wrapperRef.current
@@ -1396,11 +1437,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const node = nodes.find(n => n.id === revealNewNode.current)
     if (!node) return
     revealNewNode.current = null
+    fittingAll.current = false
     const view = reactFlow.getViewport()
-    const capsule = canvas.querySelector<HTMLElement>('.dsh-ig-rf-capsule')
-    const bottom = (capsule?.offsetTop ?? canvas.clientHeight - 60) - 12
-    const top = node.type === 'note' || node.type === 'text' ? 60 : Math.min(136, bottom / 3)
-    const next = revealCard(view, node, { left: 24, right: canvas.clientWidth - 24, top, bottom })
+    const area = canvasArea(canvas, node.type === 'image' || node.type === 'video')
+    const next = revealCard(view, node, area)
     if (next.x !== view.x || next.y !== view.y || next.zoom !== view.zoom) {
       void reactFlow.setViewport(next, { duration: cameraDuration(165) })
     }
@@ -1484,7 +1524,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         event.preventDefault()
         handleAutoLayout()
       } else if (key === 'f') {
-        void reactFlow.fitView({ padding: 0.28, duration: cameraDuration(200) })
+        fitContent({ duration: cameraDuration(200) })
       }
     }
     const onKeyUp = (event: KeyboardEvent): void => {
@@ -2082,7 +2122,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setCapsuleFocusTrigger(c => c + 1)
     onToast?.(pickLocaleText(lang, { zh: '已创建角色 / 风格卡，可继续补充设定词', en: 'Created character / style card' }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: promptNode.id }], padding: 0.3, maxZoom: 1.25, duration: cameraDuration(220) })
+      fitContent({ nodes: [{ id: imgNode.id }, { id: promptNode.id }], maxZoom: 1.25, duration: cameraDuration(220) })
     })
   }, [lang, onToast, pushHistorySnapshot, reactFlow, setNodes])
 
@@ -2510,7 +2550,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     ))
 
     try {
-      if ((upstream.firstFrame || upstream.lastFrame) && (draft.firstFrame || draft.lastFrame || draft.reference)) {
+      if (frameConflict(draft, { firstFrame: !!upstream.firstFrame, lastFrame: !!upstream.lastFrame })) {
         throw new Error(zh ? '手动添加的图片与画布连线冲突' : 'Manual frames conflict with connected frames')
       }
       const firstFrame = upstream.firstFrame ? await ensureImageAttachment(upstream.firstFrame.node) : draft.firstFrame
@@ -2687,7 +2727,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setEdges(prev => [...prev, edge])
     setCapsuleFocusTrigger(c => c + 1)
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: videoId }], padding: 0.25, maxZoom: 1.25, duration: cameraDuration(220) })
+      fitContent({ nodes: [{ id: imgNode.id }, { id: videoId }], maxZoom: 1.25, duration: cameraDuration(220) })
     })
   }, [defaultVideoSource, lang, pushHistorySnapshot, reactFlow, setEdges, setNodes, videoChannels])
 
@@ -2776,7 +2816,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         ? pickLocaleText(lang, { zh: '已抽尾帧并创建下一镜', en: 'Extracted tail frame & chained next shot' })
         : pickLocaleText(lang, { zh: '已抽取视频帧到画布', en: 'Extracted video frame' }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: addedNodes.map(n => ({ id: n.id })), padding: 0.28, maxZoom: 1.25, duration: cameraDuration(220) })
+        fitContent({ nodes: addedNodes.map(n => ({ id: n.id })), maxZoom: 1.25, duration: cameraDuration(220) })
       })
       void focusId
     } catch (err) {
@@ -2956,7 +2996,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleAutoLayoutSection = useCallback((sectionId: string) => {
     applyNodesWithHistory(prev => autoLayoutCanvas(prev, edgesRef.current, { onlySectionId: sectionId }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: sectionId }], padding: 0.18, maxZoom: 1.1, duration: cameraDuration(240) })
+      fitContent({ nodes: [{ id: sectionId }], maxZoom: 1.1, duration: cameraDuration(240) })
     })
   }, [applyNodesWithHistory, reactFlow])
 
@@ -3164,9 +3204,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setNodes(prev => [...prev, placeholderNode])
     setEdges(prev => [...prev, edge])
     requestAnimationFrame(() => {
-      void reactFlow.fitView({
+      fitContent({
         nodes: [{ id: sourceNode.id }, { id: derivedId }],
-        padding: 0.28,
         maxZoom: 1.4,
         duration: cameraDuration(240),
       })
@@ -3445,7 +3484,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       setCapsuleFocusTrigger(c => c + 1)
       onToast?.(pickLocaleText(lang, { zh: '已将涂鸦转为参考图节点，可继续生图或做视频', en: 'Converted sketch to image node' }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: [{ id: bakedId }], padding: 0.35, maxZoom: 1.25, duration: cameraDuration(220) })
+        fitContent({ nodes: [{ id: bakedId }], maxZoom: 1.25, duration: cameraDuration(220) })
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : pickLocaleText(lang, { zh: '转换草图失败', en: 'Sketch export failed' })
@@ -3574,7 +3613,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         en: `Assembled ${orderedClips.length} clips into film${selection.mute ? ' (muted)' : ''}`,
       }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: [{ id: filmId }], padding: 0.3, maxZoom: 1.25, duration: cameraDuration(220) })
+        fitContent({ nodes: [{ id: filmId }], maxZoom: 1.25, duration: cameraDuration(220) })
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : pickLocaleText(lang, { zh: '合成失败', en: 'Merge failed' })
@@ -3687,7 +3726,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const focusSet = new Set(ids)
     setNodes(prev => prev.map(n => ({ ...n, selected: focusSet.has(n.id) })))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: ids.map(id => ({ id })), padding: 0.25, maxZoom: 1.25, duration: cameraDuration(240) })
+      fitContent({ nodes: ids.map(id => ({ id })), maxZoom: 1.25, duration: cameraDuration(240) })
     })
   }, [reactFlow, reworkPlan.images.ordered, reworkPlan.videos.ready, setNodes])
 
@@ -4076,6 +4115,33 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return undefined
   }, [eraseSession, nodes, singleSelectedId])
 
+  // Adding a frame or a validation hint makes the composer taller without
+  // resizing the canvas. Keep the edited card above it without re-framing the scene.
+  const editedId = selectedCapsuleNode?.id
+  useEffect(() => {
+    const canvas = wrapperRef.current
+    const capsule = canvas?.querySelector('.dsh-ig-rf-capsule')
+    if (!editedId || !canvas || !capsule) return
+    let previousTop = capsule.getBoundingClientRect().top
+    const observer = new ResizeObserver(() => {
+      const top = capsule.getBoundingClientRect().top
+      const grew = top < previousTop
+      previousTop = top
+      if (!grew) return
+      const node = reactFlow.getNode(editedId)
+      if (!node?.selected || node.dragging) return
+      const area = canvasArea(canvas, node.type !== 'prompt')
+      if (area.bottom <= area.top || area.right <= area.left) return
+      const view = reactFlow.getViewport()
+      const next = revealCard(view, node, area)
+      if (next.x !== view.x || next.y !== view.y || next.zoom !== view.zoom) {
+        void reactFlow.setViewport(next, { duration: cameraDuration(140) })
+      }
+    })
+    observer.observe(capsule)
+    return () => observer.disconnect()
+  }, [editedId, reactFlow])
+
   const selectedUpstream = useMemo(
     () => selectedCapsuleNode !== undefined ? resolveUpstreamInputs(selectedCapsuleNode.id, nodes, edges) : undefined,
     [edges, nodes, selectedCapsuleNode],
@@ -4187,9 +4253,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }))
         if (freshIds.size > 0) {
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               nodes: [...freshIds].map(id => ({ id })),
-              padding: 0.3,
               maxZoom: 1.25,
               duration: cameraDuration(220),
             })
@@ -4230,7 +4295,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     addVideoAt(getViewportCenter(), {
       prompt: job.prompt,
       size: job.size,
-      seconds: String(job.seconds),
+      seconds: job.seconds ? String(job.seconds) : '',
       frames: job.frames,
     })
   })
@@ -4399,7 +4464,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             event.preventDefault()
             openNodeMenu(event.clientX, event.clientY)
           }}
-          onMoveStart={() => setQuickAdd(null)}
+          onMoveStart={event => {
+            if (event) fittingAll.current = false
+            setQuickAdd(null)
+          }}
           panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
           selectionOnDrag={effectiveTool === 'select'}
           selectionMode={SelectionMode.Partial}
@@ -4407,7 +4475,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           panOnScroll
           zoomOnScroll={false}
           zoomOnPinch
-          minZoom={0.1}
+          minZoom={MIN_CANVAS_ZOOM}
           maxZoom={4}
           deleteKeyCode={eraseSession === null ? ['Backspace', 'Delete'] : null}
           defaultViewport={{ x: 0, y: 0, zoom: 1 } satisfies Viewport}
@@ -4502,13 +4570,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         </button>
       </div>
       <div className="sa-camera" role="group" aria-label={lang==='zh'?'视图缩放':'Zoom'}>
-        <button type="button" title={pickLocaleText(lang, { zh: '缩小', en: 'Zoom out', fr: 'Réduire', ru: 'Уменьшить' })} onClick={() => void reactFlow.zoomOut()}>
+        <button type="button" title={pickLocaleText(lang, { zh: '缩小', en: 'Zoom out', fr: 'Réduire', ru: 'Уменьшить' })} onClick={() => { fittingAll.current = false; void reactFlow.zoomOut() }}>
           <ZoomOut size={16} />
         </button><ZoomReadout/>
-        <button type="button" title={pickLocaleText(lang, { zh: '放大', en: 'Zoom in', fr: 'Agrandir', ru: 'Увеличить' })} onClick={() => void reactFlow.zoomIn()}>
+        <button type="button" title={pickLocaleText(lang, { zh: '放大', en: 'Zoom in', fr: 'Agrandir', ru: 'Увеличить' })} onClick={() => { fittingAll.current = false; void reactFlow.zoomIn() }}>
           <ZoomIn size={16} />
         </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '适应视图 (F)', en: 'Fit view (F)' })} onClick={() => void reactFlow.fitView({ padding: 0.28, duration: cameraDuration(200) })}>
+        <button type="button" title={pickLocaleText(lang, { zh: '适应视图 (F)', en: 'Fit view (F)' })} onClick={() => fitContent({ duration: cameraDuration(200) })}>
           <Maximize2 size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">F</kbd>
         </button>

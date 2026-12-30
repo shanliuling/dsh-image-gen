@@ -67,6 +67,8 @@ describe('video drafts follow configured model capabilities', () => {
     expect(videoRole(channel, image)).toBe('first-last')
     expect(videoRole(omni, image)).toBe('reference')
     expect(videoBrief(channel, videoRole(channel, image), '16:9', 5, true, true)).toContain('第一张作首帧、第二张作尾帧')
+    expect(videoBrief(channel, 'text', '16:9', 0, false, true)).not.toContain('秒')
+    expect(videoBrief(channel, 'text', '16:9', 0, false, false)).not.toContain('0s')
     expect(videoBrief(omni, 'reference', '9:16', 8, true, false)).toContain('visual reference')
     expect(videoBrief(omni, 'reference', '9:16', 8, true, false)).not.toContain('last frame')
   })

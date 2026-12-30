@@ -7,6 +7,7 @@ import { planRequest, running, studioEntries, useStudioVideos, videoInputFromAss
 import type { CanvasNode } from './canvas-types.js'
 import type { ImageDraft, VideoDraft } from './canvas-composer.js'
 import { draftFromInput } from './canvas-output.js'
+import { taskMessage, taskStatusCode } from './task-message.js'
 import { CanvasDialog } from './canvas-dialog.js'
 
 type State = 'running' | 'failed' | 'completed'
@@ -152,7 +153,7 @@ export function CanvasTasks({ lang, workspaceId, nodes, locate, resume, image, v
       <button type="button" key={key} aria-pressed={filter === key} onClick={() => { setFilter(key); setLimit(40) }}>{labels[key]} {key === 'all' ? all.length : all.filter(r => r.state === key).length}</button>)}
       <button type="button" aria-label={zh ? '刷新任务' : 'Refresh'} onClick={() => { setError(''); library.reload() }}><RefreshCw size={14}/></button>
     </nav>
-    {(error || library.error) && <p role="alert">{error || library.error}</p>}
+    {(error || library.error) && <p role="alert">{taskMessage(error || library.error || '', zh)}</p>}
     <div className="ig-create-body">
       {!shown.length && <p>{zh ? '当前工作区暂无这类任务' : 'No matching tasks in this workspace'}</p>}
       {shown.slice(0, limit).map(row => <article key={row.id} className="ig-create-task" data-state={row.state}>
@@ -160,7 +161,11 @@ export function CanvasTasks({ lang, workspaceId, nodes, locate, resume, image, v
         <div>
           <strong title={row.title}>{row.title}</strong>
           <small>{row.detail} {row.time > 0 && ' · ' + new Date(row.time).toLocaleString()}</small>
-          {row.error && <div role="alert">{row.error}</div>}
+          {row.error && <div role="alert">{taskMessage(row.error, zh)}
+            {taskStatusCode(row.error) && <details><summary>{zh ? '错误详情' : 'Error details'}</summary>
+              HTTP {taskStatusCode(row.error)}
+            </details>}
+          </div>}
           <div className="ig-create-actions">
             {row.nodeId && <button type="button" onClick={() => { locate(row.nodeId!); close() }}><Crosshair size={13}/>{zh ? '定位' : 'Locate'}</button>}
             {row.state !== 'running' && <button type="button" disabled={busy} onClick={() => {

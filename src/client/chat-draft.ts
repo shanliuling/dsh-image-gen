@@ -77,6 +77,7 @@ export function videoBrief(channel: ChatChannel, role: ReturnType<typeof videoRo
     : last && role === 'first-last'
       ? zh ? '按附件顺序用第一张作首帧、第二张作尾帧，' : 'Use the first attachment as the first frame and the second as the last frame. '
       : zh ? '用附件作首帧，' : 'Use the attached image as the first frame. '
-  return subject + (zh ? '使用 ' + source + ' 生成一段 ' + seconds + ' 秒的 ' + ratio + ' 视频。'
-    : 'Generate one ' + seconds + 's ' + ratio + ' video using ' + source + '. ')
+  const length = seconds ? seconds + (zh ? ' 秒的 ' : 's ') : ''
+  return subject + (zh ? '使用 ' + source + ' 生成一段 ' + length + ratio + ' 视频。'
+    : 'Generate one ' + length + ratio + ' video using ' + source + '. ')
 }

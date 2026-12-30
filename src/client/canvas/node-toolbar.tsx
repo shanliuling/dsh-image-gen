@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { NodeToolbar, Position, useViewport, useInternalNode } from '@xyflow/react'
-import { axisShift } from './canvas-placement.js'
+import { axisShift, canvasArea, NODE_TOOLBAR_OFFSET } from './canvas-placement.js'
 
 /** Keep the controls in screen space. Only the selected node subscribes to viewport changes. */
 export function CanvasNodeToolbar({ id, children }: { id: string; children: ReactNode }) {
@@ -14,10 +14,9 @@ export function CanvasNodeToolbar({ id, children }: { id: string; children: Reac
     if (!bar || !anchor || !canvas) return
     const bounds = canvas.getBoundingClientRect()
     const pos = anchor.getBoundingClientRect()
-    const capsule = canvas.querySelector<HTMLElement>('.dsh-ig-rf-capsule')
-    const bottom = capsule ? bounds.top + capsule.offsetTop : bounds.bottom - 60
-    const x = axisShift(pos.left, pos.width, bounds.left + 8, bounds.right - 8)
-    const y = axisShift(pos.top, pos.height, bounds.top + 60, bottom - 8)
+    const area = canvasArea(canvas)
+    const x = axisShift(pos.left, pos.width, bounds.left + area.left, bounds.left + area.right)
+    const y = axisShift(pos.top, pos.height, bounds.top + area.top, bounds.top + area.bottom)
     bar.style.translate = x + 'px ' + y + 'px'
   }
   useLayoutEffect(place, [node, viewport])
@@ -34,7 +33,7 @@ export function CanvasNodeToolbar({ id, children }: { id: string; children: Reac
   }, [])
 
   return (
-    <NodeToolbar nodeId={id} position={Position.Top} offset={34} isVisible>
+    <NodeToolbar nodeId={id} position={Position.Top} offset={NODE_TOOLBAR_OFFSET} isVisible>
       <div ref={ref} className="dsh-ig-rf-node-actions nodrag nopan nowheel"
         onPointerDown={event => event.stopPropagation()}>
         {children}

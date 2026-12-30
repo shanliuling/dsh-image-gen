@@ -102,6 +102,13 @@ describe('generation settings', () => {
     expect(videoParameters(channels[1], { size: '9:16', seconds: '7' })).toMatchObject({ durations: ['5', '10'], seconds: '5' })
   })
 
+  it('offers both ends of the Wan 3 range before opening the storyboard', () => {
+    const wan = { ...channels[1]!, model: 'wan3.0-video' }
+    expect(videoParameters(wan, { size: '16:9', seconds: '5' }).durations)
+      .toEqual(Array.from({ length: 29 }, (_, i) => String(i + 2)))
+    expect(videoParameters(channels[2], { size: '16:9', seconds: '17' }).seconds).toBe('17')
+  })
+
   it('fits a portrait card above the composer without zooming an already visible card', () => {
     const bounds = { left: 24, right: 396, top: 110, bottom: 350 }
     const view = { x: 54, y: 130, zoom: 1 }
@@ -144,6 +151,17 @@ describe('canvas image settings', () => {
 describe('canvas storyboard', () => {
   const input = { prompt: 'dawn', provider: 'dashscope' as const, size: '16:9', shots: ['bridge', 'street'], shotSeconds: [5, 10] }
   const channel = channels[1]!
+  it('combines a connected frame with a manual frame only in the other slot', () => {
+    const wan = { ...channel, model: 'wan3.0-video' }
+    const image = { attachmentId: 'frame', mediaType: 'image/png' as const, width: 256, height: 256, name: 'frame.png', size: 1024 }
+    const clip = { prompt: 'blink', size: '16:9', seconds: '2' }
+    expect(videoIssue({ ...clip, lastFrame: image }, wan, true, { firstFrame: true })).toBe('')
+    expect(videoIssue({ ...clip, firstFrame: image }, wan, true, { lastFrame: true })).toBe('')
+    expect(videoIssue({ ...clip, firstFrame: image }, wan, true, { firstFrame: true })).toBeTruthy()
+    expect(videoIssue(clip, wan, true, { lastFrame: true })).toBeTruthy()
+    expect(videoIssue({ ...clip, reference: image }, wan, true, { firstFrame: true })).toBeTruthy()
+    expect(videoIssue(input, wan, true, { firstFrame: true, lastFrame: true })).toBeTruthy()
+  })
   it('round-trips timing without sending the single-clip seconds field', () => {
     const draft = draftFromInput(input)
     expect(draft.seconds).toBe('15')

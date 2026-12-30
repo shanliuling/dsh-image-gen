@@ -703,7 +703,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     listScroll.current = 0
     setOpenGroup(undefined)
     setRenderLimit(GALLERY_RENDER_BATCH)
-    if (bodyRef.current) bodyRef.current.scrollTop = 0
+    if (bodyRef.current && activeTab !== 'inspiration') bodyRef.current.scrollTop = 0
   }, [galleryFilterKey])
   useEffect(() => {
     if (visibleRows.length <= renderLimit) return
@@ -1842,7 +1842,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               setActiveTab('canvas')
             }} />
         ) : activeTab === 'inspiration' ? (
-          <InspirationView home={home}
+          <InspirationView key={JSON.stringify([owner, inSidebar])} workspace={owner ?? ''} sidebar={!!inSidebar} home={home}
             locale={locale}
             onUsePrompt={useInspirationPrompt}
             onUseReference={useInspirationReference}

@@ -1,4 +1,5 @@
 import { imageUrlFor as frameUrl } from '../../shared.js'
+import { taskMessage } from './task-message.js'
 /**
  * Media-first React Flow node components for the canvas video workflow:
  * - VideoNode: unified generation, progress, inline playback, version switching,
@@ -255,8 +256,8 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
         ) : isFailed ? (
           <div className="dsh-ig-rf-video-error">
             <AlertTriangle size={20} />
-            <span className="dsh-ig-rf-video-error-text" title={data.error ?? ''}>
-              {data.error || videoStatusText(data.status, lang)}
+            <span className="dsh-ig-rf-video-error-text" title={data.error ? taskMessage(data.error, lang === 'zh') : undefined}>
+              {data.error ? taskMessage(data.error, lang === 'zh') : videoStatusText(data.status, lang)}
             </span>
             {data.resumable === true && (
               <button

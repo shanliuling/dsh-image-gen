@@ -55,7 +55,7 @@ export const VIDEO_BOARD_STYLE = `
 .ig-vs .ig-duration{display:grid;gap:9px}
 .ig-duration .ig-film-row>span{font-size:13px;color:var(--ig-blue);font-weight:600}
 .ig-vs .ig-times{display:flex;gap:5px;flex-wrap:wrap}
-.ig-vs .ig-times button{flex:1;padding:7px 4px;border:1px solid var(--ig-line);border-radius:7px;white-space:nowrap;min-width:32px}
+.ig-vs .ig-times button{flex:1 0 auto;padding:7px 4px;border:1px solid var(--ig-line);border-radius:7px;white-space:nowrap;min-width:32px}
 .ig-vs .ig-times button[aria-pressed=true],.ig-vs .ig-board .ig-film-row button[aria-pressed=true],.ig-plan-card .ig-options button[aria-pressed=true]{color:var(--ig-blue);border-color:var(--ig-blue-line);background:color-mix(in srgb,var(--ig-blue) 7%,var(--ig-bg))}
 .ig-vs .ig-extra-time{justify-self:start;color:var(--ig-blue);font-weight:500}
 .ig-vs .ig-extra-time[aria-expanded=true] svg{transform:rotate(180deg)}

@@ -2,7 +2,8 @@ import { motion, AnimatePresence, MotionHome, Pill, Overlay, useStudioEntrance, 
 import { ArrowUpRight, SlidersHorizontal, ScanLine, Camera, Film, WandSparkles, Package, PanelsTopLeft } from 'lucide-react'
 import { Creation, type HomeBridge } from './creation-home.js'
 import { StudioViewer } from './studio-viewer.js'
-import { useEffect, useMemo, useRef, useState, type FC } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FC } from 'react'
+import { readBrowse, saveBrowse } from './inspiration-browse.js'
 import { AlertTriangle, Check, Clipboard, ExternalLink, Frame, ImagePlus, LoaderCircle, Maximize2, Search, Shuffle, Sparkles, Star, Trash2, X } from 'lucide-react'
 import { INSPIRATION_ROUTE } from '../shared.js'
 import { type InspirationCase, type InspirationCatalog } from '../inspiration.js'
@@ -155,6 +156,8 @@ const COPY = {
 type CopyKey = keyof typeof COPY.zh
 
 export const InspirationView: FC<{
+  workspace?: string
+  sidebar?: boolean
   home:HomeBridge
   locale?: LocaleService | undefined
   onUsePrompt(prompt: string): void
@@ -164,26 +167,27 @@ export const InspirationView: FC<{
   onCharacterRecipeChange?(selection: CharacterRecipeSelection): void
   onUseCharacterRecipe?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
   onUseCharacterRecipeToSession?(selection: CharacterRecipeSelection, prompt: string): Promise<void>
-}> = ({ home, locale, onUsePrompt, onUseReference, onSendToCanvas, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe, onUseCharacterRecipeToSession }) => {
+}> = ({ workspace = '', sidebar = false, home, locale, onUsePrompt, onUseReference, onSendToCanvas, characterRecipe = {}, onCharacterRecipeChange, onUseCharacterRecipe, onUseCharacterRecipeToSession }) => {
+  const [initial] = useState(() => readBrowse(workspace, sidebar))
   const [language, setLanguage] = useState<Language>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [catalog, setCatalog] = useState<InspirationCatalog | null>(null)
-  const [activeSourceId, setActiveSourceId] = useState('')
+  const [activeSourceId, setActiveSourceId] = useState(initial.activeSourceId)
   const [baoyuSelection, setBaoyuSelection] = useState<BaoyuSelection>(BAOYU_DEFAULT_SELECTION)
   const [catalogError, setCatalogError] = useState(false)
-  const [filters, setFilters]=useState(false)
+  const [filters, setFilters] = useState(initial.filters)
   const scope=useRef<HTMLElement>(null)
-  const [search, setSearch] = useState('')
-  const [category, setCategory] = useState('')
-  const [style, setStyle] = useState('')
-  const [scene, setScene] = useState('')
-  const [visibleLimit, setVisibleLimit] = useState(60)
+  const [search, setSearch] = useState(initial.search)
+  const [category, setCategory] = useState(initial.category)
+  const [style, setStyle] = useState(initial.style)
+  const [scene, setScene] = useState(initial.scene)
+  const [visibleLimit, setVisibleLimit] = useState(initial.visibleLimit)
   const [selected, setSelected] = useState<InspirationCase | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [clearingCache, setClearingCache] = useState(false)
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [favorites, setFavorites] = useState<Set<string>>(() => loadInspirationFavorites())
-  const [onlyFavorites, setOnlyFavorites] = useState(false)
+  const [onlyFavorites, setOnlyFavorites] = useState(initial.onlyFavorites)
   const [lightboxCase, setLightboxCase] = useState<{ sourceId: string; caseId: string; revision: string; title: string; alt: string } | null>(null)
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null)
   const [referenceBusy, setReferenceBusy] = useState(false)
@@ -461,7 +465,33 @@ export const InspirationView: FC<{
     })
   }, [source, search, category, style, scene, onlyFavorites, favorites, language,home.draft.scene,catalog])
 
-  useEffect(() => setVisibleLimit(60), [search, category, style, scene, onlyFavorites, home.draft.scene])
+  const queryKey = JSON.stringify([activeSourceId, search, category, style, scene, onlyFavorites, home.draft.scene])
+  const previousQuery = useRef(queryKey)
+  const browsing = useRef(initial)
+  useLayoutEffect(() => {
+    if (previousQuery.current !== queryKey) {
+      previousQuery.current = queryKey
+      setVisibleLimit(60)
+    }
+    browsing.current = { activeSourceId, search, category, style, scene, filters, onlyFavorites, visibleLimit, scrollTop: browsing.current.scrollTop }
+  }, [queryKey, activeSourceId, search, category, style, scene, filters, onlyFavorites, visibleLimit])
+
+  // Wait for the catalogue so the old offset is not clamped to the loading screen.
+  const ready = !!catalog
+  useLayoutEffect(() => {
+    const body = scope.current?.closest<HTMLElement>('.dsh-ig-gallery-page-body')
+    if (!ready || !body) return
+    body.scrollTop = browsing.current.scrollTop
+    const remember = () => { browsing.current.scrollTop = body.scrollTop }
+    const save = () => saveBrowse(workspace, sidebar, browsing.current)
+    body.addEventListener('scroll', remember, { passive: true })
+    window.addEventListener('pagehide', save)
+    return () => {
+      save()
+      body.removeEventListener('scroll', remember)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [ready, workspace, sidebar])
   const visibleCases = useMemo(() => {
     if (filters || source?.id !== 'awesome-gpt-image-2') return matchingCases.slice(0, visibleLimit)
     const rank = [
@@ -761,7 +791,9 @@ export const InspirationView: FC<{
         />
       ) : <>
       <AnimatePresence initial={false}>{filters&&<motion.div className="ig-home-filters" initial={{height:0,opacity:0}} animate={{height:"auto",opacity:1}} exit={{height:0,opacity:0}}><div className="dsh-ig-inspiration-toolbar">
-        <label className="dsh-ig-inspiration-search"><Search size={15} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder={t('search')} /></label>
+        <div className="dsh-ig-inspiration-search"><Search size={15} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder={t('search')} aria-label={t('search')} />
+          {search && <button type="button" aria-label={language === 'zh' ? '清除搜索' : 'Clear search'} onClick={() => setSearch('')}><X size={15}/></button>}
+        </div>
         <button
           type="button"
           className={`dsh-ig-inspiration-fav-filter ${onlyFavorites ? 'is-active' : ''}`}

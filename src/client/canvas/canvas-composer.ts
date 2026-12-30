@@ -8,7 +8,7 @@ import {
   type StudioProviderProfile,
   type VideoStudioState,
 } from '../../shared.js'
-import { acceptsDuration, durationRange } from '../../video-plan.js'
+import { clipDurations, durationRange } from '../../video-plan.js'
 import type { CanvasImageNodeData, CanvasVideoNodeData, CanvasImageSettings } from './canvas-types.js'
 
 export interface ImageGenerationOptions {
@@ -62,15 +62,11 @@ export function activeVideoChannel(channels: readonly Channel[] = [], defaultSou
 export function videoParameters(channel: Channel | undefined, draft: Pick<VideoDraft, 'size' | 'seconds'>) {
   const ratios: string[] = channel?.provider === 'google' ? ['16:9', '9:16'] : [...VIDEO_RATIOS]
   const range = durationRange(channel?.provider, channel?.model)
-  const durations = [4, 5, 6, 8, 10, 12, 15].filter(s => acceptsDuration(range, s))
   const requested = Number(draft.seconds)
-  if (acceptsDuration(range, requested) && !durations.includes(requested)) {
-    durations.push(requested)
-    durations.sort((a, b) => a - b)
-  }
-  if (!durations.length) durations.push(range.min)
+  const { options: durations, custom } = clipDurations(range, requested)
   return {
     ratios,
+    custom,
     durations: durations.map(String),
     size: ratios.includes(draft.size) ? draft.size : ratios[0] ?? '16:9',
     // The duration picker uses an empty selection for model-defined timing.

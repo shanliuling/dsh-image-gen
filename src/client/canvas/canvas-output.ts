@@ -73,17 +73,27 @@ export function clipInput(draft: VideoDraft, channel: Channel, prompt: string, s
   }
 }
 
-export function videoIssue(input: VideoStudioInput, channel: Channel, zh: boolean) {
+export type FrameLinks = { firstFrame?: boolean; lastFrame?: boolean }
+
+export function frameConflict(input: VideoStudioInput, links: FrameLinks) {
+  return !!((links.firstFrame && input.firstFrame) || (links.lastFrame && input.lastFrame)
+    || ((links.firstFrame || links.lastFrame) && input.reference))
+}
+
+export function videoIssue(input: VideoStudioInput, channel: Channel, zh: boolean, links: FrameLinks = {}) {
   const cap = channel.capabilities ?? videoCapability(channel.provider, channel.model)
-  const frames = input.firstFrame || input.shotFrames?.some(Boolean)
+  const first = input.firstFrame || links.firstFrame
+  const last = input.lastFrame || links.lastFrame
+  const frames = first || input.shotFrames?.some(Boolean)
+  if (frameConflict(input, links)) return zh ? '图片与画布连线冲突，请移除重复的图片或解除连线' : 'Remove duplicate images or detach the linked frames'
   if ([input.firstFrame, input.lastFrame, input.reference, ...input.shotFrames ?? []].some(img => img?.mediaType === 'image/gif')) {
     return zh ? '视频输入不支持 GIF，请改用 PNG、JPEG 或 WebP' : 'Use PNG, JPEG or WebP for video inputs'
   }
-  if (input.lastFrame && (input.shots || !input.firstFrame || cap?.frames !== 'first-last')) {
+  if (last && (input.shots || !first || cap?.frames !== 'first-last')) {
     return zh ? '尾帧需要支持首尾帧的单镜头和一张首帧图' : 'A last frame requires one supported clip and a first frame'
   }
   if (frames && (!cap || cap.frames === 'none')) return zh ? '当前渠道不支持首帧，请更换渠道或移除图片' : 'First frames are unsupported'
-  if (input.reference && (!cap?.reference || frames || input.lastFrame)) return zh ? '参考图需使用支持的渠道，且不能同时设置首尾帧' : 'Check reference support and remove frame inputs'
+  if (input.reference && (!cap?.reference || frames || last)) return zh ? '参考图需使用支持的渠道，且不能同时设置首尾帧' : 'Check reference support and remove frame inputs'
   if (input.shotFrames && input.shotFrames.length !== input.shots?.length) return zh ? '请检查分镜首帧数量' : 'Check shot frame count'
   const issue = inputError(input, durationRange(channel.provider, channel.model))
   if (issue === 'prompt') return zh ? '请填写视频提示词，最多 8000 字' : 'Enter a prompt of up to 8000 characters'

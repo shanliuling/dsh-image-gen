@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { ArrowDownToLine, ArrowRight, ArrowRightLeft, ChevronDown, Clock3, Clapperboard, Frame, ImagePlus, Layers, PencilLine, Plus, Proportions, RotateCw, Settings2, Video, X } from 'lucide-react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { STUDIO_ROUTE, studioModelForMode, studioModelOptionsForMode, studioProfileConfigured, VIDEO_RATIOS, VIDEO_STUDIO_ROUTE, thumbUrlFor, type StudioConfigResponse, type VideoStudioState } from '../shared.js'
-import { durationRange } from '../video-plan.js'
+import { clipDurations, durationRange } from '../video-plan.js'
 import { canStage, stageDraft, videoBrief, videoRole, type ChatBindings } from './chat-draft.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { extensionFor } from './gallery-media.js'
@@ -156,8 +156,8 @@ function CreateDialog({ zh, current, blob, pictures, close }: {
   }, [tail, tailRef?.attachmentId, attempt])
 
   const range = durationRange(channel?.provider, channel?.model)
-  const times = Array.from({ length: Math.floor((range.max - range.min) / range.step) + 1 }, (_, i) => range.min + i * range.step)
-  const duration = times.includes(seconds) ? seconds : range.min
+  const { options: times, custom } = clipDurations(range, seconds)
+  const duration = seconds === 0 || times.includes(seconds) ? seconds : range.min
   const aspect = first ? first.attachment.width / first.attachment.height : 1.78
   const ratios = VIDEO_RATIOS.filter(r => r !== '1:1' || channel?.provider !== 'google')
   const size = ratios.find(r => r === ratio) ?? (aspect < .8 ? '9:16' : aspect < 1.25 && ratios.includes('1:1') ? '1:1' : '16:9')
@@ -241,7 +241,11 @@ function CreateDialog({ zh, current, blob, pictures, close }: {
           </label>
           <label>{video ? <Clock3 size={15}/> : <Layers size={15}/>}<span className="ig-chat-sr">{video ? zh ? '时长' : 'Length' : zh ? '张数' : 'Images'}</span>
             <select value={video ? duration : count} onChange={e => (video ? setSeconds : setCount)(Number(e.target.value))}>
+              {video && <option value={0}>{zh ? '自动' : 'Auto'}</option>}
               {(video ? times : [1,2,3,4,5,6,7,8,9,10]).map(n => <option key={n} value={n}>{n}{video ? 's' : zh ? ' 张' : ''}</option>)}
+              {video && custom.length > 0 && <optgroup label={zh ? '自定义秒数（渠道未声明范围）' : 'Custom seconds (limits unknown)'}>
+                {custom.map(n => <option key={n} value={n}>{n}s</option>)}
+              </optgroup>}
             </select><ChevronDown size={13}/>
           </label>
         </div></div>

@@ -9,6 +9,7 @@
  */
 import { createContext, memo, useContext, useEffect, useRef, useState, type FC, type PointerEvent as ReactPointerEvent } from 'react'
 import { CanvasNodeToolbar } from './node-toolbar.js'
+import { taskMessage } from './task-message.js'
 import { Handle, NodeResizer, Position, useReactFlow, type NodeProps, type NodeTypes } from '@xyflow/react'
 import {
   Clapperboard,
@@ -195,8 +196,8 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
             </>
           ) : (
             <>
-              <span className="dsh-ig-rf-image-pending-err" title={pending.error ?? ''}>
-                {pending.error || pickLocaleText(lang, { zh: '生成失败', en: 'Generation failed' })}
+              <span className="dsh-ig-rf-image-pending-err" title={pending.error ? taskMessage(pending.error, lang === 'zh') : undefined}>
+                {pending.error ? taskMessage(pending.error, lang === 'zh') : pickLocaleText(lang, { zh: '生成失败', en: 'Generation failed' })}
               </span>
               <button type="button" onClick={() => onDeleteNode(id)}>
                 {pickLocaleText(lang, { zh: '移除', en: 'Remove' })}
@@ -392,8 +393,8 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
         </div>
       )}
       {!isGenerating && data.generating?.error !== undefined && (
-        <div className="dsh-ig-rf-image-gen-error" title={data.generating.error}>
-          {data.generating.error}
+        <div className="dsh-ig-rf-image-gen-error" title={taskMessage(data.generating.error, lang === 'zh')}>
+          {taskMessage(data.generating.error, lang === 'zh')}
         </div>
       )}
 

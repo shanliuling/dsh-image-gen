@@ -582,11 +582,11 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   const isRunning = status === 'submitting' || status === 'processing' || status === 'downloading'
   const isCompleted = status === 'completed' && selected?.data.asset !== undefined
   const activeChannel = activeVideoChannel(videoChannels, defaultVideoSource, data)
-  const { ratios, size: currentRatio, durations: durationOpts, seconds: currentSeconds } = videoParameters(activeChannel, data)
+  const { ratios, size: currentRatio, durations: durationOpts, custom, seconds: currentSeconds } = videoParameters(activeChannel, data)
 
   const videoInput = activeChannel && clipInput(data, activeChannel, composeEffectivePrompt(upstream.combinedStylePrefix, data.prompt), currentRatio, currentSeconds)
   const reused = videoInput && activeChannel ? reusableShots(data.reuseDraft, videoInput, activeChannel.model) : []
-  const linked = !!(upstream.firstFrame || upstream.lastFrame)
+  const linked = { firstFrame: !!upstream.firstFrame, lastFrame: !!upstream.lastFrame }
   const shots = data.story?.shots.length ?? 0
   const total = data.story?.shotSeconds.reduce((a, b) => a + b, 0) ?? 0
   const firstGif = upstream.firstFrame?.node.data.attachment?.mediaType === 'image/gif'
@@ -597,7 +597,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   let validationIssue = ''
   if (firstGif || lastGif) {
     validationIssue = pickLocaleText(lang, { zh: '首尾帧不支持 GIF，请改用 PNG/JPEG/WebP', en: 'GIF cannot be used as video frame' })
-  } else if (upstream.lastFrame && !upstream.firstFrame) {
+  } else if (upstream.lastFrame && !upstream.firstFrame && !data.frames?.firstFrame) {
     validationIssue = pickLocaleText(lang, { zh: '尾帧需要同时绑定首帧', en: 'Last frame requires a first frame' })
   } else if (activeChannel && upstream.lastFrame && !channelSupportsFrames(activeChannel, 'last')) {
     validationIssue = pickLocaleText(lang, { zh: '当前渠道不支持首尾帧，请切换渠道或移除尾帧', en: 'Channel does not support last frame' })
@@ -609,11 +609,9 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
 
   const hasPrompt = data.prompt.trim().length > 0 || upstream.combinedStylePrefix.length > 0
   if (!validationIssue && videoInput && activeChannel) {
-    if (linked && (data.frames?.reference || data.frames?.firstFrame || data.frames?.lastFrame)) {
-      validationIssue = zh ? '已连接画布帧，请移除重复的手动输入或解除连线' : 'Remove manual frames or detach the linked frames'
-    } else if (upstream.lastFrame && shots) {
+    if (upstream.lastFrame && shots) {
       validationIssue = zh ? '多镜头不支持尾帧，请解除尾帧连线' : 'Detach the last frame for storyboards'
-    } else validationIssue = videoIssue({ ...videoInput, prompt: videoInput.prompt || '-' }, activeChannel, zh)
+    } else validationIssue = videoIssue({ ...videoInput, prompt: videoInput.prompt || '-' }, activeChannel, zh, linked)
   }
   const canGenerate = !isRunning && activeChannel?.configured === true && validationIssue.length === 0 && hasPrompt
 
@@ -816,6 +814,9 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
           >
             <option value="">{zh ? '自动' : 'Auto'}</option>
             {durationOpts.map(s => <option key={s} value={s}>{s}s</option>)}
+            {custom.length > 0 && <optgroup label={zh ? '自定义秒数（渠道未声明范围）' : 'Custom seconds (limits unknown)'}>
+              {custom.map(n => <option key={n} value={n}>{n}s</option>)}
+            </optgroup>}
           </select>}
         </div>
 

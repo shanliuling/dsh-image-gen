@@ -15,7 +15,9 @@ import {
   MessageCircle,
   Sparkles,
 } from 'lucide-react'
-import { thumbUrlFor, IMPORT_ROUTE } from '../shared.js'
+import { IMPORT_ROUTE, VIDEO_STUDIO_ROUTE, type VideoStudioState } from '../shared.js'
+import { activeVideoChannel, videoParameters } from './canvas/canvas-composer.js'
+import { ImageChoice } from './image-choice.js'
 import { fetchAttachmentBlob } from './image-cache.js'
 import { jacketSvg } from './creation-sample.js'
 import type { GalleryItem } from './gallery-store.js'
@@ -270,6 +272,18 @@ export function Creation({
   const ai = d.mode === 'ai' || d.mode === 'product',
     video = d.mode === 'video',
     shop = d.mode === 'product'
+  const [videoConfig, setVideoConfig] = useState<VideoStudioState>()
+  useEffect(() => {
+    if (!video) return
+    let active = true
+    void fetch(VIDEO_STUDIO_ROUTE + '?channels=1', { credentials: 'same-origin' })
+      .then(res => res.ok ? res.json() : undefined)
+      .then(config => { if (active) setVideoConfig(config) })
+      .catch(() => { if (active) setVideoConfig(undefined) })
+    return () => { active = false }
+  }, [video])
+  const channel = activeVideoChannel(videoConfig?.channels, videoConfig?.defaultSource, {})
+  const timing = videoParameters(channel, { size: d.vr, seconds: d.seconds ? String(d.seconds) : '' })
   const add = (files: File[]) => {
     if (
       files.some(
@@ -313,7 +327,7 @@ export function Creation({
     setError('')
     setPanel('')
     try {
-      await stageCreation(d, intent, home, upload)
+      await stageCreation(video ? { ...d, seconds: Number(timing.seconds) } : d, intent, home, upload)
     } catch (e) {
       setError(e instanceof Error ? e.message : '未能交接，原稿已保留。')
     } finally {
@@ -345,7 +359,7 @@ export function Creation({
               <img src={proof} alt="本地构图示意" />
               <div>
                 <h3>
-                  {video ? '首帧与镜头' : '构图预览'} · {video ? d.vr + ' / ' + d.seconds + ' 秒' : d.ir}
+                  {video ? '首帧与镜头' : '构图预览'} · {video ? d.vr + ' / ' + (timing.seconds ? timing.seconds + ' 秒' : '自动') : d.ir}
                 </h3>
                 <p>{d.text || intent?.brief || '使用所选图片'}</p>
                 {d.style && <p>风格参考 · {d.style.title}</p>}
@@ -548,12 +562,12 @@ export function Creation({
                   ))}
                 </select>
                 {video && (
-                  <select aria-label="时长" value={d.seconds} onChange={(e) => update({ seconds: +e.target.value })}>
-                    {[5, 8, 10].map((n) => (
-                      <option key={n} value={n}>
-                        {n} 秒
-                      </option>
-                    ))}
+                  <select aria-label="时长" value={timing.seconds} onChange={(e) => update({ seconds: +e.target.value })}>
+                    <option value="">自动</option>
+                    {timing.durations.map(n => <option key={n} value={n}>{n} 秒</option>)}
+                    {timing.custom.length > 0 && <optgroup label="自定义秒数（渠道未声明范围）">
+                      {timing.custom.map(n => <option key={n} value={n}>{n} 秒</option>)}
+                    </optgroup>}
                   </select>
                 )}
               </>
@@ -596,9 +610,9 @@ export function Creation({
               {error && <div className="ig-home-error">{error}</div>}
               <div>
                 {list.map((item: GalleryItem) => (
-                  <button key={item.id} disabled={busy} title={item.prompt || item.model} onClick={() => pick(item)}>
-                    <img src={thumbUrlFor(item.attachment)} loading="lazy" alt={item.attachment.name || '素材图片'} />
-                  </button>
+                  <ImageChoice key={item.id + item.attachment.attachmentId} attachment={item.attachment} width={320}
+                    zh disabled={busy} title={item.prompt || item.model || '素材图片'}
+                    choose={() => pick(item)} upload={() => picker.current?.click()} />
                 ))}
               </div>
               {!list.length && <p>没有匹配的素材</p>}

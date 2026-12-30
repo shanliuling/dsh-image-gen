@@ -10,7 +10,7 @@ import { VIDEO_BOARD_STYLE } from '../video-board-style.js'
 import { grabVideoFrame } from '../frame-grab.js'
 import { planRequest } from '../video-studio-state.js'
 import type { VideoDraft } from './canvas-composer.js'
-import { draftFromInput, reusableShots, videoIssue } from './canvas-output.js'
+import { draftFromInput, reusableShots, videoIssue, type FrameLinks } from './canvas-output.js'
 import { CanvasDialog, PickImage, type MediaPicker } from './canvas-dialog.js'
 
 type Slot = 'firstFrame' | 'lastFrame' | 'reference'
@@ -21,7 +21,7 @@ type Props = {
   reuse: VideoDraft['reuseDraft']
   planId: string | undefined
   initialBoard: boolean
-  linked: boolean
+  linked: FrameLinks
   apply(draft: VideoDraft): void
   close(): void
 }
@@ -36,7 +36,7 @@ export function CanvasStoryboard({ picker, input, channel, planId, reuse, initia
     const times = splitDuration(range, 2 * seconds, 2) ?? [range.min, range.min]
     return repartition(value, times, zh)
   }
-  const [draft, setDraft] = useState(() => initialBoard && !input.shots && !input.lastFrame ? startBoard(input) : input)
+  const [draft, setDraft] = useState(() => initialBoard && !input.shots && !input.lastFrame && !linked.lastFrame ? startBoard(input) : input)
   const [custom, setCustom] = useState<string>()
   const [target, pick] = useState<number | Slot>()
   const [clips, setClips] = useState<VideoAsset[]>([])
@@ -44,7 +44,7 @@ export function CanvasStoryboard({ picker, input, channel, planId, reuse, initia
   const [error, setError] = useState('')
   const [origins, setOrigins] = useState<Record<string, string>>({})
   const total = totalSeconds(draft)
-  const issue = videoIssue({ ...draft, prompt: draft.prompt.trim() || '-' }, channel, zh)
+  const issue = videoIssue({ ...draft, prompt: draft.prompt.trim() || '-' }, channel, zh, linked)
   const pending = custom !== undefined && Number(custom) !== total
   const reused = reusableShots(reuse, draft, channel.model)
   const previous = (i: number) => clips.find(clip => clip.shotIndex === i)
@@ -93,6 +93,9 @@ export function CanvasStoryboard({ picker, input, channel, planId, reuse, initia
   }
   const slot = (id: Slot, label: string, enabled: boolean) => {
     const image = draft[id]
+    if (id !== 'reference' && linked[id] && !image) return <div className="ig-create-slot">
+      <button type="button" disabled>{label}{zh ? '已连接' : ' connected'}</button>
+    </div>
     if (!image && !enabled) return null
     return <div className="ig-create-slot">
       <button type="button" disabled={busy} onClick={() => pick(id)}>
@@ -115,18 +118,18 @@ export function CanvasStoryboard({ picker, input, channel, planId, reuse, initia
                 ...(draft.channel && { channel: draft.channel }), ...(draft.firstFrame && { firstFrame: draft.firstFrame }),
                 ...(draft.reference && { reference: draft.reference }), seconds: String(draft.shotSeconds?.[0] ?? range.min) })}>
               {zh ? '单镜头' : 'Single clip'}</button>
-            <button type="button" aria-pressed={!!draft.shots} disabled={busy || !!draft.lastFrame}
+            <button type="button" aria-pressed={!!draft.shots} disabled={busy || !!draft.lastFrame || linked.lastFrame}
               onClick={() => { if (!draft.shots) update(startBoard(draft)) }}>{zh ? '多镜头' : 'Storyboard'}</button>
           </div>
           <label>{zh ? '全局提示词' : 'Global prompt'}
             <textarea rows={3} maxLength={8000} placeholder={zh ? '写下主体、场景和整体风格…' : 'Subject, setting and style…'}
               value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })}/>
           </label>
-          {linked && <small>{zh ? '画布已连接首尾帧，需在节点上解除连线后更换。' : 'Detach connected frames on the node to replace them.'}</small>}
+          {(linked.firstFrame || linked.lastFrame) && <small>{zh ? '更换已连接的图片前，请先在画布上解除对应连线。' : 'Detach a linked frame on the canvas to replace it.'}</small>}
           <div className="ig-create-slots">
-            {slot('firstFrame', zh ? '首帧' : 'First', !linked && supports && !draft.reference)}
-            {slot('lastFrame', zh ? '尾帧' : 'Last', !linked && cap?.frames === 'first-last' && !draft.reference && !draft.shots)}
-            {slot('reference', zh ? '参考图' : 'Reference', !linked && !!cap?.reference && !draft.firstFrame && !draft.lastFrame && !draft.shotFrames?.some(Boolean))}
+            {slot('firstFrame', zh ? '首帧' : 'First', supports && !draft.reference)}
+            {slot('lastFrame', zh ? '尾帧' : 'Last', cap?.frames === 'first-last' && !draft.reference && !draft.shots)}
+            {slot('reference', zh ? '参考图' : 'Reference', !linked.firstFrame && !linked.lastFrame && !!cap?.reference && !draft.firstFrame && !draft.lastFrame && !draft.shotFrames?.some(Boolean))}
           </div>
           {draft.lastFrame && <small>{zh ? '移除尾帧后可编排多镜头' : 'Remove the last frame to add shots'}</small>}
           <DurationPicker {...props} custom={custom} setCustom={setCustom}/>
