@@ -105,6 +105,7 @@ import { CanvasTasks } from './canvas-tasks.js'
 import { clipInput, draftFromInput, frameConflict, imageOutput, reusableShots, videoIssue } from './canvas-output.js'
 import { runComparisonJobs } from '../multi-model-compare.js'
 import { CanvasCapsule } from './canvas-capsule.js'
+import { createCanvasPinchMarker } from './canvas-pinch.js'
 import { activeVideoChannel, videoParameters, type ImageDraft, type ImageGenerationOptions, type VideoDraft } from './canvas-composer.js'
 import { CanvasEraseOverlay } from './canvas-erase-overlay.js'
 import { exportSelectionPreview } from './canvas-export.js'
@@ -574,6 +575,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const drawStartRef = useRef<{ x: number; y: number } | null>(null)
   const erasingRef = useRef(false)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const pinch = useMemo(() => createCanvasPinchMarker(wrapperRef), [])
+  useEffect(() => pinch.clear, [pinch])
   const fittingAll = useRef(false)
   const fitContent = useCallback(({ nodes: targets, duration, maxZoom = 1.25 }: {
     nodes?: { id: string }[]; duration: number; maxZoom?: number
@@ -4466,12 +4469,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           }}
           onMoveStart={event => {
             if (event) fittingAll.current = false
-            if (event?.type === 'wheel' && event.ctrlKey) {
-              wrapperRef.current?.toggleAttribute('data-pinching', true)
-            }
+            pinch.move(event)
             setQuickAdd(null)
           }}
-          onMoveEnd={() => wrapperRef.current?.removeAttribute('data-pinching')}
+          onMove={pinch.move}
           panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
           selectionOnDrag={effectiveTool === 'select'}
           selectionMode={SelectionMode.Partial}
