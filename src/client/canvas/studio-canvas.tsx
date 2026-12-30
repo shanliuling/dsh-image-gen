@@ -4466,8 +4466,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           }}
           onMoveStart={event => {
             if (event) fittingAll.current = false
+            if (event?.type === 'wheel' && event.ctrlKey) {
+              wrapperRef.current?.toggleAttribute('data-pinching', true)
+            }
             setQuickAdd(null)
           }}
+          onMoveEnd={() => wrapperRef.current?.removeAttribute('data-pinching')}
           panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
           selectionOnDrag={effectiveTool === 'select'}
           selectionMode={SelectionMode.Partial}
