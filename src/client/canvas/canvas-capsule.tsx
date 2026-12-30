@@ -553,9 +553,9 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
               disabled={!canGenerate}
               onClick={triggerGenerate}
             >
-              {isBusy ? <LoaderCircle size={12} className="dsh-ig-spin" /> : <ImagePlus size={12} />}
+              {generating?.unknown ? null : isBusy ? <LoaderCircle size={12} className="dsh-ig-spin" /> : <ImagePlus size={12} />}
               <span>
-                {isBusy
+                {generating?.unknown ? (zh ? '待确认' : 'Unverified') : isBusy
                   ? pickLocaleText(lang, { zh: '生成中…', en: 'Generating…' })
                   : batchCount > 1
                     ? (hasImage

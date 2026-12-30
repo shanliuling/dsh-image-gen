@@ -47,6 +47,7 @@ export interface CanvasImageVersion {
 export interface CanvasImageGeneratingState {
   startedAt: number
   error?: string | undefined
+  unknown?: import('./canvas-image-job.js').UnknownResult | undefined
   job?: { id: string; nodeId: string; prompt: string; options: ImageGenerationOptions }
 }
 
