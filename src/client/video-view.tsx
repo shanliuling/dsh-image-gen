@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Elapsed } from './chat-media.js'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { ChevronLeft, ChevronRight, Download, Film } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, Download, Film, Play, Captions, Check } from 'lucide-react'
 import { videoQuotaExhausted, videoUrl, type VideoAsset, type VideoStudioInput } from '../shared.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
@@ -143,7 +144,7 @@ export function VideoToolRow(props: PropsRuntime<'tool.call.toolview'> & { local
   const submit = props.toolName === 'generate_video'
   const merge = props.toolName === 'merge_videos'
   const action = submit ? (zh ? '提交视频' : 'Submit video') : merge ? (zh ? '合并视频' : 'Join clips') : (zh ? '等待视频' : 'Wait for video')
-  if (props.phase !== 'result') return <span role="status">{action}…</span>
+  if (props.phase !== 'result') return <span className="ig-chat ig-chat-pending" role="status"><Film size={15}/>{action}…<Elapsed/></span>
   const { block } = props
   const jobId = (block.meta as { jobId?: string } | undefined)?.jobId
   const content: readonly { type: string; text?: string }[] = block.content ?? []
@@ -165,7 +166,7 @@ export function VideoToolRow(props: PropsRuntime<'tool.call.toolview'> & { local
     else if (videos[0]?.shot_count && videos[0].asset) label = zh ? '成片已交付' : 'Film delivered'
   } catch { label = action }
   if (error) label = quota ? (zh ? '视频额度不足，已停止提交' : 'Video quota exhausted') : (zh ? '视频任务失败，查看详情' : 'Video task failed · Details')
-  return <details style={{ fontSize: 13, minWidth: 0 }}>
+  return <details className={'ig-chat-event' + (error ? ' is-error' : '')}>
     <summary style={{ cursor: 'pointer', opacity: 0.85, overflowWrap: 'anywhere' }}>
       {label}{detail}
       {submit && props.watch && typeof jobId === 'string' && <LiveVideoProgress watch={props.watch} id={jobId} zh={zh} />}
@@ -181,18 +182,48 @@ function VideoCard({ asset, lang, children }: {
   const zh = lang === 'zh'
   const [error, setError] = useState('')
   const url = videoUrl(asset.id)
-  useEffect(() => { setError('') }, [asset.id])
-  return <article className="dsh-ig-video" style={{ minWidth: 0, maxWidth: 640, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, paddingBlock: 8, fontSize: 13 }}>
-    <video key={asset.id} controls playsInline preload="metadata" src={url} aria-label={asset.prompt}
-      onError={() => setError(zh ? '视频无法播放，请检查源文件是否已移动、删除或修改。' : 'Cannot play video. Check whether the source file was moved, deleted or changed.')}
-      style={{ width: '100%', aspectRatio: asset.width + '/' + asset.height, maxHeight: '55vh', background: '#101114', borderRadius: 10 }} />
-    {children}
-    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-      <span style={{ opacity: 0.8, marginRight: 'auto', overflowWrap: 'anywhere' }}>{asset.model} · {asset.width}×{asset.height} · {asset.seconds || '—'}s</span>
-      <a href={url + '&download=1'} download={'video-' + asset.id + '.mp4'} style={{ display: 'inline-flex', gap: 4, alignItems: 'center', color: 'inherit' }}>
-        <Download size={14} />{zh ? '下载' : 'Download'}
-      </a>
+  const player = useRef<HTMLVideoElement>(null)
+  const [started, start] = useState(false)
+  const [details, show] = useState(false)
+  const [copy, copied] = useState<'ok' | 'failed'>()
+  useEffect(() => {
+    if (!copy) return
+    const timer = window.setTimeout(() => copied(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copy])
+  const label = zh ? '播放视频' : 'Play video'
+  const thumb = asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 16 / 9
+  return <article className="dsh-ig-video ig-chat">
+    <div className="ig-chat-movie" style={{ aspectRatio: String(thumb), width: 'min(100%, ' + (thumb * 52) + 'vh)' }}>
+      <video ref={player} controls={started} playsInline preload="metadata" src={url + '#t=0.01'} aria-label={asset.prompt}
+        onPlay={() => start(true)}
+        onError={() => setError(zh ? '视频无法播放，请检查源文件是否已移动、删除或修改。' : 'Cannot play video. Check the source file.')} />
+      {!started && !error && <button type="button" className="ig-chat-play" aria-label={label} onClick={() => {
+        const video = player.current
+        if (!video) return
+        if (video.ended) video.currentTime = 0
+        void video.play().catch(() => start(true))
+      }}>
+        <span><Play size={20} fill="currentColor"/></span>
+        {asset.seconds > 0 && <small>{Math.floor(asset.seconds / 60)}:{String(Math.floor(asset.seconds % 60)).padStart(2, '0')}</small>}
+      </button>}
     </div>
+    {children}
+    <div className="ig-chat-row ig-chat-actions">
+      <span className="ig-chat-caption" title={asset.model}>{asset.model}</span>
+      <span>{asset.width} × {asset.height} · {asset.seconds || '—'}s</span>
+      <button type="button" className="ig-chat-end" aria-expanded={details} title={zh ? '提示词' : 'Prompt'}
+        aria-label={zh ? '提示词' : 'Prompt'} onClick={() => show(!details)}><Captions size={17}/></button>
+      <a href={url + '&download=1'} download={'video-' + asset.id + '.mp4'}><Download size={15}/>{zh ? '下载' : 'Download'}</a>
+    </div>
+    {details && <div className="ig-chat-details">
+      <p>{asset.prompt}</p>
+      <div className="ig-chat-row"><button type="button" onClick={async () => {
+        try { await navigator.clipboard.writeText(asset.prompt); copied('ok') }
+        catch { copied('failed') }
+      }}>{copy === 'ok' ? <Check size={14}/> : <Copy size={14}/>}
+      {copy === 'failed' ? zh ? '复制失败' : 'Copy failed' : zh ? '复制提示词' : 'Copy prompt'}</button></div>
+    </div>}
     {asset.warnings.map((warning, i) => <div key={i} role="note">{warning}</div>)}
     {error && <div role="alert">{error}</div>}
   </article>
@@ -281,8 +312,8 @@ export function VideoResultNode({ node, locale, sessionId, input }: {
     return () => { current = false }
   }, [assets, film, sessionId, input])
   return <>
-    <VideoCard asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>
-      {film && <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+    <VideoCard key={film && !showClips ? film.id : asset.id} asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>
+      {film && <div className="ig-chat-row">
         <strong style={{ marginRight: 'auto', overflowWrap: 'anywhere' }}>{film.prompt}</strong>
         <button type="button" aria-expanded={showClips} onClick={() => setShowClips(!showClips)}>
           {showClips ? (zh ? '返回成片' : 'Back to film') : (zh ? '查看原片 · ' + assets.length + ' 段' : 'View ' + assets.length + ' original clips')}

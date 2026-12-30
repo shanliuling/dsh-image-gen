@@ -10,8 +10,8 @@ export const VIDEO_BOARD_STYLE = `
 .ig-plan-card button,.ig-vs .ig-board button,.ig-vs .ig-takes button,.ig-vs button.ig-edit-shots,.ig-vs .ig-target button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;border:1px solid var(--ig-line);border-radius:8px;padding:7px 11px;font:inherit;font-size:13px;color:var(--ig-fg);background:var(--ig-bg)}
 .ig-plan-card button:hover,.ig-vs .ig-board button:hover,.ig-vs button.ig-edit-shots:hover{color:var(--ig-blue);border-color:var(--ig-blue-line)}
 .ig-plan-card button:disabled,.ig-vs .ig-board button:disabled{cursor:default;opacity:.45}
-.ig-plan-card .ig-primary,.ig-vs .ig-target button{background:var(--ig-blue);color:white}
-.ig-plan-card button.ig-primary:hover,.ig-vs .ig-target button:hover{color:white;filter:brightness(1.05)}
+.ig-plan-card .ig-primary,.ig-vs .ig-target button{background:var(--igx-ink);color:var(--igx-invert)}
+.ig-plan-card button.ig-primary:hover,.ig-vs .ig-target button:hover{color:var(--igx-invert);filter:brightness(1.05)}
 .ig-plan-card .ig-plan-actions{border-top:1px solid var(--ig-line);padding-top:12px;justify-content:flex-end}
 .ig-plan-card .ig-options button{font-size:12px;padding:4px 11px;border-radius:20px}
 .ig-plan-card [role=alert]{display:flex;gap:8px;align-items:baseline;justify-content:space-between;font-size:13px;color:var(--ig-danger)}
@@ -55,7 +55,7 @@ export const VIDEO_BOARD_STYLE = `
 .ig-vs .ig-duration{display:grid;gap:9px}
 .ig-duration .ig-film-row>span{font-size:13px;color:var(--ig-blue);font-weight:600}
 .ig-vs .ig-times{display:flex;gap:5px;flex-wrap:wrap}
-.ig-vs .ig-times button{flex:1;padding:7px 4px;border:1px solid var(--ig-line);border-radius:7px;white-space:nowrap;min-width:32px}
+.ig-vs .ig-times button{flex:1 0 auto;padding:7px 4px;border:1px solid var(--ig-line);border-radius:7px;white-space:nowrap;min-width:32px}
 .ig-vs .ig-times button[aria-pressed=true],.ig-vs .ig-board .ig-film-row button[aria-pressed=true],.ig-plan-card .ig-options button[aria-pressed=true]{color:var(--ig-blue);border-color:var(--ig-blue-line);background:color-mix(in srgb,var(--ig-blue) 7%,var(--ig-bg))}
 .ig-vs .ig-extra-time{justify-self:start;color:var(--ig-blue);font-weight:500}
 .ig-vs .ig-extra-time[aria-expanded=true] svg{transform:rotate(180deg)}

@@ -155,6 +155,14 @@ describe('planDraftImageWaves', () => {
 })
 
 describe('planDraftVideoQueue', () => {
+  it('counts only unsubmitted drafts in a selection that includes failed shots', () => {
+    const nodes = [makeVideo('outside'), makeVideo('new', { seconds: '2' }),
+      makeVideo('old', { status: 'failed' }), makeVideo('stale', { status: 'completed', stale: true })]
+    const plan = planDraftVideoQueue(nodes, [], new Set(['new', 'old', 'stale']))
+    expect(plan.ready.map(n => n.id)).toEqual(['new'])
+    expect(plan.totalSeconds).toBe(2)
+  })
+
   it('separates ready videos from videos waiting on empty draft keyframes and computes totalSeconds', () => {
     const plan = planDraftVideoQueue(
       [
@@ -162,6 +170,7 @@ describe('planDraftVideoQueue', () => {
         makeImage('img-draft', { prompt: 'still empty' }),
         makeVideo('v-ready-idle', { status: 'idle', seconds: '5', x: 0, y: 0 }),
         makeVideo('v-ready-failed', { status: 'failed', seconds: '6', x: 400, y: 0 }),
+        makeVideo('v-timeout', { status: 'timeout', seconds: '5' }),
         makeVideo('v-ready-stale', { status: 'completed', stale: true, seconds: '4', x: 800, y: 0 }),
         makeVideo('v-waiting', { status: 'idle', seconds: '8', x: 0, y: 300 }),
         makeVideo('v-done', { status: 'completed', seconds: '10' }),
@@ -173,10 +182,10 @@ describe('planDraftVideoQueue', () => {
         edge('img-draft', 'v-waiting', 'first'),
       ],
     )
-    expect(plan.ready.map(v => v.id)).toEqual(['v-ready-idle', 'v-ready-failed', 'v-ready-stale'])
+    expect(plan.ready.map(v => v.id)).toEqual(['v-ready-idle'])
     expect(plan.waitingOnDraftFrames.map(v => v.id)).toEqual(['v-waiting'])
     expect(plan.skippedMissingPrompt.map(v => v.id)).toEqual(['v-blank'])
-    expect(plan.totalSeconds).toBe(15)
+    expect(plan.totalSeconds).toBe(5)
   })
 })
 

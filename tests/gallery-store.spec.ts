@@ -63,9 +63,11 @@ function createFakeIndexedDB() {
       return tx
     },
     onversionchange: null,
+    onclose: null as (() => void) | null,
   }
 
   return {
+    db,
     records,
     videoRecords,
     tombstoneIds,
@@ -192,6 +194,60 @@ describe('saveGalleryItem failure signalling', () => {
     await expect(store.saveGalleryItem(item('a1'))).resolves.toBe(true)
     expect(fake.state.openCalls).toBe(2)
     expect(fake.records.size).toBe(1)
+  })
+
+  it('retries after open throws before an IDBRequest is returned', async () => {
+    const fake = createFakeIndexedDB()
+    const open = vi.fn(fake.indexedDB.open).mockImplementationOnce(() => {
+      throw new Error('temporary denial')
+    })
+    vi.stubGlobal('indexedDB', { open })
+    const store = await loadStore()
+
+    await expect(store.saveGalleryItem(item('failed'))).resolves.toBe(false)
+    await expect(store.saveGalleryItem(item('retry'))).resolves.toBe(true)
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(fake.records.has('retry')).toBe(true)
+  })
+
+  it('closes a late success after a blocked open and keeps the replacement connection', async () => {
+    const fake = createFakeIndexedDB()
+    const blocked = {
+      result: { close: vi.fn() },
+      error: undefined,
+      onblocked: null as (() => void) | null,
+      onsuccess: null as (() => void) | null,
+      onerror: null,
+    }
+    const open = vi.fn(fake.indexedDB.open).mockImplementationOnce(() => {
+      queueMicrotask(() => blocked.onblocked?.())
+      return blocked
+    })
+    vi.stubGlobal('indexedDB', { open })
+    const store = await loadStore()
+
+    await expect(store.saveGalleryItem(item('blocked'))).resolves.toBe(false)
+    const retry = store.saveGalleryItem(item('retry'))
+    blocked.onsuccess?.()
+    await expect(retry).resolves.toBe(true)
+    expect(blocked.result.close).toHaveBeenCalledOnce()
+    await expect(store.saveGalleryItem(item('next'))).resolves.toBe(true)
+    expect(open).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops cached tombstones when an unexpectedly closed database is replaced', async () => {
+    const previous = createFakeIndexedDB()
+    const replacement = createFakeIndexedDB()
+    const open = vi.fn(replacement.indexedDB.open).mockImplementationOnce(previous.indexedDB.open)
+    vi.stubGlobal('indexedDB', { open })
+    const store = await loadStore()
+
+    previous.tombstoneIds.add('record')
+    await expect(store.saveGalleryItem(item('record'))).resolves.toBe(true)
+    expect(previous.records.size).toBe(0)
+    previous.db.onclose?.()
+    await expect(store.saveGalleryItem(item('record'))).resolves.toBe(true)
+    expect(replacement.records.has('record')).toBe(true)
   })
 
   it('resolves to true without writing when the item was tombstoned', async () => {

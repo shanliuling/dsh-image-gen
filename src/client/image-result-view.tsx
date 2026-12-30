@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
+import { StudioViewer } from './studio-viewer.js'
+import { StudioToast, useStudioToast } from './studio-nav.js'
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { ChatContext, ChatDialog, PictureActions, type Picture } from './chat-create.js'
+import type { ChatBindings } from './chat-draft.js'
+import { ChatGrid, pictureSlots } from './chat-picture-grid.js'
+import { batchFailures, type BatchFailure } from './image-result-node.js'
+import { ImagePending, VersionCompare } from './chat-media.js'
+import { ChevronLeft, ChevronRight, Download, Copy, Ellipsis, ExternalLink, Maximize2, RotateCw, Grid2X2, Columns2, Archive } from 'lucide-react'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { imageRef, toolResultError, type ToolCallBlock } from './image-ref.js'
 import { imageResultsFromMeta, imageVersionKey, isRasterResult, originalFromMeta, resultIdentity, type ImageResultPresentation, type RasterImageResult } from './image-result-node.js'
@@ -23,10 +30,10 @@ import { GIF_EDIT_PREFETCH_WAIT_MS, GIF_EDIT_SENT_TOAST_MS, GifCardEditChip, Gif
 import { GifStage } from './gif-player.js'
 import { startGalleryImageDrag } from './tl/gallery-image-transfer.js'
 
-export interface ImageCardFace { locale?: LocaleService | undefined; promoted: boolean }
+export interface ImageCardFace extends Pick<ChatBindings, 'draftOwner' | 'openSettings'> { locale?: LocaleService | undefined; promoted: boolean }
 export type ImageCardProps = PropsRuntime<'tool.call.toolview'> & InjectFace<ImageCardFace> & { sessionId?: string | undefined }
-export interface ImageResultNodeProps {
-  node: { data: { results: readonly ImageResultPresentation[] } }
+export interface ImageResultNodeProps extends ChatBindings {
+  node: { data: { results: readonly ImageResultPresentation[]; failures?: readonly BatchFailure[] } }
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   /** The host's file opener, the one reply file links use; hosts that do not pass it get the plain path. */
@@ -36,9 +43,9 @@ export interface ImageResultNodeProps {
 export function GeneratedImageCard(props: ImageCardProps) {
   const result = imageResultFromBlock(props.block)
   const failure = toolResultError(props.block)
-  if (props.promoted && result !== undefined) return <PromotedResultNotice locale={props.locale} />
-  if (result === undefined) return <ImageResultCard locale={props.locale} error={failure} />
-  return <ResultCard result={result} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />
+  if (props.promoted && result !== undefined) return null
+  if (result === undefined) return <ImagePending locale={props.locale} block={props.block} error={failure} />
+  return <ChatContext.Provider value={props as ChatBindings}><ResultCard result={result} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} /></ChatContext.Provider>
 }
 
 /** Suppress the folded duplicate on modern hosts; render every image on legacy hosts. */
@@ -49,6 +56,7 @@ export function GeneratedImagesCard(props: ImageCardProps) {
     resultView?: { card?: string; meta?: unknown; content?: Array<{ type: string; text?: string; attachment?: ImageResultPresentation['attachment'] }> }
     content?: Array<{ type: string; text?: string; attachment?: ImageResultPresentation['attachment'] }>
   }
+  const failures = batchFailures(block.meta ?? block.resultView?.meta)
   let results = imageResultsFromMeta(block.meta ?? block.resultView?.meta)
   if (results.length === 0 && 'kind' in block) {
     const content = block.resultView?.card === 'generic' ? block.resultView.content : block.content
@@ -56,20 +64,31 @@ export function GeneratedImagesCard(props: ImageCardProps) {
       ? [{ attachment: item.attachment, prompt: 'Generated Image', provider: '', model: '', output: '' }]
       : [])
   }
-  if (props.promoted && results.length > 0) return <PromotedResultNotice locale={props.locale} />
+  if (props.promoted && results.length > 0) return null
   if (results.length === 0) {
-    if (!('kind' in block)) return <ImageResultCard locale={props.locale} />
-    return <ImageResultCard locale={props.locale} error={toolResultError(block as never)} />
+    if (!('kind' in block)) return <ImagePending locale={props.locale} block={props.block} />
+    return <ChatContext.Provider value={props as ChatBindings}><ImagePending locale={props.locale} block={props.block} failures={failures} error={toolResultError(block as never)} /></ChatContext.Provider>
   }
-  return <div className="dsh-ig-promoted-results">
-    {results.length === 1
+  return <ChatContext.Provider value={props as ChatBindings}><div className="dsh-ig-promoted-results">
+    {results.length === 1 && !failures.length
       ? <ResultCard result={results[0]!} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />
-      : <ImageCollectionCard results={results} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />}
-  </div>
+      : <ImageCollectionCard results={results} failures={failures} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />}
+  </div></ChatContext.Provider>
+}
+
+interface Collection {
+  position: number
+  navigation: ReactNode
+  downloadAll: ReactNode
+  pictures: readonly Picture[]
+  focused: boolean
+  focus(value: boolean): void
+  changed(id: string, revision?: ConversationImageRevision): void
 }
 
 /** Route one result to its card: vector markup has no attachment to render. */
-function ResultCard({ result, locale, sessionId, openFile, hidden = false }: {
+function ResultCard({ result, locale, sessionId, openFile, hidden = false, collection }: {
+  collection?: Collection | undefined
   result: ImageResultPresentation
   locale?: LocaleService | undefined
   sessionId?: string | undefined
@@ -77,16 +96,16 @@ function ResultCard({ result, locale, sessionId, openFile, hidden = false }: {
   hidden?: boolean
 }) {
   if (!isRasterResult(result)) return <SvgResultCard result={result} locale={locale} openFile={openFile} hidden={hidden} />
-  return <ImageResultCard result={result} locale={locale} sessionId={sessionId} openFile={openFile} hidden={hidden} />
+  return <ImageResultCard result={result} collection={collection} locale={locale} sessionId={sessionId} openFile={openFile} hidden={hidden} />
 }
 
 /** Render modern image artifacts as final conversation output instead of Tool process content. */
 export function PromotedImageResultNode(props: ImageResultNodeProps) {
-  return <div className="dsh-ig-promoted-results">
-    {props.node.data.results.length === 1
+  return <ChatContext.Provider value={props}><div className="dsh-ig-promoted-results">
+    {props.node.data.results.length === 1 && !props.node.data.failures?.length
       ? <ResultCard result={props.node.data.results[0]!} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />
-      : <ImageCollectionCard results={props.node.data.results} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />}
-  </div>
+      : <ImageCollectionCard results={props.node.data.results} failures={props.node.data.failures} locale={props.locale} sessionId={props.sessionId} openFile={props.openFile} />}
+  </div></ChatContext.Provider>
 }
 
 /**
@@ -94,19 +113,34 @@ export function PromotedImageResultNode(props: ImageResultNodeProps) {
  * image. Every result is still written to Gallery when the collection mounts,
  * including images the user never opens from the strip.
  */
-function ImageCollectionCard({ results, locale, sessionId, openFile }: {
+function ImageCollectionCard({ results, locale, sessionId, openFile, failures = [] }: {
+  failures?: readonly BatchFailure[] | undefined
   results: readonly ImageResultPresentation[]
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   openFile?: ((path: string) => void) | undefined
 }) {
   const [selected, setSelected] = useState(0)
-  const strip = useRef<HTMLDivElement>(null)
+  const [focus, setFocus] = useState(false)
+  const [versions, setVersions] = useState<Record<string, ConversationImageRevision | undefined>>({})
+  const displayed: ImageResultPresentation[] = results.map(r => {
+    if (!isRasterResult(r)) return r
+    const id = String(r.attachment.attachmentId)
+    const existing = Object.hasOwn(versions, id) ? undefined : loadConversationImageRevisionChain(id)
+    const revision = existing ? existing.revisions[existing.currentIndex - 1] : versions[id]
+    if (!revision) return r
+    const { original, ...other } = revision
+    return original ? { ...other, original } : other
+  })
   const identities = results.map(resultIdentity)
   const identityKey = identities.join('\u0000')
   const current = Math.min(selected, Math.max(results.length - 1, 0))
   const selectedResult = results[current]
-  const [thumbnailUrls, setThumbnailUrls] = useState<Record<string, string>>({})
+  const slots = pictureSlots(displayed, failures)
+  const position = slots.find(s => s.at === current)?.position ?? 1
+  const pictures = slots.flatMap(s => s.result?.attachment && s.result.original?.mediaType !== 'image/gif'
+    ? [{ attachment: s.result.attachment, position: s.position }] : [])
+  const focused = focus || !!selectedResult?.svg || displayed[current]?.original?.mediaType === 'image/gif'
   const [isDownloadingAll, setIsDownloadingAll] = useState(false)
   const [downloadStatus, setDownloadStatus] = useState('')
   const downloadStatusTimer = useRef<number>()
@@ -120,50 +154,6 @@ function ImageCollectionCard({ results, locale, sessionId, openFile }: {
     setSelected(previous => Math.min(previous, Math.max(results.length - 1, 0)))
   }, [identityKey, results.length])
 
-  useEffect(() => {
-    let canceled = false
-    const createdUrls: string[] = []
-    const load = async () => {
-      const entries = await Promise.all(results.map(async result => {
-        if (!isRasterResult(result)) return [resultIdentity(result), `data:image/svg+xml;charset=utf-8,${encodeURIComponent(result.svg ?? '')}`] as const
-        try {
-          const blob = await fetchAttachmentBlob(result.attachment)
-          if (canceled) return undefined
-          const url = URL.createObjectURL(blob)
-          createdUrls.push(url)
-          return [resultIdentity(result), url] as const
-        } catch {
-          return undefined
-        }
-      }))
-      if (canceled) {
-        for (const url of createdUrls) URL.revokeObjectURL(url)
-        return
-      }
-      setThumbnailUrls(Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => entry !== undefined)))
-    }
-    void load()
-    return () => {
-      canceled = true
-      for (const url of createdUrls) URL.revokeObjectURL(url)
-    }
-  }, [identityKey])
-
-  useEffect(() => {
-    const list = strip.current
-    const button = list?.children[current]
-    if (!list || !button) return
-    const outer = list.getBoundingClientRect()
-    const inner = button.getBoundingClientRect()
-    if (inner.left < outer.left) list.scrollLeft += inner.left - outer.left
-    else if (inner.right > outer.right) list.scrollLeft += inner.right - outer.right
-  }, [current])
-
-  useEffect(() => {
-    for (const result of results) {
-      if (isRasterResult(result)) void persistGalleryRecord(galleryRecordForResult(result, sessionId))
-    }
-  }, [identityKey, sessionId])
 
   const closeZipProgress = () => {
     if (zipWatchdogRef.current !== null) {
@@ -181,7 +171,8 @@ function ImageCollectionCard({ results, locale, sessionId, openFile }: {
 
   const move = (next: number) => {
     if (next < 0 || next >= results.length) return
-    setSelected(next)
+    if (next === current) setFocus(true)
+    else setSelected(next)
   }
 
   const flashDownloadStatus = (message: string) => {
@@ -245,7 +236,7 @@ function ImageCollectionCard({ results, locale, sessionId, openFile }: {
     setIsDownloadingAll(true)
     let awaitingServer = false
     try {
-      const rasterResults = results.filter(isRasterResult)
+      const rasterResults = displayed.filter(isRasterResult)
       // The server archive route accepts stored attachments and preserves raw
       // GIF originals. Mixed SVG/raster sets use the browser packer below so
       // the vector files are included as well.
@@ -265,7 +256,7 @@ function ImageCollectionCard({ results, locale, sessionId, openFile }: {
         }
       } else {
         const files: ZipFileInput[] = []
-        for (const [index, result] of results.entries()) {
+        for (const [index, result] of displayed.entries()) {
           const provider = result.provider.replace(/[^a-z0-9_-]+/gi, '-') || 'image'
           const stem = `dsh-${provider}-${String(index + 1).padStart(2, '0')}`
           if (isRasterResult(result)) {
@@ -288,53 +279,34 @@ function ImageCollectionCard({ results, locale, sessionId, openFile }: {
   }
 
   if (selectedResult === undefined) return null
-  return <div className="dsh-ig-image-collection">
-    {results.map((result, index) => <ResultCard key={resultIdentity(result)} result={result} locale={locale} sessionId={sessionId} openFile={openFile} hidden={index !== current} />)}
-    <div className="dsh-ig-image-strip" role="group" aria-label={zh ? '本轮生成的图片' : 'Images in this result'}>
-      <div className="dsh-ig-image-strip-nav">
-        <span>{zh ? '图片合集' : 'Image set'}</span>
-        <button type="button" className="dsh-ig-image-download-all" disabled={isDownloadingAll || downloadableCount === 0} onClick={downloadAll}
-          aria-label={zh ? '下载全部图片' : 'Download all images'} title={isDownloadingAll ? (zh ? '正在打包…' : 'Packing…') : (zh ? '下载全部图片（ZIP）' : 'Download all images (ZIP)')}>
-          <Download size={14} /><span>{zh ? '全部下载' : 'Download all'}</span>
-        </button>
-        <button type="button" disabled={current <= 0} onClick={() => move(current - 1)} aria-label={zh ? '上一张图片' : 'Previous image'}><ChevronLeft size={16} /></button>
-        <span aria-live="polite">{current + 1} / {results.length}</span>
-        <button type="button" disabled={current >= results.length - 1} onClick={() => move(current + 1)} aria-label={zh ? '下一张图片' : 'Next image'}><ChevronRight size={16} /></button>
-      </div>
-      {downloadStatus ? <div className="dsh-ig-image-download-status" role="status">{downloadStatus}</div> : null}
-      <div ref={strip} className="dsh-ig-image-strip-list" onKeyDown={event => {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-        event.preventDefault()
-        event.stopPropagation()
-        const next = current + (event.key === 'ArrowLeft' ? -1 : 1)
-        move(next)
-        strip.current?.querySelectorAll('button')[next]?.focus({ preventScroll: true })
-      }}>
-        {results.map((result, index) => {
-          const identity = resultIdentity(result)
-          return <button
-            type="button"
-            key={`${identity}:${index}`}
-            aria-pressed={index === current}
-            aria-label={zh ? `第 ${index + 1} 张图片` : `Image ${index + 1}`}
-            title={result.prompt}
-            tabIndex={index === current ? 0 : -1}
-            onClick={() => move(index)}
-          >
-            {thumbnailUrls[identity] !== undefined
-              ? <img src={thumbnailUrls[identity]} alt="" aria-hidden="true" />
-              : <span>{index + 1}</span>}
-            <span>{String(index + 1).padStart(2, '0')}</span>
-          </button>
-        })}
-      </div>
+  const navigation = (
+    <div className="ig-chat-collection">
+      <button type="button" disabled={current === 0} onClick={() => move(current - 1)} aria-label={zh ? '上一张图片' : 'Previous image'}><ChevronLeft size={15}/></button>
+      <span aria-live="polite">{position} / {slots.length}</span>
+      <button type="button" disabled={current >= results.length - 1} onClick={() => move(current + 1)} aria-label={zh ? '下一张图片' : 'Next image'}><ChevronRight size={15}/></button>
+      {focused && <button className="ig-grid-back" type="button" onClick={() => { setFocus(false); if (selectedResult.svg || displayed[current]?.original?.mediaType === 'image/gif') {
+        const first = displayed.findIndex(r => r.attachment && r.original?.mediaType !== 'image/gif')
+        if (first >= 0) setSelected(first)
+      } }} disabled={!pictures.length} aria-label={zh ? '组图' : 'Grid'}><Grid2X2 size={14}/></button>}
     </div>
+  )
+  const collection: Collection = {
+    position, pictures, focused, focus: setFocus, navigation,
+    downloadAll: (
+      <button type="button" onClick={downloadAll} disabled={isDownloadingAll}
+        aria-label={zh ? '下载全部图片' : 'Download all images'}><Archive size={14}/>{zh ? '全部下载' : 'Download all'}</button>
+    ),
+    changed(id, revision) { setVersions(all => ({ ...all, [id]: revision })) },
+  }
+  const grid = <ChatGrid slots={slots} current={current} zh={zh} select={move} compact={focused}/>
+  return <div className="dsh-ig-image-collection ig-chat">
+    {!focused && grid}
+    {results.map((result, index) => <ResultCard key={resultIdentity(result) + ':' + index} result={result} locale={locale}
+      collection={collection} sessionId={sessionId} openFile={openFile} hidden={index !== current} />)}
+    {focused && grid}
+    {selectedResult.svg && <div className="ig-chat-row">{navigation}{collection.downloadAll}</div>}
+    {downloadStatus && <div className="ig-chat-note" role="status">{downloadStatus}</div>}
   </div>
-}
-
-function PromotedResultNotice({ locale }: { locale?: LocaleService | undefined }) {
-  const lang = usePluginLanguage(locale)
-  return <div className="dsh-ig-loading">{pluginT(lang)('resultShown')}</div>
 }
 
 function galleryRecordForResult(presentation: RasterImageResult, sessionId?: string): GalleryRecord {
@@ -362,14 +334,14 @@ function ImageResultCard({
   locale,
   sessionId,
   openFile,
-  error: terminalError,
+  collection,
   hidden = false,
 }: {
+  collection?: Collection | undefined
   result?: RasterImageResult | undefined
   locale?: LocaleService | undefined
   sessionId?: string | undefined
   openFile?: ((path: string) => void) | undefined
-  error?: string | undefined
   hidden?: boolean
 }) {
   const attachment = result?.attachment
@@ -395,7 +367,11 @@ function ImageResultCard({
       ? { sourceAttachmentIds: result.sourceAttachmentIds }
       : {}),
   } : result
-  const savedTo = result?.savedTo
+  const savedTo = selectedRevision === undefined ? result?.savedTo : undefined
+  const [details, showDetails] = useState(false)
+  const [compare, setCompare] = useState(false)
+  const [attempt, refresh] = useState(0)
+  const [loadedId, setLoadedId] = useState<string>()
   const [url, setUrl] = useState<string>()
   const [blob, setBlob] = useState<Blob>()
   const [error, setError] = useState<string>()
@@ -405,9 +381,10 @@ function ImageResultCard({
     previewOpenRef.current = open
     setPreviewOpenState(open)
   }
-  const [toast, setToast] = useState<string>()
+  const [toast, setToast] = useStudioToast()
   const [regenerateOpen, setRegenerateOpen] = useState(false)
   const [regeneratePrompt, setRegeneratePrompt] = useState('')
+  const [useCurrentImage, setUseCurrentImage] = useState(true)
   const [regenerateError, setRegenerateError] = useState<string>()
   // Set when the dialog regenerates from frame notes instead of the plain prompt.
   const [regenerateHint, setRegenerateHint] = useState<string>()
@@ -433,7 +410,6 @@ function ImageResultCard({
     generationQuality: revision.generationQuality,
     watermark: revision.watermark,
     output: revision.output,
-    ...(savedTo ? { savedTo } : {}),
     ...(sessionId ? { sessionId } : {}),
     ...(revision.original === undefined ? {} : { original: revision.original }),
   })
@@ -464,7 +440,10 @@ function ImageResultCard({
       ])
       const chain = appendConversationImageRevision(String(originId), revision)
       // Filed under the image it was made from; a card handed another image meanwhile keeps that image's versions.
-      if (originRef.current === originId) setRevisionChain(chain)
+      if (originRef.current === originId) {
+        setRevisionChain(chain)
+        collection?.changed(String(originId), revision)
+      }
       return savedOk
     },
     isPreviewOpen: () => originRef.current === originId && previewOpenRef.current,
@@ -472,8 +451,7 @@ function ImageResultCard({
       // Said of the image the edit was made on; a card handed another image meanwhile has nothing to report.
       if (originRef.current !== originId) return
       setPreviewOpen(false)
-      setToast(message)
-      setTimeout(() => { setToast(undefined) }, GIF_EDIT_SENT_TOAST_MS)
+      setToast(message, GIF_EDIT_SENT_TOAST_MS)
     },
     onFallback: (prompt, hint) => {
       setPreviewOpen(false)
@@ -508,14 +486,7 @@ function ImageResultCard({
       regenerateTextareaRef.current?.focus()
       regenerateTextareaRef.current?.select()
     })
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setRegenerateOpen(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      cancelAnimationFrame(frame)
-      window.removeEventListener('keydown', onKeyDown)
-    }
+    return () => cancelAnimationFrame(frame)
   }, [regenerateOpen, isRegenerating])
 
   useEffect(() => {
@@ -542,10 +513,12 @@ function ImageResultCard({
   }, [])
 
   useEffect(() => {
-    if (activeAttachment === undefined) return
+    if (activeAttachment === undefined || hidden) return
+    setError(undefined)
     let canceled = false
     void fetchAttachmentBlob(activeAttachment).then(resBlob => {
       if (canceled) return
+      setLoadedId(String(activeAttachment.attachmentId))
       setBlob(resBlob)
       setError(undefined)
       const nextUrl = URL.createObjectURL(resBlob)
@@ -561,7 +534,7 @@ function ImageResultCard({
     return () => {
       canceled = true
     }
-  }, [activeAttachment?.attachmentId])
+  }, [activeAttachment?.attachmentId, hidden, attempt])
 
   const fetchStillOriginalDelivery = async (): Promise<Blob | undefined> => {
     if (activeOriginal === undefined || activeOriginal.mediaType === 'image/gif' || gif.player !== undefined) return undefined
@@ -575,8 +548,7 @@ function ImageResultCard({
     if (gif.player !== undefined) {
       const message = await gif.copyFrame()
       if (message === undefined) return
-      setToast(message)
-      setTimeout(() => { setToast(undefined) }, 3500)
+      setToast(message, 3500)
       return
     }
     const targetPromise = fetchStillOriginalDelivery().then(delivered => {
@@ -585,8 +557,7 @@ function ImageResultCard({
       return target
     })
     const ok = await copyImageBlob(targetPromise)
-    setToast(ok ? t('copiedImage') : t('copyFailed'))
-    setTimeout(() => { setToast(undefined) }, 2000)
+    setToast(ok ? t('copiedImage') : t('copyFailed'), 2000)
   }
 
   const download = async (e: React.MouseEvent) => {
@@ -636,7 +607,10 @@ function ImageResultCard({
   const openRegenerate = (event: React.MouseEvent) => {
     event.stopPropagation()
     if (!canRegenerate || isRegenerating) return
+    setCompare(false)
+    collection?.focus(true)
     setRegeneratePrompt(activeResult.prompt)
+    setUseCurrentImage(!gif.animated)
     setRegenerateError(undefined)
     setRegenerateHint(undefined)
     setRegenerateOpen(true)
@@ -650,8 +624,13 @@ function ImageResultCard({
     setRegenerateError(undefined)
   }
 
+  const regenerateRequest = canRegenerate && activeAttachment && regenerateOpen
+    ? conversationRegenerateRequest(activeResult, regeneratePrompt, selectedRevision,
+      useCurrentImage && !gif.animated ? activeAttachment : undefined)
+    : undefined
+
   const regenerate = async () => {
-    if (!canRegenerate || !originId || isRegenerating || regeneratePrompt.trim().length === 0) return
+    if (!regenerateRequest || !originId || isRegenerating || regeneratePrompt.trim().length === 0) return
     setIsRegenerating(true)
     setRegenerateError(undefined)
     // Non-blocking: close dialog immediately so user can continue chatting/scrolling!
@@ -659,11 +638,7 @@ function ImageResultCard({
     const controller = new AbortController()
     regenerateControllerRef.current = controller
     try {
-      const base = conversationRegenerateRequest(
-        activeResult,
-        regeneratePrompt,
-        selectedRevision === undefined ? undefined : { ratio: selectedRevision.ratio, quality: selectedRevision.quality, resolution: selectedRevision.resolution, generationQuality: selectedRevision.generationQuality, watermark: selectedRevision.watermark },
-      )
+      const base = regenerateRequest
       // An animated card asks for an animation again, with the frames and frame size it has.
       const request = gif.animated ? { ...base, output: gifOutputRequest(await gif.info()) } : base
       const response = await fetch(STUDIO_ROUTE, {
@@ -696,14 +671,13 @@ function ImageResultCard({
       const savedOk = await persistGalleryRecord(revisionGalleryRecord(revision))
       const next = appendConversationImageRevision(String(originId), revision)
       setRevisionChain(next)
-      setToast(savedOk ? t('regenerate') : t('regenerateSaveFailed'))
-      setTimeout(() => { setToast(undefined) }, 2000)
+      collection?.changed(String(originId), revision)
+      setToast(savedOk ? (lang === 'zh' ? '已生成新版本' : 'New version ready') : t('regenerateSaveFailed'), 2000)
     } catch (cause) {
       if (!controller.signal.aborted) {
         const errMsg = cause instanceof Error ? cause.message : String(cause)
         setError(errMsg)
-        setToast(errMsg)
-        setTimeout(() => { setToast(undefined) }, 3500)
+        setToast(errMsg, 3500)
       }
     } finally {
       if (regenerateControllerRef.current === controller) {
@@ -715,29 +689,48 @@ function ImageResultCard({
 
   const selectVersion = (index: number) => {
     if (!originId || isRegenerating) return
-    setRevisionChain(selectConversationImageRevision(String(originId), index))
+    const next = selectConversationImageRevision(String(originId), index)
+    setRevisionChain(next)
+    setCompare(false)
+    collection?.changed(String(originId), next.revisions[index - 1])
   }
 
   const versionTotal = revisionChain.revisions.length + 1
   const versionCurrent = revisionChain.currentIndex + 1
 
-  if (attachment === undefined) return terminalError === undefined
-    ? <div className="dsh-ig-loading">{t('generating')}</div>
-    : <div className="dsh-ig-error">{terminalError}</div>
-  if (hidden) return null
+  if (hidden || !attachment || !activeAttachment) return null
+  const zh = lang === 'zh'
+  const shown = url && blob && loadedId === activeAttachment.attachmentId
+  const single = !collection || collection.focused
+  const expand = zh ? '放大查看' : 'View full size'
+  const more = zh ? '更多操作与详情' : 'Actions and details'
+  const comparing = compare && single && !!selectedRevision && !gif.animated
   return <section className="dsh-ig-result" aria-label={t('generatedTitle')}>
-    <div className="dsh-ig-result-title">{t('generatedTitle')}{gif.animated ? <span className="dsh-ig-tag dsh-ig-gif-badge" title={gif.t('gifBadge')}>GIF</span> : null}</div>
-    {savedTo !== undefined ? <div className="dsh-ig-savedto">{t('savedToPath')}: {openFile === undefined ? savedTo : <button type="button" className="dsh-ig-savedto-open" title={savedTo} onClick={() => { openFile(savedTo) }}>{savedTo}</button>}</div> : null}
-    {error !== undefined ? <div className="dsh-ig-error">{error}</div> : null}
+    {gif.animated && <span className="dsh-ig-tag dsh-ig-gif-badge" title={gif.t('gifBadge')}>GIF</span>}
+    {error && <div className="ig-chat-row ig-chat-error" role="alert">{error}
+      {!shown && <button type="button" onClick={() => refresh(n => n + 1)}><RotateCw size={14}/>{zh ? '重新加载' : 'Reload'}</button>}
+    </div>}
     <GifEditNotice edit={edit} />
-    {url === undefined && error === undefined ? <div className="dsh-ig-loading">{t('loading')}</div> : null}
-    {url !== undefined ? <div className={gifPopupOpen ? 'dsh-ig-container is-gif-open' : 'dsh-ig-container'}>
+    {!shown && collection ? <div className="ig-chat-row ig-chat-fetch">
+      {collection.navigation}<span role="status">{!error && t('loading')}</span>{collection.downloadAll}
+    </div> : !shown && !error && <div className="ig-chat-pending" role="status">{t('loading')}</div>}
+    {shown && comparing ? <VersionCompare original={attachment} url={url} version={versionCurrent} zh={zh}/>
+      : shown && single ? <div className={gifPopupOpen ? 'dsh-ig-container is-gif-open' : 'dsh-ig-container'}>
       {gif.player !== undefined
         ? <GifStage player={gif.player} stage="card" className="dsh-ig-image" alt={activeAttachment?.name ?? 'Generated image'} poster={url} onClick={() => { if (!isRegenerating) setPreviewOpen(true) }} onDragStart={onDragStart} />
         : <img
         className="dsh-ig-image"
         src={url}
-        alt={activeAttachment?.name ?? 'Generated image'}
+        key={url}
+        role="button"
+        tabIndex={0}
+        onKeyDown={event => {
+          if (!isRegenerating && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            setPreviewOpen(true)
+          }
+        }}
+        alt={activeResult?.prompt || expand}
         onClick={() => { if (!isRegenerating) setPreviewOpen(true) }}
       />}
       <GifCardOverlay gif={gif} onOpenChange={setGifPopupOpen} />
@@ -752,32 +745,51 @@ function ImageResultCard({
           </button>}
         </div>
       ) : null}
-      <div className={gifPopupOpen || toast !== undefined ? 'dsh-ig-toolbar is-pinned' : 'dsh-ig-toolbar'}>
-        {canRegenerate ? <button type="button" className="dsh-ig-tool-btn" disabled={isRegenerating} title={isRegenerating ? t('regenerating') : t('regenerate')} onClick={openRegenerate}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5"/></svg>
-        </button> : null}
-        <button type="button" className="dsh-ig-tool-btn" title={gif.player !== undefined ? gif.t('gifCopyFrame') : t('copyImg')} onClick={(e) => { void copy(e) }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        </button>
-        {gif.player !== undefined ? <GifToolbarDownload gif={gif} onOpenChange={setGifPopupOpen} /> : <button type="button" className="dsh-ig-tool-btn" title={t('download')} onClick={e => { void download(e) }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        </button>}
-        <button type="button" className="dsh-ig-tool-btn" title={opensSavedFile ? gif.t('openInSidebar') : openFile !== undefined ? gif.t('notSavedVersion') : t('openNewTab')} disabled={openFile !== undefined && !opensSavedFile} onClick={openNewTab}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-        </button>
-        {toast ? <div className="dsh-ig-toast">{toast}</div> : null}
-      </div>
-      {versionTotal > 1 ? <div className="dsh-ig-version-nav" aria-label={t('versionLabel', { current: String(versionCurrent), total: String(versionTotal) })}>
-        <button type="button" title={t('versionPrevious')} disabled={revisionChain.currentIndex === 0 || isRegenerating} onClick={(event) => { event.stopPropagation(); selectVersion(revisionChain.currentIndex - 1) }}>‹</button>
-        <span className="dsh-ig-version-count">{versionCurrent}/{versionTotal}</span>
-        <button type="button" title={t('versionNext')} disabled={revisionChain.currentIndex >= revisionChain.revisions.length || isRegenerating} onClick={(event) => { event.stopPropagation(); selectVersion(revisionChain.currentIndex + 1) }}>›</button>
-      </div> : null}
     </div> : null}
-
-    {previewOpen && url !== undefined && gif.player !== undefined
+    {!shown && error && collection && <div className="ig-chat-row">{collection.downloadAll}</div>}
+    {shown && !isRegenerating && <div className="ig-chat-row ig-chat-actions">
+      {collection?.navigation}
+      {!gif.animated && <PictureActions key={String(activeAttachment.attachmentId)} zh={zh} blob={blob}
+        current={{ attachment: activeAttachment, position: collection?.position ?? 1 }} pictures={collection?.pictures}/>}
+      <span className="ig-chat-end"/>
+      {canRegenerate && <button type="button" onClick={openRegenerate} aria-label={t('regenerate')} title={t('regenerate')}><RotateCw size={15}/></button>}
+      <button type="button" className="ig-chat-zoom" aria-label={expand} title={expand} onClick={() => setPreviewOpen(true)}><Maximize2 size={15}/></button>
+      {gif.player ? <GifToolbarDownload gif={gif} onOpenChange={setGifPopupOpen}/> :
+        <button type="button" aria-label={t('download')} title={t('download')} onClick={download}><Download size={16}/></button>}
+      <button type="button" aria-expanded={details} aria-label={more} title={more} onClick={() => showDetails(!details)}><Ellipsis size={17}/></button>
+    </div>}
+    {toast && <div role="status" className="ig-chat-note">{toast}</div>}
+    {versionTotal > 1 && <div className="ig-chat-row ig-chat-versions">
+      <button type="button" title={t('versionPrevious')} disabled={revisionChain.currentIndex === 0 || isRegenerating} onClick={() => selectVersion(revisionChain.currentIndex - 1)}><ChevronLeft size={15}/></button>
+      <span aria-live="polite">V{versionCurrent} / {versionTotal}</span>
+      <button type="button" title={t('versionNext')} disabled={versionCurrent === versionTotal || isRegenerating} onClick={() => selectVersion(revisionChain.currentIndex + 1)}><ChevronRight size={15}/></button>
+      {selectedRevision && !gif.animated && !isRegenerating && <button type="button" aria-pressed={comparing} onClick={() => {
+        collection?.focus(true)
+        setCompare(!comparing)
+      }}><Columns2 size={14}/>{zh ? '对比原图' : 'Compare'}</button>}
+      {selectedRevision && <small>{zh ? '原回答对应 V1' : 'Original reply refers to V1'}</small>}
+    </div>}
+    {details && shown && <div className="ig-chat-details">
+      <div className="ig-chat-row">
+        {collection?.downloadAll}
+        <button type="button" onClick={copy}><Copy size={14}/>{gif.player ? gif.t('gifCopyFrame') : t('copyImg')}</button>
+        {(opensSavedFile || !openFile) && <button type="button" onClick={openNewTab}><ExternalLink size={14}/>{opensSavedFile ? gif.t('openInSidebar') : t('openNewTab')}</button>}
+        <button type="button" onClick={async () => {
+          try { await navigator.clipboard.writeText(activeResult?.prompt ?? ''); setToast(zh ? '已复制提示词' : 'Prompt copied', 1800) }
+          catch { setToast(t('copyFailed'), 1800) }
+        }}><Copy size={14}/>{zh ? '复制提示词' : 'Copy prompt'}</button>
+      </div>
+      <span>{[activeResult?.model, activeAttachment.width + ' × ' + activeAttachment.height, selectedRevision === undefined && result?.seed !== undefined ? 'Seed ' + result.seed : ''].filter(Boolean).join(' · ')}</span>
+      <p>{activeResult?.prompt}</p>
+      {savedTo && <div className="dsh-ig-savedto">{t('savedToPath')} {openFile ? <button type="button" className="dsh-ig-savedto-open" onClick={() => openFile(savedTo)}>{savedTo}</button> : savedTo}</div>}
+    </div>}
+    {previewOpen && shown && gif.player !== undefined
       ? <GifEditLightbox edit={edit} gif={gif} player={gif.player} alt={activeAttachment?.name ?? 'Generated image preview'} poster={url} onClose={() => { setPreviewOpen(false) }} onDragStart={onDragStart} />
       : null}
-    {previewOpen && url !== undefined && gif.player === undefined ? <div className="dsh-ig-lightbox-backdrop" onClick={() => { setPreviewOpen(false) }}>
+    {previewOpen && shown && gif.player === undefined ? <StudioViewer lang={lang} provider={activeResult?.provider ?? ''} model={activeResult?.model ?? ''} prompt={activeResult?.prompt ?? ''} close={() => setPreviewOpen(false)} actions={<>
+      <button className="dsh-ig-lightbox-btn" type="button" onClick={copy}>{t("copyImg")}</button>
+      <button className="dsh-ig-lightbox-btn" type="button" onClick={download}>{t("download")}</button>
+    </>}>
       <div className="dsh-ig-lightbox-img-wrap">
         <img
           className="dsh-ig-lightbox-img"
@@ -787,16 +799,23 @@ function ImageResultCard({
         />
       </div>
       <GifEditDoneDock edit={edit} onFinish={() => { setPreviewOpen(false) }} />
-    </div> : null}
-    {regenerateOpen && canRegenerate ? <div className="dsh-ig-regenerate-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !isRegenerating) setRegenerateOpen(false)
-    }}>
-      <div className="dsh-ig-regenerate-dialog" role="dialog" aria-modal="true" aria-labelledby={`dsh-ig-regenerate-${String(originId)}`}>
-        <h3 id={`dsh-ig-regenerate-${String(originId)}`}>{t('regenerateTitle')}</h3>
-        <p>{regenerateHint ?? t('regenerateHint')}</p>
-        <label>
-          <span>{t('prompt')}</span>
-          <textarea
+    </StudioViewer> : null}
+    {regenerateOpen && canRegenerate ? <ChatDialog title={t('regenerateTitle')} close={cancelRegenerate}>
+        <div className="ig-chat-row ig-chat-regen">
+          {shown && <img src={url} alt=""/>}
+          <div><strong>{t('regenerateTitle')}</strong><small>{activeResult?.model}</small></div>
+        </div>
+        {!gif.animated && <>
+          <div className="ig-chat-switch" data-redraw={!useCurrentImage}>
+            <button type="button" aria-pressed={useCurrentImage} onClick={() => setUseCurrentImage(true)}>{zh ? '用当前图修改' : 'Edit current image'}</button>
+            <button type="button" aria-pressed={!useCurrentImage} onClick={() => setUseCurrentImage(false)}>{zh ? '仅按文字重画' : 'Text only'}</button>
+          </div>
+          <small>{useCurrentImage
+            ? (zh ? `参考 V${versionCurrent} · 比例 ${regenerateRequest?.ratio === 'auto' ? '自动' : regenerateRequest?.ratio}，写下想改的地方。` : `Use V${versionCurrent} · ${regenerateRequest?.ratio}. Describe your changes.`)
+            : (zh ? '不使用参考图，主体、构图和比例可能改变。' : 'No reference image. The subject, composition and aspect ratio may change.')}</small>
+        </>}
+        <div className="ig-chat-brief">
+          <textarea aria-label={t('prompt')} rows={5}
             ref={regenerateTextareaRef}
             value={regeneratePrompt}
             disabled={isRegenerating}
@@ -808,16 +827,16 @@ function ImageResultCard({
               }
             }}
           />
-        </label>
-        {regenerateError ? <p className="dsh-ig-regenerate-error" role="alert">{regenerateError}</p> : null}
-        <div className="dsh-ig-regenerate-actions">
-          <button type="button" className="dsh-ig-regenerate-cancel" onClick={cancelRegenerate}>{t('cancel')}</button>
-          <button type="button" className="dsh-ig-regenerate-confirm" disabled={isRegenerating || regeneratePrompt.trim().length === 0} onClick={() => { void regenerate() }}>
-            {t('confirmRegenerate')}
+        </div>
+        {regenerateError ? <span className="ig-chat-error" role="alert">{regenerateError}</span> : null}
+        <small>{regenerateHint ?? t('regenerateHint')}</small>
+        <div className="ig-chat-row">
+          <button type="button" className="ig-chat-end" onClick={cancelRegenerate}>{t('cancel')}</button>
+          <button type="button" className="ig-chat-primary" disabled={isRegenerating || regeneratePrompt.trim().length === 0} onClick={() => { void regenerate() }}>
+            <RotateCw size={15}/>{t('confirmRegenerate')}
           </button>
         </div>
-      </div>
-    </div> : null}
+    </ChatDialog> : null}
   </section>
 }
 
@@ -838,15 +857,14 @@ function SvgResultCard({ result, locale, openFile, hidden = false }: {
   const t = pluginT(lang)
   const markup = result.svg ?? ''
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [toast, setToast] = useState<string>()
+  const [toast, setToast] = useStudioToast()
   const savedTo = result.savedTo
   // A percent-encoded data URL avoids base64 limits for large documents and
   // keeps the markup readable in devtools. <img> never runs scripts.
   const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
   const copyMarkup = () => {
     const flash = (message: string) => {
-      setToast(message)
-      setTimeout(() => { setToast(undefined) }, 2000)
+      setToast(message, 2000)
     }
     // navigator.clipboard is missing outside a secure context.
     if (typeof navigator.clipboard?.writeText !== 'function') { flash(t('copyFailed')); return }
@@ -891,14 +909,17 @@ function SvgResultCard({ result, locale, openFile, hidden = false }: {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </button>
           : null}
-        {toast ? <div className="dsh-ig-toast">{toast}</div> : null}
+        {toast && <StudioToast message={toast}/>}
       </div>
     </div>
-    {previewOpen ? <div className="dsh-ig-lightbox-backdrop" onClick={() => { setPreviewOpen(false) }}>
+    {previewOpen ? <StudioViewer lang={lang} provider="SVG" prompt={result.prompt} close={() => setPreviewOpen(false)} actions={<>
+      <button type="button" className="dsh-ig-lightbox-btn" onClick={copyMarkup}>{t("svgCopy")}</button>
+      <button type="button" className="dsh-ig-lightbox-btn" onClick={download}>{t("svgDownload")}</button>
+    </>}>
       <div className="dsh-ig-lightbox-img-wrap">
         <img className="dsh-ig-lightbox-img" src={url} alt={result.prompt || 'Generated SVG preview'} onClick={(event) => { event.stopPropagation() }} />
       </div>
-    </div> : null}
+    </StudioViewer> : null}
   </section>
 }
 

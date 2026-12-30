@@ -73,9 +73,8 @@ function isRunnableDraftImage(node: CanvasNode): node is CanvasImageNode {
 function isRunnableVideoNode(node: CanvasNode): node is CanvasVideoNode {
   if (node.type !== 'video') return false
   if (node.data.isFilm === true) return false
-  const { status, stale } = node.data
-  if (status === 'idle' || status === 'failed' || status === 'timeout') return true
-  return status === 'completed' && stale === true
+  // Retrying a submitted clip requires a separate, explicit action.
+  return node.data.status === 'idle'
 }
 
 /**

@@ -476,6 +476,47 @@ describe('settings card credential actions', () => {
     expect(form.setKey).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['拉取模型', '测试连接'])('explains an unreachable DSH route for %s with a saved relay key', async action => {
+    const request = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', request)
+    const form = formHarness('zh', { openaiCompatBaseURL: 'http://relay.example:3425' })
+    await form.probeKeys('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY')
+    form.click(action)
+    await vi.waitFor(() => expect(form.rowText()).toContain('无法连接到 DSH'))
+    expect(request).toHaveBeenCalledWith('/plugins/dsh-image-gen/test', expect.anything())
+    expect(form.rowText()).not.toContain('Failed to fetch')
+    expect(form.rowText()).toContain('Key 已配置')
+    expect(form.setKey).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes relay transport failures from a disconnected settings page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, reason: 'error', message: 'fetch failed' })))
+    const form = formHarness()
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.rowText()).toContain('DSH 无法连接到服务商'))
+    expect(form.rowText()).not.toContain('无法连接到 DSH')
+  })
+
+  it('can retry after DSH reconnects and save a namespaced default without re-entering the key', async () => {
+    const models = ['opendesign/seedream-5.5', 'opendesign/seedream-5.0', 'opendesign/nano-banana-3']
+    vi.stubGlobal('fetch', vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(Response.json({ ok: true, models, otherModels: ['opendesign/chat'] })))
+    const form = formHarness('zh', { openaiCompatBaseURL: 'http://relay.example:3425', openaiCompatModel: '' })
+    await form.probeKeys('DSH_IMAGE_GEN_OPENAI_COMPAT_KEY')
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.rowText()).toContain('无法连接到 DSH'))
+    form.click('拉取模型')
+    await vi.waitFor(() => expect(form.selectedModelOptions().map(option => option.value)).toEqual(models))
+    expect(form.rowText()).not.toContain('无法连接到 DSH')
+    form.chooseSelectedModel('opendesign/nano-banana-3')
+    form.save()
+    await vi.waitFor(() => expect(form.rowText()).toContain('已保存'))
+    expect(form.stored().openaiCompatModel).toBe('opendesign/nano-banana-3')
+    expect(form.stored().openaiCompatModels).toEqual(expect.arrayContaining(models))
+    expect(form.setKey).not.toHaveBeenCalled()
+  })
+
   it('clears old model and connection errors after saving, then allows model fetching', async () => {
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async (): Promise<Record<string, unknown>> => ({ ok: false, reason: 'missing-key' }) }))
     vi.stubGlobal('fetch', fetch)

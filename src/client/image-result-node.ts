@@ -36,7 +36,42 @@ export function isRasterResult(result: ImageResultPresentation): result is Raste
   return result.attachment !== undefined
 }
 
+export interface BatchFailure { index: number; prompt: string }
+
+/** Accept only complete, unambiguous positions from an ordered batch. */
+export function batchFailures(meta: unknown): BatchFailure[] {
+  const batch = record(meta)
+  if (batch?.kind !== 'dsh-image-gen-batch' || !Array.isArray(batch.images) || !Array.isArray(batch.failures)) return []
+  const total = batch.images.length + batch.failures.length
+  if (total > 10 || batch.images.some(item => !imageResultFromMeta(item))) return []
+  const items: BatchFailure[] = []
+  for (const item of batch.failures) {
+    const f = record(item)
+    if (typeof f?.index !== 'number' || !Number.isInteger(f.index) || f.index < 0 || f.index >= total
+      || items.some(prev => prev.index === f.index) || typeof f.prompt !== 'string' || !f.prompt.trim()) return []
+    items.push({ index: f.index, prompt: f.prompt })
+  }
+  return items.sort((a, b) => a.index - b.index)
+}
+
+function failuresForEvent(event: EventLike, images: readonly ImageResultPresentation[]): BatchFailure[] {
+  if (event.type === 'tool/result') return batchFailures(event.data.meta)
+  if (event.type !== 'tool/ptc-dispatch' || event.data.name !== 'generate_images') return []
+  // PTC drops metadata. Infer gaps only when each successful prompt has one exact match.
+  const prompts = record(event.data.arguments)?.prompts
+  if (!Array.isArray(prompts) || prompts.length > 10 || prompts.length <= images.length
+    || prompts.some(p => typeof p !== 'string' || !p.trim()) || new Set(prompts).size !== prompts.length) return []
+  let next = 0
+  const failures: BatchFailure[] = []
+  prompts.forEach((prompt, index) => {
+    if (images[next]?.prompt === prompt) next++
+    else failures.push({ index, prompt })
+  })
+  return next === images.length ? failures : []
+}
+
 interface ImageResultState {
+  readonly failures: readonly BatchFailure[]
   /** Owning conversation turn; PTC (run_code) sub-call results carry no turn. */
   readonly turn?: number
   readonly results: readonly (ImageResultPresentation & { readonly seq: number })[]
@@ -105,10 +140,19 @@ export function createImageResultDefinition(): ConversationNodeDefinitionLike<Im
       if (results.length === 0) {
         throw new Error('dsh-image-result start requires an image Tool result')
       }
-      return { ...(turn === undefined ? {} : { turn }), results: results.map(result => timedResult(result, match.event)) }
+      return { ...(turn === undefined ? {} : { turn }), results: results.map(result => timedResult(result, match.event)),
+        failures: failuresForEvent(match.event, results) }
     },
     update: (context, match) => {
-      return imageResultsForEvent(match.event).reduce(
+      const results = imageResultsForEvent(match.event)
+      const failures = failuresForEvent(match.event, results)
+      if (failures.length && !context.state.results.some(r => r.seq === match.event.seq)) {
+        const previous = context.state.failures ?? []
+        const offset = context.state.results.length + previous.length
+        return { ...context.state, results: [...context.state.results, ...results.map(r => timedResult(r, match.event))],
+          failures: [...previous, ...failures.map(f => ({ ...f, index: f.index + offset }))] }
+      }
+      return results.reduce(
         (state, result) => appendResult(state, result, match.event), context.state,
       )
     },
@@ -131,6 +175,7 @@ export function createImageResultDefinition(): ConversationNodeDefinitionLike<Im
         visibility: 'visible',
         data: {
           ...(state.turn !== undefined ? { turn: state.turn } : {}),
+          ...(state.failures?.length ? { failures: state.failures } : {}),
           results: state.results.map(({ seq: _seq, ...result }) => result),
         },
       }

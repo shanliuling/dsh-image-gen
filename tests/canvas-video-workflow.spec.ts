@@ -302,6 +302,14 @@ describe('videoStudioHandler ?merge=1 validation', () => {
 })
 
 describe('canvas readiness fixes: storage sanitization & gallery video bridge', () => {
+  it('keeps a resumable job attached to its original image node through persistence', () => {
+    const node = makeImageNode('poster', 0, 0)
+    const job = { id: 'a'.repeat(32), nodeId: node.id, prompt: 'poster',
+      options: { provider: 'google' as const, model: 'test', count: 1 as const, ratio: '1:1' } }
+    node.data.generating = { startedAt: 1234, job }
+    expect(sanitizeNodesForStorage([node])[0]?.data.generating).toEqual({ startedAt: 1234, job })
+  })
+
   it('strips transient generating state from ImageNodes on storage sanitization (with or without error)', () => {
     const inFlight: CanvasImageNode = {
       ...makeImageNode('img-run', 0, 0),

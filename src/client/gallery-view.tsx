@@ -1,9 +1,16 @@
+import {emptyHome} from './creation-draft.js'
+import { StudioViewer } from './studio-viewer.js'
+import { StudioNav, StudioToast, useStudioToast } from './studio-nav.js'
+import { usePrintRows, Shelf, Tile, FirstPicks, CanvasArt } from './gallery-layout.js'
+import { Pill } from './studio-motion.js'
+import { StudioDraft, CanvasDraftContext, type HomeBridge, type SessionHandoff, type CanvasHandoff } from './creation-home.js'
 /**
  * Native Workspace Gallery & Studio View Component for DSH `conversation.view` slot.
  * Fully i18n-reactive (Chinese & English) with modular tabs, multi-dimensional filters,
  * responsive image grid, and placeholder routes.
  */
-import { useSyncExternalStore, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useState, useMemo, useRef, type FC, type MouseEvent } from 'react'
+import { useSyncExternalStore, memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useState, useMemo, useRef, type FC, type MouseEvent } from 'react'
+import { AssistantToggle, StudioAssistant, assistantSession, type RenderConversation } from './studio-assistant.js'
 import type { CanvasSessionSelection } from './tl/conversation-landings.js'
 import { VideoStudio } from './video-studio.js'
 import { running, useStudioVideos } from './video-studio-state.js'
@@ -19,7 +26,6 @@ import {
   Search,
   Copy,
   Download,
-  FileText,
   Trash2,
   X,
   ChevronLeft,
@@ -96,6 +102,9 @@ export function storedGalleryTab(key: string, fallback: TabKey): TabKey {
 }
 
 export interface GalleryViewTabProps {
+  renderFactorySlot?: RenderConversation
+  /** Only provided on the standalone main panel. */
+  onOpenFullConversation?: () => void
   locale?: LocaleService | undefined
   sessionId?: string
   /** Standard session input actions supplied by DSH's conversation.view seat. */
@@ -107,6 +116,7 @@ export interface GalleryViewTabProps {
   /** Switch the current conversation view back to the native chat view. */
   openView?: ((view: string, focus?: string) => void) | undefined
   selection?: CanvasSessionSelection
+  useInput?: <T>(selector: (state: { draft: string; phase: string }) => T) => T
   useSession?: (selector: (state: any) => any) => any
   useSessions?: (selector: (state: any) => any) => any
   useWorkspaces?: (selector: (state: any) => any) => any
@@ -136,6 +146,16 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const { locale, sessionId, inputActions, openView, useSessions, useWorkspaces, credentialEvents, inSidebar, defaultTab, useTabInfo, onUseCharacterRecipeToSession, onOpenSettings } = props
   const tabStorageKey = inSidebar ? 'dsh-ig-active-tab-sidebar-v2' : 'dsh-ig-active-tab-main'
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
+  const [assistantOpen, setAssistantOpen] = useState(false)
+  const panelId = useId()
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const assistant = activeTab === 'canvas' && !inSidebar && props.onOpenFullConversation && props.renderFactorySlot
+    ? { renderFactorySlot: props.renderFactorySlot, onOpenFull: props.onOpenFullConversation }
+    : undefined
+  const closeAssistant = () => {
+    setAssistantOpen(false)
+    toggleRef.current?.focus({ preventScroll: true })
+  }
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
   const mediaFilter = mediaFilters[activeTab] ?? 'all'
   const [videoImage, setVideoImage] = useState<ImageAttachmentRef>()
@@ -203,7 +223,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     }
   }, [])
 
-  const liveWorkspaces = useWorkspaces ? useWorkspaces((s: any) => s?.items) : null
+  const workspaceList = useWorkspaces ? useWorkspaces((s: any) => s) : null
+  const liveWorkspaces = workspaceList?.items
   const liveSessions = useSessions ? useSessions((s: any) => s) : null
   const selectedSession = useSyncExternalStore(
     props.selection?.subscribe ?? (() => () => {}),
@@ -244,6 +265,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     }
     return null
   }, [liveWorkspaces, serverWorkspaces, currentSessionId, serverActiveRoot])
+  const chatSession = assistantSession(sessionId || selectedSession, activeWorkspace)
 
   // A guessed folder is not a safe video destination when no session is selected.
   const videoWorkspace = useMemo(() => {
@@ -273,7 +295,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     preview: (item, blob) => cardActionsRef.current?.preview(item, blob),
     toast: message => cardActionsRef.current?.toast(message),
   }), [])
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, showToast] = useStudioToast()
 
   // In-Gallery Regenerate State
   const [showRegenerateModal, setShowRegenerateModal] = useState(false)
@@ -309,6 +331,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     })
   }, [locale])
 
+  const [density, setDensity]=useState<Record<string,boolean>>({})
   const gridVisible = activeTab === 'gallery' || activeTab === 'favorites'
   const videos = useStudioVideos(lang === 'zh', gridVisible)
   const pendingVideos = videos.tasks.filter(task => running(task) && (!onlyCurrentWorkspace || videoInWorkspace(task, videoWorkspace))).length
@@ -317,13 +340,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const gifPreview = useGalleryGifPreview(previewItem, lang)
   // Stable identity: memoized cards only re-render when their own state changes.
   const t = useMemo(() => galleryT(lang), [lang])
-
-  const showToast = (msg: string) => {
-    setToast(msg)
-    setTimeout(() => {
-      setToast(null)
-    }, 2000)
-  }
 
   const [importing, setImporting] = useState(false)
   const importInputRef = useRef<HTMLInputElement | null>(null)
@@ -475,6 +491,87 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const clearStudioDraft = useCallback(() => setStudioDraft(undefined), [])
   const clearStudioReference = useCallback(() => setStudioReference(undefined), [])
 
+
+  const [homeDraft, setHomeDraft] = useState(emptyHome)
+  const [staged, setStaged] = useState<SessionHandoff | null>(null)
+  const [canvasDraft, setCanvasDraft] = useState<CanvasHandoff | null>(null)
+  const owner = activeWorkspace?.workspaceId
+  const liveTarget = useRef('')
+  const at = JSON.stringify([owner, chatSession])
+  useLayoutEffect(() => {
+    liveTarget.current = at
+    return () => {
+      liveTarget.current = 'unmounted'
+    }
+  }, [at])
+  const current = () => liveTarget.current === at
+  useEffect(() => {
+    setStaged(null)
+    setCanvasDraft(null)
+  }, [at])
+  useEffect(() => {
+    setHomeDraft(emptyHome())
+  }, [owner])
+  const nativeDraft = props.useInput?.((state) => state.draft)
+  const nativePhase = props.useInput?.((state) => state.phase)
+  const home: HomeBridge = {
+    items,
+    draft: homeDraft,
+    setDraft: (next) => {
+      if (current()) setHomeDraft(next)
+    },
+    session: chatSession,
+    title: chatSession ? liveSessions?.byId?.[chatSession]?.title || '新会话' : '',
+    workspace: owner,
+    disabled: workspaceList?.phase === 'pending' || liveSessions?.phase === 'pending',
+    createDraft(job) {
+      if (!current()) throw Error('工作区已切换，草稿已保留')
+      setCanvasDraft({
+        ...job,
+        owner,
+        complete: () => {
+          setCanvasDraft(null)
+          showToast(job.image ? '已在画布创建图片草稿' : '已在画布创建视频草稿')
+        },
+      })
+      setActiveTab('canvas')
+    },
+    async toChat(files: File[], prompt: string) {
+      if (!current() || !chatSession || !onUseCharacterRecipeToSession)
+        throw Error('请选择当前工作区的会话，创作需求已保留。')
+      if (!props.renderFactorySlot || !props.onOpenFullConversation || inSidebar) {
+        if (inputActions && props.useInput && typeof nativeDraft === 'string') {
+          if (nativePhase !== 'plain') throw Error('当前会话正在处理其他操作，请稍后再试。')
+          if (nativeDraft) {
+            if (nativeDraft === prompt && !files.length) {
+              openView?.('chat')
+              if (inSidebar) setActiveTab('canvas')
+              return
+            }
+            if (!window.confirm('对话里已有草稿，是否追加本次创作需求？')) return
+            prompt = nativeDraft + '\n\n' + prompt
+          }
+          await onUseCharacterRecipeToSession(chatSession, files, prompt, inputActions, openView)
+          if (inSidebar) setActiveTab('canvas')
+          return
+        }
+        throw Error('请从左侧「视觉创作」打开灵感，当前对话和创作草稿都已保留。')
+      }
+      setStaged({
+        session: chatSession,
+        current,
+        deliver: onUseCharacterRecipeToSession,
+        files,
+        prompt,
+        done: () => {
+          setStaged(null)
+          showToast('已保留当前会话草稿，没有发送消息')
+        },
+      })
+      setAssistantOpen(true)
+      setActiveTab('canvas')
+    },
+  }
   // Load items from IndexedDB
   useEffect(() => {
     let active = true
@@ -585,6 +682,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const visibleRows = useMemo(() => clips ? galleryRows(clips, true).rows : mediaFilter === 'all' ? rows
     : rows.filter(row => isVideo(row.item) === (mediaFilter === 'videos')), [clips, rows, mediaFilter])
   // Lightbox arrows follow the grid. Hidden originals are only selectable in their own view.
+  const printRows=usePrintRows(visibleRows,activeTab==='favorites',!!density[activeTab]||!gridVisible,renderLimit)
   const filteredItems = useMemo(() => visibleRows.map(row => row.clips?.[0] ?? row.item), [visibleRows])
   const selectableItems = useMemo(() => visibleRows.flatMap(row => row.clips ?? [row.item]), [visibleRows])
   const openClips = (id: string, film: boolean) => {
@@ -605,7 +703,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     listScroll.current = 0
     setOpenGroup(undefined)
     setRenderLimit(GALLERY_RENDER_BATCH)
-    if (bodyRef.current) bodyRef.current.scrollTop = 0
+    if (bodyRef.current && activeTab !== 'inspiration') bodyRef.current.scrollTop = 0
   }, [galleryFilterKey])
   useEffect(() => {
     if (visibleRows.length <= renderLimit) return
@@ -1351,197 +1449,199 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   })
 
   return (
-    <div className={`dsh-ig-gallery-page${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-conversation-composer-overlay={inSidebar ? undefined : ''}>
-      {/* 1. Top Navigation Tabs */}
-      <header className="dsh-ig-studio-tabs-bar">
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'gallery' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('gallery')}
-        >
-          <Library size={15} />
-          <span>{t('tabGallery')}</span>
-        </button>
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'studio' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('studio')}
-        >
-          <SlidersHorizontal size={15} />
-          <span>{t('tabStudio')}</span>
-        </button>
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'canvas' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('canvas')}
-        >
-          <Frame size={15} />
-          <span>{t('tabCanvas')}</span>
-        </button>
-        <button type="button" className={`dsh-ig-studio-tab-btn ${activeTab === 'video-studio' ? 'is-active' : ''}`} onClick={() => setActiveTab('video-studio')}>
-          <Clapperboard size={15} />
-          <span>{pickLocaleText(lang, { zh: '视频工作台', en: 'Video Studio', fr: 'Studio vidéo', ru: 'Видеостудия' })}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'inspiration' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('inspiration')}
-        >
-          <Sparkles size={15} />
-          <span>{t('tabInspiration')}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`dsh-ig-studio-tab-btn ${activeTab === 'favorites' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('favorites')}
-        >
-          <Heart size={15} />
-          <span>{t('tabFavorites')}</span>
-        </button>
-      </header>
+    <div className={`dsh-ig-gallery-page${activeTab === 'canvas' ? ' is-canvas' : ''}${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-room={activeTab} data-surface={inSidebar?"rail":props.onOpenFullConversation?"main":"conversation"} data-scale={density[activeTab]?"small":"large"} data-conversation-composer-overlay={inSidebar ? undefined : ''}>
+      <div className={assistant ? 'ig-assistant-bar' : 'ig-tabs-only'}>
+        <StudioNav
+          active={activeTab}
+          select={setActiveTab}
+          lang={lang}
+          label={lang === 'zh' ? '视觉创作' : 'Studio'}
+          tabs={[
+            ['gallery', t('tabGallery'), Library],
+            ['studio', t('tabStudio'), SlidersHorizontal],
+            ['canvas', t('tabCanvas'), Frame],
+            [
+              'video-studio',
+              pickLocaleText(lang, { zh: '视频工作台', en: 'Video Studio', fr: 'Studio vidéo', ru: 'Видеостудия' }),
+              Clapperboard,
+            ],
+            ['inspiration', t('tabInspiration'), Sparkles],
+            ['favorites', t('tabFavorites'), Heart],
+          ]}
+        />
+        {assistant && <AssistantToggle
+          buttonRef={toggleRef}
+          lang={lang}
+          panelId={panelId}
+          open={assistantOpen}
+          onToggle={() => setAssistantOpen(open => !open)}
+        />}
+      </div>
 
       {/* 2. Secondary Filter & Search Toolbar (Displayed on Gallery & Favorites) */}
       {gridVisible && <>
-        <div className="dsh-ig-library-controls">
-          <div className="dsh-ig-library-filters" role="group" aria-label={t('mediaType')}>
-            {(['all', 'images', 'videos'] as const).map(kind => (
-              <button key={kind} type="button" aria-pressed={mediaFilter === kind}
-                onClick={() => setMediaFilters(prev => ({ ...prev, [activeTab]: kind }))}>
-                {kind === 'images' && <ImageIcon size={14} />}
-                {kind === 'videos' && <Video size={14} />}
-                {t(kind)} <span>{counts[kind]}</span>
-              </button>
-            ))}
-          </div>
-          <div className="dsh-ig-studio-search-wrap">
-            <Search className="dsh-ig-studio-search-icon" size={14} />
-            <input
-              type="text"
-              className="dsh-ig-studio-search-input"
-              placeholder={t('searchPlaceholder')}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="dsh-ig-studio-toolbar">
-          <div className="dsh-ig-studio-toolbar-left">
-            {/* Provider Filter */}
-            <select
-              className="dsh-ig-studio-select"
-              value={selectedProvider}
-              onChange={(e) => setSelectedProvider(e.target.value)}
-            >
-              <option value="all">{t('filterAllProviders')}</option>
-              <option value="google">{t('filterGoogle')}</option>
-              <option value="openai">{t('filterOpenAI')}</option>
-              <option value="openai-compat">{t('filterOpenAICompat')}</option>
-              <option value="seedream">{t('filterSeedream')}</option>
-              <option value="dashscope">{t('filterDashScope')}</option>
-              <option value="kling">Kling</option>
-              <option value="xai">{t('filterXAI')}</option>
-              <option value="zhipu">{t('filterZhipu')}</option>
-              <option value="comfyui">{t('filterComfyUI')}</option>
-              <option value="import">{t('filterImport')}</option>
-            </select>
-
-            {/* Ratio Filter */}
-            <select
-              className="dsh-ig-studio-select"
-              value={selectedRatio}
-              onChange={(e) => setSelectedRatio(e.target.value)}
-            >
-              <option value="all">{t('filterAllRatios')}</option>
-              <option value="1:1">1:1</option>
-              <option value="16:9">16:9</option>
-              <option value="9:16">9:16</option>
-              <option value="4:3">4:3</option>
-              <option value="3:4">3:4</option>
-              <option value="3:2">3:2</option>
-              <option value="2:3">2:3</option>
-            </select>
-
-            {/* Filter: Current Workspace Only */}
-            <label className="dsh-ig-workspace-filter-label" title={t('filterCurrentWorkspaceHint')}>
+        <Shelf
+          key={activeTab}
+          zh={lang === 'zh'}
+          fav={activeTab === 'favorites'}
+          empty={activeTab === 'favorites' && !scopedItems.length}
+          compact={!!density[activeTab]}
+          toggle={(value) => setDensity((prev) => ({ ...prev, [activeTab]: value }))}
+          library={() => setActiveTab('gallery')}
+          filterCount={Number(selectedProvider !== 'all') + Number(selectedRatio !== 'all') + Number(onlyCurrentWorkspace)}
+          reset={() => {
+            setSelectedProvider('all')
+            setSelectedRatio('all')
+            setOnlyCurrentWorkspace(false)
+          }}
+          search={
+            <div className="dsh-ig-studio-search-wrap">
+              <Search className="dsh-ig-studio-search-icon" size={14} />
               <input
-                type="checkbox"
-                className="dsh-ig-workspace-checkbox"
-                checked={onlyCurrentWorkspace}
-                onChange={(e) => setOnlyCurrentWorkspace(e.target.checked)}
+                type="text"
+                className="dsh-ig-studio-search-input"
+                placeholder={t('searchPlaceholder')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
               />
-              <span className="dsh-ig-workspace-filter-text">{t('filterCurrentWorkspace')}</span>
-              <span className="dsh-ig-workspace-filter-badge">
-                {workspaceItemsCount}/{libraryCount}
-              </span>
-            </label>
-          </div>
-
-          <div className="dsh-ig-studio-toolbar-right">
-            {activeTab === 'gallery' && (
-              <>
-                <input
-                  ref={importInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  multiple
-                  style={{ display: 'none' }}
-                  onChange={event => {
-                    void importImages(event.target.files)
-                    event.target.value = ''
-                  }}
-                />
+            </div>
+          }
+          filters={
+            <div className="dsh-ig-library-filters" role="group" aria-label={t('mediaType')}>
+              {(['all', 'images', 'videos'] as const).map((kind) => (
                 <button
+                  key={kind}
                   type="button"
-                  className="dsh-ig-studio-btn"
-                  disabled={importing}
-                  title={t('importPickHint')}
-                  aria-label={t('importImages')}
-                  onClick={() => importInputRef.current?.click()}
+                  aria-pressed={mediaFilter === kind}
+                  onClick={() => setMediaFilters((prev) => ({ ...prev, [activeTab]: kind }))}
                 >
-                  <Upload size={13} />
+                  {mediaFilter === kind && <Pill id="media" />}
+                  {kind === 'images' && <ImageIcon size={14} />}
+                  {kind === 'videos' && <Video size={14} />}
+                  {t(kind)} <span>{counts[kind]}</span>
                 </button>
-              </>
-            )}
+              ))}
+            </div>
+          }
+          advanced={
+            <div className="dsh-ig-studio-toolbar-left">
+              {/* Provider Filter */}
+              <select
+                className="dsh-ig-studio-select"
+                value={selectedProvider}
+                onChange={(e) => setSelectedProvider(e.target.value)}
+              >
+                <option value="all">{t('filterAllProviders')}</option>
+                <option value="google">{t('filterGoogle')}</option>
+                <option value="openai">{t('filterOpenAI')}</option>
+                <option value="openai-compat">{t('filterOpenAICompat')}</option>
+                <option value="seedream">{t('filterSeedream')}</option>
+                <option value="dashscope">{t('filterDashScope')}</option>
+                <option value="kling">Kling</option>
+                <option value="xai">{t('filterXAI')}</option>
+                <option value="zhipu">{t('filterZhipu')}</option>
+                <option value="comfyui">{t('filterComfyUI')}</option>
+                <option value="import">{t('filterImport')}</option>
+              </select>
 
-            <button
-              type="button"
-              className="dsh-ig-studio-btn"
-              title={t('storageTitle')}
-              onClick={() => void openStorageStats()}
-            >
-              <HardDrive size={13} />
-            </button>
+              {/* Ratio Filter */}
+              <select
+                className="dsh-ig-studio-select"
+                value={selectedRatio}
+                onChange={(e) => setSelectedRatio(e.target.value)}
+              >
+                <option value="all">{t('filterAllRatios')}</option>
+                <option value="1:1">1:1</option>
+                <option value="16:9">16:9</option>
+                <option value="9:16">9:16</option>
+                <option value="4:3">4:3</option>
+                <option value="3:4">3:4</option>
+                <option value="3:2">3:2</option>
+                <option value="2:3">2:3</option>
+              </select>
 
-            {/* Sort Dropdown */}
-            <select
-              className="dsh-ig-studio-select dsh-ig-studio-select-sort"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-            >
-              <option value="newest">{t('sortNewest')}</option>
-              <option value="oldest">{t('sortOldest')}</option>
-            </select>
+              {/* Filter: Current Workspace Only */}
+              <label className="dsh-ig-workspace-filter-label" title={t('filterCurrentWorkspaceHint')}>
+                <input
+                  type="checkbox"
+                  className="dsh-ig-workspace-checkbox"
+                  checked={onlyCurrentWorkspace}
+                  onChange={(e) => setOnlyCurrentWorkspace(e.target.checked)}
+                />
+                <span className="dsh-ig-workspace-filter-text">{t('filterCurrentWorkspace')}</span>
+                <span className="dsh-ig-workspace-filter-badge">
+                  {workspaceItemsCount}/{libraryCount}
+                </span>
+              </label>
+            </div>
+          }
+          actions={
+            <div className="dsh-ig-studio-toolbar-right">
+              {activeTab === 'gallery' && (
+                <>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={(event) => {
+                      void importImages(event.target.files)
+                      event.target.value = ''
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="dsh-ig-studio-btn sa-import"
+                    disabled={importing}
+                    title={t('importPickHint')}
+                    aria-label={t('importImages')}
+                    onClick={() => importInputRef.current?.click()}
+                  >
+                    <Upload size={15} />
+                    {lang === 'zh' ? '导入图片' : 'Import'}
+                  </button>
+                </>
+              )}
 
-            {/* Batch Manage Mode Toggle */}
-            <button
-              type="button"
-              className={`dsh-ig-studio-btn ${isManageMode ? 'is-active' : ''}`}
-              title={isManageMode ? t('exitManage') : t('manage')}
-              onClick={() => {
-                if (isManageMode) {
-                  handleExitManage()
-                } else {
-                  setIsManageMode(true)
-                }
-              }}
-            >
-              <CheckSquare size={13} />
-              <span>{isManageMode ? t('exitManage') : t('manage')}</span>
-            </button>
-          </div>
-        </div>
+              <button
+                type="button"
+                className="dsh-ig-studio-btn"
+                title={t('storageTitle')}
+                onClick={() => void openStorageStats()}
+              >
+                <HardDrive size={13} />
+              </button>
+
+              {/* Sort Dropdown */}
+              <select
+                className="dsh-ig-studio-select dsh-ig-studio-select-sort"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortKey)}
+              >
+                <option value="newest">{t('sortNewest')}</option>
+                <option value="oldest">{t('sortOldest')}</option>
+              </select>
+
+              {/* Batch Manage Mode Toggle */}
+              <button
+                type="button"
+                className={`dsh-ig-studio-btn ${isManageMode ? 'is-active' : ''}`}
+                title={isManageMode ? t('exitManage') : t('manage')}
+                onClick={() => {
+                  if (isManageMode) {
+                    handleExitManage()
+                  } else {
+                    setIsManageMode(true)
+                  }
+                }}
+              >
+                <CheckSquare size={13} />
+                <span>{isManageMode ? t('exitManage') : t('manage')}</span>
+              </button>
+            </div>
+          }
+        />
         {clips && <div className="dsh-ig-clip-heading">
           <button type="button" className="dsh-ig-clip-back" onClick={() => {
             handleExitManage()
@@ -1569,139 +1669,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       </>}
 
       {/* 3. Main View Body */}
-      <div ref={bodyRef} className={`dsh-ig-gallery-page-body ${activeTab === 'studio' || activeTab === 'canvas' || activeTab === 'video-studio' ? 'is-workbench' : ''}`}>
-        {gridVisible ? (
-          activeTab === 'gallery' && library.length === 0 ? (
-            <div className="dsh-ig-gallery-empty">
-              <svg className="dsh-ig-gallery-empty-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                <circle cx="9" cy="9" r="2" />
-                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-              </svg>
-              <div className="dsh-ig-gallery-empty-title">{t('emptyTitle')}</div>
-              <div className="dsh-ig-gallery-empty-desc">{t('emptyDesc')}</div>
-            </div>
-          ) : activeTab === 'favorites' && scopedItems.length === 0 ? (
-            <div className="dsh-ig-gallery-empty">
-              <svg className="dsh-ig-gallery-empty-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
-              </svg>
-              <div className="dsh-ig-gallery-empty-title">{t('favEmptyTitle')}</div>
-              <div className="dsh-ig-gallery-empty-desc">{t('favEmptyDesc')}</div>
-            </div>
-          ) : filteredItems.length === 0 ? (
-            <div className="dsh-ig-gallery-empty">
-              <svg className="dsh-ig-gallery-empty-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <div className="dsh-ig-gallery-empty-title">{t('noMatchTitle')}</div>
-              <div className="dsh-ig-gallery-empty-desc">{t('noMatchDesc')}</div>
-            </div>
-          ) : (
-            <div className="dsh-ig-gallery-grid">
-              {visibleRows.slice(0, renderLimit).map(({ item, clips: group, originals }, index) => {
-                if (group) return <GalleryClipGroup key={item.id} clips={group} t={t}
-                  isManageMode={isManageMode} isSelected={group.every(clip => selectedIds.has(clip.id))}
-                  onSelect={event => handleToggleSelect(index, event)}
-                  onDelete={() => requestDelete(group)}
-                  onOpen={() => openClips(videoGroupId(group[0]!)!, false)} />
-                const common = { lang, index, isManageMode, isSelected: selectedIds.has(item.id), t, actions: cardActions }
-                return isVideo(item) ? <GalleryVideoCard key={item.id} item={item} {...common}
-                  {...(originals ? { originals: originals.length, onOpen: () => openClips(item.id, true) } : {})}
-                  {...(clips ? { position: index + 1 } : {})} /> : <GalleryCard key={item.id} item={item} {...common} />
-              })}
-              {visibleRows.length > renderLimit && (
-                <div ref={gallerySentinelRef} className="dsh-ig-gallery-sentinel" aria-hidden="true" />
-              )}
-            </div>
-          )
-        ) : activeTab === 'video-studio' ? (
-          <VideoStudio key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
-            {...(videoImage ? { initialImage: videoImage } : {})}
-            {...(videoFrames ? { initialFrames: videoFrames } : {})}
-            {...(videoSource ? { initialSource: videoSource } : {})}
-            workspaceId={videoWorkspace?.workspaceId}
-            onSendFrameToCanvas={(attachment, prompt) => {
-              pushTlLandings([{
-                galleryId: `frame-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                attachment,
-                prompt: prompt.slice(0, 1000),
-                provider: 'import',
-                model: 'video-frame',
-                focus: true,
-              }])
-              setActiveTab('canvas')
-            }} />
-        ) : activeTab === 'inspiration' ? (
-          <InspirationView
-            locale={locale}
-            onUsePrompt={useInspirationPrompt}
-            onUseReference={useInspirationReference}
-            onSendToCanvas={sendInspirationToCanvas}
-            characterRecipe={characterRecipe}
-            onCharacterRecipeChange={setCharacterRecipe}
-            onUseCharacterRecipe={useCharacterRecipe}
-            onUseCharacterRecipeToSession={useCharacterRecipeInSession}
-          />
-        ) : activeTab === 'canvas' ? (
-          <StudioView
-            key="canvas"
-            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:canvas`}
-            locale={locale}
-            credentialEvents={credentialEvents}
-            workspace={activeWorkspace}
-            initialPrompt={studioDraft}
-            initialReference={studioReference}
-            initialReferences={studioReferences}
-            initialCanvasSurface="infinite"
-            showInfiniteCanvasHint={!inSidebar}
-            onInitialPromptApplied={clearStudioDraft}
-            onInitialReferenceApplied={clearStudioReference}
-            onInitialReferencesApplied={() => setStudioReferences(undefined)}
-            onOpenInspiration={() => setActiveTab('inspiration')}
-            onOpenSettings={onOpenSettings}
-            onSendToVideo={attachment => {
-              setVideoImage(attachment)
-              setActiveTab('video-studio')
-            }}
-            onSendFramesToVideo={attachments => {
-              setVideoFrames(attachments)
-              setActiveTab('video-studio')
-            }}
-            onOpenVideoInStudio={asset => {
-              setVideoSource({ asset })
-              setActiveTab('video-studio')
-            }}
-            onSendToStudioEdit={file => {
-              setStudioReference(file)
-              setActiveTab('studio')
-            }}
-          />
-        ) : (
-          <StudioView
-            key="studio"
-            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:studio`}
-            locale={locale}
-            credentialEvents={credentialEvents}
-            workspace={activeWorkspace}
-            initialPrompt={studioDraft}
-            initialReference={studioReference}
-            initialReferences={studioReferences}
-            initialCanvasSurface="preview"
-            showInfiniteCanvasHint={false}
-            onInitialPromptApplied={clearStudioDraft}
-            onInitialReferenceApplied={clearStudioReference}
-            onInitialReferencesApplied={() => setStudioReferences(undefined)}
-            onOpenInspiration={() => setActiveTab('inspiration')}
-            onOpenSettings={onOpenSettings}
-          />
-        )}
-      </div>
-
-      {toast && <div className="dsh-ig-gallery-page-toast">{toast}</div>}
-
-      {/* 4. Floating Batch Action Bar */}
       {shouldShowBatchBar(activeTab, isManageMode, selectedIds.size) && (
         <div className="dsh-ig-batch-bar">
           <div className="dsh-ig-batch-bar-left">
@@ -1735,7 +1702,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           </div>
 
           <div className="dsh-ig-batch-bar-right">
-            {/* 1. Batch Favorite Button */}
             <button
               type="button"
               className={`dsh-ig-batch-btn ${allSelectedAreFavorites ? 'is-favorited' : ''}`}
@@ -1751,7 +1717,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               <span>{allSelectedAreFavorites ? t('batchUnfavorite') : t('batchFavorite')}</span>
             </button>
 
-            {/* 2. Batch Download Button */}
             <button
               type="button"
               className="dsh-ig-batch-btn dsh-ig-batch-btn-download"
@@ -1786,7 +1751,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
             <span className="dsh-ig-batch-divider" />
 
-            {/* 3. Batch Delete Button */}
             <button
               type="button"
               className="dsh-ig-batch-btn dsh-ig-batch-btn-danger"
@@ -1797,7 +1761,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               <span>{t('batchDelete')}{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}</span>
             </button>
 
-            {/* 4. Exit Manage Button */}
             <button
               type="button"
               className="dsh-ig-batch-btn dsh-ig-batch-btn-exit"
@@ -1809,6 +1772,158 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         </div>
       )}
 
+      <div ref={bodyRef} className={`dsh-ig-gallery-page-body ${activeTab === 'studio' || activeTab === 'canvas' || activeTab === 'video-studio' ? 'is-workbench' : ''}`}>
+        {gridVisible ? (
+          activeTab === 'gallery' && library.length === 0 ? (
+            <div className="dsh-ig-gallery-empty">
+              <svg className="dsh-ig-gallery-empty-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <circle cx="9" cy="9" r="2" />
+                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+              </svg>
+              <div className="dsh-ig-gallery-empty-title">{t('emptyTitle')}</div>
+              <div className="dsh-ig-gallery-empty-desc">{t('emptyDesc')}</div>
+            </div>
+          ) : activeTab === 'favorites' && scopedItems.length === 0 ? (
+            <FirstPicks items={onlyCurrentWorkspace?items.filter(item=>isItemInWorkspace(item,activeWorkspace)):items} zh={lang==='zh'} toast={showToast} library={()=>setActiveTab('gallery')}/>
+          ) : activeTab === 'favorites' && scopedItems.length === 0 ? (
+            <div className="dsh-ig-gallery-empty">
+              <svg className="dsh-ig-gallery-empty-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+              </svg>
+              <div className="dsh-ig-gallery-empty-title">{t('favEmptyTitle')}</div>
+              <div className="dsh-ig-gallery-empty-desc">{t('favEmptyDesc')}</div>
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="dsh-ig-gallery-empty">
+              <svg className="dsh-ig-gallery-empty-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <div className="dsh-ig-gallery-empty-title">{t('noMatchTitle')}</div>
+              <div className="dsh-ig-gallery-empty-desc">{t('noMatchDesc')}</div>
+            </div>
+          ) : (
+            <div ref={printRows.ref} className="dsh-ig-gallery-grid" data-prints={printRows.sizes.length>0||undefined}>
+              {visibleRows.slice(0, renderLimit).map(({ item, clips: group, originals }, index) => {
+                const renderCard=()=>{
+                if (group) return <GalleryClipGroup key={item.id} clips={group} t={t}
+                  isManageMode={isManageMode} isSelected={group.every(clip => selectedIds.has(clip.id))}
+                  onSelect={event => handleToggleSelect(index, event)}
+                  onDelete={() => requestDelete(group)}
+                  onOpen={() => openClips(videoGroupId(group[0]!)!, false)} />
+                const common = { lang, index, isManageMode, isSelected: selectedIds.has(item.id), t, actions: cardActions }
+                return isVideo(item) ? <GalleryVideoCard key={item.id} item={item} {...common}
+                  {...(originals ? { originals: originals.length, onOpen: () => openClips(item.id, true) } : {})}
+                  {...(clips ? { position: index + 1 } : {})} /> : <GalleryCard key={item.id} item={item} {...common} />
+                }
+                return <Tile size={printRows.sizes[index]} key={activeTab+item.id} index={index}>{renderCard()}</Tile>
+              })}
+              {visibleRows.length > renderLimit && (
+                <div ref={gallerySentinelRef} className="dsh-ig-gallery-sentinel" aria-hidden="true" />
+              )}
+            </div>
+          )
+        ) : activeTab === 'video-studio' ? (
+          <VideoStudio key={videoWorkspace?.workspaceId ?? 'local'} lang={lang}
+            {...(videoImage ? { initialImage: videoImage } : {})}
+            {...(videoFrames ? { initialFrames: videoFrames } : {})}
+            {...(videoSource ? { initialSource: videoSource } : {})}
+            workspaceId={videoWorkspace?.workspaceId}
+            onSendFrameToCanvas={(attachment, prompt) => {
+              pushTlLandings([{
+                galleryId: `frame-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                attachment,
+                prompt: prompt.slice(0, 1000),
+                provider: 'import',
+                model: 'video-frame',
+                focus: true,
+              }])
+              setActiveTab('canvas')
+            }} />
+        ) : activeTab === 'inspiration' ? (
+          <InspirationView key={JSON.stringify([owner, inSidebar])} workspace={owner ?? ''} sidebar={!!inSidebar} home={home}
+            locale={locale}
+            onUsePrompt={useInspirationPrompt}
+            onUseReference={useInspirationReference}
+            onSendToCanvas={sendInspirationToCanvas}
+            characterRecipe={characterRecipe}
+            onCharacterRecipeChange={setCharacterRecipe}
+            onUseCharacterRecipe={useCharacterRecipe}
+            onUseCharacterRecipeToSession={useCharacterRecipeInSession}
+          />
+        ) : activeTab === 'canvas' ? (
+          <CanvasArt.Provider value={items.filter(item=>isItemInWorkspace(item,activeWorkspace)).slice(0,3)}><CanvasDraftContext.Provider value={canvasDraft?.owner===owner?canvasDraft:null}><div className="ig-canvas-split">
+            <div className="ig-canvas-stage" tabIndex={assistant && assistantOpen ? -1 : undefined}>
+              <StudioView
+                key="canvas"
+                sessionKey={`${inSidebar ? 'sidebar' : 'main'}:canvas`}
+                locale={locale}
+                credentialEvents={credentialEvents}
+                workspace={activeWorkspace}
+                initialPrompt={studioDraft}
+                initialReference={studioReference}
+                initialReferences={studioReferences}
+                initialCanvasSurface="infinite"
+                showInfiniteCanvasHint={!inSidebar && !assistant}
+                onInitialPromptApplied={clearStudioDraft}
+                onInitialReferenceApplied={clearStudioReference}
+                onInitialReferencesApplied={() => setStudioReferences(undefined)}
+                onOpenInspiration={() => setActiveTab('inspiration')}
+                onOpenSettings={onOpenSettings}
+                onSendToVideo={attachment => {
+                  setVideoImage(attachment)
+                  setActiveTab('video-studio')
+                }}
+                onSendFramesToVideo={attachments => {
+                  setVideoFrames(attachments)
+                  setActiveTab('video-studio')
+                }}
+                onOpenVideoInStudio={asset => {
+                  setVideoSource({ asset })
+                  setActiveTab('video-studio')
+                }}
+                onSendToStudioEdit={file => {
+                  setStudioReference(file)
+                  setActiveTab('studio')
+                }}
+              />
+            </div>
+            {assistant && assistantOpen && <StudioDraft.Provider value={staged?.session===chatSession?staged:null}><StudioAssistant
+              {...assistant}
+              key={chatSession}
+              panelId={panelId}
+              lang={lang}
+              sessionId={chatSession}
+              loading={workspaceList?.phase === 'pending' || liveSessions?.phase === 'pending'}
+              title={chatSession ? liveSessions?.byId?.[chatSession]?.title : undefined}
+              onClose={closeAssistant}
+            /></StudioDraft.Provider>}
+          </div></CanvasDraftContext.Provider></CanvasArt.Provider>
+        ) : (
+          <StudioView
+            key="studio"
+            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:studio`}
+            locale={locale}
+            credentialEvents={credentialEvents}
+            workspace={activeWorkspace}
+            initialPrompt={studioDraft}
+            initialReference={studioReference}
+            initialReferences={studioReferences}
+            initialCanvasSurface="preview"
+            showInfiniteCanvasHint={false}
+            onInitialPromptApplied={clearStudioDraft}
+            onInitialReferenceApplied={clearStudioReference}
+            onInitialReferencesApplied={() => setStudioReferences(undefined)}
+            onOpenInspiration={() => setActiveTab('inspiration')}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
+      </div>
+
+      <StudioToast message={toast} />
+
+      {/* 4. Floating Batch Action Bar */}
       {/* 5. Delete Confirmation Modal (Unified for single & batch) */}
       {showDeleteModal && (
         <div
@@ -2002,74 +2117,206 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
       {/* 4. Lightbox Preview Modal */}
       {preview && (
-        <div
-          className="dsh-ig-lightbox-backdrop"
-          onClick={handleClosePreview}
-        >
-          {/* Top Bar: Info, Index Counter & Close */}
-          <div
-            className="dsh-ig-lightbox-topbar"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="dsh-ig-lightbox-meta">
-              <span className="dsh-ig-tag">{isVideo(preview) ? t('videos') + ' · ' + preview.seconds + 's' : preview.provider === 'import' ? t('filterImport') : preview.provider}</span>
-              {preview.model ? (
-                <span className="dsh-ig-tag dsh-ig-tag-model">{preview.model}</span>
-              ) : null}
-              {currentPreviewIndex >= 0 && (
-                <span className="dsh-ig-lightbox-counter">
-                  {currentPreviewIndex + 1} / {filteredItems.length}
-                </span>
+        <StudioViewer
+          lang={lang}
+          video={isVideo(preview)}
+          close={handleClosePreview}
+          prompt={preview.prompt}
+          provider={
+            isVideo(preview)
+              ? t('videos') + ' · ' + preview.seconds + 's'
+              : preview.provider === 'import'
+                ? t('filterImport')
+                : preview.provider
+          }
+          model={preview.model || ''}
+          warnings={isVideo(preview) ? preview.warnings : []}
+          size={
+            !isVideo(preview) && preview.attachment.width && preview.attachment.height
+              ? preview.attachment.width + ' × ' + preview.attachment.height
+              : ''
+          }
+          position={currentPreviewIndex + 1}
+          total={filteredItems.length}
+          previous={hasPrev ? goToPrev : undefined}
+          next={hasNext ? goToNext : undefined}
+          actions={
+            <>
+              {isVideo(preview) ? (
+                <>
+                  {!clips && films.has(preview.id) && (
+                    <button
+                      className="dsh-ig-lightbox-btn"
+                      type="button"
+                      onClick={() => {
+                        handleClosePreview()
+                        openClips(preview.id, true)
+                      }}
+                    >
+                      <Clapperboard size={14} />
+                      {t('originalCount', { n: String(films.get(preview.id)!.length) })}
+                      <ChevronRight size={13} />
+                    </button>
+                  )}
+                  <a className="dsh-ig-lightbox-btn" href={videoUrl(preview.id) + '&download=1'} download>
+                    <Download size={14} />
+                    {t('downloadVideo')}
+                  </a>
+                  <button
+                    className="dsh-ig-lightbox-btn"
+                    type="button"
+                    onClick={() => {
+                      handleClosePreview()
+                      setVideoSource({ asset: preview, ...(openGroup ? { parentId: openGroup.id } : {}) })
+                      setActiveTab('video-studio')
+                    }}
+                  >
+                    <Clapperboard size={14} />
+                    {t('useVideoPrompt')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="dsh-ig-lightbox-btn"
+                    title={t('copyImg')}
+                    onClick={async () => {
+                      try {
+                        const target =
+                          preview.original !== undefined
+                            ? await fetchOriginalBlob(preview)
+                            : (previewBlob ?? (await fetchAttachmentBlob(preview.attachment)))
+                        const ok = await copyImageBlob(target)
+                        showToast(ok ? t('copiedImage') : t('copyFailed'))
+                      } catch {
+                        showToast(t('copyFailed'))
+                      }
+                    }}
+                  >
+                    <Copy size={14} />
+                    <span>{t('copyImg')}</span>
+                  </button>
+
+                  {gifPreview === undefined && (
+                    <button
+                      type="button"
+                      className="dsh-ig-lightbox-btn"
+                      onClick={() => openImageInVideo(preview.attachment)}
+                    >
+                      <Clapperboard size={14} />
+                      <span>
+                        {pickLocaleText(lang, {
+                          zh: '用作视频参考图',
+                          en: 'Use in video',
+                          fr: 'Utiliser en vidéo',
+                          ru: 'Для видео',
+                        })}
+                      </span>
+                    </button>
+                  )}
+
+                  {gifPreview !== undefined ? (
+                    <GalleryGifDownload preview={gifPreview} />
+                  ) : (
+                    <button
+                      type="button"
+                      className="dsh-ig-lightbox-btn"
+                      title={t('download')}
+                      onClick={async () => {
+                        // The lightbox shows a 1600 px variant; downloads keep the
+                        // original bytes and fall back to the attachment when the vault
+                        // copy was evicted.
+                        try {
+                          const blob =
+                            preview.original !== undefined
+                              ? await fetchOriginalBlob(preview)
+                              : (previewBlob ?? (await fetchAttachmentBlob(preview.attachment)))
+                          const objectUrl = URL.createObjectURL(blob)
+                          downloadBlobUrl(objectUrl, galleryDownloadName(preview, blob))
+                          URL.revokeObjectURL(objectUrl)
+                        } catch {
+                          showToast(t('batchDownloadFailed'))
+                        }
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>{t('download')}</span>
+                    </button>
+                  )}
+
+                  {gifPreview === undefined && (
+                    <button
+                      type="button"
+                      className="dsh-ig-lightbox-btn"
+                      title={t('editInCanvas')}
+                      onClick={handleEditInCanvas}
+                    >
+                      <Frame size={14} />
+                      <span>{t('editInCanvas')}</span>
+                    </button>
+                  )}
+
+                  {canRegenerate && (
+                    <button
+                      type="button"
+                      className="dsh-ig-lightbox-btn dsh-ig-lightbox-btn-regenerate"
+                      title={t('regenerate')}
+                      disabled={isRegenerating}
+                      onClick={handleOpenRegenerate}
+                    >
+                      <Sparkles size={14} />
+                      <span>{t('regenerate')}</span>
+                    </button>
+                  )}
+
+                  {isRegenerating && (
+                    <div className="dsh-ig-lightbox-generating-indicator">
+                      <div className="dsh-ig-lightbox-spinner-sm" />
+                      <span>{t('regenerating')}</span>
+                      <button type="button" className="dsh-ig-lightbox-abort-btn" onClick={handleAbortRegenerating}>
+                        {t('cancel')}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
-            </div>
-            <button
-              type="button"
-              className="dsh-ig-lightbox-close-btn"
-              title={t('close')}
-              onClick={handleClosePreview}
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          {/* Floating Prev Button (Left) */}
-          <button
-            type="button"
-            className="dsh-ig-lightbox-nav-btn dsh-ig-lightbox-nav-prev"
-            title={t('prevImage')}
-            disabled={!hasPrev}
-            onClick={(e) => {
-              e.stopPropagation()
-              goToPrev()
-            }}
-          >
-            <ChevronLeft size={24} />
-          </button>
-
-          {/* Floating Next Button (Right) */}
-          <button
-            type="button"
-            className="dsh-ig-lightbox-nav-btn dsh-ig-lightbox-nav-next"
-            title={t('nextImage')}
-            disabled={!hasNext}
-            onClick={(e) => {
-              e.stopPropagation()
-              goToNext()
-            }}
-          >
-            <ChevronRight size={24} />
-          </button>
-
+              <button
+                type="button"
+                className="dsh-ig-lightbox-btn dsh-ig-lightbox-btn-danger"
+                title={t('delete')}
+                onClick={() => {
+                  requestDelete([preview])
+                }}
+              >
+                <Trash2 size={14} />
+                <span>{t('delete')}</span>
+              </button>
+            </>
+          }
+        >
           {/* Centered Image / Loading state. Clicks on the empty lane bubble
-              up to the backdrop and close the lightbox; only the image itself
-              swallows them. */}
+                    up to the backdrop and close the lightbox; only the image itself
+                    swallows them. */}
           <div className="dsh-ig-lightbox-img-wrap">
             {/* Render the image first: the GET route paints progressively, and
-                gating it on previewLoading left the spinner on screen forever
-                because the <img> never mounted to fire onLoad. */}
-            {isVideo(preview) ? <video key={preview.id} className="dsh-ig-lightbox-img" controls autoPlay playsInline
-              src={videoUrl(preview.id)} aria-label={preview.prompt} onClick={event => event.stopPropagation()}
-              onError={() => showToast(t('videoFailed'))} /> : gifPreview !== undefined ? <GalleryGifStage preview={gifPreview} poster={previewUrl ?? undefined} /> : previewUrl ? (
+                      gating it on previewLoading left the spinner on screen forever
+                      because the <img> never mounted to fire onLoad. */}
+            {isVideo(preview) ? (
+              <video
+                key={preview.id}
+                className="dsh-ig-lightbox-img"
+                controls
+                autoPlay
+                playsInline
+                src={videoUrl(preview.id)}
+                aria-label={preview.prompt}
+                onClick={(event) => event.stopPropagation()}
+                onError={() => showToast(t('videoFailed'))}
+              />
+            ) : gifPreview !== undefined ? (
+              <GalleryGifStage preview={gifPreview} poster={previewUrl ?? undefined} />
+            ) : previewUrl ? (
               <img
                 key={preview.id}
                 className="dsh-ig-lightbox-img"
@@ -2114,147 +2361,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           </div>
 
           {gifPreview !== undefined ? <GalleryGifBar preview={gifPreview} /> : null}
-          {/* Bottom Floating Pill Bar: Prompt & Actions */}
-          <div
-            className="dsh-ig-lightbox-bottombar"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="dsh-ig-lightbox-prompt-text" title={preview.prompt}>
-              {preview.prompt}
-            </div>
-            {isVideo(preview) && preview.warnings.map((warning, i) =>
-              <div key={i} role="note" className="dsh-ig-lightbox-prompt-text">{warning}</div>)}
-            <div className="dsh-ig-lightbox-actions">
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('copyPpt')}
-                onClick={async () => {
-                  await navigator.clipboard.writeText(preview.prompt)
-                  showToast(t('copiedPrompt'))
-                }}
-              >
-                <FileText size={14} />
-                <span>{t('copyPpt')}</span>
-              </button>
-
-              {isVideo(preview) ? <>
-                {!clips && films.has(preview.id) && <button className="dsh-ig-lightbox-btn" type="button" onClick={() => {
-                  handleClosePreview()
-                  openClips(preview.id, true)
-                }}><Clapperboard size={14} />{t('originalCount', { n: String(films.get(preview.id)!.length) })}<ChevronRight size={13} /></button>}
-                <a className="dsh-ig-lightbox-btn" href={videoUrl(preview.id) + '&download=1'} download>
-                  <Download size={14} />{t('downloadVideo')}
-                </a>
-                <button className="dsh-ig-lightbox-btn" type="button" onClick={() => {
-                  handleClosePreview()
-                  setVideoSource({ asset: preview, ...(openGroup ? { parentId: openGroup.id } : {}) })
-                  setActiveTab('video-studio')
-                }}><Clapperboard size={14} />{t('useVideoPrompt')}</button>
-              </> : <>
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('copyImg')}
-                onClick={async () => {
-                  try {
-                    const target = preview.original !== undefined
-                      ? await fetchOriginalBlob(preview)
-                      : previewBlob ?? await fetchAttachmentBlob(preview.attachment)
-                    const ok = await copyImageBlob(target)
-                    showToast(ok ? t('copiedImage') : t('copyFailed'))
-                  } catch {
-                    showToast(t('copyFailed'))
-                  }
-                }}
-              >
-                <Copy size={14} />
-                <span>{t('copyImg')}</span>
-              </button>
-
-              {gifPreview === undefined && <button type="button" className="dsh-ig-lightbox-btn" onClick={() => openImageInVideo(preview.attachment)}>
-                <Clapperboard size={14} />
-                <span>{pickLocaleText(lang, { zh: '用作视频参考图', en: 'Use in video', fr: 'Utiliser en vidéo', ru: 'Для видео' })}</span>
-              </button>}
-
-              {gifPreview !== undefined ? <GalleryGifDownload preview={gifPreview} /> : <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('download')}
-                onClick={async () => {
-                  // The lightbox shows a 1600 px variant; downloads keep the
-                  // original bytes and fall back to the attachment when the vault
-                  // copy was evicted.
-                  try {
-                    const blob = preview.original !== undefined
-                      ? await fetchOriginalBlob(preview)
-                      : previewBlob ?? await fetchAttachmentBlob(preview.attachment)
-                    const objectUrl = URL.createObjectURL(blob)
-                    downloadBlobUrl(objectUrl, galleryDownloadName(preview, blob))
-                    URL.revokeObjectURL(objectUrl)
-                  } catch {
-                    showToast(t('batchDownloadFailed'))
-                  }}
-                }
-              >
-                <Download size={14} />
-                <span>{t('download')}</span>
-              </button>}
-
-              {gifPreview === undefined && (
-                <button
-                  type="button"
-                  className="dsh-ig-lightbox-btn"
-                  title={t('editInCanvas')}
-                  onClick={handleEditInCanvas}
-                >
-                  <Frame size={14} />
-                  <span>{t('editInCanvas')}</span>
-                </button>
-              )}
-
-              {canRegenerate && (
-                <button
-                  type="button"
-                  className="dsh-ig-lightbox-btn dsh-ig-lightbox-btn-regenerate"
-                  title={t('regenerate')}
-                  disabled={isRegenerating}
-                  onClick={handleOpenRegenerate}
-                >
-                  <Sparkles size={14} />
-                  <span>{t('regenerate')}</span>
-                </button>
-              )}
-
-              {isRegenerating && (
-                <div className="dsh-ig-lightbox-generating-indicator">
-                  <div className="dsh-ig-lightbox-spinner-sm" />
-                  <span>{t('regenerating')}</span>
-                  <button
-                    type="button"
-                    className="dsh-ig-lightbox-abort-btn"
-                    onClick={handleAbortRegenerating}
-                  >
-                    {t('cancel')}
-                  </button>
-                </div>
-              )}
-
-              </>}
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn dsh-ig-lightbox-btn-danger"
-                title={t('delete')}
-                onClick={() => {
-                  requestDelete([preview])
-                }}
-              >
-                <Trash2 size={14} />
-                <span>{t('delete')}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        </StudioViewer>
       )}
     </div>
   )

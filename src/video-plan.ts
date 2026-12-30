@@ -33,6 +33,18 @@ export function acceptsDuration(range: DurationRange, seconds: number) {
   return Number.isInteger(seconds) && seconds >= range.min && seconds <= range.max && (seconds - range.min) % range.step === 0
 }
 
+/** Unknown models have a local input limit, not a declared list of supported lengths. */
+export function clipDurations(range: DurationRange, current?: number) {
+  const values = Array.from({ length: Math.floor((range.max - range.min) / range.step) + 1 }, (_, i) => range.min + i * range.step)
+  const common = new Set([4, 5, 6, 8, 10, 12, 15, current])
+  if (range.known) {
+    common.add(range.min)
+    common.add(range.max)
+  }
+  const presets = values.filter(t => common.has(t))
+  return { presets, options: range.known ? values : presets, custom: range.known ? [] : values.filter(t => !common.has(t)) }
+}
+
 export function splitDuration(range: DurationRange, total: number, count = Math.ceil(total / range.max)): number[] | undefined {
   if (!Number.isInteger(count) || count < 1 || count > MAX_SHOTS || !Number.isInteger(total)
     || total < range.min * count || total > range.max * count || (total - range.min * count) % range.step) return

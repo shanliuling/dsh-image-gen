@@ -2,8 +2,9 @@
  * Core types for the React Flow + perfect-freehand infinite canvas.
  */
 import type { Edge, Node, Viewport } from '@xyflow/react'
+import type { ImageGenerationOptions } from './canvas-composer.js'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { CanvasEdgeRole, CanvasSectionColor, StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider } from '../../shared.js'
+import type { CanvasEdgeRole, CanvasSectionColor, StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider, StudioWatermark, VideoStudioInput } from '../../shared.js'
 
 export type { CanvasEdgeRole, CanvasSectionColor } from '../../shared.js'
 
@@ -46,6 +47,7 @@ export interface CanvasImageVersion {
 export interface CanvasImageGeneratingState {
   startedAt: number
   error?: string | undefined
+  job?: { id: string; nodeId: string; prompt: string; options: ImageGenerationOptions }
 }
 
 /** Tracks an Agent visual-review prompt rewrite so the canvas can offer targeted rework. */
@@ -53,6 +55,14 @@ export interface CanvasAgentRevision {
   note?: string | undefined
   previousPrompt?: string | undefined
   updatedAt: number
+}
+
+export interface CanvasImageSettings {
+  resolution?: string | undefined
+  generationQuality?: string | undefined
+  watermark?: StudioWatermark | undefined
+  seed?: string | undefined
+  gif?: { frames: string; duration: string } | undefined
 }
 
 export interface CanvasImageNodeData extends Record<string, unknown> {
@@ -68,6 +78,12 @@ export interface CanvasImageNodeData extends Record<string, unknown> {
   ratio?: string | undefined
   quality?: string | undefined
   batchCount?: 1 | 2 | 4 | undefined
+  /** Next generation settings, separate from the active version's provenance. */
+  generationTarget?: string | undefined
+  generationModel?: string | undefined
+  imageSettings?: CanvasImageSettings | undefined
+  inputImages?: ImageAttachmentRef[] | undefined
+  resultSeed?: number | undefined
   naturalWidth: number
   naturalHeight: number
   prompt?: string | undefined
@@ -124,6 +140,10 @@ export interface CanvasVideoNodeData extends Record<string, unknown> {
   model?: string | undefined
   size: string
   seconds?: string | undefined
+  story?: { shots: string[]; shotSeconds: number[]; shotFrames?: (ImageAttachmentRef | null)[] } | undefined
+  frames?: Pick<VideoStudioInput, 'firstFrame' | 'lastFrame' | 'reference'> | undefined
+  /** A server-created draft for reusing unchanged clips. Never store channel credentials. */
+  reuseDraft?: { id: string; revision: number; model: string; input: VideoStudioInput; indices: number[] } | undefined
   /** Durable backend plan ID used strictly for read-only polling / resume on reload. */
   planId?: string | undefined
   status: CanvasVideoStatus

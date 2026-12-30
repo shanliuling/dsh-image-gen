@@ -1,3 +1,5 @@
+import { imageUrlFor as frameUrl } from '../../shared.js'
+import { taskMessage } from './task-message.js'
 /**
  * Media-first React Flow node components for the canvas video workflow:
  * - VideoNode: unified generation, progress, inline playback, version switching,
@@ -5,6 +7,7 @@
  * - PromptNode: reusable amber style/character prompt card connectable downstream.
  */
 import { memo, useContext, useEffect, useRef, useState, type FC } from 'react'
+import { CanvasNodeToolbar } from './node-toolbar.js'
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import {
   AlertTriangle,
@@ -71,7 +74,9 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
   const showActions = selected && singleSelectedId === id
   const versions = data.versions ?? []
   const activeVersionIndex = data.activeVersion ?? Math.max(0, versions.length - 1)
-  const frames = resolveVideoPreviewFrames(id)
+  const existingFrames = resolveVideoPreviewFrames(id)
+  const frames = !existingFrames.firstSrc && data.frames?.firstFrame
+    ? {...existingFrames,firstSrc:frameUrl(data.frames.firstFrame)} : existingFrames
   const specLabel = [data.size, data.seconds ? `${data.seconds}s` : ''].filter(Boolean).join(' · ')
   const [playing, setPlaying] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -95,10 +100,7 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
 
       {/* Quick actions bar floated above the meta chip so it never collides with bottom capsule */}
       {showActions && (
-        <div
-          className="dsh-ig-rf-node-actions is-above is-video-actions nodrag nopan"
-          onPointerDown={e => e.stopPropagation()}
-        >
+        <CanvasNodeToolbar id={id}>
           {isCompleted && data.asset !== undefined && (
             <>
               <button
@@ -147,7 +149,7 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
           >
             <Trash2 size={12} />
           </button>
-        </div>
+        </CanvasNodeToolbar>
       )}
 
       {/* Minimal top floating meta strip */}
@@ -254,8 +256,8 @@ export const VideoNodeComponent: FC<NodeProps<CanvasVideoNode>> = memo(({ id, da
         ) : isFailed ? (
           <div className="dsh-ig-rf-video-error">
             <AlertTriangle size={20} />
-            <span className="dsh-ig-rf-video-error-text" title={data.error ?? ''}>
-              {data.error || videoStatusText(data.status, lang)}
+            <span className="dsh-ig-rf-video-error-text" title={data.error ? taskMessage(data.error, lang === 'zh') : undefined}>
+              {data.error ? taskMessage(data.error, lang === 'zh') : videoStatusText(data.status, lang)}
             </span>
             {data.resumable === true && (
               <button

@@ -1,3 +1,4 @@
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
   GIF_FRAME_COUNT_MAX,
   GIF_FRAME_COUNT_MIN,
@@ -12,7 +13,7 @@ import {
   type StudioWatermark,
 } from '../shared.js'
 import { gifFrameDurationMs, type GifInfo } from '../gif-info.js'
-import { CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES } from '../capabilities.js'
+import { cloudCapability, CLOUD_CAPABILITIES, SUBSCRIPTION_CAPABILITIES } from '../capabilities.js'
 import { officialSizeTable } from '../openai-output.js'
 
 export interface RegeneratableImage {
@@ -27,34 +28,45 @@ export function conversationRegenerateRequest(
   image: RegeneratableImage,
   prompt: string,
   remembered?: { ratio: string; quality: string; resolution?: string | undefined; generationQuality?: string | undefined; watermark?: StudioWatermark | undefined } | undefined,
+  source?: ImageAttachmentRef,
 ): StudioGenerateRequest {
   if (!canRegenerateProvider(image.provider)) {
     throw new Error('当前图片使用的 Provider 暂不支持重新生成')
   }
+  const mode = source ? { mode: 'edit' as const, references: [{ attachment: source }] } : { mode: 'generate' as const }
+  // A provider can choose a different shape for "auto". Match only supported
+  // ratios close to the displayed version and preserve custom channel settings.
+  const capability = isSubscriptionProvider(image.provider) ? SUBSCRIPTION_CAPABILITIES[image.provider]
+    : image.provider === 'openai-compat' ? undefined
+    : cloudCapability(image.provider as Exclude<CloudImageProvider, 'openai-compat'>, image.model)
+  const aspect = source && capability?.ratioOptions.find(({ value }) => {
+    const [w, h] = value.split(':').map(Number)
+    return w && h && Math.abs(source.width * h / (source.height * w) - 1) < 0.015
+  })?.value
   if (isSubscriptionProvider(image.provider)) {
     const provider = image.provider
     const capability = SUBSCRIPTION_CAPABILITIES[provider]
     return {
-      mode: 'generate',
+      ...mode,
       provider,
       model: image.model,
       prompt: prompt.trim(),
       // Subscription chat results historically stored only "subscription" as
       // output. Use the channel capability defaults when no studio settings
-      // were persisted. An explicit remembered setting still wins.
-      ratio: remembered?.ratio ?? capability.defaultRatio,
+      // were persisted. For edits, prefer the actual image aspect.
+      ratio: aspect ?? remembered?.ratio ?? capability.defaultRatio,
       quality: remembered?.quality ?? capability.defaultQuality,
     }
   }
   const provider = image.provider as CloudImageProvider
   const settings = remembered ?? outputSettings(provider, image.output, image.model)
   return {
-    mode: 'generate',
+    ...mode,
     provider,
     ...(provider === 'openai-compat' && image.channel !== undefined ? { channel: image.channel } : {}),
     model: image.model,
     prompt: prompt.trim(),
-    ratio: settings.ratio,
+    ratio: aspect ?? settings.ratio,
     quality: settings.quality,
     ...(settings.resolution === undefined ? {} : { resolution: settings.resolution }),
     ...(settings.generationQuality === undefined ? {} : { generationQuality: settings.generationQuality }),
