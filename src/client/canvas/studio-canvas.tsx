@@ -63,6 +63,7 @@ import {
 import {
   CANVAS_MAX_PROMPT_CHARS,
   IMPORT_ROUTE,
+  STUDIO_MAX_REFERENCES,
   studioTargetKey,
   thumbUrlFor,
   VIDEO_PROVIDERS,
@@ -451,6 +452,10 @@ interface StudioCanvasProps {
   onSendFramesToVideo?: ((attachments: ImageAttachmentRef[]) => void) | undefined
   onOpenVideoInStudio?: ((asset: VideoAsset) => void) | undefined
   onSendToStudioEdit?: ((file: File) => void) | undefined
+  onOpenInspiration?: (() => void) | undefined
+  onSaveFavoritePrompt?: ((text: string) => void) | undefined
+  externalPrompt?: { id: number; text: string } | undefined
+  incomingFiles?: { id: number; files: readonly File[]; prompt?: string | undefined } | undefined
   onOpenSettings?: (() => void) | undefined
   onToast?: ((message: string) => void) | undefined
 }
@@ -466,6 +471,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   onSendFramesToVideo,
   onOpenVideoInStudio,
   onSendToStudioEdit,
+  onOpenInspiration,
+  onSaveFavoritePrompt,
+  externalPrompt,
+  incomingFiles,
   onOpenSettings,
   onToast,
 }) => {
@@ -4284,6 +4293,33 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return node.id
   }
 
+  const appliedIncomingFilesIdRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!canvasLoaded || !workspaceReady || incomingFiles === undefined) return
+    if (appliedIncomingFilesIdRef.current === incomingFiles.id) return
+    appliedIncomingFilesIdRef.current = incomingFiles.id
+    let cancelled = false
+    void (async () => {
+      try {
+        const refs: ImageAttachmentRef[] = []
+        for (const file of incomingFiles.files.slice(0, STUDIO_MAX_REFERENCES)) {
+          if (cancelled) return
+          refs.push(await uploadImageFile(file))
+        }
+        if (cancelled) return
+        addImageAt(getViewportCenter(), {
+          prompt: incomingFiles.prompt ?? '',
+          ...(refs.length > 0 ? { inputImages: refs } : {}),
+        })
+      } catch (err) {
+        if (!cancelled) {
+          onToast?.(err instanceof Error ? err.message : pickLocaleText(lang, { zh: '参考图导入失败', en: 'Failed to import references' }))
+        }
+      }
+    })()
+    return () => { cancelled = true }
+  }, [canvasLoaded, workspaceReady, incomingFiles, lang, onToast])
+
   useCanvasDraft(canvasLoaded && workspaceReady, (job) => {
     if (job.image) {
       addImageAt(getViewportCenter(), { prompt: job.prompt, ratio: job.size, inputImages: job.refs })
@@ -4944,6 +4980,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onQuickCreateVideoFromImage={handleQuickCreateVideoFromImage}
           onExtractVideoFrame={(nodeId, mode, chainNextVideo) => { void handleExtractVideoFrame(nodeId, mode, chainNextVideo) }}
           onOpenSettings={onOpenSettings}
+          onOpenInspiration={onOpenInspiration}
+          onSaveFavoritePrompt={onSaveFavoritePrompt}
+          externalPrompt={externalPrompt}
         />
       )}
 

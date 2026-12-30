@@ -102,7 +102,7 @@ export const CANVAS_CREATE_CSS = `
 .ig-create-thumb img{width:44px;height:44px;object-fit:cover;border-radius:9px}
 .ig-create-actions{flex-wrap:wrap;margin-top:8px}
 .ig-create-tasks .ig-create-actions button:not(.ig-board button){padding:4px 8px}
-@container ig-canvas (max-width:620px) {
+@container ig-canvas (max-width:680px) {
   .ig-create-tools>button:not(.dsh-ig-rf-composer-new)>span{display:none}
   .dsh-ig-rf-composer-head .ig-create-tools>button{padding:0 6px}
 }

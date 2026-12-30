@@ -328,6 +328,9 @@ export const StudioView: FC<{
   const recent = useStudioPanel('bottom-start')
   const picker = useStudioPanel('bottom-start')
   const workspacePicker = useStudioPanel('bottom-start')
+  const canvasHandoffIdRef = useRef(0)
+  const [canvasExternalPrompt, setCanvasExternalPrompt] = useState<{ id: number; text: string } | undefined>(undefined)
+  const [canvasIncomingFiles, setCanvasIncomingFiles] = useState<{ id: number; files: readonly File[]; prompt?: string | undefined } | undefined>(undefined)
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -365,10 +368,17 @@ export const StudioView: FC<{
 
   useEffect(() => {
     if (initialPrompt === undefined) return
+    if (isInfinite) {
+      // When paired with incoming reference files, the reference effect carries the prompt together.
+      if (initialReference !== undefined || (initialReferences !== undefined && initialReferences.length > 0)) return
+      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: initialPrompt })
+      onInitialPromptApplied?.()
+      return
+    }
     setMode('generate')
     setPrompt(initialPrompt)
     onInitialPromptApplied?.()
-  }, [initialPrompt, onInitialPromptApplied])
+  }, [initialPrompt, initialReference, initialReferences, isInfinite, onInitialPromptApplied])
 
   // Narrow-column auto-fold: the right-sidebar seat is far narrower than the
   // conversation-view tab, and the form + canvas need the width more than the
@@ -995,18 +1005,24 @@ export const StudioView: FC<{
   }
 
   /** Keep the current prompt text in the favorites rail. */
-  const handleFavoritePrompt = async () => {
-    if (prompt.trim().length === 0) {
-      setError(t('needPrompt'))
+  const handleFavoritePrompt = async (overrideText?: string) => {
+    const text = overrideText ?? prompt
+    if (text.trim().length === 0) {
+      if (isInfinite) flash(t('needPrompt'))
+      else setError(t('needPrompt'))
       return
     }
-    if (await saveFavoritePrompt(prompt)) {
-      // Narrow seats auto-fold the rail; showing where the favorite landed
-      // outranks the fold, so expand it and stop the auto-folding.
-      railToggledByUserRef.current = true
-      setSidebarCollapsed(false)
-      setRailTab('favorites')
+    if (await saveFavoritePrompt(text)) {
+      if (!isInfinite) {
+        // Narrow seats auto-fold the rail; showing where the favorite landed
+        // outranks the fold, so expand it and stop the auto-folding.
+        railToggledByUserRef.current = true
+        setSidebarCollapsed(false)
+        setRailTab('favorites')
+      }
       flash(t('favPromptSaved'))
+    } else if (isInfinite) {
+      flash(t('favSaveFailed'))
     } else {
       setError(t('favSaveFailed'))
     }
@@ -1056,6 +1072,12 @@ export const StudioView: FC<{
   }
 
   const applyFavoritePrompt = (fav: FavoritePrompt) => {
+    if (isInfinite) {
+      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: fav.text })
+      recent.setOpen(false)
+      flash(t('favPromptApplied'))
+      return
+    }
     setPrompt(fav.text)
     flash(t('favPromptApplied'))
   }
@@ -1115,10 +1137,16 @@ export const StudioView: FC<{
   useEffect(() => {
     if (initialReference === undefined || appliedReferenceRef.current === initialReference) return
     appliedReferenceRef.current = initialReference
+    if (isInfinite) {
+      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: [initialReference], prompt: initialPrompt })
+      onInitialReferenceApplied?.()
+      if (initialPrompt !== undefined) onInitialPromptApplied?.()
+      return
+    }
     void addReferenceFiles([initialReference])
     setMode('edit')
     onInitialReferenceApplied?.()
-  }, [initialReference, onInitialReferenceApplied])
+  }, [initialReference, initialPrompt, isInfinite, onInitialReferenceApplied, onInitialPromptApplied])
 
   // A handoff from a recipe is a complete reference set. Replace any
   // references restored from the previous Studio session before adding it,
@@ -1127,13 +1155,19 @@ export const StudioView: FC<{
   useEffect(() => {
     if (initialReferences === undefined || initialReferences.length === 0 || appliedReferencesRef.current === initialReferences) return
     appliedReferencesRef.current = initialReferences
+    if (isInfinite) {
+      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: initialReferences, prompt: initialPrompt })
+      onInitialReferencesApplied?.()
+      if (initialPrompt !== undefined) onInitialPromptApplied?.()
+      return
+    }
     releasePreviews(referencesRef.current.map(item => item.previewUrl))
     referencesRef.current = []
     setReferences([])
     void addReferenceFiles(initialReferences)
     setMode('edit')
     onInitialReferencesApplied?.()
-  }, [initialReferences, onInitialReferencesApplied])
+  }, [initialReferences, initialPrompt, isInfinite, onInitialReferencesApplied, onInitialPromptApplied])
 
   const removeReference = (id: string) => {
     const target = referencesRef.current.find(item => item.id === id)
@@ -2196,6 +2230,10 @@ export const StudioView: FC<{
               onSendFramesToVideo={onSendFramesToVideo}
               onOpenVideoInStudio={onOpenVideoInStudio}
               onSendToStudioEdit={onSendToStudioEdit}
+              onOpenInspiration={onOpenInspiration}
+              onSaveFavoritePrompt={text => { void handleFavoritePrompt(text) }}
+              externalPrompt={canvasExternalPrompt}
+              incomingFiles={canvasIncomingFiles}
               onOpenSettings={onOpenSettings}
               onToast={flash}
             />
