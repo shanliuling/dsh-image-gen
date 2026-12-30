@@ -454,39 +454,35 @@ export async function applyGalleryTombstones(ids: readonly string[]): Promise<vo
 
 /**
  * Toggle favorite status of a gallery item.
- * Returns the new favorite status (true if favorited, false if unfavorited).
+ * Returns the committed status, or undefined for a missing item or failed transaction.
  */
-export async function toggleFavoriteGalleryItem(id: string, video = false): Promise<boolean> {
+export async function toggleFavoriteGalleryItem(id: string, video = false): Promise<boolean | undefined> {
   try {
     const db = await getDB()
-    let updated: GalleryItem | undefined
-    const newStatus = await new Promise<boolean>((resolve, reject) => {
+    const updated = await new Promise<GalleryItem | undefined>((resolve, reject) => {
       const name = video ? VIDEO_STORE : STORE_NAME
       const tx = db.transaction(name, 'readwrite')
       const store = tx.objectStore(name)
-      const getReq = store.get(id)
-
-      getReq.onsuccess = () => {
-        const item = getReq.result as GalleryItem | undefined
-        if (!item) {
-          resolve(false)
-          return
-        }
-        const nextFavorite = !item.isFavorite
-        item.isFavorite = nextFavorite
-        updated = item
-        const putReq = store.put(item)
-        putReq.onsuccess = () => resolve(nextFavorite)
-        putReq.onerror = () => reject(putReq.error)
+      let next: GalleryItem | undefined
+      tx.oncomplete = () => resolve(next)
+      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Favorite update aborted'))
+      const get = store.get(id)
+      get.onerror = () => reject(get.error)
+      get.onsuccess = () => {
+        const item = get.result as GalleryItem | undefined
+        if (!item) return
+        next = { ...item, isFavorite: !item.isFavorite }
+        const put = store.put(next)
+        put.onerror = () => reject(put.error)
       }
-      getReq.onerror = () => reject(getReq.error)
     })
+    if (!updated) return
     notifyListeners()
-    if (!video && updated !== undefined) mirrorGallery([updated])
-    return newStatus
+    if (!video) mirrorGallery([updated])
+    return updated.isFavorite
   } catch (err) {
     console.warn('[dsh-image-gen] Failed to toggle favorite item in IndexedDB:', err)
-    return false
+    return undefined
   }
 }
 
