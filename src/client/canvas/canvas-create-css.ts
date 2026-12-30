@@ -18,19 +18,20 @@ export const CANVAS_CREATE_CSS = `
 }
 .dsh-ig-rf-fav-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 6px}
 .dsh-ig-rf-fav-head strong{font-size:12px;font-weight:600;color:var(--ig-muted)}
-.dsh-ig-rf-fav-save-action{
+.dsh-ig-rf-fav-popover button.dsh-ig-rf-fav-save-action{
   display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border:0;border-radius:999px;
   background:var(--igx-ink);color:var(--igx-invert);font:550 11.5px/1 var(--igx-ui);cursor:pointer;
   transition:opacity 140ms ease
 }
-.dsh-ig-rf-fav-save-action:hover{opacity:.86}
+.dsh-ig-rf-fav-popover button.dsh-ig-rf-fav-save-action:enabled{color:var(--igx-invert)}
+.dsh-ig-rf-fav-popover button.dsh-ig-rf-fav-save-action:hover{opacity:.86}
 .dsh-ig-rf-fav-folders{display:flex;gap:4px;overflow-x:auto;padding:0 2px 6px;scrollbar-width:none}
 .dsh-ig-rf-fav-folders::-webkit-scrollbar{display:none}
-.dsh-ig-rf-fav-folders button{
+.dsh-ig-rf-fav-popover .dsh-ig-rf-fav-folders button{
   flex:none;height:22px;padding:0 8px;border:1px solid var(--ig-rule);border-radius:999px;background:transparent;
   color:var(--ig-muted);font:500 11px/1 var(--igx-ui);cursor:pointer
 }
-.dsh-ig-rf-fav-folders button[aria-pressed=true]{background:var(--igx-ink);border-color:var(--igx-ink);color:var(--igx-invert)}
+.dsh-ig-rf-fav-popover .dsh-ig-rf-fav-folders button[aria-pressed=true]:enabled{background:var(--igx-ink);border-color:var(--igx-ink);color:var(--igx-invert)}
 .dsh-ig-rf-fav-list{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .dsh-ig-rf-fav-empty{padding:14px 8px;text-align:center;font-size:12px;color:var(--ig-muted);line-height:1.5}
 .dsh-ig-rf-fav-item{display:flex;align-items:center;gap:4px;border-radius:8px;margin-bottom:2px;transition:background-color 140ms ease}
