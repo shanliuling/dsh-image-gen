@@ -112,7 +112,13 @@ let tombstonesCache: Set<string> | null = null
 
 function getDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+  function invalidate(): void {
+    if (dbPromise !== opening) return
+    dbPromise = null
+    tombstonesCache = null
+  }
+
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is not supported in this environment.'))
       return
@@ -139,30 +145,31 @@ function getDB(): Promise<IDBDatabase> {
 
     request.onsuccess = () => {
       const db = request.result
+      // A blocked request can still succeed after its caller has retried.
+      if (dbPromise !== opening) {
+        db.close()
+        return
+      }
+      db.onclose = invalidate
       // Close proactively when another tab requests an upgrade: holding this
       // older-version connection open blocks their upgrade (onblocked)
       // until every tab releases it.
       db.onversionchange = () => {
         db.close()
-        dbPromise = null
+        invalidate()
       }
       resolve(db)
     }
 
-    request.onerror = () => {
-      // Drop the cached promise so the next call retries opening the database
-      // instead of failing for the rest of the session (e.g. transient quota
-      // or version-block states that a later attempt can recover from).
-      dbPromise = null
-      reject(request.error)
-    }
-
+    request.onerror = () => reject(request.error)
     request.onblocked = () => {
-      dbPromise = null
       reject(new Error('IndexedDB upgrade blocked. Close other open Studio tabs and retry.'))
     }
   })
-  return dbPromise
+  dbPromise = opening
+  // Also retry when indexedDB.open throws before it returns a request.
+  void opening.catch(invalidate)
+  return opening
 }
 
 async function loadTombstones(db: IDBDatabase): Promise<Set<string>> {
