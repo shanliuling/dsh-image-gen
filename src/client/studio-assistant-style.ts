@@ -52,7 +52,8 @@ body[data-ds-dark-theme] :is(.ig-assistant-bar,.ig-assistant) { --ig-assistant-b
 .ig-assistant-topics button:hover svg { color:var(--ig-assistant-blue) }
 .ig-assistant-notice button { padding:6px; gap:4px; color:var(--ig-assistant-blue) }
 /* The native sidebar shortcut has no session surface to open on a global panel. */
-.ig-assistant .dsh-image-quick-button { display:none !important }
+.ig-assistant .dsh-image-quick-button,
+.ig-assistant .dsh-ig-dock-studio-sep { display:none !important }
 @container sa-page (max-width:790px) {
   .ig-canvas-split:has(> .ig-assistant) > .ig-canvas-stage { visibility:hidden }
   .ig-assistant { position:absolute; inset:0; width:100%; border-left:0 }

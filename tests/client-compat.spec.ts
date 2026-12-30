@@ -430,9 +430,7 @@ describe('DSH client compatibility', () => {
     standalone.onOpenFullConversation()
     expect(selectPanel).toHaveBeenCalledWith(null)
 
-    harness.registrations.get('conversation.view')?.()
-    const nested = harness.slotRegistrations.find(({ options }) => options.name === 'conversation.view' && options.id === 'gallery')
-    expect((nested?.options.inject as () => unknown)()).not.toHaveProperty('onOpenFullConversation')
+    expect(harness.registrations.has('conversation.view')).toBe(false)
 
     const panel = harness.slotRegistrations.find(({ options }) => options.name === 'sidebar.panellist' && options.id === 'image-gen')
     expect(panel?.options).toMatchObject({ order: 15 })
@@ -441,28 +439,30 @@ describe('DSH client compatibility', () => {
     await fiber.dispose()
   })
 
-  it('puts the studio shortcut beside the model select only when the host has a right sidebar', async () => {
+  it('docks the Visual Studio toggle into the unified composer pill once the host provides a right sidebar', async () => {
     const harness = clientHarness({ connection: {}, remote: { credentials: { describe: vi.fn(), set: vi.fn() } } })
     const fiber = harness.ctx.plugin(plugin)
     await fiber.await()
-    const shortcut = () => harness.slotInjections.filter(injection => injection.name === 'conversation.input.right')
-      .flatMap(injection => { injection.factory(); return harness.slotRegistrations.filter(({ options }) => options.id === 'image-studio') })
-    expect(shortcut()).toHaveLength(0)
+    const rightInjections = harness.slotInjections.filter(injection => injection.name === 'conversation.input.right')
+    expect(rightInjections).toHaveLength(1)
+    rightInjections[0]?.factory()
     const left = harness.slotInjections.find(injection => injection.name === 'conversation.input.left')
     left?.factory()
     expect(harness.slotRegistrations.filter(({ options }) => options.name === 'conversation.input.left')
       .map(({ options }) => options.id)).toEqual(['dsh-image-gen.create'])
 
-    harness.ctx.provide('sidebarRight', { openTab: vi.fn(), close: vi.fn(), active: vi.fn() })
-    await vi.waitFor(() => expect(shortcut().length).toBeGreaterThan(0))
-    const [registration] = shortcut()
     const pill = harness.slotRegistrations.find(({ options }) => options.id === 'image-provider')
-    expect(registration?.options).toMatchObject({ name: 'conversation.input.right', order: 20 })
-    expect(Number(registration?.options.order)).toBeGreaterThan(Number(pill?.options.order))
-    const face = (registration?.options.inject as () => { scope?: unknown })()
-    expect(face).toMatchObject({ studioTab: { id: 'dsh-image-gen/studio', kind: 'dsh-image-gen-studio' } })
-    // Same settings scope as the pill, so one toggle shows or hides both.
-    expect(face.scope).toBe((pill?.options.inject as () => { scope?: unknown })().scope)
+    expect(pill?.options).toMatchObject({ name: 'conversation.input.right', order: 10 })
+    const face = (pill?.options.inject as () => {
+      studioTab?: { id: string; kind: string }
+      sidebarRightStore?: { getSnapshot(): unknown }
+    })()
+    expect(face.studioTab).toEqual({ id: 'dsh-image-gen/studio', kind: 'dsh-image-gen-studio' })
+    expect(face.sidebarRightStore?.getSnapshot()).toBeUndefined()
+
+    const sidebarRight = { openTab: vi.fn(), close: vi.fn(), active: vi.fn() }
+    harness.ctx.provide('sidebarRight', sidebarRight)
+    await vi.waitFor(() => expect(face.sidebarRightStore?.getSnapshot()).toBe(sidebarRight))
 
     await fiber.dispose()
   })

@@ -2,9 +2,10 @@
  * Composer shortcut for independent image and video defaults. An image channel
  * and its video source can share a key while keeping separate selections.
  */
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import { lookupLocaleText, uiLanguage, type LocaleDictionary, type UiLanguage } from './locale-language.js'
-import { Check, Image as ImageIcon, Video } from 'lucide-react'
+import { Check, ChevronDown, Image as ImageIcon, Settings2, Video } from 'lucide-react'
 import {
   CLOUD_IMAGE_PROVIDERS,
   DEFAULT_MODELS,
@@ -39,6 +40,7 @@ import type { SettingsScope } from './index.js'
 import type { LocaleService } from './gallery-view.js'
 import { writeSetting } from './settings-write.js'
 import type { VideoChannelSettings } from '../video-config.js'
+import { StudioShortcutButton, type SidebarRightFace } from './studio-shortcut.js'
 
 /** Settings fields the pill reads; a structural subset of the full settings shape. */
 export interface PillSettings {
@@ -75,12 +77,26 @@ interface PillCredentials {
 /** Notifies the pill whenever any credential reference changes on the host. */
 interface PillCredentialEvents { listen(callback: () => void): () => void }
 
+/** Reactive reader for DSH's optional `sidebarRight` controller. */
+export interface SidebarRightStore {
+  getSnapshot(): SidebarRightFace | undefined
+  subscribe(listener: () => void): () => void
+}
+
 /** Business face injected at registration time by the client entry. */
 export interface ProviderPillFace {
   scope: SettingsScope<PillSettings>
   credentials: PillCredentials
   locale?: LocaleService | undefined
   credentialEvents?: PillCredentialEvents | undefined
+  /** Runtime session id supplied by DSH's `conversation.input.right` slot. */
+  sessionId?: string | undefined
+  /** Reactive right-sidebar controller for the integrated Visual Studio toggle. */
+  sidebarRightStore?: SidebarRightStore | undefined
+  /** Studio tab identity forwarded to the integrated Visual Studio toggle. */
+  studioTab?: { id: string; kind: string } | undefined
+  /** Jump directly to this plugin's settings page in DSH's Plugins manager. */
+  onOpenSettings?: (() => void) | undefined
 }
 
 const PILL_BASE = {
@@ -110,6 +126,7 @@ const PILL_BASE = {
     switchFailed: '切换失败',
     writeRejected: '设置未保存，请重试',
     noneReady: '还没有可用的生图渠道。在插件设置里填好 Key 或登录订阅后，会显示在这里。',
+    manageChannels: '管理渠道',
   },
   en: {
     pillLabel: 'Image',
@@ -137,6 +154,7 @@ const PILL_BASE = {
     switchFailed: 'Switch failed',
     writeRejected: 'Setting was not saved. Please try again',
     noneReady: 'No image provider is ready yet. Add a key or sign in to a subscription in the plugin settings to see it here.',
+    manageChannels: 'Manage',
   },
 } as const
 
@@ -170,6 +188,7 @@ const PILL_DICT: LocaleDictionary<PillDictKey> = {
     switchFailed: 'Changement échoué',
     writeRejected: 'Paramètre non enregistré. Réessayez.',
     noneReady: 'Aucun fournisseur d’image prêt. Ajoutez une clé ou connectez un abonnement.',
+    manageChannels: 'Gérer',
   },
   ru: {
     pillLabel: 'Фото',
@@ -197,6 +216,7 @@ const PILL_DICT: LocaleDictionary<PillDictKey> = {
     switchFailed: 'Не удалось переключить',
     writeRejected: 'Настройка не сохранена. Повторите попытку.',
     noneReady: 'Нет готовых провайдеров. Добавьте ключ или войдите в подписку в настройках.',
+    manageChannels: 'Каналы',
   },
 }
 
@@ -261,17 +281,21 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
 type KeyDot = 'checking' | 'configured' | 'missing' | 'unknown'
 
 /** Menu's design max-height, mirroring the CSS `max-height` rule. */
-const MENU_MAX_HEIGHT = 320
+const MENU_MAX_HEIGHT = 336
+const MENU_WIDTH = 296
+const STUDIO_CURVE = [0.22, 0.8, 0.18, 1] as const
+const POPOVER_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 } as const
+const TAB_GLIDE = { type: 'spring', stiffness: 410, damping: 34, mass: 0.85 } as const
 
 /**
  * Where `position: fixed` offsets start next to the pill, in viewport
  * coordinates. The host composer wraps the tool row in a transformed box
  * (`will-change: transform`), which makes fixed descendants resolve against
  * that box instead of the viewport (#109): viewport coordinates then land the
- * menu a sidebar-width off whenever the left sidebar is open. Two zero-size
+ * menu a sidebar-width off whenever the left sidebar is open. Zero-size
  * probes read the real origin, whichever CSS rule creates it.
  */
-export function fixedOriginNear(host: Element): { left: number; top: number; bottom: number } {
+export function fixedOriginNear(host: Element): { left: number; right: number; top: number; bottom: number } {
   const probe = (css: string): DOMRect => {
     const element = document.createElement('div')
     element.style.cssText = `position:fixed;width:0;height:0;visibility:hidden;pointer-events:none;${css}`
@@ -281,22 +305,51 @@ export function fixedOriginNear(host: Element): { left: number; top: number; bot
     return rect
   }
   const topLeft = probe('left:0;top:0')
-  return { left: topLeft.left, top: topLeft.top, bottom: probe('left:0;bottom:0').bottom }
+  const bottomRight = probe('right:0;bottom:0')
+  return { left: topLeft.left, right: bottomRight.right, top: topLeft.top, bottom: bottomRight.bottom }
 }
 
-/** Compute the fixed-position anchor from the pill button: open upward when
- * the chat pane leaves room above the composer, drop down otherwise. The
- * numbers are relative to the box fixed elements resolve against. */
-function anchorOf(button: HTMLButtonElement | null): { left: number; bottom?: number; top?: number } | undefined {
-  const rect = button?.getBoundingClientRect()
-  const host = button?.parentElement
+interface MenuAnchor {
+  left: number
+  bottom?: number
+  top?: number
+  opensDown: boolean
+}
+
+interface TipAnchor {
+  right: number
+  bottom?: number
+  top?: number
+}
+
+/**
+ * Compute the fixed-position popover anchor right-aligned to the Dock so it
+ * opens cleanly above the composer without colliding with viewport edges.
+ */
+function anchorOf(dock: HTMLElement | null): MenuAnchor | undefined {
+  const rect = dock?.getBoundingClientRect()
+  const host = dock?.parentElement
   if (rect === undefined || host === null || host === undefined) return undefined
   const origin = fixedOriginNear(host)
-  const left = Math.max(12, Math.min(rect.left, window.innerWidth - 332)) - origin.left
-  if (rect.top >= MENU_MAX_HEIGHT + 12) {
-    return { left, bottom: origin.bottom - rect.top + 6 }
+  const width = Math.min(MENU_WIDTH, Math.max(220, window.innerWidth - 24))
+  const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12)) - origin.left
+  if (rect.top >= MENU_MAX_HEIGHT + 16) {
+    return { left, bottom: origin.bottom - rect.top + 8, opensDown: false }
   }
-  return { left, top: rect.bottom + 6 - origin.top }
+  return { left, top: rect.bottom + 8 - origin.top, opensDown: true }
+}
+
+/** Compute the fixed-position anchor for the zero-layout-shift hover preview pill. */
+function hoverTipAnchorOf(dock: HTMLElement | null): TipAnchor | undefined {
+  const rect = dock?.getBoundingClientRect()
+  const host = dock?.parentElement
+  if (rect === undefined || host === null || host === undefined) return undefined
+  const origin = fixedOriginNear(host)
+  const right = Math.max(12, origin.right - rect.right)
+  if (rect.top >= 48) {
+    return { right, bottom: origin.bottom - rect.top + 8 }
+  }
+  return { right, top: rect.bottom + 8 - origin.top }
 }
 
 /** Whether the user opted into the composer pill; hidden (not merely inert) when off. */
@@ -385,7 +438,12 @@ export function pillButtonLabel(provider: ImageProvider, providerLabel: string, 
   return providerLabel
 }
 
-/** One fixed-position provider menu anchored to the pill button. */
+const EMPTY_SIDEBAR_STORE: SidebarRightStore = {
+  getSnapshot: () => undefined,
+  subscribe: () => () => {},
+}
+
+/** Unified Option A composer Dock: compact image/video micro-capsule + optional Visual Studio split toggle. */
 export function ImageProviderPill(props: ProviderPillFace) {
   const [snapshot, setSnapshot] = useState(() => props.scope.getSnapshot())
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(props.locale?.getSnapshot?.()?.active))
@@ -398,6 +456,13 @@ export function ImageProviderPill(props: ProviderPillFace) {
   const [dots, setDots] = useState<Record<string, KeyDot>>({})
   const [keyTick, setKeyTick] = useState(0)
   const [profiles, setProfiles] = useState<StudioProviderProfile[]>([])
+  const [hovering, setHovering] = useState(false)
+  const [tipAnchor, setTipAnchor] = useState<TipAnchor | null>(null)
+  const tabGroupId = useId()
+  const reduce = useReducedMotion()
+  const sidebarStore = props.sidebarRightStore ?? EMPTY_SIDEBAR_STORE
+  const sidebarRight = useSyncExternalStore(sidebarStore.subscribe, sidebarStore.getSnapshot, sidebarStore.getSnapshot)
+
   useEffect(() => {
     if (!pillVisible(snapshot.value)) return
     const controller = new AbortController()
@@ -433,8 +498,8 @@ export function ImageProviderPill(props: ProviderPillFace) {
   const [subDots, setSubDots] = useState<Record<SubscriptionProvider, 'logged-in' | 'logged-out' | 'unknown'>>(
     () => ({ 'chatgpt-sub': 'unknown', 'grok-sub': 'unknown', 'google-sub': 'unknown' }),
   )
-  const buttonRef = useRef<HTMLButtonElement | null>(null)
-  const [menuStyle, setMenuStyle] = useState<{ left: number; bottom?: number; top?: number } | null>(null)
+  const dockRef = useRef<HTMLDivElement | null>(null)
+  const [menuStyle, setMenuStyle] = useState<MenuAnchor | null>(null)
 
   useEffect(() => props.scope.subscribe(() => { setSnapshot(props.scope.getSnapshot()) }), [props.scope])
   useEffect(() => props.locale?.subscribe?.(() => {
@@ -507,13 +572,12 @@ export function ImageProviderPill(props: ProviderPillFace) {
     : savedVideo && !savedVideo.removed ? 'videoIncomplete' : 'videoMissing'
   const videoLabel = activeVideo ? localizeChannelLabel(activeVideo.label, lang) : t('selectVideo')
 
-  // Anchor the fixed-position menu next to the pill each time it opens, and
-  // re-anchor on viewport changes: the menu follows the button instead of
-  // snapping shut.
+  // Anchor the fixed-position menu next to the Dock each time it opens, and
+  // keep the last anchor while AnimatePresence plays its exit transition.
   useEffect(() => {
-    if (!open) { setMenuStyle(null); return }
+    if (!open) return
     const anchor = (): void => {
-      const next = anchorOf(buttonRef.current)
+      const next = anchorOf(dockRef.current)
       if (next !== undefined) setMenuStyle(next)
     }
     anchor()
@@ -521,31 +585,34 @@ export function ImageProviderPill(props: ProviderPillFace) {
     return () => { window.removeEventListener('resize', anchor) }
   }, [open])
 
-  // Close on outside press, Escape, and when the pill scrolls fully out of
+  // Anchor the floating hover preview pill without mutating Dock width.
+  useEffect(() => {
+    if (!hovering || open) return
+    const next = hoverTipAnchorOf(dockRef.current)
+    if (next !== undefined) setTipAnchor(next)
+  }, [hovering, open])
+
+  // Close on outside press, Escape, and when the Dock scrolls fully out of
   // view. Menu-internal scrolling never closes: the capture-phase scroll
   // listener below ignores events originating inside the menu itself.
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: Event): void => {
       const target = event.target
-      if (target instanceof Node && buttonRef.current !== null && !buttonRef.current.contains(target)
+      if (target instanceof Node && dockRef.current !== null && !dockRef.current.contains(target)
         && !(target instanceof Element && target.closest('.dsh-ig-pill-menu') !== null)) {
         setOpen(false)
       }
     }
     const onKeyDown = (event: KeyboardEvent): void => { if (event.key === 'Escape') setOpen(false) }
     const onReflow = (event: Event): void => {
-      // Scrolling inside the menu itself only scrolls; it never re-anchors
-      // and never closes.
       if (event.target instanceof Element && event.target.closest('.dsh-ig-pill-menu') !== null) return
-      // Page/pane scroll re-anchors the menu so it keeps following the
-      // button; it closes only when the pill left the viewport entirely.
-      const rect = buttonRef.current?.getBoundingClientRect()
+      const rect = dockRef.current?.getBoundingClientRect()
       if (rect !== undefined && (rect.bottom < 0 || rect.top > window.innerHeight)) {
         setOpen(false)
         return
       }
-      const next = anchorOf(buttonRef.current)
+      const next = anchorOf(dockRef.current)
       if (next !== undefined) setMenuStyle(next)
     }
     document.addEventListener('mousedown', onPointerDown, true)
@@ -605,9 +672,6 @@ export function ImageProviderPill(props: ProviderPillFace) {
       .finally(() => { setPending(undefined) })
   }
 
-  /** Plan A dots: ComfyUI is always fixed blue (theme-independent); each
-   * subscription reflects its login state (green in, gray out); cloud rows
-   * reflect their API-key state as before. */
   const dotClassOf = (provider: ImageProvider, channelId?: string): string => {
     if (provider === 'comfyui') return 'dsh-ig-pill-dot-neutral'
     if (isSubscriptionProvider(provider)) {
@@ -620,7 +684,6 @@ export function ImageProviderPill(props: ProviderPillFace) {
 
   const subtitleOf = (provider: ImageProvider, includeModel = true, channelId?: string): string => {
     if (provider === 'comfyui') {
-      // With workflows the submenu lists them; the subtitle names the empty state only.
       const workflow = pillModelOf(provider, snapshot.value)
       if (workflow.length === 0) return `${t('noKeyNeeded')} · ${t('noWorkflow')}`
       return includeModel ? `${t('noKeyNeeded')} · ${workflow}` : t('noKeyNeeded')
@@ -632,7 +695,7 @@ export function ImageProviderPill(props: ProviderPillFace) {
     }
     const dot = dots[pillTargetKey(provider, channelId)]
     const model = pillModelOf(provider, snapshot.value, channelId)
-    const modelSuffix = includeModel ? ` · ${model}` : ''
+    const modelSuffix = includeModel && model.length > 0 ? ` · ${model}` : ''
     if (dot === 'configured') return `${t('keyConfigured')}${modelSuffix}`
     if (dot === 'missing') return `${t('keyMissing')}${modelSuffix}`
     return includeModel ? model : ''
@@ -658,171 +721,372 @@ export function ImageProviderPill(props: ProviderPillFace) {
     .sort((a, b) => Number(readiness(b.provider, b.channel?.id) === 'ready') - Number(readiness(a.provider, a.channel?.id) === 'ready'))
   const anyReady = menuEntries.some(entry => readiness(entry.provider, entry.channel?.id) === 'ready')
   const imageLabel = pillButtonLabel(current, PILL_PROVIDER_LABELS[lang][current], snapshot.value, currentChannel === undefined ? undefined : localizeChannelLabel(currentChannel.label, lang))
+  const currentImageModel = pillModelOf(current, snapshot.value, currentChannel?.id)
+  const imagePreviewText = currentImageModel && current !== 'comfyui' ? `${imageLabel} · ${currentImageModel}` : imageLabel
   const hasVideo = Boolean(video?.channels.length || videoId)
-  const summary = t('image') + ' · ' + imageLabel + (hasVideo ? ' / ' + t('video') + ' · ' + (activeVideo?.model ?? videoLabel) : '')
+  const videoPreviewText = activeVideo?.model ? `${videoLabel} · ${activeVideo.model}` : videoLabel
+  const imageAria = writable ? `${t('image')} · ${imagePreviewText}` : t('readOnly')
+  const videoAria = writable ? `${t('video')} · ${videoPreviewText}` : t('readOnly')
+  const imageDotClass = dotClassOf(current, currentChannel?.id)
+  const videoDotClass = activeVideo ? 'dsh-ig-pill-dot-ok' : 'dsh-ig-pill-dot-missing'
+
+  const toggleTab = (nextTab: 'image' | 'video'): void => {
+    setError('')
+    setHovering(false)
+    if (open && tab === nextTab) {
+      setOpen(false)
+      return
+    }
+    setTab(nextTab)
+    setOpen(true)
+  }
 
   return (
     <div className="dsh-ig-pill-root">
-      <button
-        type="button"
-        ref={buttonRef}
-        className={`dsh-ig-pill-button${open ? ' dsh-ig-pill-button-open' : ''}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={writable ? summary : t('readOnly')}
-        aria-label={summary}
-        disabled={!writable}
-        onClick={() => { setError(''); setOpen(value => !value) }}
+      <div
+        ref={dockRef}
+        className="dsh-ig-dock"
+        data-menu-open={open ? 'true' : 'false'}
       >
-        <svg className="dsh-ig-pill-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="1.5" y="2.5" width="13" height="11" rx="2" /><circle cx="5.5" cy="6.5" r="1.3" /><path d="M14.5 10.5l-3.2-3.2-6.3 6.2" />
-        </svg>
-        <span className="dsh-ig-pill-provider">{imageLabel}</span>
-        {hasVideo && <>
-          <span className="dsh-ig-pill-divider" />
-          <Video className="dsh-ig-pill-icon" size={14} aria-hidden="true" />
-          <span className="dsh-ig-pill-provider">{videoLabel}</span>
-        </>}
-        <span className={`dsh-ig-pill-caret${open ? ' dsh-ig-pill-caret-open' : ''}`} aria-hidden="true">
-          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10l4-4 4 4" /></svg>
-        </span>
-      </button>
-      {open && menuStyle !== null ? (
-        <div className="dsh-ig-pill-menu" role="dialog" aria-label={t('menuTitle')} style={menuStyle}>
-          <div className="dsh-ig-pill-tabs">
-            {(['image', 'video'] as const).map(key => <button type="button" key={key} aria-pressed={tab === key}
-              disabled={pending !== undefined} onClick={() => { setTab(key); setError('') }}>
-              {key === 'image' ? <ImageIcon size={14} /> : <Video size={14} />}{t(key)}
-            </button>)}
-          </div>
-          <div className="dsh-ig-pill-list" key={tab} role="menu" aria-label={t(tab)}>
-          {tab === 'video' && <>
-            {videoId && video && !activeVideo && <div className="dsh-ig-pill-empty" role="alert">{t(videoIssue)}</div>}
-            {video?.channels.map(item => {
-              const active = activeVideo?.id === item.id
-              return <button type="button" key={item.id} role="menuitemradio" aria-checked={active}
-                className={`dsh-ig-pill-option${active ? ' dsh-ig-pill-option-active' : ''}`}
-                disabled={!item.configured || pending !== undefined} onClick={() => selectVideo(item.id)}>
-                <span className={`dsh-ig-pill-dot dsh-ig-pill-dot-${item.configured ? 'ok' : 'missing'}`} />
-                <span className="dsh-ig-pill-option-text">
-                  <span className="dsh-ig-pill-option-name">{localizeChannelLabel(item.label, lang)}</span>
-                  <span className="dsh-ig-pill-option-sub" title={item.model}>{item.configured ? item.model : t('videoUnavailable') + ' · ' + item.model}</span>
-                </span>
-                {active && <Check className="dsh-ig-pill-check" size={14} aria-hidden="true" />}
-              </button>
-            })}
-            {!video?.channels.length && <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">
-              {t(video === undefined ? 'videoLoad' : video === null ? 'videoError' : 'videoEmpty')}
-            </div>}
-          </>}
-          {tab === 'image' && menuEntries.map(({ provider, channel }) => {
-            const channelId = channel?.id
-            const profile = profiles.find(item => item.provider === provider && item.channel === channelId)
-            const modelOptions = pillModelOptionsOf(provider, snapshot.value, channelId, profile)
-            const active = provider === current && (provider !== 'openai-compat' || currentChannel?.id === channelId)
-            const key = channelId === undefined ? provider : pillTargetKey('openai-compat', channelId)
-            const showModels = expanded === undefined ? active : expanded === key
-            const currentModel = active ? pillModelOf(provider, snapshot.value, channelId) : ''
-            // ComfyUI without an imported workflow cannot generate: show the empty state, not a switch.
-            const unavailable = provider === 'comfyui' && modelOptions.length === 0 && !active
-            return (
-              <Fragment key={key}>
-                <div className="dsh-ig-pill-option-row">
-                <button
-                  type="button"
-                  role={modelOptions.length > 0 ? 'menuitem' : 'menuitemradio'}
-                  aria-checked={modelOptions.length > 0 ? undefined : active}
-                  className={`dsh-ig-pill-option${active ? ' dsh-ig-pill-option-active' : ''}`}
-                  disabled={pending !== undefined || unavailable}
-                  onClick={() => { select(provider, undefined, channelId) }}
-                >
-                  <span className={`dsh-ig-pill-dot ${dotClassOf(provider, channelId)}`} aria-hidden="true" />
-                  <span className="dsh-ig-pill-option-text">
-                    <span className="dsh-ig-pill-option-name">{channel === undefined ? PILL_PROVIDER_LABELS[lang][provider] : localizeChannelLabel(channel.label, lang)}</span>
-                    <span className="dsh-ig-pill-option-sub">{subtitleOf(provider, modelOptions.length === 0, channelId)}</span>
+        <div
+          className="dsh-ig-dock-models"
+          onMouseEnter={() => { if (!open) setHovering(true) }}
+          onMouseLeave={() => { setHovering(false) }}
+        >
+          <button
+            type="button"
+            className="dsh-ig-dock-seg"
+            data-active={open && tab === 'image' ? 'true' : 'false'}
+            aria-haspopup="dialog"
+            aria-expanded={open && tab === 'image'}
+            aria-label={imageAria}
+            disabled={!writable}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => { toggleTab('image') }}
+          >
+            <ImageIcon size={14} strokeWidth={1.9} aria-hidden="true" />
+            <span className={`dsh-ig-pill-dot dsh-ig-dock-dot ${imageDotClass}`} aria-hidden="true" />
+          </button>
+          {hasVideo && (
+            <button
+              type="button"
+              className="dsh-ig-dock-seg"
+              data-active={open && tab === 'video' ? 'true' : 'false'}
+              aria-haspopup="dialog"
+              aria-expanded={open && tab === 'video'}
+              aria-label={videoAria}
+              disabled={!writable}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => { toggleTab('video') }}
+            >
+              <Video size={14} strokeWidth={1.9} aria-hidden="true" />
+              <span className={`dsh-ig-pill-dot dsh-ig-dock-dot ${videoDotClass}`} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {sidebarRight !== undefined && props.studioTab !== undefined && (
+          <>
+            <span className="dsh-ig-dock-sep dsh-ig-dock-studio-sep" aria-hidden="true" />
+            <StudioShortcutButton
+              embedded
+              locale={props.locale}
+              sidebarRight={sidebarRight}
+              studioTab={props.studioTab}
+              sessionId={props.sessionId}
+              scope={props.scope}
+            />
+          </>
+        )}
+      </div>
+
+      {/* Zero-layout-shift ink floating preview on hover */}
+      <AnimatePresence>
+        {hovering && !open && tipAnchor !== null && (
+          <div
+            key="hover-tip"
+            className="dsh-ig-dock-tip-anchor"
+            style={{
+              right: tipAnchor.right,
+              ...(tipAnchor.bottom !== undefined ? { bottom: tipAnchor.bottom } : { top: tipAnchor.top }),
+            }}
+            aria-hidden="true"
+          >
+            <motion.div
+              className="dsh-ig-dock-hover-tip"
+              initial={reduce ? false : { opacity: 0, y: 5, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, y: 3, scale: 0.97 }}
+              transition={reduce ? { duration: 0 } : { duration: 0.18, ease: STUDIO_CURVE }}
+            >
+              <span className="dsh-ig-dock-tip-item">
+                <span className={`dsh-ig-pill-dot dsh-ig-dock-dot ${imageDotClass}`} />
+                <span>{t('image')} · {imagePreviewText}</span>
+              </span>
+              {hasVideo && (
+                <>
+                  <span className="dsh-ig-dock-tip-sep" />
+                  <span className="dsh-ig-dock-tip-item">
+                    <span className={`dsh-ig-pill-dot dsh-ig-dock-dot ${videoDotClass}`} />
+                    <span>{t('video')} · {videoPreviewText}</span>
                   </span>
-                  {active && modelOptions.length === 0 ? <span className="dsh-ig-pill-check" aria-hidden="true">
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 8.5l3.5 3.5 7-8" /></svg>
-                  </span> : null}
-                </button>
-                {modelOptions.length > 0 && <button type="button" className="dsh-ig-pill-expand" role="menuitem" aria-expanded={showModels}
-                  aria-label={`${channel?.label ?? PILL_PROVIDER_LABELS[lang][provider]} · ${t('menuTitle')}`}
-                  onClick={() => setExpanded(showModels ? '' : key)}>{showModels ? '▴' : '▾'}</button>}
+                </>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Spring frosted Popover Menu */}
+      <AnimatePresence>
+        {open && menuStyle !== null && (
+          <div
+            key="pill-menu"
+            className="dsh-ig-pill-menu-anchor"
+            style={{
+              left: menuStyle.left,
+              ...(menuStyle.bottom !== undefined ? { bottom: menuStyle.bottom } : { top: menuStyle.top }),
+            }}
+          >
+            <motion.div
+              className="dsh-ig-pill-menu"
+              role="dialog"
+              aria-label={t('menuTitle')}
+              style={{ transformOrigin: menuStyle.opensDown ? 'top right' : 'bottom right' }}
+              initial={reduce ? false : { opacity: 0, y: menuStyle.opensDown ? -6 : 8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, y: menuStyle.opensDown ? -4 : 4, scale: 0.98 }}
+              transition={reduce ? { duration: 0 } : POPOVER_SPRING}
+            >
+              <LayoutGroup id={tabGroupId}>
+                <div className="dsh-ig-pill-tabs">
+                  {(['image', 'video'] as const).map(key => {
+                    const activeTab = tab === key
+                    return (
+                      <button
+                        type="button"
+                        key={key}
+                        aria-pressed={activeTab}
+                        disabled={pending !== undefined}
+                        onClick={() => { setTab(key); setError('') }}
+                      >
+                        {activeTab && (
+                          <motion.span
+                            layoutId="ig-pill-tab-thumb"
+                            className="dsh-ig-pill-tab-thumb"
+                            transition={reduce ? { duration: 0 } : TAB_GLIDE}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="dsh-ig-pill-tab-label">
+                          {key === 'image' ? <ImageIcon size={13} strokeWidth={2} /> : <Video size={13} strokeWidth={2} />}
+                          <span>{t(key)}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
                 </div>
-                {showModels && modelOptions.map(model => {
-                  const selected = active && model === currentModel
+              </LayoutGroup>
+
+              <div className="dsh-ig-pill-list" key={tab} role="menu" aria-label={t(tab)}>
+                {tab === 'video' && (
+                  <>
+                    {videoId && video && !activeVideo && <div className="dsh-ig-pill-empty" role="alert">{t(videoIssue)}</div>}
+                    {video?.channels.map(item => {
+                      const active = activeVideo?.id === item.id
+                      return (
+                        <button
+                          type="button"
+                          key={item.id}
+                          role="menuitemradio"
+                          aria-checked={active}
+                          className={`dsh-ig-pill-option${active ? ' dsh-ig-pill-option-active' : ''}`}
+                          disabled={!item.configured || pending !== undefined}
+                          onClick={() => selectVideo(item.id)}
+                        >
+                          <span className={`dsh-ig-pill-dot dsh-ig-pill-dot-${item.configured ? 'ok' : 'missing'}`} />
+                          <span className="dsh-ig-pill-option-text">
+                            <span className="dsh-ig-pill-option-name">{localizeChannelLabel(item.label, lang)}</span>
+                            <span className="dsh-ig-pill-option-sub" title={item.model}>{item.configured ? item.model : `${t('videoUnavailable')} · ${item.model}`}</span>
+                          </span>
+                          {active && <Check className="dsh-ig-pill-check" size={14} strokeWidth={2.3} aria-hidden="true" />}
+                        </button>
+                      )
+                    })}
+                    {!video?.channels.length && (
+                      <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">
+                        {t(video === undefined ? 'videoLoad' : video === null ? 'videoError' : 'videoEmpty')}
+                      </div>
+                    )}
+                  </>
+                )}
+                {tab === 'image' && menuEntries.map(({ provider, channel }) => {
+                  const channelId = channel?.id
+                  const profile = profiles.find(item => item.provider === provider && item.channel === channelId)
+                  const modelOptions = pillModelOptionsOf(provider, snapshot.value, channelId, profile)
+                  const hasSubmenu = modelOptions.length > 1 || (provider === 'comfyui' && modelOptions.length > 0)
+                  const active = provider === current && (provider !== 'openai-compat' || currentChannel?.id === channelId)
+                  const key = channelId === undefined ? provider : pillTargetKey('openai-compat', channelId)
+                  const showModels = hasSubmenu && (expanded === undefined ? active : expanded === key)
+                  const currentModel = active ? pillModelOf(provider, snapshot.value, channelId) : ''
+                  const unavailable = provider === 'comfyui' && modelOptions.length === 0 && !active
                   return (
-                    <button
-                      type="button"
-                      key={model}
-                      role="menuitemradio"
-                      aria-checked={selected}
-                      className={`dsh-ig-pill-option dsh-ig-pill-model-option${selected ? ' dsh-ig-pill-option-active' : ''}`}
-                      disabled={pending !== undefined}
-                      onClick={() => { select(provider, model, channelId) }}
-                    >
-                      <span className="dsh-ig-pill-model-name">{model}</span>
-                      {selected ? <span className="dsh-ig-pill-check" aria-hidden="true">
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 8.5l3.5 3.5 7-8" /></svg>
-                      </span> : null}
-                    </button>
+                    <div className="dsh-ig-pill-entry" key={key}>
+                      <div className={`dsh-ig-pill-option-row${active ? ' dsh-ig-pill-option-row-active' : ''}`}>
+                        <button
+                          type="button"
+                          role={hasSubmenu ? 'menuitem' : 'menuitemradio'}
+                          aria-checked={hasSubmenu ? undefined : active}
+                          className="dsh-ig-pill-option"
+                          disabled={pending !== undefined || unavailable}
+                          onClick={() => { select(provider, undefined, channelId) }}
+                        >
+                          <span className={`dsh-ig-pill-dot ${dotClassOf(provider, channelId)}`} aria-hidden="true" />
+                          <span className="dsh-ig-pill-option-text">
+                            <span className="dsh-ig-pill-option-name">{channel === undefined ? PILL_PROVIDER_LABELS[lang][provider] : localizeChannelLabel(channel.label, lang)}</span>
+                            <span className="dsh-ig-pill-option-sub">{subtitleOf(provider, !hasSubmenu, channelId)}</span>
+                          </span>
+                          {active && !hasSubmenu ? (
+                            <Check className="dsh-ig-pill-check" size={14} strokeWidth={2.3} aria-hidden="true" />
+                          ) : null}
+                        </button>
+                        {hasSubmenu && (
+                          <button
+                            type="button"
+                            className="dsh-ig-pill-expand"
+                            role="menuitem"
+                            aria-expanded={showModels}
+                            data-expanded={showModels ? 'true' : 'false'}
+                            aria-label={`${channel?.label ?? PILL_PROVIDER_LABELS[lang][provider]} · ${t('menuTitle')}`}
+                            onClick={() => setExpanded(showModels ? '' : key)}
+                          >
+                            <ChevronDown size={13} strokeWidth={2} className="dsh-ig-pill-chevron" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      {hasSubmenu && (
+                        <div className="dsh-ig-pill-models" data-expanded={showModels ? 'true' : 'false'} aria-hidden={!showModels}>
+                          <div className="dsh-ig-pill-models-inner">
+                            {modelOptions.map(model => {
+                              const selected = active && model === currentModel
+                              return (
+                                <button
+                                  type="button"
+                                  key={model}
+                                  role="menuitemradio"
+                                  aria-checked={selected}
+                                  tabIndex={showModels ? 0 : -1}
+                                  className={`dsh-ig-pill-option dsh-ig-pill-model-option${selected ? ' dsh-ig-pill-option-active' : ''}`}
+                                  disabled={pending !== undefined}
+                                  onClick={() => { select(provider, model, channelId) }}
+                                >
+                                  <span className="dsh-ig-pill-model-name">{model}</span>
+                                  {selected ? <Check className="dsh-ig-pill-check" size={13} strokeWidth={2.3} aria-hidden="true" /> : null}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )
                 })}
-              </Fragment>
-            )
-          })}
-          {tab === 'image' && !anyReady ? <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">{t('noneReady')}</div> : null}
+                {tab === 'image' && !anyReady ? <div className="dsh-ig-pill-option-sub dsh-ig-pill-empty">{t('noneReady')}</div> : null}
+              </div>
+
+              {error.length > 0 ? <div className="dsh-ig-pill-error" role="alert">{t('switchFailed')}：{error}</div> : null}
+
+              <div className="dsh-ig-pill-footer">
+                <span className="dsh-ig-pill-footer-summary" title={tab === 'image' ? imagePreviewText : videoPreviewText}>
+                  {tab === 'image' ? `${t('image')} · ${currentImageModel || imageLabel}` : `${t('video')} · ${activeVideo?.model ?? videoLabel}`}
+                </span>
+                {props.onOpenSettings && (
+                  <button
+                    type="button"
+                    className="dsh-ig-pill-footer-btn"
+                    onClick={() => { setOpen(false); props.onOpenSettings?.() }}
+                  >
+                    <Settings2 size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>{t('manageChannels')}</span>
+                  </button>
+                )}
+              </div>
+            </motion.div>
           </div>
-          {error.length > 0 ? <div className="dsh-ig-pill-error" role="alert">{t('switchFailed')}：{error}</div> : null}
-        </div>
-      ) : null}
+        )}
+      </AnimatePresence>
     </div>
   )
 }
 
-/** Styles for the pill and its fixed-position menu; injected by the client entry. */
+/** Styles for the unified Option A composer Dock and its spring popover menu. */
 export const PROVIDER_PILL_STYLE = `
-.dsh-ig-pill-root{position:relative;display:inline-flex;align-items:center;height:28px}
-.dsh-ig-pill-button{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px 0 8px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:14px;background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-secondary,#4b5563);font:inherit;font-size:13px;line-height:20px;cursor:pointer;transition:border-color .15s,background .15s,color .15s;-webkit-user-select:none;user-select:none}
-.dsh-ig-pill-button:hover:not(:disabled){border-color:var(--dsw-alias-label-dimmed,#9ca3af);color:var(--dsw-alias-label-primary,#111827)}
-.dsh-ig-pill-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4c78ff);outline-offset:1px}
-.dsh-ig-pill-button:disabled{opacity:.5;cursor:not-allowed}
-.dsh-ig-pill-button-open{border-color:var(--dsw-alias-brand-primary,#4c78ff);color:var(--dsw-alias-label-primary,#111827)}
-.dsh-ig-pill-icon{flex:none;color:var(--dsw-alias-brand-primary,#4c78ff)}
-.dsh-ig-pill-provider{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-ig-pill-divider{height:13px;width:1px;background:var(--dsw-alias-border-l2,#e5e7eb);margin:0 2px}
-.dsh-ig-pill-caret{display:inline-flex;flex:none;transition:transform .15s}
-.dsh-ig-pill-caret-open{transform:rotate(180deg)}
-@container (max-width:700px){
-  .dsh-ig-pill-caret{display:none}
-  .dsh-ig-pill-provider{max-width:72px}
-  .dsh-ig-pill-button{padding:0 7px 0 6px}
-}
-@container (max-width:520px){.dsh-ig-pill-provider{display:none}}
-.dsh-ig-pill-menu{position:fixed;z-index:1000;box-sizing:border-box;display:flex;flex-direction:column;width:min(296px,calc(100vw - 24px));padding:6px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:12px;background:var(--dsw-alias-bg-layer-3,#fff);box-shadow:0 12px 32px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.08);max-height:min(320px,calc(100vh - 48px))}
-.dsh-ig-pill-list{overflow-y:auto;overscroll-behavior:contain}
-.dsh-ig-pill-tabs{display:flex;gap:3px;padding:3px;margin-bottom:5px;background:var(--dsw-alias-bg-layer-2,#f3f4f6);border-radius:9px}
-.dsh-ig-pill-tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:5px;border:none;border-radius:7px;cursor:pointer;font:inherit;font-size:13px;color:var(--dsw-alias-label-secondary,#4b5563);background:transparent}
-.dsh-ig-pill-tabs button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-brand-primary,#4c78ff);box-shadow:0 1px 3px rgba(0,0,0,.08);font-weight:600}
-.dsh-ig-pill-option{display:flex;width:100%;align-items:center;gap:9px;padding:7px 8px;border:0;border-radius:8px;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
-.dsh-ig-pill-option:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,#f3f4f6)}
-.dsh-ig-pill-option:disabled{opacity:.6;cursor:default}
-.dsh-ig-pill-option:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4c78ff);outline-offset:-2px}
-.dsh-ig-pill-option-active{background:var(--dsw-alias-brand-primary-soft,rgba(76,120,255,.10))}
-.dsh-ig-pill-dot{flex:none;width:7px;height:7px;border-radius:50%}
+.dsh-ig-pill-root{position:relative;display:inline-flex;align-items:center;height:30px}
+.dsh-ig-dock{display:inline-flex;align-items:center;height:30px;padding:2px;box-sizing:border-box;border:1px solid var(--igx-line,var(--dsw-alias-border-l2,#e5e7eb));border-radius:999px;background:var(--igx-float,var(--dsw-alias-bg-layer-3,#fff));box-shadow:0 1px 2px color-mix(in srgb,var(--igx-fg,#111827) 5%,transparent);transition:border-color 180ms ease,box-shadow 220ms ease}
+.dsh-ig-dock:hover,.dsh-ig-dock[data-menu-open=true]{border-color:color-mix(in srgb,var(--igx-fg,#111827) 24%,transparent);box-shadow:0 2px 8px color-mix(in srgb,var(--igx-fg,#111827) 7%,transparent)}
+.dsh-ig-dock-models{display:inline-flex;align-items:center;gap:1px}
+.dsh-ig-dock-seg{appearance:none;-webkit-appearance:none;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 7px;border:0;border-radius:999px;background:transparent;color:var(--igx-dim,var(--dsw-alias-label-secondary,#4b5563));font:inherit;cursor:pointer;outline:none;transition:background-color 150ms ease,color 150ms ease,transform 150ms cubic-bezier(.22,.8,.18,1);-webkit-user-select:none;user-select:none}
+.dsh-ig-dock-seg:hover:not(:disabled){background:color-mix(in srgb,var(--igx-fg,#111827) 7%,transparent);color:var(--igx-fg,var(--dsw-alias-label-primary,#111827))}
+.dsh-ig-dock-seg:active:not(:disabled){transform:scale(.94)}
+.dsh-ig-dock-seg:focus-visible{outline:2px solid var(--igx-fg,var(--dsw-alias-label-primary,#111827));outline-offset:-1px}
+.dsh-ig-dock-seg:disabled{opacity:.45;cursor:not-allowed}
+.dsh-ig-dock-seg[data-active=true]{background:color-mix(in srgb,var(--igx-fg,#111827) 10%,transparent);color:var(--igx-fg,var(--dsw-alias-label-primary,#111827))}
+.dsh-ig-dock-sep{width:1px;height:13px;margin:0 2px;background:var(--igx-line,var(--dsw-alias-border-l2,#e5e7eb));flex:none}
+.dsh-ig-dock-studio{width:26px;padding:0}
+.dsh-ig-dock-studio[data-studio-open=true]{background:var(--igx-ink,var(--dsw-alias-label-primary,#111827));color:var(--igx-invert,var(--dsw-alias-bg-layer-3,#fff))}
+.dsh-ig-dock-studio[data-studio-open=true]:hover:not(:disabled){background:color-mix(in srgb,var(--igx-ink,#111827) 85%,var(--igx-invert,#fff));color:var(--igx-invert,var(--dsw-alias-bg-layer-3,#fff))}
+.dsh-ig-dock-studio-standalone{width:28px;height:28px;border:1px solid var(--igx-line,var(--dsw-alias-border-l2,#e5e7eb));background:var(--igx-float,var(--dsw-alias-bg-layer-3,#fff))}
+.dsh-ig-dock-dot{width:5.5px;height:5.5px}
+.dsh-ig-dock-tip-anchor{position:fixed;z-index:1001;pointer-events:none}
+.dsh-ig-dock-hover-tip{display:inline-flex;align-items:center;gap:8px;max-width:min(360px,calc(100vw - 24px));padding:5px 11px;border-radius:999px;background:var(--igx-ink,var(--dsw-alias-label-primary,#111827));color:var(--igx-invert,var(--dsw-alias-bg-layer-3,#fff));font:500 12px/1.35 var(--igx-ui,inherit);white-space:nowrap;box-shadow:0 6px 18px color-mix(in srgb,var(--igx-ink,#000) 20%,transparent)}
+.dsh-ig-dock-tip-item{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dsh-ig-dock-tip-sep{width:1px;height:10px;background:currentColor;opacity:.28;flex:none}
+.dsh-ig-pill-menu-anchor{position:fixed;z-index:1000}
+.dsh-ig-pill-menu{box-sizing:border-box;display:flex;flex-direction:column;width:min(296px,calc(100vw - 24px));padding:6px;border:1px solid color-mix(in srgb,var(--igx-fg,#111827) 12%,var(--igx-line,#e5e7eb));border-radius:16px;background:color-mix(in srgb,var(--igx-float,var(--dsw-alias-bg-layer-3,#fff)) 93%,transparent);backdrop-filter:blur(18px) saturate(1.2);-webkit-backdrop-filter:blur(18px) saturate(1.2);box-shadow:var(--igx-shadow,0 4px 10px rgba(0,0,0,.06),0 18px 36px -8px rgba(0,0,0,.16));max-height:min(336px,calc(100vh - 48px));font-family:var(--igx-ui,inherit)}
+.dsh-ig-pill-list{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.dsh-ig-pill-entry{margin-bottom:2px}
+.dsh-ig-pill-entry:last-child{margin-bottom:0}
+.dsh-ig-pill-tabs{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:3px;margin-bottom:6px;background:color-mix(in srgb,var(--igx-fg,#111827) 6%,transparent);border-radius:11px}
+.dsh-ig-pill-tabs button{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;height:28px;padding:0;border:0;border-radius:8px;cursor:pointer;font:500 12.5px/1 var(--igx-ui,inherit);color:var(--igx-dim,var(--dsw-alias-label-secondary,#4b5563));background:transparent;transition:color 160ms ease}
+.dsh-ig-pill-tabs button[aria-pressed=true]{color:var(--igx-fg,var(--dsw-alias-label-primary,#111827));font-weight:600}
+.dsh-ig-pill-tab-thumb{position:absolute;inset:0;z-index:-1;border-radius:8px;background:var(--igx-float,var(--dsw-alias-bg-layer-3,#fff));box-shadow:0 1px 3px color-mix(in srgb,var(--igx-fg,#000) 10%,transparent)}
+.dsh-ig-pill-tab-label{display:inline-flex;align-items:center;gap:5px}
+.dsh-ig-pill-option-row{display:flex;align-items:center;border-radius:9px;transition:background-color 140ms ease}
+.dsh-ig-pill-option-row:hover{background:color-mix(in srgb,var(--igx-fg,#111827) 6%,transparent)}
+.dsh-ig-pill-option-row-active{background:color-mix(in srgb,var(--igx-fg,#111827) 8%,transparent)}
+.dsh-ig-pill-option-row-active:hover{background:color-mix(in srgb,var(--igx-fg,#111827) 10%,transparent)}
+.dsh-ig-pill-option{display:flex;width:100%;align-items:center;gap:9px;padding:6.5px 8px;border:0;border-radius:9px;background:none;font:inherit;color:var(--igx-fg,var(--dsw-alias-label-primary,#111827));text-align:left;cursor:pointer;transition:background-color 140ms ease}
+.dsh-ig-pill-list>.dsh-ig-pill-option{margin-bottom:2px}
+.dsh-ig-pill-list>.dsh-ig-pill-option:hover:not(:disabled),.dsh-ig-pill-model-option:hover:not(:disabled){background:color-mix(in srgb,var(--igx-fg,#111827) 6%,transparent)}
+.dsh-ig-pill-option:disabled{opacity:.5;cursor:default}
+.dsh-ig-pill-option:focus-visible{outline:2px solid var(--igx-fg,var(--dsw-alias-label-primary,#111827));outline-offset:-2px}
+.dsh-ig-pill-option-active{background:color-mix(in srgb,var(--igx-fg,#111827) 8%,transparent)}
+.dsh-ig-pill-dot{flex:none;width:6.5px;height:6.5px;border-radius:50%}
 .dsh-ig-pill-dot-ok{background:#22c55e}
-.dsh-ig-pill-dot-missing{background:#9ca3af}
+.dsh-ig-pill-dot-missing{background:color-mix(in srgb,var(--igx-dim,#9ca3af) 52%,transparent)}
 .dsh-ig-pill-dot-neutral{background:#4c78ff}
 .dsh-ig-pill-option-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.dsh-ig-pill-option-name{font-size:12.5px;font-weight:500;color:var(--dsw-alias-label-primary,#111827);line-height:1.2}
-.dsh-ig-pill-option-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,#6b7280);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-ig-pill-empty{display:block;white-space:normal;padding:6px 10px 8px;line-height:1.4}
-.dsh-ig-pill-option-row{display:flex;align-items:stretch}
+.dsh-ig-pill-option-name{font-size:12.5px;font-weight:500;color:var(--igx-fg,var(--dsw-alias-label-primary,#111827));line-height:1.25}
+.dsh-ig-pill-option-sub{font-size:11px;color:var(--igx-dim,var(--dsw-alias-label-tertiary,#6b7280));line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-ig-pill-empty{display:block;white-space:normal;padding:6px 10px 8px;line-height:1.45}
 .dsh-ig-pill-option-row>.dsh-ig-pill-option{flex:1;min-width:0}
-.dsh-ig-pill-expand{flex:none;width:32px;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer}
-.dsh-ig-pill-expand:hover{background:var(--dsw-alias-bg-layer-2,#f3f4f6)}
-.dsh-ig-pill-model-option{padding-left:24px}
-.dsh-ig-pill-model-name{flex:1;min-width:0;font-size:12px;color:var(--dsw-alias-label-secondary,#4b5563);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-ig-pill-check{flex:none;color:var(--dsw-alias-brand-primary,#4c78ff)}
-.dsh-ig-pill-error{margin-top:4px;padding:6px 8px;border-radius:8px;background:rgba(239,68,68,.08);color:#ef4444;font-size:11.5px;line-height:1.4;word-break:break-all}
+.dsh-ig-pill-expand{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin-right:3px;border:0;border-radius:7px;background:transparent;color:var(--igx-dim,var(--dsw-alias-label-secondary,#4b5563));cursor:pointer;transition:background-color 140ms ease,color 140ms ease}
+.dsh-ig-pill-expand:hover{background:color-mix(in srgb,var(--igx-fg,#111827) 8%,transparent);color:var(--igx-fg,var(--dsw-alias-label-primary,#111827))}
+.dsh-ig-pill-chevron{transition:transform 200ms cubic-bezier(.22,.8,.18,1)}
+.dsh-ig-pill-expand[data-expanded=true] .dsh-ig-pill-chevron{transform:rotate(180deg)}
+.dsh-ig-pill-models{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows 200ms cubic-bezier(.22,.8,.18,1),opacity 160ms ease}
+.dsh-ig-pill-models[data-expanded=true]{grid-template-rows:1fr;opacity:1}
+.dsh-ig-pill-models-inner{overflow:hidden;display:flex;flex-direction:column;gap:1px;padding:0}
+.dsh-ig-pill-models[data-expanded=true] .dsh-ig-pill-models-inner{padding:2px 0 4px}
+.dsh-ig-pill-model-option{padding:5.5px 8px 5.5px 24px}
+.dsh-ig-pill-model-name{flex:1;min-width:0;font-size:12px;color:var(--igx-dim,var(--dsw-alias-label-secondary,#4b5563));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-ig-pill-model-option.dsh-ig-pill-option-active .dsh-ig-pill-model-name{color:var(--igx-fg,var(--dsw-alias-label-primary,#111827));font-weight:600}
+.dsh-ig-pill-check{flex:none;color:var(--igx-fg,var(--dsw-alias-label-primary,#111827))}
+.dsh-ig-pill-error{margin-top:4px;padding:6px 8px;border-radius:9px;background:color-mix(in srgb,var(--igx-danger,#ef4444) 10%,transparent);color:var(--igx-danger,#ef4444);font-size:11.5px;line-height:1.4;word-break:break-all}
+.dsh-ig-pill-footer{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding:6px 6px 2px;border-top:1px solid var(--igx-line,var(--dsw-alias-border-l2,#e5e7eb));font-size:11.5px;color:var(--igx-dim,var(--dsw-alias-label-tertiary,#6b7280))}
+.dsh-ig-pill-footer-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-ig-pill-footer-btn{flex:none;display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:0;border-radius:6px;background:transparent;color:var(--igx-dim,var(--dsw-alias-label-secondary,#4b5563));font:inherit;cursor:pointer;transition:background-color 140ms ease,color 140ms ease}
+.dsh-ig-pill-footer-btn:hover{background:color-mix(in srgb,var(--igx-fg,#111827) 6%,transparent);color:var(--igx-fg,var(--dsw-alias-label-primary,#111827))}
+@media (prefers-reduced-motion:reduce){
+  .dsh-ig-dock,.dsh-ig-dock-seg,.dsh-ig-pill-chevron,.dsh-ig-pill-models,.dsh-ig-pill-option,.dsh-ig-pill-option-row,.dsh-ig-pill-tabs button{transition:none}
+}
 `

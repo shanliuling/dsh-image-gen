@@ -16,6 +16,7 @@ import {
   Copy,
   Download,
   Expand,
+  Folder,
   Frame,
   Heart,
   ImagePlus,
@@ -114,11 +115,30 @@ export function isSettingsActionableError(message: string): boolean {
   return /API\s*Key|尚未配置|未配置|未登录|插件设置|plugin settings|not configured|base URL|imported workflow/i.test(message)
 }
 
+/** Derive a short readable label for a workspace pill. */
+function workspaceDisplayLabel(workspace: StudioWorkspaceProps, lang: UiLanguage): string {
+  const title = workspace.title?.trim()
+  if (title) return title
+  const normalized = workspace.path?.replace(/[\\/]+$/, '')
+  if (normalized) {
+    const parts = normalized.split(/[\\/]/)
+    const base = parts[parts.length - 1]?.trim()
+    if (base) return base
+  }
+  const id = workspace.workspaceId?.trim()
+  if (id && id !== 'default') return id
+  return pickLocaleText(lang, { zh: '工作区', en: 'Workspace', fr: 'Espace', ru: 'Область' })
+}
+
 export const StudioView: FC<{
   locale?: LocaleService | undefined
   /** Host credential-change notifier; re-reads provider sign-in state silently. */
   credentialEvents?: { listen(callback: () => void): () => void } | undefined
   workspace?: StudioWorkspaceProps | null | undefined
+  /** Available DSH workspaces for quick switching on the global Visual Studio canvas. */
+  workspaces?: readonly StudioWorkspaceProps[] | undefined
+  /** Present on the global panel to switch the active canvas & save workspace; omitted in right-sidebar mode. */
+  onSelectWorkspace?: ((workspaceId: string) => void) | undefined
   initialPrompt?: string | undefined
   /** Reference image applied once on arrival (e.g. an inspiration card used as 图生图 input). */
   initialReference?: File | undefined
@@ -146,7 +166,7 @@ export const StudioView: FC<{
   onSendFramesToVideo?: ((attachments: ImageAttachmentRef[]) => void) | undefined
   onOpenVideoInStudio?: ((asset: VideoAsset) => void) | undefined
   onSendToStudioEdit?: ((file: File) => void) | undefined
-}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendFramesToVideo, onOpenVideoInStudio, onSendToStudioEdit }) => {
+}> = ({ locale, credentialEvents, workspace, workspaces, onSelectWorkspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendFramesToVideo, onOpenVideoInStudio, onSendToStudioEdit }) => {
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [baseConfig, setConfig] = useState<StudioConfigResponse | null>(null)
   const [comfyOnline, setComfyOnline] = useState<boolean>()
@@ -307,6 +327,7 @@ export const StudioView: FC<{
   const isInfinite = canvasSurface === 'infinite'
   const recent = useStudioPanel('bottom-start')
   const picker = useStudioPanel('bottom-start')
+  const workspacePicker = useStudioPanel('bottom-start')
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -1915,6 +1936,89 @@ export const StudioView: FC<{
                   <span>{t('recent')}</span>
                 </button>
               )}
+              {isInfinite && workspace !== null && workspace !== undefined && (() => {
+                const activeWsLabel = workspaceDisplayLabel(workspace, lang)
+                const wsTooltip = workspace.path
+                  ? `${pickLocaleText(lang, { zh: '当前画布工作区', en: 'Canvas workspace', fr: 'Espace du canevas', ru: 'Рабочая область холста' })}：${workspace.path}`
+                  : activeWsLabel
+                const selectableWorkspaces = (workspaces ?? []).filter((ws): ws is StudioWorkspaceProps & { workspaceId: string } =>
+                  typeof ws.workspaceId === 'string' && ws.workspaceId.trim().length > 0,
+                )
+                const canSwitchWorkspace = onSelectWorkspace !== undefined && selectableWorkspaces.length > 1
+                if (!canSwitchWorkspace) {
+                  return (
+                    <span className="dsh-ig-status-badge dsh-ig-ws-readonly" title={wsTooltip}>
+                      <Folder size={13} aria-hidden="true" />
+                      <span className="dsh-ig-status-text">{activeWsLabel}</span>
+                    </span>
+                  )
+                }
+                return (
+                  <div className={`dsh-ig-status-badge-wrap is-click-only${workspacePicker.open ? ' is-open' : ''}`}>
+                    <button
+                      type="button"
+                      className="dsh-ig-status-badge dsh-ig-ws-badge"
+                      {...workspacePicker.trigger}
+                      title={wsTooltip}
+                      aria-label={`${pickLocaleText(lang, { zh: '切换画布工作区', en: 'Switch canvas workspace', fr: "Changer d'espace", ru: 'Сменить рабочую область' })} · ${activeWsLabel}`}
+                    >
+                      <Folder size={13} aria-hidden="true" />
+                      <span className="dsh-ig-status-text">{activeWsLabel}</span>
+                      <ChevronDown size={11} className="dsh-ig-status-arrow" />
+                    </button>
+                    {workspacePicker.open && (
+                      <FloatingFocusManager context={workspacePicker.context} modal={false}>
+                        <div
+                          {...workspacePicker.panel}
+                          className="dsh-ig-status-popover is-canvas-picker dsh-ig-ws-popover"
+                          aria-label={pickLocaleText(lang, { zh: '画布工作区', en: 'Canvas workspace', fr: 'Espace du canevas', ru: 'Рабочая область холста' })}
+                        >
+                          <div className="dsh-ig-status-popover-title">
+                            <span>{pickLocaleText(lang, { zh: '当前画布工作区', en: 'Canvas workspace', fr: 'Espace du canevas', ru: 'Рабочая область холста' })}</span>
+                          </div>
+                          <div className="dsh-ig-ws-note">
+                            {pickLocaleText(lang, {
+                              zh: '画布内容与图片落盘均跟随所选工作区',
+                              en: 'Canvas nodes and saved images follow this workspace',
+                              fr: 'Le canevas et les images enregistrées suivent cet espace',
+                              ru: 'Холст и сохранённые изображения привязаны к этой области',
+                            })}
+                          </div>
+                          <ul className="dsh-ig-status-list">
+                            {selectableWorkspaces.map(ws => {
+                              const isCurrent = ws.workspaceId === workspace.workspaceId
+                              const label = workspaceDisplayLabel(ws, lang)
+                              return (
+                                <li key={ws.workspaceId} className="is-picker-item">
+                                  <button
+                                    type="button"
+                                    aria-pressed={isCurrent}
+                                    className={`dsh-ig-status-item-btn is-configured${isCurrent ? ' is-active' : ''}`}
+                                    onClick={() => {
+                                      onSelectWorkspace(ws.workspaceId)
+                                      workspacePicker.setOpen(false)
+                                    }}
+                                  >
+                                    <div className="dsh-ig-status-item-name">
+                                      <strong>{label}</strong>
+                                      {ws.path && <small title={ws.path}>{ws.path}</small>}
+                                    </div>
+                                    {isCurrent && (
+                                      <span className="dsh-ig-status-item-tag">
+                                        {pickLocaleText(lang, { zh: '当前', en: 'Active', fr: 'Actif', ru: 'Текущая' })}
+                                      </span>
+                                    )}
+                                  </button>
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        </div>
+                      </FloatingFocusManager>
+                    )}
+                  </div>
+                )
+              })()}
               <div className={`dsh-ig-status-badge-wrap${isInfinite ? ' is-click-only' : ''}${picker.open ? ' is-open' : ''}`}>
                 {canvasSurface === 'infinite' ? (
                   <>

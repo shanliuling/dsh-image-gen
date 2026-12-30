@@ -4417,11 +4417,19 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   }
   const addLabel = pickLocaleText(lang, { zh: '添加节点', en: 'Add node', fr: 'Ajouter un nœud', ru: 'Добавить узел' })
 
+  const isEditableContextTarget = (target: EventTarget | null): boolean =>
+    target instanceof Element
+    && target.closest('input, textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]') !== null
+
   return (
     <div
       ref={wrapperRef}
       className="dsh-ig-rf-canvas"
       data-tool={effectiveTool}
+      onContextMenuCapture={event => {
+        if (isEditableContextTarget(event.target)) return
+        event.preventDefault()
+      }}
       onDoubleClick={event => {
         if (event.button !== 0 || effectiveTool !== 'select' || !(event.target instanceof Element)
           || !event.target.classList.contains('react-flow__pane')) return
