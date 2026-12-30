@@ -429,7 +429,10 @@ export function Creation({
                 <Chip
                   key={f.name + ':' + f.lastModified + ':' + index}
                   file={f}
-                  remove={() => setDraft(old => ({ ...old, fileLimit: false, files: old.files.filter((_, i) => i !== index) }))}
+                  remove={() => {
+                    setError('')
+                    setDraft(old => ({ ...old, fileLimit: false, files: old.files.filter((_, i) => i !== index) }))
+                  }}
                 />
               ))}
               {d.style && (

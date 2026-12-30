@@ -65,6 +65,26 @@ it.each(['append', 'limit', 'workspace', 'reset'])('reconciles a slow picker wit
   }
 })
 
+it('clears a submitted video frame error when the extra image is removed', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ channels: [] })))
+  const files = ['first', 'extra'].map(name => new File([name], name + '.png', { type: 'image/png' }))
+  const createDraft = vi.fn()
+  function Host() {
+    const [draft, setDraft] = useState<ReturnType<typeof emptyHome>>(() => ({ ...emptyHome(), mode: 'video' as const, files }))
+    return createElement(Creation, { pending: false, intent: undefined, home: {
+      draft, setDraft, workspace: 'ws', items: [], createDraft, toChat: vi.fn(),
+      session: 'chat', title: '', disabled: false,
+    } })
+  }
+  mounted = root()
+  await act(async () => mounted.render(createElement(Host)))
+  await act(async () => document.querySelector<HTMLButtonElement>('.ig-home-primary')!.click())
+  expect(document.body.textContent).toContain('视频草稿只接收一张首帧图')
+  act(() => document.querySelectorAll<HTMLButtonElement>('[title="移除图片"]')[1]!.click())
+  expect(document.querySelector('.ig-home-error')).toBeNull()
+  expect(createDraft).not.toHaveBeenCalled()
+})
+
 it.each(['upload error', 'upload success', 'preview error', 'preview success', 'picker error'])(
   'ignores a stale %s while the next session is busy', async scenario => {
     const upload = Promise.withResolvers<Response>()
