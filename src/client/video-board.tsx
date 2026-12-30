@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ImagePlus, Lock, Minus, Plus, Trash2, Unlock } from 'lucide-react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { thumbUrlFor, type VideoStudioInput } from '../shared.js'
-import { acceptsDuration, MAX_SHOTS, shiftDuration, splitDuration, totalSeconds, type DurationRange } from '../video-plan.js'
+import { clipDurations, MAX_SHOTS, shiftDuration, splitDuration, totalSeconds, type DurationRange } from '../video-plan.js'
 import type { VideoLintIssue } from '../video-lint.js'
 
 type Draft = VideoStudioInput
@@ -76,7 +76,7 @@ export function DurationPicker({ zh, range, input, update, custom, setCustom }: 
   const target = Number(custom)
   const split = target > 0 ? splitDuration(range, target, input.shots?.length) ?? splitDuration(range, target) : undefined
   const valid = !!split && split.length >= (input.shots?.length ?? 1)
-  const presets = [...new Set([range.min, 5, 8, 10, 15, ...(range.known ? [range.max] : [])])].filter(t => acceptsDuration(range, t)).sort((a,b) => a-b)
+  const { presets, options } = clipDurations(range, total)
   const count = input.shots?.length
   function change(times: number[]) {
     update(repartition(input, times, zh))
@@ -89,7 +89,7 @@ export function DurationPicker({ zh, range, input, update, custom, setCustom }: 
       <button type="button" aria-pressed={!total} onClick={() => change([])}>{zh ? '自动' : 'Auto'}</button>
       {presets.map(s => <button type="button" key={s} aria-pressed={total === s} onClick={() => change([s])}>{s}s</button>)}
     </div>}
-    <small>{range.known ? (zh ? '单段 ' : 'Per clip ') + (range.min === range.max ? range.max : range.step > 1 ? presets.join(' / ') : range.min + '–' + range.max) + 's'
+    <small>{range.known ? (zh ? '单段 ' : 'Per clip ') + (range.min === range.max ? range.max : range.step > 1 ? options.join(' / ') : range.min + '–' + range.max) + 's'
       : zh ? '渠道未声明时长范围，实际以成片为准。' : 'Duration limits unknown. Results may vary.'}</small>
     <button type="button" className="ig-extra-time" aria-expanded={custom !== undefined} onClick={() => setCustom(custom === undefined ? String(total || '') : undefined)}>
       {zh ? '自定义总时长' : 'Custom duration'}<ChevronDown size={14} /></button>

@@ -1,3 +1,9 @@
+import { ChatLauncher } from './chat-create.js'
+import { CHAT_MEDIA_STYLE } from './chat-media-style.js'
+import { CREATION_STYLE } from './creation-style.js'
+import { GALLERY_STYLE } from './gallery-style.js'
+import { STUDIO_CHROME } from './studio-chrome.js'
+import { STUDIO_SYSTEM } from './studio-system.js'
 import { videoDefinition, VideoResultNode, VideoToolRow, watchVideoJob } from './video-view.js'
 import { videoPlanDefinition, VideoPlanCard } from './video-plan-card.js'
 import { AskAiCompatGroupHeader, customChannelProposalDefinition, CustomChannelProposalCard } from './custom-channel-card.js'
@@ -87,6 +93,7 @@ import { GIF_STYLE } from './gif-style.js'
 import { pickLocaleText, uiLanguage } from './locale-language.js'
 import { createCanvasSessionSelection, startConversationLandings, type CanvasSessions, type CanvasSessionSelection } from './tl/conversation-landings.js'
 import { STUDIO_STYLE } from './studio-style.js'
+import { ASSISTANT_STYLE } from './studio-assistant-style.js'
 import { RF_CSS } from './canvas/rf-css.js'
 import { CANVAS_THEME_CSS } from './canvas/canvas-theme-css.js'
 import { INSPIRATION_STYLE } from './inspiration-style.js'
@@ -317,6 +324,11 @@ export function apply(ctx: Context): void {
     ?? degradedScope<ImageSettings>()
   const locale = ctx.get('locale') as LocaleService | undefined
   const promotion = { enabled: false }
+  const chatFace = () => ({
+    locale,
+    draftOwner: ctx.get('conversation') as CharacterConversationFace | undefined,
+    openSettings: openPluginSettings,
+  })
   const selection = createCanvasSessionSelection()
   const useCharacterRecipeInSession = async (
     sessionId: string,
@@ -329,10 +341,10 @@ export function apply(ctx: Context): void {
     if (conversation === undefined || typeof conversation.createDrafts !== 'function' || typeof inputActions?.setDraft !== 'function' || typeof inputActions.addAttachments !== 'function') {
       throw new Error('当前会话不可用，请重启 DSH 后再试')
     }
-    const drafts = conversation.createDrafts(sessionId, files)
+    const drafts = files.length ? conversation.createDrafts(sessionId, files) : []
     const attachmentIds = drafts.map(draft => draft.id)
     try {
-      if (!inputActions.addAttachments(attachmentIds)) throw new Error('当前会话正在提交，请稍后再试')
+      if (attachmentIds.length && !inputActions.addAttachments(attachmentIds)) throw new Error('当前会话正在提交，请稍后再试')
       inputActions.setDraft(prompt)
       // The recipe is staged in the composer. The user can review or edit it
       // before sending, so the handoff does not wait for model completion.
@@ -377,7 +389,8 @@ export function apply(ctx: Context): void {
     const style = document.createElement('style')
     style.dataset.plugin = 'dsh-image-gen'
     style.textContent = `${PLUGIN_STYLE}\n${GIF_STYLE}\n${STUDIO_STYLE}\n${INSPIRATION_STYLE}\n${PROVIDER_PILL_STYLE}\n${RF_CSS}\n${CANVAS_THEME_CSS}`
-    style.textContent += VIDEO_BOARD_STYLE
+    style.textContent += VIDEO_BOARD_STYLE + ASSISTANT_STYLE
+    style.textContent += '\n' + CREATION_STYLE + GALLERY_STYLE + STUDIO_SYSTEM + STUDIO_CHROME + CHAT_MEDIA_STYLE
     document.head.appendChild(style)
     return () => {
       style.remove()
@@ -411,7 +424,7 @@ export function apply(ctx: Context): void {
       ;(owner.slots.inject as SlotInject)('conversation.chat.node', () => ownerRegister({
         name: 'conversation.chat.node',
         key: IMAGE_RESULT_NODE_KIND,
-        inject: () => ({ locale }),
+        inject: chatFace,
       }, PromotedImageResultNode))
       owner.effect(() => uiConversation.events.register(videoDefinition), 'dsh-image-gen: video result node')
       owner.effect(() => uiConversation.events.register(videoPlanDefinition), 'dsh-image-gen: video plan node')
@@ -474,6 +487,10 @@ export function apply(ctx: Context): void {
       inject: injectSettingsFace,
     }, ImageGenerationSettingsCard))
   }
+  ;(ctx.slots.inject as SlotInject)('conversation.input.left', () => register({
+    name: 'conversation.input.left', id: 'dsh-image-gen.create', order: 30, inject: chatFace,
+  }, ChatLauncher))
+
   // Composer shortcut (DSH slot 'conversation.input.right', rendered right
   // before the model select): an icon that opens or closes the right-sidebar
   // studio. Registered only when the host exposes `sidebarRight`, so older
@@ -546,17 +563,17 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('tool.call.toolview', () => register({
     name: 'tool.call.toolview',
     key: 'generate_image',
-    inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
+    inject: (): ImageCardFace => ({ ...chatFace(), promoted: promotion.enabled }),
   }, GeneratedImageCard))
   ctx.slots.inject('tool.call.toolview', () => register({
     name: 'tool.call.toolview',
     key: 'generate_images',
-    inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
+    inject: (): ImageCardFace => ({ ...chatFace(), promoted: promotion.enabled }),
   }, GeneratedImagesCard))
   ctx.slots.inject('tool.call.toolview', () => register({
     name: 'tool.call.toolview',
     key: 'edit_image',
-    inject: (): ImageCardFace => ({ locale, promoted: promotion.enabled }),
+    inject: (): ImageCardFace => ({ ...chatFace(), promoted: promotion.enabled }),
   }, GeneratedImageCard))
 
   for (const key of ['generate_video', 'video_result', 'merge_videos', 'plan_video']) {
@@ -594,6 +611,12 @@ export function apply(ctx: Context): void {
       onOpenSettings: openPluginSettings,
       inSidebar: false,
       defaultTab: 'gallery',
+      // Only this main entry lives outside conversation.content. Never embed
+      // the same factory in conversation.view or in the right sidebar.
+      onOpenFullConversation: () => {
+        const layout = ctx.get('layout') as { selectPanel(id: null): void } | undefined
+        layout?.selectPanel(null)
+      },
     }),
   }, GalleryViewTab))
   ;(ctx.slots.inject as SlotInject)('sidebar.panellist', () => register({
@@ -692,19 +715,28 @@ function credentialsFromLegacyConnection(value: unknown): CredentialsRemote | un
 interface ProbeOutcome {
   ok: boolean
   reachableOnly?: boolean
-  reason?: 'missing-key' | 'unauthorized' | 'invalid-response' | 'error'
+  reason?: 'missing-key' | 'unauthorized' | 'invalid-response' | 'host-unreachable' | 'error'
   message?: string
+  models?: unknown
+  otherModels?: unknown
 }
 
 async function requestProbe(payload: Record<string, string>): Promise<ProbeOutcome> {
+  // A rejected browser request never yielded a provider result from DSH.
+  let response: Response
   try {
-    const response = await fetch(TEST_CONNECTION_ROUTE, {
+    response = await fetch(TEST_CONNECTION_ROUTE, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
     })
-    if (!response.ok) throw new Error('HTTP ' + response.status)
-    return await response.json() as ProbeOutcome
-  } catch (cause) {
-    return { ok: false, reason: 'error', message: cause instanceof Error ? cause.message : String(cause) }
+  } catch {
+    return { ok: false, reason: 'host-unreachable' }
+  }
+  if (!response.ok) return { ok: false, reason: 'error', message: 'HTTP ' + response.status }
+  try {
+    const result = await response.json() as ProbeOutcome | null
+    return typeof result?.ok === 'boolean' ? result : { ok: false, reason: 'invalid-response' }
+  } catch {
+    return { ok: false, reason: 'invalid-response' }
   }
 }
 
@@ -2221,9 +2253,15 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     return undefined
   }
 
-  /** Localize the host's missing-address error while preserving upstream details. */
-  const providerErrorMessage = (message: string | undefined): string =>
-    message === 'Base URL is not configured' ? t('savedEndpointMissing') : message ?? t('testFailed')
+  const probeErrorMessage = ({ reason, message }: ProbeOutcome): string => {
+    if (reason === 'host-unreachable') return t('hostUnreachable')
+    if (reason === 'missing-key') return t('badgeMissing')
+    if (reason === 'unauthorized') return t('testUnauthorized')
+    if (reason === 'invalid-response') return t('testInvalidResponse')
+    if (message === 'Base URL is not configured') return t('savedEndpointMissing')
+    if (message === 'fetch failed' || message === 'Failed to fetch') return t('providerUnreachable')
+    return message ?? t('testFailed')
+  }
 
   // Omitting the relay id means "the current chat channel" to the host.
   // Settings actions always belong to the specific row the user opened.
@@ -2240,6 +2278,10 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
     updateRow(target, { testing: true, testResult: undefined, message: '', messageIsError: false })
     const testResult = await requestProbe(imageProbeTarget(provider, channel))
+    if (testResult.reason === 'host-unreachable') {
+      updateRow(target, { testing: false, message: t('hostUnreachable'), messageIsError: true })
+      return
+    }
     updateRow(target, { testing: false, testResult })
   }
 
@@ -2276,15 +2318,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     }
     updateRow(target, { fetchingModels: true, modelFetchMessage: '', modelFetchIsError: false })
     try {
-      const response = await fetch(TEST_CONNECTION_ROUTE, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...imageProbeTarget(provider, channel), action: 'models' }),
-      })
-      if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
-      const payload = await response.json() as { ok: boolean; models?: unknown; otherModels?: unknown; reason?: string; message?: string }
+      const payload = await requestProbe({ ...imageProbeTarget(provider, channel), action: 'models' })
+      if (!isCurrentRequest()) return
       if (payload.ok && Array.isArray(payload.models)) {
-        if (!isCurrentRequest()) return
         const official = provider === 'openai-compat' ? undefined : provider
         const normalize = (id: string): string => official === undefined ? id.trim() : canonicalOfficialModelId(official, id)
         const models = [...new Set(payload.models
@@ -2314,15 +2350,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             modelFetchIsError: models.length === 0 && otherModels.length === 0,
           }
         })
-      } else if (payload.reason === 'missing-key') {
-        if (!isCurrentRequest()) return
-        updateRow(target, { modelFetchMessage: t('badgeMissing'), modelFetchIsError: true })
-      } else if (payload.reason === 'unauthorized') {
-        if (!isCurrentRequest()) return
-        updateRow(target, { modelFetchMessage: t('testUnauthorized'), modelFetchIsError: true })
       } else {
-        if (!isCurrentRequest()) return
-        updateRow(target, { modelFetchMessage: providerErrorMessage(payload.message), modelFetchIsError: true })
+        updateRow(target, { modelFetchMessage: probeErrorMessage(payload), modelFetchIsError: true })
       }
     } catch (cause) {
       if (!isCurrentRequest()) return
@@ -2375,10 +2404,8 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const testResultText = (result: ProbeOutcome | undefined): string => {
     if (result === undefined) return ''
     if (result.ok) return t(result.reachableOnly ? 'testReachableOnly' : 'testOk')
-    if (result.reason === 'missing-key') return t('badgeMissing')
-    if (result.reason === 'unauthorized') return t('testUnauthorized')
-    if (result.reason === 'invalid-response') return t('testInvalidResponse')
-    return `${t('testFailed')}${result.message !== undefined && result.message.length > 0 ? `: ${providerErrorMessage(result.message)}` : ''}`
+    if (result.reason === 'error' && result.message) return `${t('testFailed')}: ${probeErrorMessage(result)}`
+    return probeErrorMessage(result)
   }
 
   const renderRowStatus = (row: ProviderRowState | VideoRowState) => (

@@ -149,6 +149,8 @@ export const pluginFr: Partial<Record<PluginDictKey, string>> = {
   testReachableOnly: 'Serveur joignable. Point de terminaison non vérifié.',
   videoTestHint: 'Vérifie l’adresse enregistrée sans soumettre de tâche vidéo.',
   testFailed: 'Échec de connexion',
+  hostUnreachable: 'DSH est inaccessible. Vérifiez que DSH est en cours d’exécution, puis reconnectez-vous et réessayez.',
+  providerUnreachable: 'DSH ne peut pas joindre le fournisseur. Vérifiez l’adresse de l’API, le réseau et le proxy.',
   testUnauthorized: 'Clé API refusée',
   clearKey: 'Effacer la clé',
   keyCleared: 'Clé effacée',

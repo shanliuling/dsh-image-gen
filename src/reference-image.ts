@@ -114,6 +114,20 @@ export async function resolveReferenceImages(input: {
   }))
 }
 
+/** Index only images visible in the active conversation. Repeated references keep their original slot. */
+export function conversationFrame(messages: readonly Message[], index: number): ImageAttachmentRef {
+  const images = new Map<string, ImageAttachmentRef>()
+  for (const message of messages) {
+    for (const ref of collectInBlocks(message.content)) {
+      const key = sha256Digest(ref.attachmentId) ?? ref.attachmentId
+      if (!images.has(key)) images.set(key, ref)
+    }
+  }
+  const frame = [...images.values()][index === -1 ? images.size - 1 : index - 1]
+  if (Number.isInteger(index) && frame) return frame
+  throw new Error('Conversation image not found. Ask the user to select or attach the picture in chat. Do not inspect files or run commands. No video was submitted.')
+}
+
 /** Find images in caller order, or every image in the newest image-bearing message. */
 export function findReferenceImages(
   messages: readonly Message[],

@@ -20,6 +20,8 @@ import {
 } from './shared.js'
 
 export interface StudioRouteDeps {
+  /** Per-plugin, short-lived receipts. Store attachment metadata only, never input images. */
+  canvasJobs?: Map<string, { pending: true } | StudioGenerateResponse | { error: string }>
   describe(): Promise<StudioConfigResponse>
   comfyUIOnline?(): Promise<boolean>
   generate(input: StudioGenerateRequest, signal: AbortSignal): Promise<StudioGenerateResponse>
@@ -38,7 +40,17 @@ export interface StudioRouteDeps {
 /** Serve workbench capabilities and generation requests without exposing provider credentials. */
 export async function serveStudio(req: IncomingMessage, res: ServerResponse, deps: StudioRouteDeps): Promise<void> {
   if (!sameOrigin(req)) return jsonError(res, 403, 'origin-rejected')
+  const key = req.headers['x-canvas-job']
+  const jobs = deps.canvasJobs
+  if (key !== undefined && (typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key) || !jobs)) {
+    return jsonError(res, 400, 'invalid-canvas-job')
+  }
   if (req.method === 'GET') {
+    if (key) {
+      const receipt = jobs?.get(key)
+      if (!receipt) return jsonError(res, 404, 'unknown-canvas-job')
+      return json(res, 200, receipt)
+    }
     try {
       if (deps.comfyUIOnline && new URL(req.url ?? '/', 'http://localhost').searchParams.get('probe') === 'comfyui') {
         return json(res, 200, { configured: await deps.comfyUIOnline() })
@@ -79,6 +91,8 @@ export async function serveStudio(req: IncomingMessage, res: ServerResponse, dep
     } catch (error) {
       return jsonError(res, 400, errorMessage(error, 'invalid-request'))
     }
+    const previous = key && jobs?.get(key)
+    if (previous) return json(res, 200, previous)
     // Watchdog arms per channel: subscriptions get the longer subscription
     // budget; API-key providers use the configured cloud timeout (a GIF, asked
     // for by the request or by the channel, the longer GIF default while that
@@ -102,18 +116,31 @@ export async function serveStudio(req: IncomingMessage, res: ServerResponse, dep
     const heartbeat = setInterval(() => {
       if (!res.destroyed && !res.writableEnded) res.write('\n')
     }, deps.heartbeatMs ?? 15_000)
+    // Only a submitted canvas job can outlive the connection. Card/dialog
+    // requests continue to respect cancellation and all jobs keep the watchdog.
+    if (key && jobs) {
+      jobs.set(key, { pending: true })
+      res.off('close', onConnectionClose)
+      req.off('aborted', onReqAborted)
+    }
+    const complete = (value: StudioGenerateResponse | { error: string }) => {
+      if (key && jobs) {
+        jobs.set(key, value)
+        setTimeout(() => jobs.delete(key), 60 * 60 * 1000).unref()
+      }
+      if (!res.destroyed && !res.writableEnded) res.end(JSON.stringify(value))
+    }
     try {
       try {
         const output = await deps.generate(input, signal)
-        res.end(JSON.stringify(output))
+        complete(output)
       } catch (error) {
-        if (res.destroyed || res.writableEnded) return
         const message = watchdog.signal.aborted
           ? subscriptionChannel
             ? `上游生成超时（订阅通道 ${String(Math.round(timeoutMs / 1000))} 秒未返回），请稍后重试；${UPSTREAM_TIMEOUT_HINT}`
             : `上游生成超时（${String(Math.round(timeoutMs / 1000))} 秒未返回），请检查网络或代理后重试；${UPSTREAM_TIMEOUT_HINT}`
           : errorMessage(error, 'generation-failed')
-        res.end(JSON.stringify({ error: message }))
+        complete({ error: message })
       }
     } finally {
       clearInterval(heartbeat)

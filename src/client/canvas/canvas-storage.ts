@@ -60,6 +60,7 @@ export function sanitizeNodesForStorage(nodes: readonly CanvasNode[]): CanvasNod
           ...clean,
           data: {
             ...restData,
+            ...(clean.data.generating?.job?.nodeId === clean.id ? { generating: clean.data.generating } : {}),
             ...(stripSrc ? { src: '' } : {}),
             ...(nextVersions !== undefined ? { versions: nextVersions } : {}),
           },

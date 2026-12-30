@@ -1,3 +1,6 @@
+import { StartBoard, BoardMotion, ZoomReadout } from '../gallery-layout.js'
+import { AnimatePresence } from 'motion/react'
+import { useCanvasDraft } from '../creation-home.js'
 /**
  * Infinite canvas workbench surface backed by React Flow (@xyflow/react) and
  * perfect-freehand. Replaces tldraw while preserving:
@@ -22,7 +25,6 @@ import {
 import {
   Background,
   BackgroundVariant,
-  Controls,
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
@@ -43,17 +45,17 @@ import {
   FolderKanban,
   Hand,
   ImagePlus,
-  LayoutGrid,
   LoaderCircle,
   LocateFixed,
   Maximize2,
+  ZoomIn,
+  ZoomOut,
   MousePointer2,
   Pencil,
   Redo2,
   Sparkles,
-  StickyNote,
+  Plus,
   Square as StopSquare,
-  Type,
   Undo2,
   Upload,
   X,
@@ -61,7 +63,6 @@ import {
 import {
   CANVAS_MAX_PROMPT_CHARS,
   IMPORT_ROUTE,
-  STUDIO_ROUTE,
   studioTargetKey,
   thumbUrlFor,
   VIDEO_PROVIDERS,
@@ -69,8 +70,6 @@ import {
   VIDEO_STUDIO_ROUTE,
   type StudioConfigResponse,
   type StudioGeneratedItem,
-  type StudioGenerateResponse,
-  type StudioProvider,
   type StudioReference,
   type VideoAsset,
   type VideoStudioInput,
@@ -79,6 +78,7 @@ import {
 import { blobToDataUrl, copyImageBlob, downloadBlobUrl } from '../browser-image-utils.js'
 import { grabVideoFrame } from '../frame-grab.js'
 import { saveGalleryItem } from '../gallery-store.js'
+import { canvasImageResult, imageJobId } from './canvas-image-job.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { studioProfileLabel } from '../studio-helpers.js'
@@ -101,7 +101,11 @@ import {
   runWavesWithConcurrency,
   type BatchRunProgress,
 } from './canvas-batch-runner.js'
+import { CanvasTasks } from './canvas-tasks.js'
+import { clipInput, draftFromInput, frameConflict, imageOutput, reusableShots, videoIssue } from './canvas-output.js'
+import { runComparisonJobs } from '../multi-model-compare.js'
 import { CanvasCapsule } from './canvas-capsule.js'
+import { activeVideoChannel, videoParameters, type ImageDraft, type ImageGenerationOptions, type VideoDraft } from './canvas-composer.js'
 import { CanvasEraseOverlay } from './canvas-erase-overlay.js'
 import { exportSelectionPreview } from './canvas-export.js'
 import { CanvasFilmComposerModal, type FilmComposeSelection } from './canvas-film-modal.js'
@@ -126,6 +130,7 @@ import {
   type CanvasNodeActions,
   type CanvasSectionStats,
 } from './canvas-nodes.js'
+import { canvasArea, fitCanvas, MIN_CANVAS_ZOOM, revealCard } from './canvas-placement.js'
 import { CanvasQuickAddMenu, type QuickAddAction } from './canvas-quick-add.js'
 import { applyCanvasMutationBatch, type DefaultVideoChannelHint } from './canvas-mutation-applier.js'
 import {
@@ -186,6 +191,7 @@ import type {
   CanvasVideoVersion,
 } from './canvas-types.js'
 import {
+  buildInitialFramesDraft,
   composeEffectivePrompt,
   edgeRoleLabel,
   getEdgeRole,
@@ -389,6 +395,8 @@ function readFileAsImageData(file: File): Promise<{ src: string; width: number; 
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
+  // A selection in the chat transcript or a focused suggestion belongs to DSH too.
+  if (target instanceof Element && target.closest('.ig-assistant, .ig-assistant-toggle')) return true
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName.toLowerCase()
   return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable
@@ -416,6 +424,10 @@ function blobToBase64Raw(blob: Blob): Promise<string> {
     }
     reader.readAsDataURL(blob)
   })
+}
+
+function cameraDuration(ms: number): number {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms
 }
 
 function draftImageBox(ratio: string): { w: number; h: number } {
@@ -493,18 +505,20 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const [filmMergeError, setFilmMergeError] = useState<string | undefined>(undefined)
   const [bakingSketch, setBakingSketch] = useState(false)
   const [batchModal, setBatchModal] = useState<
-    | { mode: 'images' | 'videos'; scope: 'all' | 'selected' | { sectionId: string } }
+    | { mode: 'images'; scope: 'all' | 'selected' | { sectionId: string } }
+    | { mode: 'videos'; scope: 'selected' | { sectionId: string } }
     | { mode: 'rework'; nodeIds: string[] }
     | null
   >(null)
   const [batchRun, setBatchRun] = useState<{ mode: 'images' | 'videos' | 'rework'; progress: BatchRunProgress } | null>(null)
   const [dismissedImageHintKey, setDismissedImageHintKey] = useState('')
-  const [dismissedVideoHintKey, setDismissedVideoHintKey] = useState('')
   const [dismissedReworkKey, setDismissedReworkKey] = useState('')
   const batchAbortRef = useRef<AbortController | null>(null)
+  const [tasksOpen, setTasksOpen] = useState(false)
+  const [storyEditorNode, setStoryEditorNode] = useState<string>()
   const [promptImagePickerNodeId, setPromptImagePickerNodeId] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState<{
-    sourceNodeId: string
+    sourceNodeId?: string
     screenPos: { x: number; y: number }
     flowPos: { x: number; y: number }
   } | null>(null)
@@ -529,9 +543,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     void fetch(`${VIDEO_STUDIO_ROUTE}?channels=1`, { credentials: 'same-origin' })
       .then(res => res.ok ? res.json() : null)
       .then((data: { channels?: VideoStudioState['channels']; defaultSource?: string } | null) => {
-        if (!active || data === null) return
-        setVideoChannels(data.channels ?? [])
-        setDefaultVideoSource(data.defaultSource)
+        if (!active) return
+        setVideoChannels(data?.channels ?? [])
+        setDefaultVideoSource(data?.defaultSource)
       })
       .catch(() => {
         if (active) setVideoChannels([])
@@ -560,6 +574,51 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const drawStartRef = useRef<{ x: number; y: number } | null>(null)
   const erasingRef = useRef(false)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const fittingAll = useRef(false)
+  const fitContent = useCallback(({ nodes: targets, duration, maxZoom = 1.25 }: {
+    nodes?: { id: string }[]; duration: number; maxZoom?: number
+  }) => {
+    const canvas = wrapperRef.current
+    if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return
+    const ids = targets && new Set(targets.map(item => item.id))
+    const visible = reactFlow.getNodes().filter(n => !n.hidden && (!ids || ids.has(n.id)))
+    if (!visible.length) return
+    const area = canvasArea(canvas, visible.some(n => n.selected && (n.type === 'image' || n.type === 'video')))
+    if (area.bottom <= area.top || area.right <= area.left) return
+    const bounds = reactFlow.getNodesBounds(visible)
+    fittingAll.current = !targets
+    void reactFlow.setViewport(fitCanvas(bounds, area, maxZoom), { duration })
+  }, [reactFlow])
+
+  // Keep a saved camera when it still shows a complete card. A much smaller
+  // sidebar can otherwise reopen on an empty patch of the same workspace.
+  useEffect(() => {
+    const canvas = wrapperRef.current
+    if (!canvasLoaded || !canvas || !workspaceReady) return
+    let handle = 0
+    const check = () => {
+      cancelAnimationFrame(handle)
+      handle = requestAnimationFrame(() => {
+        const area = canvasArea(canvas)
+        if (area.bottom <= area.top || area.right <= area.left) return
+        const view = reactFlow.getViewport()
+        const visible = !fittingAll.current && reactFlow.getNodes().some(n => {
+          if (n.hidden || n.type === 'section') return false
+          const width = n.measured?.width ?? n.width
+          const height = n.measured?.height ?? n.height
+          if (!width || !height) return false
+          const x = n.position.x * view.zoom + view.x
+          const y = n.position.y * view.zoom + view.y
+          return x >= area.left - 1 && y >= area.top - 1
+            && x + width * view.zoom <= area.right + 1 && y + height * view.zoom <= area.bottom + 1
+        })
+        if (!visible) fitContent({ duration: 0 })
+      })
+    }
+    const observer = new ResizeObserver(check)
+    observer.observe(canvas)
+    return () => { observer.disconnect(); cancelAnimationFrame(handle) }
+  }, [canvasLoaded, workspaceReady, reactFlow, fitContent])
   const localImageInputRef = useRef<HTMLInputElement | null>(null)
 
   const notifySync = useCallback(() => {
@@ -780,6 +839,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       batchAbortRef.current?.abort()
       batchAbortRef.current = null
       setBatchRun(null)
+      setTasksOpen(false)
       setBatchModal(null)
       for (const timer of pollTimersRef.current.values()) clearTimeout(timer)
       pollTimersRef.current.clear()
@@ -811,7 +871,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         // Self-heal persisted VideoNode dimensions if orientation drifted from data.size,
         // and strip any transient ImageNode generating state left by a hard reload or older save.
         const liveNodes = rawLive.map(node => {
-          if (node.type === 'image' && node.data.generating !== undefined) {
+          if (node.type === 'image' && node.data.generating && node.data.generating.job?.nodeId !== node.id) {
             const { generating: _discardedGenerating, ...restData } = node.data
             return { ...node, data: restData }
           }
@@ -831,6 +891,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         suppressBroadcastRef.current = true
         setNodes(orderSectionsFirst(pruneOrphanSectionRefs(liveNodes)))
         setEdges(liveEdges)
+        fittingAll.current = false
         void reactFlow.setViewport(doc.viewport, { duration: 0 })
         // Crash-safe recovery: only resume read-only polling on persisted planIds, never resubmit generate.
         for (const node of liveNodes) {
@@ -866,7 +927,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         setCanRedo(false)
         setNodes([])
         setEdges([])
-        void reactFlow.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 150 })
+        void reactFlow.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: cameraDuration(150) })
         const msg: CanvasBroadcastMessage = {
           type: 'cleared',
           sender: instanceIdRef.current,
@@ -959,11 +1020,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               ? result.revisedNodeIds.map(id => ({ id }))
               : undefined
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               ...(focusTargets === undefined ? {} : { nodes: focusTargets }),
-              padding: 0.25,
               maxZoom: 1.25,
-              duration: 240,
+              duration: cameraDuration(240),
             })
           })
           // Asynchronously populate preview data URLs for any attachment-backed nodes.
@@ -1079,11 +1139,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }
         if (focusIds.length > 0) {
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               nodes: focusIds.map(id => ({ id })),
-              padding: 0.35,
               maxZoom: 1.5,
-              duration: 240,
+              duration: cameraDuration(240),
             })
           })
         }
@@ -1184,11 +1243,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       })
       if (focusIds.length > 0) {
         requestAnimationFrame(() => {
-          void reactFlow.fitView({
+          fitContent({
             nodes: focusIds.map(id => ({ id })),
-            padding: 0.35,
             maxZoom: 1.5,
-            duration: 240,
+            duration: cameraDuration(240),
           })
         })
       }
@@ -1310,11 +1368,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         if (selectId !== undefined) setCapsuleFocusTrigger(c => c + 1)
         if (focusIds.length > 0) {
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               nodes: focusIds.map(id => ({ id })),
-              padding: 0.32,
               maxZoom: 1.25,
-              duration: 240,
+              duration: cameraDuration(240),
             })
           })
         }
@@ -1328,7 +1385,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     applyNodesWithHistory(prev => autoLayoutCanvas(prev, edgesRef.current))
     onToast?.(pickLocaleText(lang, { zh: '已自动整理画布排版', en: 'Canvas layout organized' }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ padding: 0.24, duration: 240 })
+      fitContent({ duration: cameraDuration(240) })
     })
   }, [applyNodesWithHistory, lang, onToast, reactFlow])
   handleAutoLayoutRef.current = handleAutoLayout
@@ -1372,10 +1429,63 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleGroupSelectionRef = useRef(handleGroupSelectionIntoSection)
   handleGroupSelectionRef.current = handleGroupSelectionIntoSection
 
+  // Only new cards request a minimal pan. Selecting a card or undoing keeps the camera.
+  const revealNewNode = useRef<string | null>(null)
+  useEffect(() => {
+    const canvas = wrapperRef.current
+    if (!canvas || !revealNewNode.current) return
+    const node = nodes.find(n => n.id === revealNewNode.current)
+    if (!node) return
+    revealNewNode.current = null
+    fittingAll.current = false
+    const view = reactFlow.getViewport()
+    const area = canvasArea(canvas, node.type === 'image' || node.type === 'video')
+    const next = revealCard(view, node, area)
+    if (next.x !== view.x || next.y !== view.y || next.zoom !== view.zoom) {
+      void reactFlow.setViewport(next, { duration: cameraDuration(165) })
+    }
+  }, [nodes, reactFlow])
+
+  const addNoteAt = useCallback((center: { x: number; y: number }): void => {
+    const position = findFreePosition({ x: center.x - 110, y: center.y - 70 }, { w: 220, h: 140 }, nodesRef.current)
+    const note: CanvasNoteNode = {
+      id: createId('note'),
+      type: 'note',
+      position,
+      width: 220,
+      height: 140,
+      style: { width: 220, height: 140 },
+      data: { kind: 'note', text: '', bgColor: '#fef3c7' },
+    }
+    revealNewNode.current = note.id
+    applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), { ...note, selected: true }])
+    setTool('select')
+  }, [applyNodesWithHistory])
+
+  const addTextAt = useCallback((center: { x: number; y: number }): void => {
+    const position = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
+    const textNode: CanvasTextNode = {
+      id: createId('text'),
+      type: 'text',
+      position,
+      width: 220,
+      height: 52,
+      style: { width: 220, height: 52 },
+      data: { kind: 'text', text: '', fontSize: 18 },
+    }
+    revealNewNode.current = textNode.id
+    applyNodesWithHistory(prev => {
+      const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
+      return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
+    })
+    setTool('select')
+  }, [applyNodesWithHistory])
+
   // Keyboard shortcuts (guarded against editable inputs / note textarea).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (eraseSession !== null || isEditableElement(event.target)) return
+      if (document.querySelector('dialog.ig-create-dialog[open]')) return
+      if (event.defaultPrevented || event.isComposing || quickAdd !== null || eraseSession !== null || isEditableElement(event.target)) return
       const key = event.key.toLowerCase()
       if ((event.ctrlKey || event.metaKey) && key === 'z') {
         event.preventDefault()
@@ -1408,42 +1518,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       else if (key === 'd') setTool('draw')
       else if (key === 'e') setTool('eraser')
       else if (key === 'a') setTool('arrow')
-      else if (key === 'n') {
-        const center = getViewportCenter()
-        const notePos = findFreePosition({ x: center.x - 110, y: center.y - 70 }, { w: 220, h: 140 }, nodesRef.current)
-        const note: CanvasNoteNode = {
-          id: createId('note'),
-          type: 'note',
-          position: notePos,
-          width: 220,
-          height: 140,
-          style: { width: 220, height: 140 },
-          data: { kind: 'note', text: '', bgColor: '#fef3c7' },
-        }
-        applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), { ...note, selected: true }])
-        setTool('select')
-      } else if (key === 't') {
-        const center = getViewportCenter()
-        const pos = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
-        const textNode: CanvasTextNode = {
-          id: createId('text'),
-          type: 'text',
-          position: pos,
-          width: 220,
-          height: 52,
-          style: { width: 220, height: 52 },
-          data: { kind: 'text', text: '', fontSize: 18 },
-        }
-        applyNodesWithHistory(prev => {
-          const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
-          return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
-        })
-        setTool('select')
-      } else if (key === 'l') {
+      else if (key === 'n') addNoteAt(getViewportCenter())
+      else if (key === 't') addTextAt(getViewportCenter())
+      else if (key === 'l') {
         event.preventDefault()
         handleAutoLayout()
       } else if (key === 'f') {
-        void reactFlow.fitView({ padding: 0.28, duration: 200 })
+        fitContent({ duration: cameraDuration(200) })
       }
     }
     const onKeyUp = (event: KeyboardEvent): void => {
@@ -1455,12 +1536,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [applyNodesWithHistory, eraseSession, getViewportCenter, handleAutoLayout, reactFlow, redo, undo])
+  }, [addNoteAt, addTextAt, eraseSession, getViewportCenter, handleAutoLayout, quickAdd, reactFlow, redo, undo])
 
   // Clipboard image paste (Ctrl+V).
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
-      if (isEditableElement(event.target) || eraseSession !== null) return
+      if (document.querySelector('dialog.ig-create-dialog[open]') || event.defaultPrevented || isEditableElement(event.target) || eraseSession !== null) return
       const items = event.clipboardData?.items
       if (items === undefined) return
       const files: File[] = []
@@ -1505,8 +1586,16 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         })
         .catch(() => setLandingError(true))
     }
+    // DSH routes file pastes at document level to the last focused composer.
+    // Handle images inside the canvas first. The window fallback still serves
+    // an unfocused standalone canvas and skips already consumed events.
+    const stage = wrapperRef.current?.closest<HTMLElement>('.ig-canvas-stage')
+    stage?.addEventListener('paste', onPaste)
     window.addEventListener('paste', onPaste)
-    return () => window.removeEventListener('paste', onPaste)
+    return () => {
+      stage?.removeEventListener('paste', onPaste)
+      window.removeEventListener('paste', onPaste)
+    }
   }, [applyNodesWithHistory, eraseSession, getViewportCenter])
 
   // Drawing / framing / erasing overlay handlers.
@@ -1652,6 +1741,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
 
   // Drag & drop (internal gallery images + external OS files).
   const handleDragOverCapture = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if ((event.target as Element).closest('[data-reference-input], .ig-create-dialog')) return
     const types = event.dataTransfer.types
     if (!types.includes(GALLERY_IMAGE_MIME) && !types.includes('Files')) return
     event.preventDefault()
@@ -1660,6 +1750,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   }
 
   const handleDropCapture = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if ((event.target as Element).closest('[data-reference-input], .ig-create-dialog')) return
     if (event.dataTransfer.types.includes('Files')) {
       window.dispatchEvent(new DragEvent('dragend'))
     }
@@ -2031,7 +2122,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setCapsuleFocusTrigger(c => c + 1)
     onToast?.(pickLocaleText(lang, { zh: '已创建角色 / 风格卡，可继续补充设定词', en: 'Created character / style card' }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: promptNode.id }], padding: 0.3, maxZoom: 1.25, duration: 220 })
+      fitContent({ nodes: [{ id: imgNode.id }, { id: promptNode.id }], maxZoom: 1.25, duration: cameraDuration(220) })
     })
   }, [lang, onToast, pushHistorySnapshot, reactFlow, setNodes])
 
@@ -2088,89 +2179,99 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return attachment
   }, [resolveNodeBlob, setNodes])
 
+  const observedImageJobs = useRef(new Set<string>())
   const handleGenerateImage = useCallback(async (
     nodeId: string,
-    options: { provider: StudioProvider; channel?: string | undefined; model: string; ratio: string; quality?: string | undefined; count?: 1 | 2 | 4 | undefined },
+    options: ImageGenerationOptions,
+    queued = false,
+    resumeId?: string,
   ): Promise<boolean> => {
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
     const target = currentNodes.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
-    if (target === undefined) return false
+    if (!target || activeBucketRef.current !== bucketKey || !mountedRef.current) return false
+    const running = target.data.generating
+    if (resumeId ? running?.job?.id !== resumeId : running && !running.error && (!queued || running.job)) return false
     const upstream = resolveUpstreamInputs(nodeId, currentNodes, currentEdges)
-    const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt ?? '')
+    const effectivePrompt = running?.job?.prompt ?? composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt ?? '')
     if (effectivePrompt.length === 0) return false
 
     const profile = studioConfig?.providers.find(p => p.provider === options.provider && p.channel === options.channel)
     const quality = options.quality || profile?.defaultQuality || profile?.qualityOptions?.[0]?.value || '1K'
     const count: 1 | 2 | 4 = options.count === 2 || options.count === 4 ? options.count : 1
-    const resolution = options.provider === 'openai'
-      ? profile?.resolutionOptions?.[options.ratio]?.[0]?.value
-      : undefined
-    const generationQuality = profile?.defaultGenerationQuality
+    const inputImages = options.inputImages ?? target.data.inputImages ?? []
+    const settings = options.imageSettings ?? target.data.imageSettings
+    const output = imageOutput(profile, options.model, options.ratio, settings,
+      inputImages.length + upstream.referenceImages.length + upstream.styleReferenceImages.length, lang === 'zh')
 
-    setNodes(prev => prev.map(n =>
-      n.id === nodeId && n.type === 'image'
-        ? { ...n, data: { ...n.data, generating: { startedAt: Date.now() } } }
-        : n,
-    ))
+    const job = running?.job ?? {
+      id: imageJobId(), nodeId, prompt: effectivePrompt,
+      options: { ...options, quality, inputImages, imageSettings: settings },
+    }
+    if (observedImageJobs.current.has(job.id)) return false
+    observedImageJobs.current.add(job.id)
+    const isCurrent = () => mountedRef.current && activeBucketRef.current === bucketKey
+      && nodesRef.current.some(n => n.type === 'image' && n.id === nodeId && n.data.generating?.job?.id === job.id)
+    if (!resumeId) {
+      const generating = { startedAt: Date.now(), job }
+      nodesRef.current = currentNodes.map(n => n.id === nodeId && n.type === 'image'
+        ? { ...n, data: { ...n.data, generating } } : n)
+      setNodes(nodesRef.current)
+      flushSaveForBucket(workspaceId, bucketKey)
+    }
 
     try {
-      const references: StudioReference[] = []
-      // Prioritize character/style card reference images first so identity is preserved.
-      for (const styleRef of upstream.styleReferenceImages) {
-        if (references.length >= 5) break
-        if (styleRef.node.data.attachment !== undefined) {
-          references.push({ attachment: styleRef.node.data.attachment })
-        } else if (styleRef.node.data.imageSrc && styleRef.node.data.imageSrc.length > 0) {
-          const blob = await (await fetch(styleRef.node.data.imageSrc)).blob()
-          const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
-          references.push({
-            mediaType,
-            data: await blobToBase64Raw(blob),
-            ...(styleRef.node.data.title ? { name: styleRef.node.data.title } : {}),
-          })
+      let request: string | undefined
+      if (!resumeId) {
+        if (output.issue) throw new Error(output.issue)
+        const references: StudioReference[] = inputImages.map(attachment => ({ attachment }))
+        // Place connected style references before connected image nodes.
+        for (const styleRef of upstream.styleReferenceImages) {
+          if (styleRef.node.data.attachment !== undefined) {
+            references.push({ attachment: styleRef.node.data.attachment })
+          } else if (styleRef.node.data.imageSrc && styleRef.node.data.imageSrc.length > 0) {
+            const blob = await (await fetch(styleRef.node.data.imageSrc)).blob()
+            const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
+            references.push({
+              mediaType,
+              data: await blobToBase64Raw(blob),
+              ...(styleRef.node.data.title ? { name: styleRef.node.data.title } : {}),
+            })
+          }
         }
-      }
-      for (const ref of upstream.referenceImages) {
-        if (references.length >= 5) break
-        if (ref.node.data.attachment !== undefined) {
-          references.push({ attachment: ref.node.data.attachment })
-        } else if (ref.node.data.src.length > 0) {
-          const blob = await resolveNodeBlob(ref.node)
-          const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
-          references.push({
-            mediaType,
-            data: await blobToBase64Raw(blob),
-            ...(ref.node.data.name ? { name: ref.node.data.name } : {}),
-          })
+        for (const ref of upstream.referenceImages) {
+          if (ref.node.data.attachment !== undefined) {
+            references.push({ attachment: ref.node.data.attachment })
+          } else if (ref.node.data.src.length > 0) {
+            const blob = await resolveNodeBlob(ref.node)
+            const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
+            references.push({
+              mediaType,
+              data: await blobToBase64Raw(blob),
+              ...(ref.node.data.name ? { name: ref.node.data.name } : {}),
+            })
+          }
         }
+        const mode = references.length > 0 ? 'edit' : 'generate'
+        const body = {
+          mode,
+          provider: options.provider,
+          ...(options.channel === undefined ? {} : { channel: options.channel }),
+          model: options.model,
+          prompt: effectivePrompt,
+          ratio: options.ratio,
+          quality,
+          ...output.request,
+          count: output.single ? 1 : count,
+          ...(references.length > 0 ? { references } : {}),
+          ...(workspacePath ? { workspaceRoot: workspacePath } : {}),
+        }
+        request = JSON.stringify(body)
       }
-      const mode = references.length > 0 ? 'edit' : 'generate'
-      const body = {
-        mode,
-        provider: options.provider,
-        ...(options.channel === undefined ? {} : { channel: options.channel }),
-        model: options.model,
-        prompt: effectivePrompt,
-        ratio: options.ratio,
-        quality,
-        ...(resolution === undefined ? {} : { resolution }),
-        ...(generationQuality === undefined ? {} : { generationQuality }),
-        count,
-        ...(references.length > 0 ? { references } : {}),
-        ...(workspacePath ? { workspaceRoot: workspacePath } : {}),
-      }
-      const response = await fetch(STUDIO_ROUTE, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const text = await response.text()
-      const payload = JSON.parse(text) as StudioGenerateResponse & { error?: string }
-      if (!response.ok || typeof payload.error === 'string') {
-        throw new Error(payload.error || `HTTP ${response.status}`)
-      }
+      const result = await canvasImageResult(job.id, isCurrent, lang === 'zh', request)
+      if (!result) return false
+      if ('error' in result) throw new Error(result.error)
+      const payload = result.payload
       const rawItems = Array.isArray(payload.items) && payload.items.length > 0
         ? payload.items
         : (payload.attachment !== undefined ? [payload] : [])
@@ -2179,12 +2280,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       )
       if (validItems.length === 0) throw new Error('no-image-returned')
 
-      const baseTs = Date.now()
+      const baseTs = payload.createdAt ?? Date.now()
       const resolvedItems = await Promise.all(validItems.map(async (item, idx) => {
         const attachment = item.attachment
         const blob = await fetchAttachmentBlob(attachment)
         const dataUrl = await blobToDataUrl(blob)
-        const galleryId = `canvas-${baseTs}-${idx}-${Math.random().toString(36).slice(2, 7)}`
+        const galleryId = `canvas-${job.id}-${idx}`
         try {
           await saveGalleryItem({
             id: galleryId,
@@ -2195,13 +2296,21 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             model: options.model,
             aspectRatio: options.ratio,
             imageSize: quality,
+            resolution: output.request.resolution,
+            generationQuality: output.request.generationQuality,
+            watermark: output.request.watermark,
+            seed: item.seed,
+            original: item.original,
+            output: item.output,
             createdAt: baseTs + idx,
             ...(workspaceId ? { workspaceId } : {}),
           })
         } catch { /* gallery write is best-effort */ }
-        return { attachment, dataUrl, galleryId, createdAt: baseTs + idx }
+        return { attachment, dataUrl, galleryId, seed: item.seed, createdAt: baseTs + idx }
       }))
 
+      // A late response must not add batch siblings to a deleted node or another canvas.
+      if (!isCurrent()) return false
       const primary = resolvedItems[0]!
       const primarySize = imageDisplaySize(primary.attachment.width, primary.attachment.height)
       const incomingWorkflowEdges = edgesRef.current.filter(e =>
@@ -2235,6 +2344,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             style: { width: sSize.w, height: sSize.h },
             data: {
               kind: 'image',
+              inputImages,
+              imageSettings: settings,
+              resultSeed: entry.seed,
               galleryId: entry.galleryId,
               attachmentId: String(entry.attachment.attachmentId),
               attachment: entry.attachment,
@@ -2245,6 +2357,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               prompt: target.data.prompt ?? effectivePrompt,
               provider: options.provider,
               model: options.model,
+              generationTarget: studioTargetKey(options.provider, options.channel),
+              generationModel: options.model,
               ratio: options.ratio,
               quality,
               batchCount: count,
@@ -2311,6 +2425,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             style: { width: primarySize.w, height: primarySize.h },
             data: {
               ...n.data,
+              inputImages,
+              imageSettings: settings,
+              resultSeed: primary.seed,
               galleryId: primary.galleryId,
               attachmentId: String(primary.attachment.attachmentId),
               attachment: primary.attachment,
@@ -2319,6 +2436,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               naturalHeight: primary.attachment.height,
               provider: options.provider,
               model: options.model,
+              generationTarget: studioTargetKey(options.provider, options.channel),
+              generationModel: options.model,
               ratio: options.ratio,
               quality,
               batchCount: count,
@@ -2333,12 +2452,20 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       }
       // Update ref synchronously so subsequent DAG batch waves immediately see the generated reference image.
       const nextNodes = applyImageResult(nodesRef.current)
+      if (!target.data.src && !target.data.attachment && nextNodes.some(n => n.id === nodeId && n.selected)) {
+        revealNewNode.current = nodeId
+      }
       nodesRef.current = nextNodes
       setNodes(nextNodes)
       if (siblingEdges.length > 0) {
         const nextEdges = [...edgesRef.current, ...siblingEdges]
         edgesRef.current = nextEdges
         setEdges(nextEdges)
+      }
+      flushSaveForBucket(workspaceId, bucketKey)
+      if (output.request.output && (payload.gifReturnedStill || validItems.some(item => item.gifReturnedStill))) {
+        onToast?.(lang === 'zh' ? '渠道只返回了静态图片，已保留结果' : 'The provider returned a still image. Result saved.')
+        return true
       }
       const failedSuffix = (payload.failedCount ?? 0) > 0
         ? pickLocaleText(lang, { zh: `（${payload.failedCount} 张失败）`, en: ` (${payload.failedCount} failed)` })
@@ -2351,38 +2478,54 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       return true
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Generation failed'
-      setNodes(prev => prev.map(n =>
-        n.id === nodeId && n.type === 'image'
-          ? { ...n, data: { ...n.data, generating: { startedAt: Date.now(), error: message } } }
-          : n,
-      ))
+      if (!isCurrent()) return false
+      // A sibling in a comparison may resolve before React commits this failure.
+      const failed = nodesRef.current.map(n => n.id === nodeId && n.type === 'image'
+        ? { ...n, data: { ...n.data, generating: { startedAt: Date.now(), error: message } } }
+        : n)
+      nodesRef.current = failed
+      setNodes(failed)
+      flushSaveForBucket(workspaceId, bucketKey)
       onToast?.(message)
       return false
+    } finally {
+      observedImageJobs.current.delete(job.id)
     }
-  }, [lang, onToast, resolveNodeBlob, setEdges, setNodes, studioConfig, workspaceId, workspacePath])
+  }, [bucketKey, flushSaveForBucket, lang, onToast, resolveNodeBlob, setEdges, setNodes, studioConfig, workspaceId, workspacePath])
+
+  // Reconnect to persisted jobs on remount, refresh or a broadcast from another tab.
+  useEffect(() => {
+    if (!canvasLoaded || loadedBucketRef.current !== bucketKey) return
+    for (const node of nodes) {
+      if (node.type !== 'image') continue
+      const job = node.data.generating?.job
+      if (job?.nodeId === node.id && !observedImageJobs.current.has(job.id)) {
+        void handleGenerateImage(node.id, job.options, false, job.id)
+      }
+    }
+  }, [bucketKey, canvasLoaded, handleGenerateImage, nodes])
 
   const submitVideoPlan = useCallback(async (nodeId: string): Promise<string | undefined> => {
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
     const target = currentNodes.find((n): n is CanvasVideoNode => n.id === nodeId && n.type === 'video')
-    if (target === undefined) return undefined
+    if (!target || activeBucketRef.current !== bucketKey || ['submitting', 'processing', 'downloading'].includes(target.data.status)) return undefined
     const upstream = resolveUpstreamInputs(nodeId, currentNodes, currentEdges)
     const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt)
     if (effectivePrompt.length === 0) return undefined
 
-    const preferredId = target.data.provider
-      ? target.data.provider === 'openai-compat'
-        ? `openai-compat:${target.data.channel ?? ''}`
-        : target.data.provider
-      : defaultVideoSource
-    const activeChannel = (preferredId ? videoChannels?.find(c => c.id === preferredId) : undefined)
-      ?? videoChannels?.find(c => c.configured)
+    const activeChannel = activeVideoChannel(videoChannels, defaultVideoSource, target.data)
     if (activeChannel === undefined || !activeChannel.configured) {
       onToast?.(pickLocaleText(lang, { zh: '请先在插件设置中配置视频渠道', en: 'Configure a video channel first' }))
       return undefined
     }
 
-    const planId = crypto.randomUUID()
+    const { size, seconds } = videoParameters(activeChannel, target.data)
+    const reuse = target.data.reuseDraft
+    const planId = reuse?.id ?? crypto.randomUUID()
+    const draft = clipInput(target.data, activeChannel, effectivePrompt, size, seconds)
+    const plannedSeconds = draft.shotSeconds ? String(draft.shotSeconds.reduce((sum, n) => sum + n, 0)) : seconds
+    const zh = lang === 'zh'
     setNodes(prev => prev.map(n =>
       n.id === nodeId && n.type === 'video'
         ? {
@@ -2390,6 +2533,11 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             data: {
               ...n.data,
               planId,
+              provider: activeChannel.provider,
+              channel: activeChannel.channel,
+              model: activeChannel.model,
+              size,
+              seconds: plannedSeconds,
               status: 'submitting',
               progress: 0,
               startedAt: Date.now(),
@@ -2402,10 +2550,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     ))
 
     try {
-      const firstFrame = upstream.firstFrame ? await ensureImageAttachment(upstream.firstFrame.node) : undefined
-      const lastFrame = upstream.lastFrame ? await ensureImageAttachment(upstream.lastFrame.node) : undefined
-      let reference: ImageAttachmentRef | undefined
-      if (firstFrame === undefined && lastFrame === undefined && upstream.styleReferenceImages.length > 0) {
+      if (frameConflict(draft, { firstFrame: !!upstream.firstFrame, lastFrame: !!upstream.lastFrame })) {
+        throw new Error(zh ? '手动添加的图片与画布连线冲突' : 'Manual frames conflict with connected frames')
+      }
+      const firstFrame = upstream.firstFrame ? await ensureImageAttachment(upstream.firstFrame.node) : draft.firstFrame
+      const lastFrame = upstream.lastFrame ? await ensureImageAttachment(upstream.lastFrame.node) : draft.lastFrame
+      let reference = draft.reference
+      if (!reference && !draft.shotFrames?.some(Boolean) && !firstFrame && !lastFrame && upstream.styleReferenceImages.length > 0) {
         const refCapable = activeChannel.capabilities
           ? activeChannel.capabilities.reference
           : videoCapability(activeChannel.provider, activeChannel.model)?.reference === true
@@ -2429,23 +2580,33 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }
       }
       const input: VideoStudioInput = {
-        prompt: effectivePrompt,
-        size: target.data.size || '16:9',
-        provider: activeChannel.provider,
-        ...(activeChannel.provider === 'openai-compat' && activeChannel.channel ? { channel: activeChannel.channel } : {}),
-        ...(target.data.seconds ? { seconds: target.data.seconds } : {}),
+        ...draft,
         ...(workspaceId ? { workspaceId } : {}),
         ...(firstFrame !== undefined ? { firstFrame } : {}),
         ...(lastFrame !== undefined ? { lastFrame } : {}),
         ...(reference !== undefined ? { reference } : {}),
       }
+      const issue = videoIssue(input, activeChannel, zh)
+      if (issue) throw new Error(issue)
+      const expected = reusableShots(reuse, draft, activeChannel.model)
       const saved = await planRequest(planId, {
-        action: 'save',
-        input,
-        model: activeChannel.model,
-        revision: 0,
+        action: 'save', input, model: activeChannel.model, revision: reuse?.revision ?? 0,
       })
-      const created = await planRequest(saved.id, { action: 'generate', revision: saved.revision })
+      if (reuse) {
+        const indices = saved.reuse ?? []
+        updateVideoNode(nodeId, { reuseDraft: { ...reuse, input, revision: saved.revision, model: saved.model, indices } })
+        if (expected.some(index => !indices.includes(index))) {
+          throw new Error(zh ? '可复用的片段已变化，请确认生成数量后再提交' : 'Reusable clips changed. Review the request count before submitting.')
+        }
+      }
+      // If a response was lost, read the accepted task. Never replay a paid request.
+      const created = await planRequest(saved.id, { action: 'generate', revision: saved.revision }).catch(async cause => {
+        const recovered = await planRequest(saved.id, { action: 'read' }).catch(() => undefined)
+        if (!recovered?.task) throw cause
+        return recovered
+      })
+      if (!created.task) throw new Error(zh ? '未收到视频任务，请检查任务中心' : 'No task returned. Check Tasks before retrying.')
+      updateVideoNode(nodeId, { reuseDraft: undefined })
       applyPlanUpdate(nodeId, saved.id, created)
       return saved.id
     } catch (err) {
@@ -2458,7 +2619,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       onToast?.(message)
       return undefined
     }
-  }, [applyPlanUpdate, defaultVideoSource, ensureImageAttachment, lang, onToast, setNodes, videoChannels, workspaceId])
+  }, [applyPlanUpdate, bucketKey, defaultVideoSource, ensureImageAttachment, lang, onToast, setNodes, updateVideoNode, videoChannels, workspaceId])
 
   const handleGenerateVideo = useCallback(async (nodeId: string) => {
     const planId = await submitVideoPlan(nodeId)
@@ -2566,7 +2727,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setEdges(prev => [...prev, edge])
     setCapsuleFocusTrigger(c => c + 1)
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: imgNode.id }, { id: videoId }], padding: 0.25, maxZoom: 1.25, duration: 220 })
+      fitContent({ nodes: [{ id: imgNode.id }, { id: videoId }], maxZoom: 1.25, duration: cameraDuration(220) })
     })
   }, [defaultVideoSource, lang, pushHistorySnapshot, reactFlow, setEdges, setNodes, videoChannels])
 
@@ -2655,7 +2816,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         ? pickLocaleText(lang, { zh: '已抽尾帧并创建下一镜', en: 'Extracted tail frame & chained next shot' })
         : pickLocaleText(lang, { zh: '已抽取视频帧到画布', en: 'Extracted video frame' }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: addedNodes.map(n => ({ id: n.id })), padding: 0.28, maxZoom: 1.25, duration: 220 })
+        fitContent({ nodes: addedNodes.map(n => ({ id: n.id })), maxZoom: 1.25, duration: cameraDuration(220) })
       })
       void focusId
     } catch (err) {
@@ -2835,7 +2996,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const handleAutoLayoutSection = useCallback((sectionId: string) => {
     applyNodesWithHistory(prev => autoLayoutCanvas(prev, edgesRef.current, { onlySectionId: sectionId }))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: [{ id: sectionId }], padding: 0.18, maxZoom: 1.1, duration: 240 })
+      fitContent({ nodes: [{ id: sectionId }], maxZoom: 1.1, duration: cameraDuration(240) })
     })
   }, [applyNodesWithHistory, reactFlow])
 
@@ -3043,11 +3204,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     setNodes(prev => [...prev, placeholderNode])
     setEdges(prev => [...prev, edge])
     requestAnimationFrame(() => {
-      void reactFlow.fitView({
+      fitContent({
         nodes: [{ id: sourceNode.id }, { id: derivedId }],
-        padding: 0.28,
         maxZoom: 1.4,
-        duration: 240,
+        duration: cameraDuration(240),
       })
     })
     startCanvasMaskJob({
@@ -3152,11 +3312,23 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     ))
   }, [setNodes])
 
+  const insertDraft = useCallback((node: CanvasImageNode | CanvasVideoNode, edge?: Edge) => {
+    pushHistorySnapshot(nodesRef.current, edgesRef.current)
+    // A direct submission reads the new node in this event, before React commits.
+    // Keep paid work out of effects and state updaters (undo and restore can replay them).
+    nodesRef.current = [...nodesRef.current.map(n => n.selected ? { ...n, selected: false } : n), node]
+    setNodes(nodesRef.current)
+    if (edge) setEdges(prev => [...prev, edge])
+    setCapsuleFocusTrigger(c => c + 1)
+    setTool('select')
+  }, [pushHistorySnapshot, setEdges, setNodes])
+
   const createDraftImageNode = useCallback((
     position: { x: number; y: number },
     ratio: string,
     title: string,
     sourceEdge?: { sourceId: string; role: CanvasEdgeRole },
+    initial?: ImageDraft,
   ): CanvasImageNode => {
     const box = draftImageBox(ratio)
     const id = createId('img')
@@ -3176,28 +3348,25 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         naturalWidth: box.w,
         naturalHeight: box.h,
         prompt: '',
+        ...initial,
       },
     }
     const edge = sourceEdge !== undefined
       ? createDerivationEdge(sourceEdge.sourceId, id, edgeRoleLabel(sourceEdge.role, lang), { role: sourceEdge.role })
       : undefined
-    pushHistorySnapshot(nodesRef.current, edgesRef.current)
-    setNodes(prev => [...prev.map(n => ({ ...n, selected: false })), node])
-    if (edge !== undefined) setEdges(prev => [...prev, edge])
-    setCapsuleFocusTrigger(c => c + 1)
-    setTool('select')
+    insertDraft(node, edge)
     return node
-  }, [lang, pushHistorySnapshot, setEdges, setNodes])
+  }, [insertDraft, lang])
 
   const createDraftVideoNode = useCallback((
     position: { x: number; y: number },
     ratio: string,
     sourceEdge?: { sourceId: string; role: CanvasEdgeRole },
+    initial?: VideoDraft,
   ): CanvasVideoNode => {
     const size = videoNodeDisplaySize(ratio)
     const id = createId('vid')
-    const defaultChan = (defaultVideoSource ? videoChannels?.find(c => c.id === defaultVideoSource) : undefined)
-      ?? videoChannels?.find(c => c.configured)
+    const defaultChan = initial ?? activeVideoChannel(videoChannels, defaultVideoSource, {})
     const videoCount = nodesRef.current.filter(n => n.type === 'video').length + 1
     const node: CanvasVideoNode = {
       id,
@@ -3219,43 +3388,15 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           ...(defaultChan.provider === 'openai-compat' && defaultChan.channel ? { channel: defaultChan.channel } : {}),
           model: defaultChan.model,
         } : {}),
+        ...initial,
       },
     }
     const edge = sourceEdge !== undefined
       ? createDerivationEdge(sourceEdge.sourceId, id, edgeRoleLabel(sourceEdge.role, lang), { role: sourceEdge.role })
       : undefined
-    pushHistorySnapshot(nodesRef.current, edgesRef.current)
-    setNodes(prev => [...prev.map(n => ({ ...n, selected: false })), node])
-    if (edge !== undefined) setEdges(prev => [...prev, edge])
-    setCapsuleFocusTrigger(c => c + 1)
-    setTool('select')
+    insertDraft(node, edge)
     return node
-  }, [defaultVideoSource, lang, pushHistorySnapshot, setEdges, setNodes, videoChannels])
-
-  const handleQuickAddPick = useCallback((action: QuickAddAction) => {
-    const pending = quickAdd
-    setQuickAdd(null)
-    if (pending === null) return
-    const sourceNode = nodesRef.current.find(n => n.id === pending.sourceNodeId)
-    if (sourceNode === undefined) return
-    if (action === 'video-from-image' && sourceNode.type === 'image') {
-      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
-      createDraftVideoNode(pending.flowPos, ratio, { sourceId: sourceNode.id, role: 'first' })
-    } else if (action === 'image-from-image' && sourceNode.type === 'image') {
-      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
-      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
-      createDraftImageNode(pending.flowPos, ratio, pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'reference' })
-    } else if (action === 'image-from-style' && sourceNode.type === 'prompt') {
-      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
-      createDraftImageNode(pending.flowPos, '16:9', pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'style' })
-    } else if (action === 'video-from-style' && sourceNode.type === 'prompt') {
-      createDraftVideoNode(pending.flowPos, '16:9', { sourceId: sourceNode.id, role: 'style' })
-    } else if (action === 'tail-to-video') {
-      void handleExtractVideoFrame(sourceNode.id, 'tail', true)
-    } else if (action === 'tail-to-image') {
-      void handleExtractVideoFrame(sourceNode.id, 'tail', false)
-    }
-  }, [createDraftImageNode, createDraftVideoNode, handleExtractVideoFrame, lang, quickAdd])
+  }, [defaultVideoSource, insertDraft, lang, videoChannels])
 
   const selectedCompletedVideos = useMemo(() => {
     const picked = nodes.filter((n): n is CanvasVideoNode =>
@@ -3343,7 +3484,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       setCapsuleFocusTrigger(c => c + 1)
       onToast?.(pickLocaleText(lang, { zh: '已将涂鸦转为参考图节点，可继续生图或做视频', en: 'Converted sketch to image node' }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: [{ id: bakedId }], padding: 0.35, maxZoom: 1.25, duration: 220 })
+        fitContent({ nodes: [{ id: bakedId }], maxZoom: 1.25, duration: cameraDuration(220) })
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : pickLocaleText(lang, { zh: '转换草图失败', en: 'Sketch export failed' })
@@ -3472,7 +3613,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         en: `Assembled ${orderedClips.length} clips into film${selection.mute ? ' (muted)' : ''}`,
       }))
       requestAnimationFrame(() => {
-        void reactFlow.fitView({ nodes: [{ id: filmId }], padding: 0.3, maxZoom: 1.25, duration: 220 })
+        fitContent({ nodes: [{ id: filmId }], maxZoom: 1.25, duration: cameraDuration(220) })
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : pickLocaleText(lang, { zh: '合成失败', en: 'Merge failed' })
@@ -3531,10 +3672,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     () => (selectedIdSet.size >= 2 ? planDraftImageWaves(nodes, edges, selectedIdSet) : { waves: [], ordered: [], skippedMissingPrompt: [] }),
     [edges, nodes, selectedIdSet],
   )
-  const allDraftVideoPlan = useMemo(
-    () => planDraftVideoQueue(nodes, edges),
-    [edges, nodes],
-  )
   const selectedDraftVideoPlan = useMemo(
     () => (selectedIdSet.size >= 2 ? planDraftVideoQueue(nodes, edges, selectedIdSet) : { ready: [], waitingOnDraftFrames: [], skippedMissingPrompt: [], totalSeconds: 0 }),
     [edges, nodes, selectedIdSet],
@@ -3543,10 +3680,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const imageDraftHintKey = useMemo(
     () => allDraftImagePlan.ordered.map(n => n.id).join(','),
     [allDraftImagePlan.ordered],
-  )
-  const videoDraftHintKey = useMemo(
-    () => allDraftVideoPlan.ready.map(n => n.id).join(','),
-    [allDraftVideoPlan.ready],
   )
 
   const revisedNodeIdList = useMemo(() => {
@@ -3593,7 +3726,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const focusSet = new Set(ids)
     setNodes(prev => prev.map(n => ({ ...n, selected: focusSet.has(n.id) })))
     requestAnimationFrame(() => {
-      void reactFlow.fitView({ nodes: ids.map(id => ({ id })), padding: 0.25, maxZoom: 1.25, duration: 240 })
+      fitContent({ nodes: ids.map(id => ({ id })), maxZoom: 1.25, duration: cameraDuration(240) })
     })
   }, [reactFlow, reworkPlan.images.ordered, reworkPlan.videos.ready, setNodes])
 
@@ -3646,7 +3779,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         items.push({
           id: node.id,
           title: node.data.title || node.id,
-          subtitle: `${node.data.size || '16:9'} · ${node.data.seconds || '5'}s · ${preview.slice(0, 72)}`,
+          subtitle: [node.data.size || '16:9', node.data.seconds === '' ? (lang === 'zh' ? '自动' : 'Auto') : (node.data.seconds || '5') + 's', node.data.story && (node.data.story.shots.length + (lang === 'zh' ? ' 镜' : ' shots')), preview.slice(0, 72)].filter(Boolean).join(' · '),
           kind: 'video',
           ...(node.data.agentRevision?.note ? { reviewNote: node.data.agentRevision.note } : {}),
         })
@@ -3704,9 +3837,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     }
     const plan = batchModal.scope === 'selected'
       ? selectedDraftVideoPlan
-      : batchModal.scope === 'all'
-        ? allDraftVideoPlan
-        : planDraftVideoQueue(nodes, edges, sectionMemberIdSet(nodes, batchModal.scope.sectionId))
+      : planDraftVideoQueue(nodes, edges, sectionMemberIdSet(nodes, batchModal.scope.sectionId))
     const items: BatchConfirmItem[] = plan.ready.map(node => {
       const upstream = resolveUpstreamInputs(node.id, nodes, edges)
       const localPrompt = node.data.prompt.trim()
@@ -3716,7 +3847,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       return {
         id: node.id,
         title: node.data.title || node.id,
-        subtitle: `${node.data.size || '16:9'} · ${node.data.seconds || '5'}s · ${preview.slice(0, 72)}`,
+        subtitle: [node.data.size || '16:9', node.data.seconds === '' ? (lang === 'zh' ? '自动' : 'Auto') : (node.data.seconds || '5') + 's', node.data.story && (node.data.story.shots.length + (lang === 'zh' ? ' 镜' : ' shots')), preview.slice(0, 72)].filter(Boolean).join(' · '),
       }
     })
     return {
@@ -3735,7 +3866,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     activeBatchImageProfile,
     activeBatchVideoChannel,
     allDraftImagePlan,
-    allDraftVideoPlan,
     batchModal,
     edges,
     lang,
@@ -3900,7 +4030,11 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     void runWavesWithConcurrency(
       plan.ready.map(node => [node]),
       1,
-      (node, signal) => handleGenerateVideoAndWait(node.id, signal),
+      async (node, signal) => {
+        const current = nodesRef.current.find(n => n.id === node.id)
+        if (current?.type !== 'video' || current.data.status !== 'idle') return false
+        return handleGenerateVideoAndWait(node.id, signal)
+      },
       {
         signal: controller.signal,
         labelOf: node => node.data.title || node.id,
@@ -3981,6 +4115,33 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return undefined
   }, [eraseSession, nodes, singleSelectedId])
 
+  // Adding a frame or a validation hint makes the composer taller without
+  // resizing the canvas. Keep the edited card above it without re-framing the scene.
+  const editedId = selectedCapsuleNode?.id
+  useEffect(() => {
+    const canvas = wrapperRef.current
+    const capsule = canvas?.querySelector('.dsh-ig-rf-capsule')
+    if (!editedId || !canvas || !capsule) return
+    let previousTop = capsule.getBoundingClientRect().top
+    const observer = new ResizeObserver(() => {
+      const top = capsule.getBoundingClientRect().top
+      const grew = top < previousTop
+      previousTop = top
+      if (!grew) return
+      const node = reactFlow.getNode(editedId)
+      if (!node?.selected || node.dragging) return
+      const area = canvasArea(canvas, node.type !== 'prompt')
+      if (area.bottom <= area.top || area.right <= area.left) return
+      const view = reactFlow.getViewport()
+      const next = revealCard(view, node, area)
+      if (next.x !== view.x || next.y !== view.y || next.zoom !== view.zoom) {
+        void reactFlow.setViewport(next, { duration: cameraDuration(140) })
+      }
+    })
+    observer.observe(capsule)
+    return () => observer.disconnect()
+  }, [editedId, reactFlow])
+
   const selectedUpstream = useMemo(
     () => selectedCapsuleNode !== undefined ? resolveUpstreamInputs(selectedCapsuleNode.id, nodes, edges) : undefined,
     [edges, nodes, selectedCapsuleNode],
@@ -4046,41 +4207,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           ru: 'Ошибка синхронизации выделения',
         })
 
-  const addNoteAtCenter = (): void => {
-    const center = getViewportCenter()
-    const position = findFreePosition({ x: center.x - 110, y: center.y - 70 }, { w: 220, h: 140 }, nodesRef.current)
-    const note: CanvasNoteNode = {
-      id: createId('note'),
-      type: 'note',
-      position,
-      width: 220,
-      height: 140,
-      style: { width: 220, height: 140 },
-      data: { kind: 'note', text: '', bgColor: '#fef3c7' },
-    }
-    applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), { ...note, selected: true }])
-    setTool('select')
-  }
-
-  const addTextAtCenter = (): void => {
-    const center = getViewportCenter()
-    const position = findFreePosition({ x: center.x - 110, y: center.y - 26 }, { w: 220, h: 52 }, nodesRef.current)
-    const textNode: CanvasTextNode = {
-      id: createId('text'),
-      type: 'text',
-      position,
-      width: 220,
-      height: 52,
-      style: { width: 220, height: 52 },
-      data: { kind: 'text', text: '', fontSize: 18 },
-    }
-    applyNodesWithHistory(prev => {
-      const next = [...prev.map(n => ({ ...n, selected: false })), { ...textNode, selected: true }]
-      return adoptNewNodesIntoSections(next, edgesRef.current, new Set([textNode.id]))
-    })
-    setTool('select')
-  }
-
   const handleLocalImageFilesChange = useCallback((event: ReactChangeEvent<HTMLInputElement>): void => {
     const files = [...(event.target.files ?? [])].filter(file => file.type.startsWith('image/'))
     event.target.value = ''
@@ -4127,11 +4253,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }))
         if (freshIds.size > 0) {
           requestAnimationFrame(() => {
-            void reactFlow.fitView({
+            fitContent({
               nodes: [...freshIds].map(id => ({ id })),
-              padding: 0.3,
               maxZoom: 1.25,
-              duration: 220,
+              duration: cameraDuration(220),
             })
           })
         }
@@ -4139,26 +4264,97 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       .catch(() => setLandingError(true))
   }, [applyNodesWithHistory, getViewportCenter, lang, onToast, reactFlow])
 
-  const addBlankImageAtCenter = (): void => {
-    const center = getViewportCenter()
+  const addImageAt = (center: { x: number; y: number }, initial?: ImageDraft): string => {
     const count = nodesRef.current.filter(n => n.type === 'image').length + 1
-    const position = findFreePosition({ x: center.x - 160, y: center.y - 90 }, { w: 320, h: 180 }, nodesRef.current)
-    createDraftImageNode(
-      position,
-      '16:9',
+    const ratio = initial?.ratio ?? '16:9'
+    const box = draftImageBox(ratio)
+    const position = findFreePosition({ x: center.x - box.w / 2, y: center.y - box.h / 2 }, box, nodesRef.current)
+    const node = createDraftImageNode(
+      position, ratio,
       pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }),
+      undefined, initial,
     )
+    revealNewNode.current = node.id
+    return node.id
   }
 
-  const addBlankVideoAtCenter = (): void => {
-    const center = getViewportCenter()
-    const dim = videoNodeDisplaySize('16:9')
+  const addVideoAt = (center: { x: number; y: number }, initial?: VideoDraft): string => {
+    const ratio = initial?.size ?? '16:9'
+    const dim = videoNodeDisplaySize(ratio)
     const position = findFreePosition({ x: center.x - dim.w / 2, y: center.y - dim.h / 2 }, dim, nodesRef.current)
-    createDraftVideoNode(position, '16:9')
+    const node = createDraftVideoNode(position, ratio, undefined, initial)
+    revealNewNode.current = node.id
+    return node.id
   }
 
-  const addPromptCardAtCenter = (): void => {
+  useCanvasDraft(canvasLoaded && workspaceReady, (job) => {
+    if (job.image) {
+      addImageAt(getViewportCenter(), { prompt: job.prompt, ratio: job.size, inputImages: job.refs })
+      return
+    }
+    addVideoAt(getViewportCenter(), {
+      prompt: job.prompt,
+      size: job.size,
+      seconds: job.seconds ? String(job.seconds) : '',
+      frames: job.frames,
+    })
+  })
+  const createImage = (prompt: string, options: ImageGenerationOptions): void => {
+    const id = addImageAt(getViewportCenter(), {
+      prompt,
+      generationTarget: studioTargetKey(options.provider, options.channel),
+      generationModel: options.model,
+      ratio: options.ratio,
+      quality: options.quality,
+      batchCount: options.count,
+      imageSettings: options.imageSettings,
+      inputImages: options.inputImages,
+    })
+    void handleGenerateImage(id, options)
+  }
+
+  const compareImages = (sourceId: string | undefined, prompt: string, jobs: ImageGenerationOptions[]): void => {
+    if (jobs.length < 2) return
     const center = getViewportCenter()
+    const incoming = sourceId ? edgesRef.current.filter(e => e.target === sourceId && ['reference', 'style'].includes(String(e.data?.role))) : []
+    const previous = nodesRef.current
+    const placed: CanvasNode[] = previous.map(n => n.selected ? { ...n, selected: false } : n)
+    const newEdges: Edge[] = []
+    const queue = jobs.map((options, i) => {
+      const id = createId('img')
+      const box = draftImageBox(options.ratio)
+      const position = findFreePosition({ x: center.x - box.w / 2, y: center.y - box.h / 2 }, box, placed)
+      placed.push({
+        id, position, type: 'image', selected: i === 0, width: box.w, height: box.h,
+        style: { width: box.w, height: box.h },
+        data: {
+          kind: 'image', src: '', title: options.model, naturalWidth: box.w, naturalHeight: box.h,
+          prompt, ratio: options.ratio, quality: options.quality, batchCount: 1,
+          generationTarget: studioTargetKey(options.provider, options.channel), generationModel: options.model,
+          inputImages: options.inputImages, imageSettings: options.imageSettings,
+          generating: { startedAt: Date.now() },
+        },
+      })
+      for (const edge of incoming) {
+        const role = edge.data?.role as CanvasEdgeRole
+        newEdges.push(createDerivationEdge(edge.source, id, edgeRoleLabel(role, lang), { role }))
+      }
+      return { id, profile: options }
+    })
+    pushHistorySnapshot(previous, edgesRef.current)
+    nodesRef.current = placed
+    edgesRef.current = [...edgesRef.current, ...newEdges]
+    setNodes(placed)
+    setEdges(edgesRef.current)
+    revealNewNode.current = queue[0]!.id
+    setTool('select')
+    void runComparisonJobs(queue, job => handleGenerateImage(job.id, job.profile, true)).then(results => {
+      const done = results.filter(r => r.status === 'fulfilled' && r.value).length
+      if (activeBucketRef.current === bucketKey) onToast?.((lang === 'zh' ? '对比完成 ' : 'Comparison complete ') + done + '/' + jobs.length)
+    })
+  }
+
+  const addPromptCardAt = (center: { x: number; y: number }): void => {
     const count = nodesRef.current.filter(n => n.type === 'prompt').length + 1
     const position = findFreePosition({ x: center.x - 124, y: center.y - 105 }, { w: 248, h: 210 }, nodesRef.current)
     const promptNode: CanvasPromptNode = {
@@ -4175,25 +4371,71 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         prompt: '',
       },
     }
+    revealNewNode.current = promptNode.id
     applyNodesWithHistory(prev => [...prev.map(n => ({ ...n, selected: false })), promptNode])
     setCapsuleFocusTrigger(c => c + 1)
     setTool('select')
   }
 
-  const containerSize = {
-    w: wrapperRef.current?.clientWidth ?? 1200,
-    h: wrapperRef.current?.clientHeight ?? 800,
+  const handleQuickAddPick = (action: QuickAddAction): void => {
+    const pending = quickAdd
+    setQuickAdd(null)
+    if (pending === null) return
+    if (!pending.sourceNodeId) {
+      if (action === 'image') addImageAt(pending.flowPos)
+      else if (action === 'video') addVideoAt(pending.flowPos)
+      else if (action === 'note') addNoteAt(pending.flowPos)
+      else if (action === 'text') addTextAt(pending.flowPos)
+      else if (action === 'prompt') addPromptCardAt(pending.flowPos)
+      return
+    }
+    const sourceNode = nodesRef.current.find(n => n.id === pending.sourceNodeId)
+    if (sourceNode === undefined) return
+    if (action === 'video-from-image' && sourceNode.type === 'image') {
+      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
+      createDraftVideoNode(pending.flowPos, ratio, { sourceId: sourceNode.id, role: 'first' })
+    } else if (action === 'image-from-image' && sourceNode.type === 'image') {
+      const ratio = inferVideoRatio(sourceNode.data.naturalWidth, sourceNode.data.naturalHeight)
+      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
+      createDraftImageNode(pending.flowPos, ratio, pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'reference' })
+    } else if (action === 'image-from-style' && sourceNode.type === 'prompt') {
+      const count = nodesRef.current.filter(n => n.type === 'image').length + 1
+      createDraftImageNode(pending.flowPos, '16:9', pickLocaleText(lang, { zh: `画面 ${count}`, en: `Image ${count}` }), { sourceId: sourceNode.id, role: 'style' })
+    } else if (action === 'video-from-style' && sourceNode.type === 'prompt') {
+      createDraftVideoNode(pending.flowPos, '16:9', { sourceId: sourceNode.id, role: 'style' })
+    } else if (action === 'tail-to-video') {
+      void handleExtractVideoFrame(sourceNode.id, 'tail', true)
+    } else if (action === 'tail-to-image') {
+      void handleExtractVideoFrame(sourceNode.id, 'tail', false)
+    }
   }
+
+  const openNodeMenu = (clientX: number, clientY: number, fromDock = false): void => {
+    const rect = wrapperRef.current?.getBoundingClientRect()
+    if (!rect || !canvasLoaded || eraseSession !== null || isConnecting) return
+    setQuickAdd({
+      screenPos: { x: clientX - rect.left, y: clientY - rect.top },
+      flowPos: fromDock ? getViewportCenter() : reactFlow.screenToFlowPosition({ x: clientX, y: clientY }),
+    })
+  }
+  const addLabel = pickLocaleText(lang, { zh: '添加节点', en: 'Add node', fr: 'Ajouter un nœud', ru: 'Добавить узел' })
 
   return (
     <div
       ref={wrapperRef}
       className="dsh-ig-rf-canvas"
       data-tool={effectiveTool}
+      onDoubleClick={event => {
+        if (event.button !== 0 || effectiveTool !== 'select' || !(event.target instanceof Element)
+          || !event.target.classList.contains('react-flow__pane')) return
+        event.preventDefault()
+        openNodeMenu(event.clientX, event.clientY)
+      }}
       data-connecting={isConnecting ? 'true' : undefined}
       onDragOverCapture={handleDragOverCapture}
       onDropCapture={handleDropCapture}
     >
+      <BoardMotion tool={effectiveTool}/>
       <input
         ref={localImageInputRef}
         type="file"
@@ -4216,6 +4458,16 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onConnectStart={handleConnectStart}
           onConnectEnd={handleConnectEnd}
           connectionRadius={44}
+          zoomOnDoubleClick={effectiveTool !== 'select'}
+          onPaneContextMenu={event => {
+            if (showOverlay) return
+            event.preventDefault()
+            openNodeMenu(event.clientX, event.clientY)
+          }}
+          onMoveStart={event => {
+            if (event) fittingAll.current = false
+            setQuickAdd(null)
+          }}
           panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
           selectionOnDrag={effectiveTool === 'select'}
           selectionMode={SelectionMode.Partial}
@@ -4223,14 +4475,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           panOnScroll
           zoomOnScroll={false}
           zoomOnPinch
-          minZoom={0.1}
+          minZoom={MIN_CANVAS_ZOOM}
           maxZoom={4}
           deleteKeyCode={eraseSession === null ? ['Backspace', 'Delete'] : null}
           defaultViewport={{ x: 0, y: 0, zoom: 1 } satisfies Viewport}
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-          <Controls showInteractive={false} position="bottom-left" />
         </ReactFlow>
       </CanvasNodeActionsContext.Provider>
 
@@ -4267,63 +4518,65 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         </div>
       )}
 
-      {/* Left vertical floating toolbar */}
+      <AnimatePresence>{canvasLoaded && workspaceReady && nodes.length===0 && !showOverlay && effectiveTool==='select' && !quickAdd && (
+        <StartBoard key="start" zh={lang==='zh'} image={()=>addImageAt(getViewportCenter())} video={()=>addVideoAt(getViewportCenter())} upload={()=>localImageInputRef.current?.click()}/>
+      )}</AnimatePresence>
+
+      {/* Keep creation commands together so the dock fits short panes. */}
       <div className="dsh-ig-rf-toolbar" role="toolbar" aria-label={pickLocaleText(lang, { zh: '画布工具', en: 'Canvas tools' })}>
-        <button type="button" className={tool === 'select' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '选择 (V)', en: 'Select (V)' })} onClick={() => setTool('select')}>
+        <button type="button" aria-pressed={tool === 'select'} className={tool === 'select' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '选择 (V)', en: 'Select (V)' })} onClick={() => setTool('select')}>
           <MousePointer2 size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">V</kbd>
         </button>
-        <button type="button" className={tool === 'hand' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '抓手 (H / 空格)', en: 'Hand (H / Space)' })} onClick={() => setTool('hand')}>
+        <button type="button" aria-pressed={tool === 'hand'} className={tool === 'hand' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '抓手 (H / 空格)', en: 'Hand (H / Space)' })} onClick={() => setTool('hand')}>
           <Hand size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">H</kbd>
         </button>
-        <button type="button" className={tool === 'draw' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '画笔 (D)', en: 'Draw (D)' })} onClick={() => setTool('draw')}>
+        <button type="button" aria-pressed={tool === 'draw'} className={tool === 'draw' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '画笔 (D)', en: 'Draw (D)' })} onClick={() => setTool('draw')}>
           <Pencil size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">D</kbd>
         </button>
-        <button type="button" className={tool === 'eraser' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '橡皮擦 (E)', en: 'Eraser (E)' })} onClick={() => setTool('eraser')}>
+        <button type="button" aria-pressed={tool === 'eraser'} className={tool === 'eraser' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '橡皮擦 (E)', en: 'Eraser (E)' })} onClick={() => setTool('eraser')}>
           <Eraser size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">E</kbd>
         </button>
-        <button type="button" className={tool === 'arrow' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '箭头标注 (A)', en: 'Arrow (A)' })} onClick={() => setTool('arrow')}>
+        <button type="button" aria-pressed={tool === 'arrow'} className={tool === 'arrow' ? 'is-active' : ''} title={pickLocaleText(lang, { zh: '箭头标注 (A)', en: 'Arrow (A)' })} onClick={() => setTool('arrow')}>
           <ArrowUpRight size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">A</kbd>
         </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '便签 (N)', en: 'Note (N)' })} onClick={addNoteAtCenter}>
-          <StickyNote size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">N</kbd>
-        </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '文字标注 (T)', en: 'Text label (T)' })} onClick={addTextAtCenter}>
-          <Type size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">T</kbd>
-        </button>
         <span className="dsh-ig-rf-toolbar-sep" />
-        <button type="button" title={pickLocaleText(lang, { zh: '新建图片节点', en: 'New image node' })} onClick={addBlankImageAtCenter}>
-          <ImagePlus size={15} />
+        <button type="button" title={addLabel} aria-label={addLabel}
+          disabled={!canvasLoaded} aria-haspopup="menu" aria-expanded={quickAdd !== null && !quickAdd.sourceNodeId} className="dsh-ig-rf-add" onClick={event => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            if (quickAdd && !quickAdd.sourceNodeId) setQuickAdd(null)
+            else {
+              const vertical=getComputedStyle(event.currentTarget.parentElement!).flexDirection==='column'
+              openNodeMenu(vertical?rect.right+20:rect.left+rect.width/2,vertical?rect.top-90:rect.top,true)
+            }
+          }}>
+          <Plus size={18} />
         </button>
         <button type="button" title={pickLocaleText(lang, { zh: '从本地插入图片', en: 'Insert image from disk' })} onClick={() => localImageInputRef.current?.click()}>
           <Upload size={15} />
         </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '新建视频镜头节点', en: 'New video node' })} onClick={addBlankVideoAtCenter}>
-          <Clapperboard size={15} />
-        </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '新建风格/角色卡', en: 'New style/character card' })} onClick={addPromptCardAtCenter}>
-          <Sparkles size={15} />
-        </button>
         <span className="dsh-ig-rf-toolbar-sep" />
         <button type="button" disabled={!canUndo} title={pickLocaleText(lang, { zh: '撤销 (Ctrl+Z)', en: 'Undo (Ctrl+Z)' })} onClick={undo}>
           <Undo2 size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">^Z</kbd>
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">{navigator.platform.includes("Mac")?"⌘Z":"Ctrl Z"}</kbd>
         </button>
         <button type="button" disabled={!canRedo} title={pickLocaleText(lang, { zh: '重做 (Ctrl+Y / Ctrl+Shift+Z)', en: 'Redo (Ctrl+Y / Ctrl+Shift+Z)' })} onClick={redo}>
           <Redo2 size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">^Y</kbd>
+          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">{navigator.platform.includes("Mac")?"⇧⌘Z":"Ctrl Y"}</kbd>
         </button>
-        <button type="button" disabled={nodes.length < 2} title={pickLocaleText(lang, { zh: '自动整理排版 (L)', en: 'Auto layout (L)' })} onClick={handleAutoLayout}>
-          <LayoutGrid size={15} />
-          <kbd className="dsh-ig-rf-kbd" aria-hidden="true">L</kbd>
+      </div>
+      <div className="sa-camera" role="group" aria-label={lang==='zh'?'视图缩放':'Zoom'}>
+        <button type="button" title={pickLocaleText(lang, { zh: '缩小', en: 'Zoom out', fr: 'Réduire', ru: 'Уменьшить' })} onClick={() => { fittingAll.current = false; void reactFlow.zoomOut() }}>
+          <ZoomOut size={16} />
+        </button><ZoomReadout/>
+        <button type="button" title={pickLocaleText(lang, { zh: '放大', en: 'Zoom in', fr: 'Agrandir', ru: 'Увеличить' })} onClick={() => { fittingAll.current = false; void reactFlow.zoomIn() }}>
+          <ZoomIn size={16} />
         </button>
-        <button type="button" title={pickLocaleText(lang, { zh: '适应视图 (F)', en: 'Fit view (F)' })} onClick={() => void reactFlow.fitView({ padding: 0.28, duration: 200 })}>
+        <button type="button" title={pickLocaleText(lang, { zh: '适应视图 (F)', en: 'Fit view (F)' })} onClick={() => fitContent({ duration: cameraDuration(200) })}>
           <Maximize2 size={15} />
           <kbd className="dsh-ig-rf-kbd" aria-hidden="true">F</kbd>
         </button>
@@ -4364,12 +4617,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         || selectedSketchNodes.length > 0
         || selectedDraftImagePlan.ordered.length >= 2
         || selectedDraftVideoPlan.ready.length >= 2
-        || (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined)
+        || (selectedDurableImages.length >= 2)
         || selectedNonSectionCount >= 2
-        || (
-          (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2)
-          || (dismissedVideoHintKey !== videoDraftHintKey && allDraftVideoPlan.ready.length >= 2)
-        )
+        || (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2)
       ) && (
         <div className="dsh-ig-rf-multi-pill nodrag nopan" onPointerDown={e => e.stopPropagation()}>
           {batchRun !== null ? (
@@ -4557,7 +4807,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 </button>
               )}
             </>
-          ) : (selectedDurableImages.length >= 2 && onSendFramesToVideo !== undefined) ? (
+          ) : (selectedDurableImages.length >= 2) ? (
             <>
               <span>
                 {pickLocaleText(lang, {
@@ -4567,7 +4817,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               </span>
               <button
                 type="button"
-                onClick={() => onSendFramesToVideo?.(selectedDurableImages.map(n => n.data.attachment!))}
+                onClick={() => {
+                  const input = buildInitialFramesDraft(selectedDurableImages.map(n => n.data.attachment!), workspaceId)
+                  setStoryEditorNode(addVideoAt(getViewportCenter(), draftFromInput(input)))
+                }}
               >
                 <Clapperboard size={13} />
                 <span>{pickLocaleText(lang, { zh: '用选中图片做视频分镜', en: 'Send to Video Storyboard' })}</span>
@@ -4601,7 +4854,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 <span>{pickLocaleText(lang, { zh: '打包为分区', en: 'Group section' })}</span>
               </button>
             </>
-          ) : (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2) ? (
+          ) : (
             <>
               <span>
                 {pickLocaleText(lang, {
@@ -4622,46 +4875,37 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 <X size={13} />
               </button>
             </>
-          ) : (
-            <>
-              <span>
-                {pickLocaleText(lang, {
-                  zh: `${allDraftVideoPlan.ready.length} 段视频草稿已就绪（约 ${allDraftVideoPlan.totalSeconds}s）`,
-                  en: `${allDraftVideoPlan.ready.length} video drafts ready (~${allDraftVideoPlan.totalSeconds}s)`,
-                })}
-              </span>
-              <button type="button" onClick={() => setBatchModal({ mode: 'videos', scope: 'all' })}>
-                <Clapperboard size={13} />
-                <span>{pickLocaleText(lang, { zh: '依次生成视频', en: 'Generate all' })}</span>
-              </button>
-              <button
-                type="button"
-                className="dsh-ig-rf-multi-pill-dismiss"
-                aria-label={pickLocaleText(lang, { zh: '隐藏提示', en: 'Dismiss' })}
-                onClick={() => setDismissedVideoHintKey(videoDraftHintKey)}
-              >
-                <X size={13} />
-              </button>
-            </>
           )}
         </div>
       )}
 
       {/* Drag-from-+ empty-space quick-add menu */}
-      {quickAdd !== null && quickAddSourceNode !== undefined && (
+      {quickAdd !== null && wrapperRef.current && (!quickAdd.sourceNodeId || quickAddSourceNode !== undefined) && (
         <CanvasQuickAddMenu
           lang={lang}
           sourceNode={quickAddSourceNode}
           screenPos={quickAdd.screenPos}
-          containerSize={containerSize}
+          container={wrapperRef.current}
           onPick={handleQuickAddPick}
           onClose={() => setQuickAdd(null)}
         />
       )}
 
       {/* Floating Bottom Capsule Control Bar */}
-      {selectedCapsuleNode !== undefined && selectedUpstream !== undefined && (
+      {canvasLoaded && workspaceReady && (
         <CanvasCapsule
+          key={bucketKey}
+          hidden={eraseSession !== null}
+          picker={{
+            lang, canvasImages: canvasPickerImages,
+            resolveImage: source => source instanceof File ? uploadImageFile(source) : ensureImageAttachment(source),
+          }}
+          storyEditorNode={storyEditorNode}
+          onEditorOpened={() => setStoryEditorNode(undefined)}
+          onOpenTasks={() => setTasksOpen(true)}
+          runningCount={nodes.filter(n => n.type === 'image' ? !!n.data.generating && !n.data.generating.error
+            : n.type === 'video' && ['submitting', 'processing', 'downloading'].includes(n.data.status)).length}
+          onCompare={compareImages}
           lang={lang}
           node={selectedCapsuleNode}
           upstream={selectedUpstream}
@@ -4671,7 +4915,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           videoChannels={videoChannels}
           defaultVideoSource={defaultVideoSource}
           selectedImageTarget={selectedImageTarget}
-          onSelectImageTarget={setSelectedImageTarget}
+          onClearSelection={() => {
+            setNodes(prev => prev.map(n => n.selected ? { ...n, selected: false } : n))
+            setEdges(prev => prev.map(e => e.selected ? { ...e, selected: false } : e))
+            setCapsuleFocusTrigger(c => c + 1)
+          }}
+          onCreateImage={createImage}
+          onCreateVideo={draft => { void handleGenerateVideo(addVideoAt(getViewportCenter(), draft)) }}
           focusTrigger={capsuleFocusTrigger}
           onUpdateImageNode={updateImageNode}
           onUpdateVideoNode={updateVideoNode}
@@ -4689,6 +4939,20 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onOpenSettings={onOpenSettings}
         />
       )}
+
+      {tasksOpen && <CanvasTasks key={'tasks:' + bucketKey} lang={lang} workspaceId={workspaceId} nodes={nodes}
+        locate={id => {
+          setNodes(prev => prev.map(n => ({ ...n, selected: n.id === id })))
+          revealNewNode.current = id
+          setTool('select')
+        }}
+        resume={id => { void handleResumeVideo(id) }}
+        image={draft => addImageAt(getViewportCenter(), draft)}
+        video={draft => {
+          const id = addVideoAt(getViewportCenter(), draft)
+          if (draft.story) setStoryEditorNode(id)
+        }}
+        close={() => setTasksOpen(false)} />}
 
       {/* Explicit cost-confirmation modal for batch image/video generation & targeted AI rework */}
       {activeBatchModalData !== null && (

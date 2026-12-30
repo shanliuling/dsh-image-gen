@@ -80,6 +80,8 @@ export const pluginRu: Partial<Record<PluginDictKey, string>> = {
   testing: "Проверяем…",
   testOk: "Соединение установлено",
   testFailed: "Соединение не удалось",
+  hostUnreachable: "Не удалось подключиться к DSH. Убедитесь, что DSH запущен, подключитесь заново и повторите попытку.",
+  providerUnreachable: "DSH не может связаться с провайдером. Проверьте адрес API, сеть и настройки прокси.",
   testUnauthorized: "Ключ недействителен или без доступа",
   clearKey: "Очистить ключ",
   keyCleared: "Ключ очищен",

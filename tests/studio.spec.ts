@@ -660,6 +660,17 @@ describe('multi-image worker pool', () => {
 })
 
 describe('conversation and gallery image regeneration', () => {
+  it('edits the selected version using its real aspect, even after an auto-sized subscription result', () => {
+    const image = { provider: 'chatgpt-sub', model: 'gpt-image-2.6-flare', output: 'subscription' }
+    const ref = { attachmentId: 'chosen', width: 1254, height: 1254, bytes: 301, mediaType: 'image/png' as const }
+    expect(conversationRegenerateRequest(image, '只换帽子的颜色', undefined, ref))
+      .toMatchObject({ mode: 'edit', references: [{ attachment: ref }], ratio: '1:1', quality: 'auto' })
+    const other = { ...ref, attachmentId: 'other', width: 1536, height: 1024 }
+    expect(conversationRegenerateRequest(image, '换颜色', { ratio: 'auto', quality: 'high' }, other))
+      .toMatchObject({ mode: 'edit', references: [{ attachment: other }], ratio: '3:2', quality: 'high' })
+    expect(conversationRegenerateRequest(image, '从头画')).not.toHaveProperty('references')
+  })
+
   it('reuses provider output settings while allowing the prompt to change', () => {
     expect(conversationRegenerateRequest({
       provider: 'google', model: DEFAULT_GOOGLE_MODEL, output: '2:3, 2K',
@@ -818,6 +829,40 @@ describe('conversation and gallery image regeneration', () => {
     expect(imageVersionKey('sha256:x', first.original)).not.toBe(imageVersionKey('sha256:x', second.original))
     vi.unstubAllGlobals()
   })
+})
+
+it('survives canvas disconnect and returns the original result without resubmission', async () => {
+  const jobs = new Map()
+  let finish!: () => void
+  const result = new Promise<void>(resolve => { finish = resolve })
+  let signal!: AbortSignal
+  const generate = vi.fn(async (_: unknown, s: AbortSignal) => {
+    signal = s
+    await result
+    return { prompt: 'poster' } as never
+  })
+  const deps = { canvasJobs: jobs, generate, maxBodyBytes: 1024, describe: async () => ({} as never) }
+  const request = (method: string, key = 'a'.repeat(32)) => {
+    const req = Object.assign(Readable.from([JSON.stringify({
+      mode: 'generate', provider: 'google', model: 'test', prompt: 'poster', ratio: '1:1', quality: '1K',
+    })]), { method, headers: { 'content-type': 'application/json', 'x-canvas-job': key } }) as unknown as IncomingMessage
+    const res = Object.assign(new EventEmitter(), { writeHead: vi.fn(), write: vi.fn(), end: vi.fn(), destroyed: false, writableEnded: false })
+    const done = serveStudio(req, res as unknown as ServerResponse, deps)
+    return { res, done, read: async () => { await done; return JSON.parse(res.end.mock.calls[0]![0] as string) } }
+  }
+  const post = request('POST')
+  await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce())
+  post.res.destroyed = true
+  post.res.emit('close')
+  expect(signal.aborted).toBe(false)
+  expect(await request('GET').read()).toEqual({ pending: true })
+  expect(await request('GET', 'b'.repeat(32)).read()).toHaveProperty('error')
+  expect(await request('POST').read()).toEqual({ pending: true })
+  finish()
+  await post.done
+  expect(await request('GET').read()).toEqual({ prompt: 'poster' })
+  expect(await request('POST').read()).toEqual({ prompt: 'poster' })
+  expect(generate).toHaveBeenCalledOnce()
 })
 
 describe('real HTTP server cancellation with Fetch Abort', () => {

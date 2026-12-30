@@ -1,3 +1,8 @@
+import { StudioViewer } from './studio-viewer.js'
+import { StudioToast, useStudioToast } from './studio-nav.js'
+import { FloatingFocusManager } from '@floating-ui/react'
+import { CanvasRecentGrid } from './gallery-grid.js'
+import { useStudioPanel } from './studio-panel.js'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FC } from 'react'
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import {
@@ -11,7 +16,6 @@ import {
   Copy,
   Download,
   Expand,
-  FileText,
   Frame,
   Heart,
   ImagePlus,
@@ -189,7 +193,7 @@ export const StudioView: FC<{
   const [editPromptFolder, setEditPromptFolder] = useState('')
   const [movingFav, setMovingFav] = useState<{ kind: 'prompt', id: string, folderId: string | undefined } | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [railSlim, setRailSlim] = useState(true)
+  const [railSlim, setRailSlim] = useState(initialCanvasSurface !== 'infinite')
   /** Manual-only collapse for the right generate form; the form stays put in
    *  narrow seats because it is the primary generation surface. Starts folded
    *  when the studio opens straight into the infinite canvas. */
@@ -286,7 +290,7 @@ export const StudioView: FC<{
     return () => window.clearInterval(timer)
   }, [isGenerating])
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, flash] = useStudioToast()
 
   // Interactive Pan-Zoom Viewport State
   const [zoom, setZoom] = useState(() => restoredView?.zoom ?? 100)
@@ -300,24 +304,9 @@ export const StudioView: FC<{
   // 'canvas' => 'infinite').
   const canvasSurface: 'preview' | 'infinite' = initialCanvasSurface ?? 'preview'
   const effectiveGenerateCollapsed = canvasSurface === 'infinite' || generateCollapsed
-  const [canvasProviderOpen, setCanvasProviderOpen] = useState(false)
-  const statusWrapRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!canvasProviderOpen) return
-    const onPointerDown = (event: PointerEvent): void => {
-      if (statusWrapRef.current?.contains(event.target as Node)) return
-      setCanvasProviderOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setCanvasProviderOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [canvasProviderOpen])
+  const isInfinite = canvasSurface === 'infinite'
+  const recent = useStudioPanel('bottom-start')
+  const picker = useStudioPanel('bottom-start')
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -364,6 +353,7 @@ export const StudioView: FC<{
   // conversation-view tab, and the form + canvas need the width more than the
   // recent rail does. Auto mode stands down after the first manual toggle.
   useEffect(() => {
+    if (isInfinite) return
     const root = workbenchRootRef.current
     if (root === null || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver((entries) => {
@@ -375,7 +365,7 @@ export const StudioView: FC<{
     })
     observer.observe(root)
     return () => { observer.disconnect() }
-  }, [])
+  }, [isInfinite])
 
   const updateCanvasToolbarCompact = useCallback((measureNatural: boolean, columnWidth?: number) => {
     const column = canvasColumnRef.current
@@ -912,6 +902,7 @@ export const StudioView: FC<{
 
   const selectItem = (item: GalleryItem) => {
     if (canvasSurface === 'infinite') {
+      recent.setOpen(false)
       sendTlLanding({ ...galleryLanding(item), focus: true })
       flash(pickLocaleText(lang, {
         zh: '已发送到画布',
@@ -1730,10 +1721,6 @@ export const StudioView: FC<{
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [lightboxOpen, currentBatch, selected])
 
-  const flash = (message: string) => {
-    setNotice(message)
-    window.setTimeout(() => setNotice(null), 2_200)
-  }
 
   // After commit: an interrupted render must not expose handlers that close
   // over an uncommitted reference limit to the already-rendered rail.
@@ -1746,113 +1733,120 @@ export const StudioView: FC<{
   })
 
   return (
-    <section ref={workbenchRootRef} className="dsh-ig-workbench" aria-label={t('title')}>
+    <section ref={workbenchRootRef} className={isInfinite ? 'dsh-ig-workbench is-infinite' : 'dsh-ig-workbench'} aria-label={t('title')}>
       <div className={`dsh-ig-workbench-grid ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} ${effectiveGenerateCollapsed ? 'is-generate-collapsed' : ''} ${railSlim && !sidebarCollapsed ? 'is-rail-slim' : ''}`}>
-        {!sidebarCollapsed && (
-          <aside className="dsh-ig-recent-panel">
-            <div className="dsh-ig-panel-title">
-              {!railSlim && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>{railTab === 'recent' ? t('recent') : t('railTabFavorites')}</span>
-                  <span className="dsh-ig-count-badge">{railTab === 'recent' ? items.length : (items.filter(item => item.isFavorite).length + favPrompts.length)}</span>
+        {(isInfinite ? recent.open : !sidebarCollapsed) && (
+          <FloatingFocusManager context={recent.context} modal={false} disabled={!isInfinite}>
+            <aside {...(isInfinite ? recent.panel : {})} aria-label={t('recent')} className="dsh-ig-recent-panel">
+              <div className="dsh-ig-panel-title">
+                {!railSlim && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span>{railTab === 'recent' ? t('recent') : t('railTabFavorites')}</span>
+                    <span className="dsh-ig-count-badge">{railTab === 'recent' ? items.length : (items.filter(item => item.isFavorite).length + favPrompts.length)}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+                  <button
+                    type="button"
+                    className="dsh-ig-collapse-btn dsh-ig-slim-toggle"
+                    onClick={() => {
+                      railToggledByUserRef.current = true
+                      if (!railSlim && railTab === 'favorites') setRailTab('recent')
+                      setRailSlim(!railSlim)
+                    }}
+                    title={railSlim ? t('expandRail') : t('slimRail')}
+                  >
+                    {railSlim ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+                  </button>
+                  {isInfinite && <button type="button" className="dsh-ig-collapse-btn" aria-label={t('close')} onClick={() => recent.setOpen(false)}><X size={15} /></button>}
                 </div>
-              )}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+              </div>
+              <div className="dsh-ig-rail-tabs" role="tablist">
                 <button
                   type="button"
-                  className="dsh-ig-collapse-btn dsh-ig-slim-toggle"
-                  onClick={() => {
-                    railToggledByUserRef.current = true
-                    if (!railSlim && railTab === 'favorites') setRailTab('recent')
-                    setRailSlim(!railSlim)
-                  }}
-                  title={railSlim ? t('expandRail') : t('slimRail')}
-                >
-                  {railSlim ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
-                </button>
+                  role="tab"
+                  aria-selected={railTab === 'recent'}
+                  className={`dsh-ig-rail-tab ${railTab === 'recent' ? 'is-active' : ''}`}
+                  onClick={() => setRailTab('recent')}
+                >{t('railTabRecent')}</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={railTab === 'favorites'}
+                  className={`dsh-ig-rail-tab ${railTab === 'favorites' ? 'is-active' : ''}`}
+                  onClick={() => { setRailTab('favorites'); setRailSlim(false) }}
+                >{t('railTabFavorites')}</button>
               </div>
-            </div>
-            <div className="dsh-ig-rail-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={railTab === 'recent'}
-                className={`dsh-ig-rail-tab ${railTab === 'recent' ? 'is-active' : ''}`}
-                onClick={() => setRailTab('recent')}
-              >{t('railTabRecent')}</button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={railTab === 'favorites'}
-                className={`dsh-ig-rail-tab ${railTab === 'favorites' ? 'is-active' : ''}`}
-                onClick={() => { setRailTab('favorites'); setRailSlim(false) }}
-              >{t('railTabFavorites')}</button>
-            </div>
-            {railTab === 'recent' ? (
-              <div className="dsh-ig-recent-scroll">
-                {items.length === 0 ? <div className="dsh-ig-recent-empty"><ImagePlus size={22} /><span>{t('empty')}</span></div> : displayItems.map(item => <RecentItem key={item.id} item={item} active={selected?.id === item.id} mode="select" lang={lang} actions={railActions} />)}
-                {items.length > visibleLimit && (
-                  <button type="button" className="dsh-ig-load-more" onClick={() => setVisibleLimit(l => l + 30)}>
-                    {t('loadMore', { n: String(items.length - visibleLimit) })}
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="dsh-ig-fav-scroll">
-                <div className="dsh-ig-fav-section-label">
-                  <span>{t('favImages')}</span>
+              {railTab === 'recent' && isInfinite && items.length > 0 ? (
+                <CanvasRecentGrid rows={items}>
+                  {item => <RecentItem key={item.id} item={item} active={selected?.id === item.id} mode="select" lang={lang} actions={railActions} />}
+                </CanvasRecentGrid>
+              ) : railTab === 'recent' ? (
+                <div className="dsh-ig-recent-scroll">
+                  {items.length === 0 ? <div className="dsh-ig-recent-empty"><ImagePlus size={22} /><span>{t('empty')}</span></div> : displayItems.map(item => <RecentItem key={item.id} item={item} active={selected?.id === item.id} mode="select" lang={lang} actions={railActions} />)}
+                  {items.length > visibleLimit && (
+                    <button type="button" className="dsh-ig-load-more" onClick={() => setVisibleLimit(l => l + 30)}>
+                      {t('loadMore', { n: String(items.length - visibleLimit) })}
+                    </button>
+                  )}
                 </div>
-                {(() => {
-                  const list = items.filter(item => item.isFavorite)
-                  if (list.length === 0) return <div className="dsh-ig-fav-empty"><ImagePlus size={18} /><span>{t('favEmptyImages')}</span></div>
-                  return (
-                    <>
-                      <div className="dsh-ig-fav-grid">
-                        {list.slice(0, favoriteLimit).map(item => (
-                          <RecentItem key={item.id} item={item} active={false} mode="favorite" lang={lang} actions={railActions} />
-                        ))}
-                      </div>
-                      {list.length > favoriteLimit && (
-                        <button type="button" className="dsh-ig-load-more" onClick={() => setFavoriteLimit(limit => limit + 60)}>
-                          {t('loadMore', { n: String(list.length - favoriteLimit) })}
-                        </button>
-                      )}
-                    </>
-                  )
-                })()}
-                <div className="dsh-ig-fav-section-label">
-                  <span>{t('favPrompts')}</span>
-                  <button type="button" className="dsh-ig-fav-folder-add" onClick={() => { setFolderDraft({ kind: 'prompt' }); setFolderDraftName('') }} title={t('favNewFolder')}>＋</button>
+              ) : (
+                <div className="dsh-ig-fav-scroll">
+                  <div className="dsh-ig-fav-section-label">
+                    <span>{t('favImages')}</span>
+                  </div>
+                  {(() => {
+                    const list = items.filter(item => item.isFavorite)
+                    if (list.length === 0) return <div className="dsh-ig-fav-empty"><ImagePlus size={18} /><span>{t('favEmptyImages')}</span></div>
+                    return (
+                      <>
+                        <div className="dsh-ig-fav-grid">
+                          {list.slice(0, favoriteLimit).map(item => (
+                            <RecentItem key={item.id} item={item} active={false} mode="favorite" lang={lang} actions={railActions} />
+                          ))}
+                        </div>
+                        {list.length > favoriteLimit && (
+                          <button type="button" className="dsh-ig-load-more" onClick={() => setFavoriteLimit(limit => limit + 60)}>
+                            {t('loadMore', { n: String(list.length - favoriteLimit) })}
+                          </button>
+                        )}
+                      </>
+                    )
+                  })()}
+                  <div className="dsh-ig-fav-section-label">
+                    <span>{t('favPrompts')}</span>
+                    <button type="button" className="dsh-ig-fav-folder-add" onClick={() => { setFolderDraft({ kind: 'prompt' }); setFolderDraftName('') }} title={t('favNewFolder')}>＋</button>
+                  </div>
+                  <FavoriteFolderBar
+                    folders={favFolders.filter(folder => folder.kind === 'prompt')}
+                    active={activePromptFolder}
+                    onSelect={id => setActivePromptFolder(id === activePromptFolder ? '' : id)}
+                    onDelete={id => void deleteFavoriteFolder(id)}
+                    deleteLabel={t('favDeleteFolder')}
+                  />
+                  {folderDraft?.kind === 'prompt' && (
+                    <div className="dsh-ig-fav-folder-draft">
+                      <input value={folderDraftName} placeholder={t('favFolderPlaceholder')} onChange={e => setFolderDraftName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void createFavFolder() }} />
+                      <button type="button" onClick={() => void createFavFolder()}>{t('favCreate')}</button>
+                      <button type="button" onClick={() => setFolderDraft(null)}>{t('favCancel')}</button>
+                    </div>
+                  )}
+                  {(() => {
+                    const list = favPrompts.filter(fav => activePromptFolder === '' || fav.folderId === activePromptFolder)
+                    if (list.length === 0) return <div className="dsh-ig-fav-empty"><PencilLine size={18} /><span>{t('favEmptyPrompts')}</span></div>
+                    return <div className="dsh-ig-fav-prompts">
+                      {list.map(fav => (
+                        <div key={fav.id} className="dsh-ig-fav-prompt">
+                          <button type="button" className="dsh-ig-fav-prompt-text" title={fav.text} onClick={() => openPromptEditor(fav)}>{fav.text}</button>
+                          <button type="button" className="dsh-ig-fav-del" title={t('remove')} onClick={() => void deleteFavoritePrompt(fav.id)}><X size={11} /></button>
+                        </div>
+                      ))}
+                    </div>
+                  })()}
                 </div>
-                <FavoriteFolderBar
-                  folders={favFolders.filter(folder => folder.kind === 'prompt')}
-                  active={activePromptFolder}
-                  onSelect={id => setActivePromptFolder(id === activePromptFolder ? '' : id)}
-                  onDelete={id => void deleteFavoriteFolder(id)}
-                  deleteLabel={t('favDeleteFolder')}
-                />
-                {folderDraft?.kind === 'prompt' && (
-                  <div className="dsh-ig-fav-folder-draft">
-                    <input value={folderDraftName} placeholder={t('favFolderPlaceholder')} onChange={e => setFolderDraftName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void createFavFolder() }} />
-                    <button type="button" onClick={() => void createFavFolder()}>{t('favCreate')}</button>
-                    <button type="button" onClick={() => setFolderDraft(null)}>{t('favCancel')}</button>
-                  </div>
-                )}
-                {(() => {
-                  const list = favPrompts.filter(fav => activePromptFolder === '' || fav.folderId === activePromptFolder)
-                  if (list.length === 0) return <div className="dsh-ig-fav-empty"><PencilLine size={18} /><span>{t('favEmptyPrompts')}</span></div>
-                  return <div className="dsh-ig-fav-prompts">
-                    {list.map(fav => (
-                      <div key={fav.id} className="dsh-ig-fav-prompt">
-                        <button type="button" className="dsh-ig-fav-prompt-text" title={fav.text} onClick={() => openPromptEditor(fav)}>{fav.text}</button>
-                        <button type="button" className="dsh-ig-fav-del" title={t('remove')} onClick={() => void deleteFavoritePrompt(fav.id)}><X size={11} /></button>
-                      </div>
-                    ))}
-                  </div>
-                })()}
-              </div>
-            )}
-          </aside>
+              )}
+            </aside>
+          </FloatingFocusManager>
         )}
 
         {(editingPrompt !== null || movingFav !== null) && (
@@ -1895,9 +1889,22 @@ export const StudioView: FC<{
         )}
 
         <main ref={canvasColumnRef} className="dsh-ig-canvas-column">
+          {canvasSurface === 'infinite' && showInfiniteCanvasHint && !canvasHintDismissed && (
+            <div className="dsh-ig-canvas-hint">
+              <Info size={14} />
+              <span>{t('infiniteCanvasHint')}</span>
+              <button type="button" onClick={dismissCanvasHint} title={t('close')} aria-label={t('close')}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
           <div ref={canvasToolbarRef} className={`dsh-ig-canvas-toolbar${canvasToolbarCompact ? ' is-compact' : ''}`}>
             <div className="dsh-ig-canvas-toolbar-left">
-              {sidebarCollapsed && (
+              {isInfinite ? (
+                <button type="button" {...recent.trigger} title={t('expandSidebar')} aria-label={t('recent')}>
+                  <PanelLeft size={15} /><span>{t('recent')}</span>
+                </button>
+              ) : sidebarCollapsed && (
                 <button
                   type="button"
                   onClick={() => { railToggledByUserRef.current = true; setSidebarCollapsed(false) }}
@@ -1907,16 +1914,15 @@ export const StudioView: FC<{
                   <span>{t('recent')}</span>
                 </button>
               )}
-              <div ref={statusWrapRef} className={`dsh-ig-status-badge-wrap${canvasSurface === 'infinite' ? ' is-click-only' : ''}${canvasSurface === 'infinite' && canvasProviderOpen ? ' is-open' : ''}`}>
+              <div className={`dsh-ig-status-badge-wrap${isInfinite ? ' is-click-only' : ''}${picker.open ? ' is-open' : ''}`}>
                 {canvasSurface === 'infinite' ? (
                   <>
                     <button
                       type="button"
                       className="dsh-ig-status-badge"
-                      aria-expanded={canvasProviderOpen}
-                      aria-haspopup="menu"
+                      {...picker.trigger}
+                      disabled={!config}
                       title={pickLocaleText(lang, { zh: '选择擦除 / 局部重绘模型', en: 'Choose erase / redraw model' })}
-                      onClick={() => setCanvasProviderOpen(open => !open)}
                     >
                       <span className={`dsh-ig-status-dot ${studioProfileConfigured(activeProfile, 'edit') ? 'is-ready' : 'is-muted'}`} />
                       <span className="dsh-ig-status-text">
@@ -1926,62 +1932,63 @@ export const StudioView: FC<{
                       </span>
                       <ChevronDown size={11} className="dsh-ig-status-arrow" />
                     </button>
-                    {config !== null && (() => {
+                    {picker.open && config !== null && (() => {
                       const editableProviders = config.providers.filter(p => studioProfileConfigured(p, 'edit'))
                       return (
-                        <div className="dsh-ig-status-popover is-canvas-picker" role="menu">
-                          <div className="dsh-ig-status-popover-title">
-                            <span>{pickLocaleText(lang, { zh: '擦除 / 重绘模型', en: 'Erase & Redraw Model' })}</span>
-                            {onOpenSettings !== undefined && (
-                              <button
-                                type="button"
-                                className="dsh-ig-status-config-link"
-                                onClick={() => {
-                                  setCanvasProviderOpen(false)
-                                  onOpenSettings()
-                                }}
-                              >
-                                {pickLocaleText(lang, { zh: '去配置模型', en: 'Configure' })}
-                              </button>
+                        <FloatingFocusManager context={picker.context} modal={false}>
+                          <div {...picker.panel} className="dsh-ig-status-popover is-canvas-picker" aria-label={pickLocaleText(lang, { zh: '擦除 / 重绘模型', en: 'Erase & Redraw Model' })}>
+                            <div className="dsh-ig-status-popover-title">
+                              <span>{pickLocaleText(lang, { zh: '擦除 / 重绘模型', en: 'Erase & Redraw Model' })}</span>
+                              {onOpenSettings !== undefined && (
+                                <button
+                                  type="button"
+                                  className="dsh-ig-status-config-link"
+                                  onClick={() => {
+                                    picker.setOpen(false)
+                                    onOpenSettings()
+                                  }}
+                                >
+                                  {pickLocaleText(lang, { zh: '去配置模型', en: 'Configure' })}
+                                </button>
+                              )}
+                            </div>
+                            {editableProviders.length === 0 ? (
+                              <div className="dsh-ig-status-empty">
+                                {pickLocaleText(lang, { zh: '暂无已配置的可编辑模型', en: 'No configured editing models' })}
+                              </div>
+                            ) : (
+                              <ul className="dsh-ig-status-list">
+                                {editableProviders.map(p => {
+                                  const key = studioTargetKey(p.provider, p.channel)
+                                  const isActive = activeProfile !== undefined && studioTargetKey(activeProfile.provider, activeProfile.channel) === key
+                                  const tagText = isActive
+                                    ? pickLocaleText(lang, { zh: '当前', en: 'Active' })
+                                    : isSubscriptionProvider(p.provider) ? t('subSignedIn') : t('configured')
+                                  return (
+                                    <li key={key} className="is-picker-item">
+                                      <button
+                                        type="button"
+                                        aria-pressed={isActive}
+                                        className={`dsh-ig-status-item-btn is-configured${isActive ? ' is-active' : ''}`}
+                                        onClick={() => {
+                                          applyProvider(p, providerParamsRef.current[key])
+                                          setProviderConfirmed(true)
+                                          picker.setOpen(false)
+                                        }}
+                                      >
+                                        <div className="dsh-ig-status-item-name">
+                                          <strong>{studioProfileLabel(p, lang)}</strong>
+                                          <small>{studioModelForMode(p, 'edit')}</small>
+                                        </div>
+                                        <span className="dsh-ig-status-item-tag">{tagText}</span>
+                                      </button>
+                                    </li>
+                                  )
+                                })}
+                              </ul>
                             )}
                           </div>
-                          {editableProviders.length === 0 ? (
-                            <div className="dsh-ig-status-empty">
-                              {pickLocaleText(lang, { zh: '暂无已配置的可编辑模型', en: 'No configured editing models' })}
-                            </div>
-                          ) : (
-                            <ul className="dsh-ig-status-list">
-                              {editableProviders.map(p => {
-                                const key = studioTargetKey(p.provider, p.channel)
-                                const isActive = activeProfile !== undefined && studioTargetKey(activeProfile.provider, activeProfile.channel) === key
-                                const tagText = isActive
-                                  ? pickLocaleText(lang, { zh: '当前', en: 'Active' })
-                                  : isSubscriptionProvider(p.provider) ? t('subSignedIn') : t('configured')
-                                return (
-                                  <li key={key} className="is-picker-item">
-                                    <button
-                                      type="button"
-                                      role="menuitemradio"
-                                      aria-checked={isActive}
-                                      className={`dsh-ig-status-item-btn is-configured${isActive ? ' is-active' : ''}`}
-                                      onClick={() => {
-                                        applyProvider(p, providerParamsRef.current[key])
-                                        setProviderConfirmed(true)
-                                        setCanvasProviderOpen(false)
-                                      }}
-                                    >
-                                      <div className="dsh-ig-status-item-name">
-                                        <strong>{studioProfileLabel(p, lang)}</strong>
-                                        <small>{studioModelForMode(p, 'edit')}</small>
-                                      </div>
-                                      <span className="dsh-ig-status-item-tag">{tagText}</span>
-                                    </button>
-                                  </li>
-                                )
-                              })}
-                            </ul>
-                          )}
-                        </div>
+                        </FloatingFocusManager>
                       )
                     })()}
                   </>
@@ -2027,8 +2034,6 @@ export const StudioView: FC<{
                 )}
               </div>
             </div>
-            {/* Canvas-surface toggle sits centered so the entry point to the
-             * infinite canvas reads at a glance in both surfaces. */}
             <div className="dsh-ig-canvas-toolbar-center">
               {/* Preview-only view controls sit centered now that Infinite Canvas is its own top-level tab. */}
               {canvasSurface === 'preview' && (<>
@@ -2046,7 +2051,7 @@ export const StudioView: FC<{
                     onClick={() => { autoLayoutStudioCanvases() }}
                     title={pickLocaleText(lang, { zh: '自动整理排版 (L)', en: 'Auto layout (L)' })}
                   >
-                    <LayoutGrid size={14} /><span>{pickLocaleText(lang, { zh: '整理排版', en: 'Auto layout' })}</span>
+                    <LayoutGrid size={14} /><span>{pickLocaleText(lang, { zh: '整理排版', en: 'Auto layout' })}</span><kbd className="ig-key" aria-hidden="true">L</kbd>
                   </button>
                   <button type="button" onClick={() => setShowClearCanvasModal(true)} title={t('clearCanvas')}>
                     <Trash2 size={14} /><span>{t('clearCanvas')}</span>
@@ -2074,15 +2079,6 @@ export const StudioView: FC<{
               )}
             </div>
           </div>
-          {canvasSurface === 'infinite' && showInfiniteCanvasHint && !canvasHintDismissed && (
-            <div className="dsh-ig-canvas-hint">
-              <Info size={14} />
-              <span>{t('infiniteCanvasHint')}</span>
-              <button type="button" onClick={dismissCanvasHint} title={t('close')} aria-label={t('close')}>
-                <X size={13} />
-              </button>
-            </div>
-          )}
           {canvasSurface === 'infinite' ? (
             <StudioCanvas
               lang={lang}
@@ -2458,107 +2454,29 @@ export const StudioView: FC<{
 
       {/* Unified Pure Centered Lightbox Modal (Aligned with Gallery) */}
       {lightboxOpen && selected !== null && (
-        <div className="dsh-ig-lightbox-backdrop" onClick={() => setLightboxOpen(false)}>
-          <div className="dsh-ig-lightbox-topbar">
-            <div className="dsh-ig-lightbox-meta">
-              <span className="dsh-ig-tag">{selected.provider}</span>
-              <span className="dsh-ig-tag dsh-ig-tag-model">{selected.model}</span>
-              {currentBatch && currentBatch.length > 1 && (
-                <span className="dsh-ig-tag">
-                  {currentBatch.findIndex(i => i.id === selected.id) + 1} / {currentBatch.length}
-                </span>
-              )}
-              {selected.attachment.width && selected.attachment.height ? (
-                <span className="dsh-ig-tag">{selected.attachment.width} × {selected.attachment.height}</span>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              className="dsh-ig-lightbox-close-btn"
-              title={t('close')}
-              onClick={() => setLightboxOpen(false)}
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          {currentBatch && currentBatch.length > 1 && (
+        <StudioViewer
+          lang={lang}
+          close={() => setLightboxOpen(false)}
+          prompt={selected.prompt}
+          provider={selected.provider}
+          model={selected.model}
+          size={
+            selected.attachment.width && selected.attachment.height
+              ? selected.attachment.width + ' × ' + selected.attachment.height
+              : ''
+          }
+          position={currentBatch ? currentBatch.findIndex((i) => i.id === selected.id) + 1 : 0}
+          total={currentBatch?.length ?? 0}
+          previous={currentBatch && currentBatch.length > 1 ? () => stepLightbox(-1) : undefined}
+          next={currentBatch && currentBatch.length > 1 ? () => stepLightbox(1) : undefined}
+          actions={
             <>
-              <button
-                type="button"
-                className="dsh-ig-lightbox-nav is-prev"
-                onClick={e => {
-                  e.stopPropagation()
-                  stepLightbox(-1)
-                }}
-                title="上一张"
-              >
-                <ChevronLeft size={24} />
-              </button>
-              <button
-                type="button"
-                className="dsh-ig-lightbox-nav is-next"
-                onClick={e => {
-                  e.stopPropagation()
-                  stepLightbox(1)
-                }}
-                title="下一张"
-              >
-                <ChevronRight size={24} />
-              </button>
-            </>
-          )}
-
-          <div className="dsh-ig-lightbox-img-wrap">
-            {image.url !== null ? (
-              <img
-                key={selected.id}
-                className="dsh-ig-lightbox-img"
-                src={image.url}
-                alt={selected.prompt}
-                onClick={e => e.stopPropagation()}
-              />
-            ) : (
-              <div className="dsh-ig-lightbox-loading">
-                <div className="dsh-ig-lightbox-spinner" />
-              </div>
-            )}
-          </div>
-
-          <div className="dsh-ig-lightbox-bottombar" onClick={e => e.stopPropagation()}>
-            <div className="dsh-ig-lightbox-prompt-text" title={selected.prompt}>
-              {selected.prompt}
-            </div>
-            <div className="dsh-ig-lightbox-actions">
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('copyPpt')}
-                onClick={async () => {
-                  await navigator.clipboard.writeText(selected.prompt)
-                  flash(t('copiedPrompt'))
-                }}
-              >
-                <FileText size={14} />
-                <span>{t('copyPpt')}</span>
-              </button>
-
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('copy')}
-                onClick={() => void copySelected()}
-              >
+              <button type="button" className="dsh-ig-lightbox-btn" title={t('copy')} onClick={() => void copySelected()}>
                 <Copy size={14} />
                 <span>{t('copy')}</span>
               </button>
 
-              <button
-                type="button"
-                className="dsh-ig-lightbox-btn"
-                title={t('download')}
-                onClick={downloadSelected}
-              >
+              <button type="button" className="dsh-ig-lightbox-btn" title={t('download')} onClick={downloadSelected}>
                 <Download size={14} />
                 <span>{t('download')}</span>
               </button>
@@ -2580,12 +2498,32 @@ export const StudioView: FC<{
                 title={selected.isFavorite ? t('favorited') : t('favorite')}
                 onClick={() => void toggleFavorite()}
               >
-                <Heart size={14} fill={selected.isFavorite ? '#ef4444' : 'none'} color={selected.isFavorite ? '#ef4444' : 'currentColor'} />
+                <Heart
+                  size={14}
+                  fill={selected.isFavorite ? '#ef4444' : 'none'}
+                  color={selected.isFavorite ? '#ef4444' : 'currentColor'}
+                />
                 <span>{selected.isFavorite ? t('favorited') : t('favorite')}</span>
               </button>
-            </div>
+            </>
+          }
+        >
+          <div className="dsh-ig-lightbox-img-wrap">
+            {image.url !== null ? (
+              <img
+                key={selected.id}
+                className="dsh-ig-lightbox-img"
+                src={image.url}
+                alt={selected.prompt}
+                onClick={(e) => e.stopPropagation()}
+              />
+            ) : (
+              <div className="dsh-ig-lightbox-loading">
+                <div className="dsh-ig-lightbox-spinner" />
+              </div>
+            )}
           </div>
-        </div>
+        </StudioViewer>
       )}
 
       {showClearCanvasModal && (
@@ -2640,7 +2578,7 @@ export const StudioView: FC<{
       )}
 
       {/* Unified Floating Toast */}
-      {notice !== null && <div className={`dsh-ig-workbench-toast${canvasSurface === 'infinite' ? ' is-canvas' : ''}`}>{notice}</div>}
+      <StudioToast message={notice}/>
     </section>
   )
 }

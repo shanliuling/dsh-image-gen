@@ -423,7 +423,16 @@ describe('DSH client compatibility', () => {
 
     const main = harness.slotRegistrations.find(({ options }) => options.name === 'main' && options.key === 'image-gen')
     expect(main).toBeDefined()
-    expect((main?.options.inject as () => unknown)()).toMatchObject({ inSidebar: false, defaultTab: 'gallery' })
+    const selectPanel = vi.fn()
+    harness.ctx.provide('layout', { selectPanel })
+    const standalone = (main?.options.inject as () => { onOpenFullConversation(): void })()
+    expect(standalone).toMatchObject({ inSidebar: false, defaultTab: 'gallery' })
+    standalone.onOpenFullConversation()
+    expect(selectPanel).toHaveBeenCalledWith(null)
+
+    harness.registrations.get('conversation.view')?.()
+    const nested = harness.slotRegistrations.find(({ options }) => options.name === 'conversation.view' && options.id === 'gallery')
+    expect((nested?.options.inject as () => unknown)()).not.toHaveProperty('onOpenFullConversation')
 
     const panel = harness.slotRegistrations.find(({ options }) => options.name === 'sidebar.panellist' && options.id === 'image-gen')
     expect(panel?.options).toMatchObject({ order: 15 })
@@ -439,7 +448,10 @@ describe('DSH client compatibility', () => {
     const shortcut = () => harness.slotInjections.filter(injection => injection.name === 'conversation.input.right')
       .flatMap(injection => { injection.factory(); return harness.slotRegistrations.filter(({ options }) => options.id === 'image-studio') })
     expect(shortcut()).toHaveLength(0)
-    expect(harness.slotInjections.some(injection => injection.name === 'conversation.input.left')).toBe(false)
+    const left = harness.slotInjections.find(injection => injection.name === 'conversation.input.left')
+    left?.factory()
+    expect(harness.slotRegistrations.filter(({ options }) => options.name === 'conversation.input.left')
+      .map(({ options }) => options.id)).toEqual(['dsh-image-gen.create'])
 
     harness.ctx.provide('sidebarRight', { openTab: vi.fn(), close: vi.fn(), active: vi.fn() })
     await vi.waitFor(() => expect(shortcut().length).toBeGreaterThan(0))

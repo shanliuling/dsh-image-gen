@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type FC } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { Heart, ImagePlus, Layers, Library, Upload, X } from 'lucide-react'
 import { thumbUrlFor } from '../../shared.js'
+import { ImageChoice } from '../image-choice.js'
 import { getGalleryItems, type GalleryItem } from '../gallery-store.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import type { CanvasImageNode } from './canvas-types.js'
@@ -142,18 +143,18 @@ export const CanvasImagePicker: FC<CanvasImagePickerProps> = ({
             ) : (
               <div className="dsh-ig-rf-picker-grid">
                 {visibleGallery.map(item => (
-                  <button
-                    key={item.id}
-                    type="button"
+                  <ImageChoice
+                    key={item.id + item.attachment.attachmentId}
+                    attachment={item.attachment} width={160} zh={lang === 'zh'}
                     className="dsh-ig-rf-picker-tile"
                     title={item.prompt}
-                    onClick={() => onPickAttachment(item.attachment)}
+                    choose={() => onPickAttachment(item.attachment)}
+                    upload={() => fileInputRef.current?.click()}
                   >
-                    <img src={thumbUrlFor(item.attachment, 160)} alt={item.prompt} loading="lazy" />
                     {item.isFavorite && (
                       <span className="dsh-ig-rf-picker-tile-fav"><Heart size={10} fill="currentColor" /></span>
                     )}
-                  </button>
+                  </ImageChoice>
                 ))}
               </div>
             )

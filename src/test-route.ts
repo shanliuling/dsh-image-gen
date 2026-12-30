@@ -130,7 +130,12 @@ export function filterOpenAIImageModelIds(ids: readonly string[]): string[] {
 
 /** Broad filter for relays: common image-model id fragments across vendors. */
 export function filterRelayImageModelIds(ids: readonly string[]): string[] {
-  return ids.filter(id => /(^|[-_.])(image|imagen|flux|seedream|seededit|sd|sdxl|sd3|cogview|janus|wan|kolors|hunyuan-image)/i.test(id) || /^(dall-e|gpt-image)/i.test(id))
+  return ids.filter(id => {
+    // Match the model name, not the relay namespace. Keep the full ID for requests.
+    const name = id.slice(id.lastIndexOf('/') + 1)
+    return /(^|[-_.])(image|imagen|flux|seedream|seededit|sd|sdxl|sd3|cogview|janus|wan|kolors|hunyuan-image)/i.test(name)
+      || /^(dall-e|gpt-image|nano-banana(?:$|[-_.]))/i.test(name)
+  })
 }
 
 /** Ark catalog filter: the Seedream (generation) and SeedEdit (editing) families. */

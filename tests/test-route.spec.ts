@@ -595,6 +595,14 @@ describe('openai model pull', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://relay.example.com/v1/models')
   })
 
+  it('recognizes image families after a relay namespace and keeps the exact model IDs', async () => {
+    const models = ['opendesign/nano-banana-3', 'opendesign/seedream-5.0', 'opendesign/seedream-5.5', 'nano-banana-3', 'vendor/dall-e-3']
+    const otherModels = ['opendesign/chat', 'image-hub/text', 'vendor/nano-bananagram']
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: [...models, ...otherModels].map(id => ({ id })) })))
+    await expect(fetchOpenAIImageModels('openai-compat', { openaiCompatBaseURL: 'http://relay.example:3425' }, 'sk-relay'))
+      .resolves.toEqual({ ok: true, models, otherModels })
+  })
+
   it('lists custom relay model ids for explicit selection even when their names do not mention images', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       data: [{ id: 'vision-prod-2026' }, { id: 'text-prod-2026' }],

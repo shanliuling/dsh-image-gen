@@ -9,13 +9,19 @@ import { BUNDLED_INSPIRATION_CATALOG, findInspirationCase, parseInspirationSnaps
 import { createInspirationRoute, drainCacheWrites, type InspirationRouteDeps } from '../src/inspiration-route.js'
 import { CHARACTER_REFERENCE_CATALOG } from '../src/character-reference.js'
 import { InspirationView, resolveActiveCatalog } from '../src/client/inspiration-view.js'
+import { emptyHome } from '../src/client/creation-draft.js'
 
 // Keep state between renders and run effects only when their dependencies change.
 const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as unknown[], effects: [] as Array<() => void> }))
+vi.mock('motion/react', async importOriginal => ({
+  ...await importOriginal<typeof import('motion/react')>(),
+  useReducedMotion: () => true,
+}))
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useMemo: (fn: () => unknown) => fn(),
   useRef: (current: unknown) => ({ current }),
+  useLayoutEffect: () => {},
   useState(initial: unknown) {
     const i = hooks.cursor++
     if (!(i in hooks.slots)) hooks.slots[i] = typeof initial === 'function' ? initial() : initial
@@ -42,7 +48,10 @@ it('jumps directly to a distant category and back without scrolling past interme
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => fn(0))
   function render() {
     hooks.cursor = 0
-    const view = InspirationView({ onUsePrompt: vi.fn() })
+    const view = InspirationView({ onUsePrompt: vi.fn(), home: {
+      draft: emptyHome(), setDraft: vi.fn(), items: [], session: undefined, title: '',
+      workspace: undefined, disabled: false, createDraft: vi.fn(), toChat: vi.fn(),
+    } })
     headings = elements(view, 'h3').map(({ props }) => ({
       id: props.id,
       category: props['data-category'],
@@ -60,6 +69,7 @@ it('jumps directly to a distant category and back without scrolling past interme
   try {
     render()
     await new Promise<void>(resolve => setImmediate(resolve))
+    elements(render(), 'button').find(button => button.props.className === 'ig-idea-filter')!.props.onClick()
     elements(render(), 'button').find(button => button.key === target)!.props.onClick()
     render() // Expand the list beyond the initial 60 cards.
     expect(getElementById).not.toHaveBeenCalled()
