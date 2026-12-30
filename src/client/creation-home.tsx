@@ -256,16 +256,24 @@ export function Creation({
     [q, setQ] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  const selection = useRef(0)
+  // Only the operation that started in this draft and session owns its UI state.
+  const operation = useRef(0)
+  const [proof, setProof] = useState('')
+  const begin = () => {
+    const ticket = ++operation.current
+    setBusy(true)
+    setError('')
+    return () => ticket === operation.current
+  }
   useLayoutEffect(() => {
     setBusy(false)
     setError('')
-    return () => { selection.current++ }
+    setProof('')
+    return () => { operation.current++ }
   }, [home.workspace, session, d.identity])
   // The opener loses focus while disabled during async preview rendering.
   const libraryFocus = useRef<HTMLElement | null>(null)
   const proofButton = useRef<HTMLButtonElement>(null)
-  const [proof, setProof] = useState('')
   useEffect(
     () => () => {
       if (proof) URL.revokeObjectURL(proof)
@@ -311,43 +319,42 @@ export function Creation({
     box.current?.focus()
   }
   const pick = async (item: GalleryItem) => {
-    const ticket = ++selection.current
-    setBusy(true)
+    const current = begin()
     try {
       const b = await fetchAttachmentBlob(item.attachment)
-      if (ticket !== selection.current) return
+      if (!current()) return
       add([new File([b], item.attachment.name || '素材库图片.png', { type: b.type })])
     } catch {
-      if (ticket === selection.current) setError('无法读取这张图片，请重新选择。')
+      if (current()) setError('无法读取这张图片，请重新选择。')
     } finally {
-      if (ticket === selection.current) setBusy(false)
+      if (current()) setBusy(false)
     }
   }
   const viewProof = async () => {
     if (!d.text.trim() && !d.style && !d.files.length) return setError('先写下想法，或添加一张参考图。')
-    setBusy(true)
-    setError('')
+    const current = begin()
     try {
       const file = await previewImage({ ...d, ir: video ? d.vr : d.ir })
-      setProof(URL.createObjectURL(file))
+      if (current()) setProof(URL.createObjectURL(file))
     } catch {
-      setError('图片暂时无法预览，请更换素材。')
+      if (current()) setError('图片暂时无法预览，请更换素材。')
     } finally {
-      setBusy(false)
+      if (current()) setBusy(false)
     }
   }
 
   const run = async () => {
     if (busy) return
-    setBusy(true)
-    setError('')
+    const current = begin()
     setPanel('')
     try {
-      await stageCreation(video ? { ...d, seconds: Number(timing.seconds) } : d, intent, home, upload)
+      await stageCreation(video ? { ...d, seconds: Number(timing.seconds) } : d, intent, {
+        ...home, createDraft: job => { if (current()) home.createDraft(job) },
+      }, upload)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '未能交接，原稿已保留。')
+      if (current()) setError(e instanceof Error ? e.message : '未能交接，原稿已保留。')
     } finally {
-      setBusy(false)
+      if (current()) setBusy(false)
     }
   }
   const list = items.filter((x) =>
