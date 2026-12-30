@@ -184,6 +184,9 @@ export const CanvasQuickAddMenu: FC<CanvasQuickAddMenuProps> = ({
         style={{ ...floatingStyles, visibility: isPositioned ? 'visible' : 'hidden' }}
         {...getFloatingProps({
           'aria-label': title,
+          onContextMenu(event) {
+            event.preventDefault()
+          },
           onKeyDown(event) {
             if (sourceNode || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
             const key = event.key.toLowerCase()

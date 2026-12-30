@@ -4,7 +4,7 @@
  * renders right before the model select, so the icon sits beside it.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Image as ImageIcon } from 'lucide-react'
+import { PanelRight } from 'lucide-react'
 import type { LocaleService } from './gallery-view.js'
 import { uiLanguage, type UiLanguage } from './locale-language.js'
 
@@ -34,9 +34,11 @@ export interface StudioShortcutProps {
   sidebarRight: SidebarRightFace
   /** Studio tab identity: `kind` is what `openTab` takes, `id` prefixes its tab ids. */
   studioTab: { id: string; kind: string }
-  sessionId?: string
+  sessionId?: string | undefined
   /** Plugin settings; the shortcut shares the provider pill's `showProviderPill` toggle. */
   scope?: ShortcutVisibilityScope | undefined
+  /** Render inside the unified composer capsule Dock instead of standalone. */
+  embedded?: boolean | undefined
 }
 
 export interface ShortcutVisibilityScope {
@@ -56,10 +58,10 @@ function useShortcutVisible(scope: ShortcutVisibilityScope | undefined): boolean
 }
 
 const SHORTCUT_TEXT: Record<UiLanguage, { readonly open: string; readonly close: string }> = {
-  zh: { open: '打开图像工作台', close: '关闭图像工作台' },
-  en: { open: 'Open Image Studio', close: 'Close Image Studio' },
-  fr: { open: 'Ouvrir le studio d’images', close: 'Fermer le studio d’images' },
-  ru: { open: 'Открыть студию изображений', close: 'Закрыть студию изображений' },
+  zh: { open: '打开视觉创作', close: '关闭视觉创作' },
+  en: { open: 'Open Visual Studio', close: 'Close Visual Studio' },
+  fr: { open: 'Ouvrir le studio visuel', close: 'Fermer le studio visuel' },
+  ru: { open: 'Открыть визуальную студию', close: 'Закрыть визуальную студию' },
 }
 
 export type ShortcutLang = UiLanguage
@@ -114,12 +116,12 @@ export function toggleStudio(props: StudioShortcutProps): 'opened' | 'closed' {
 }
 
 export function StudioShortcutButton(props: StudioShortcutProps) {
-  const { sidebarRight, sessionId } = props
+  const { sidebarRight, sessionId, embedded } = props
   const lang = useShortcutLang(props.locale)
-  const visible = useShortcutVisible(props.scope)
+  const scopeVisible = useShortcutVisible(props.scope)
+  const visible = embedded === true || scopeVisible
   const [pressed, setPressed] = useState(false)
   const [tabsActive, setTabsActive] = useState(false)
-  const [hover, setHover] = useState(false)
   const prevTabsActive = useRef(false)
   useEffect(() => {
     const source = sidebarRight.openTabs
@@ -140,34 +142,15 @@ export function StudioShortcutButton(props: StudioShortcutProps) {
   return (
     <button
       type="button"
-      className="dsh-image-quick-button"
+      className={embedded ? 'dsh-ig-dock-seg dsh-ig-dock-studio dsh-image-quick-button' : 'dsh-ig-dock-seg dsh-ig-dock-studio dsh-ig-dock-studio-standalone dsh-image-quick-button'}
+      data-studio-open={active ? 'true' : 'false'}
       aria-label={title}
       aria-pressed={active}
       title={title}
-      style={{
-        appearance: 'none',
-        WebkitAppearance: 'none',
-        flex: 'none',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        width: 24,
-        height: 24,
-        padding: 0,
-        border: 'none',
-        borderRadius: 'var(--dsw-radius-sm)',
-        background: active ? 'rgba(74, 125, 255, 0.10)' : (hover ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent'),
-        color: active ? '#4A7DFF' : 'var(--dsw-alias-label-secondary)',
-        cursor: 'pointer',
-        outline: 'none',
-        boxShadow: active ? '0 0 0 1px #4A7DFF' : 'none',
-      }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
       onMouseDown={event => event.preventDefault()}
       onClick={() => { setPressed(toggleStudio(props) === 'opened') }}
     >
-      <ImageIcon size={15} strokeWidth={1.8} aria-hidden="true" />
+      <PanelRight size={14} strokeWidth={1.9} aria-hidden="true" />
     </button>
   )
 }

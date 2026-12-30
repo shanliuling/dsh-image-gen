@@ -9,6 +9,45 @@ export const CANVAS_CREATE_CSS = `
 .ig-create-tools>button:disabled{opacity:.45;cursor:default}
 .ig-create-tools>button em{background:var(--igx-ink);color:var(--igx-invert);font:600 10px/16px var(--igx-ui);min-width:16px;border-radius:8px}
 .ig-create-tools .dsh-ig-rf-composer-new{margin-left:5px}
+.dsh-ig-rf-fav-popover{
+  z-index:55;display:flex;flex-direction:column;width:min(308px,calc(100vw - 24px));
+  max-height:min(300px,var(--ig-room-h,300px));padding:8px;box-sizing:border-box;
+  border:1px solid var(--ig-rule);border-radius:14px;background:var(--ig-surface);color:var(--ig-ink);
+  box-shadow:var(--igx-shadow,0 12px 32px rgba(15,23,42,.18));font:400 12.5px/1.45 var(--igx-ui);
+  animation:dshIgPanelEnter .15s var(--ig-ease)
+}
+.dsh-ig-rf-fav-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 6px}
+.dsh-ig-rf-fav-head strong{font-size:12px;font-weight:600;color:var(--ig-muted)}
+.dsh-ig-rf-fav-popover button.dsh-ig-rf-fav-save-action{
+  display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border:0;border-radius:999px;
+  background:var(--igx-ink);color:var(--igx-invert);font:550 11.5px/1 var(--igx-ui);cursor:pointer;
+  transition:opacity 140ms ease
+}
+.dsh-ig-rf-fav-popover button.dsh-ig-rf-fav-save-action:enabled{color:var(--igx-invert)}
+.dsh-ig-rf-fav-popover button.dsh-ig-rf-fav-save-action:hover{opacity:.86}
+.dsh-ig-rf-fav-folders{display:flex;gap:4px;overflow-x:auto;padding:0 2px 6px;scrollbar-width:none}
+.dsh-ig-rf-fav-folders::-webkit-scrollbar{display:none}
+.dsh-ig-rf-fav-popover .dsh-ig-rf-fav-folders button{
+  flex:none;height:22px;padding:0 8px;border:1px solid var(--ig-rule);border-radius:999px;background:transparent;
+  color:var(--ig-muted);font:500 11px/1 var(--igx-ui);cursor:pointer
+}
+.dsh-ig-rf-fav-popover .dsh-ig-rf-fav-folders button[aria-pressed=true]:enabled{background:var(--igx-ink);border-color:var(--igx-ink);color:var(--igx-invert)}
+.dsh-ig-rf-fav-list{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.dsh-ig-rf-fav-empty{padding:14px 8px;text-align:center;font-size:12px;color:var(--ig-muted);line-height:1.5}
+.dsh-ig-rf-fav-item{display:flex;align-items:center;gap:4px;border-radius:8px;margin-bottom:2px;transition:background-color 140ms ease}
+.dsh-ig-rf-fav-item:hover{background:var(--dsh-ig-hover)}
+.dsh-ig-rf-fav-pick{
+  flex:1;min-width:0;padding:6px 8px;border:0;background:transparent;color:var(--ig-ink);text-align:left;
+  font:inherit;cursor:pointer;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
+}
+.dsh-ig-rf-fav-pick:disabled{opacity:.48;cursor:not-allowed}
+.dsh-ig-rf-fav-del{
+  flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-right:3px;
+  border:0;border-radius:6px;background:transparent;color:var(--ig-muted);opacity:0;cursor:pointer;
+  transition:opacity 140ms ease,background-color 140ms ease,color 140ms ease
+}
+.dsh-ig-rf-fav-item:hover .dsh-ig-rf-fav-del,.dsh-ig-rf-fav-del:focus-visible{opacity:1}
+.dsh-ig-rf-fav-del:hover{background:color-mix(in srgb,var(--igx-danger,#ef4444) 12%,transparent);color:var(--igx-danger,#ef4444)}
 .ig-create-thumbs{overflow-x:auto;padding:2px;gap:8px}
 .ig-create-thumbs>span{position:relative;display:flex}
 .ig-create-thumbs img,.ig-create-summary img,.ig-create-slot img{width:46px;height:46px;object-fit:cover;border:1px solid var(--ig-rule);border-radius:9px}
@@ -102,7 +141,7 @@ export const CANVAS_CREATE_CSS = `
 .ig-create-thumb img{width:44px;height:44px;object-fit:cover;border-radius:9px}
 .ig-create-actions{flex-wrap:wrap;margin-top:8px}
 .ig-create-tasks .ig-create-actions button:not(.ig-board button){padding:4px 8px}
-@container ig-canvas (max-width:620px) {
+@container ig-canvas (max-width:680px) {
   .ig-create-tools>button:not(.dsh-ig-rf-composer-new)>span{display:none}
   .dsh-ig-rf-composer-head .ig-create-tools>button{padding:0 6px}
 }

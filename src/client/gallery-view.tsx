@@ -22,7 +22,6 @@ import {
   Image as ImageIcon,
   Video,
   Clapperboard,
-  SlidersHorizontal,
   Heart,
   Search,
   Copy,
@@ -85,6 +84,23 @@ import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPrevie
 import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.js'
 
 const GALLERY_RENDER_BATCH = 120
+const ASSISTANT_OPEN_KEY = 'dsh-ig-assistant-open'
+/** Below this width the embedded AI assistant covers the canvas, so never auto-open it. */
+const ASSISTANT_MIN_AUTO_OPEN_WIDTH = 790
+
+function readStoredAssistantOpen(): boolean {
+  try {
+    return localStorage.getItem(ASSISTANT_OPEN_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeStoredAssistantOpen(open: boolean): void {
+  try {
+    localStorage.setItem(ASSISTANT_OPEN_KEY, String(open))
+  } catch { /* optional */ }
+}
 /** Host-provided locale service; `active` may be missing before the locale loads. */
 export interface LocaleService {
   getSnapshot(): { active?: string }
@@ -97,7 +113,9 @@ export type SortKey = 'newest' | 'oldest'
 export function storedGalleryTab(key: string, fallback: TabKey): TabKey {
   try {
     const value = localStorage.getItem(key)
-    if (value === 'gallery' || value === 'studio' || value === 'canvas' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
+    // Legacy Image Workbench tab retired in favor of Infinite Canvas.
+    if (value === 'studio') return 'canvas'
+    if (value === 'gallery' || value === 'canvas' || value === 'inspiration' || value === 'favorites' || value === 'video-studio') return value
   } catch { /* optional */ }
   return fallback
 }
@@ -148,13 +166,22 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const tabStorageKey = inSidebar ? 'dsh-ig-active-tab-sidebar-v2' : 'dsh-ig-active-tab-main'
   const [activeTab, setActiveTab] = useState<TabKey>(() => storedGalleryTab(tabStorageKey, defaultTab ?? 'gallery'))
   const [assistantOpen, setAssistantOpen] = useState(false)
+  const assistantAutoRestoredRef = useRef(false)
   const panelId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const assistant = activeTab === 'canvas' && !inSidebar && props.onOpenFullConversation && props.renderFactorySlot
     ? { renderFactorySlot: props.renderFactorySlot, onOpenFull: props.onOpenFullConversation }
     : undefined
+  const toggleAssistant = () => {
+    setAssistantOpen(open => {
+      const next = !open
+      writeStoredAssistantOpen(next)
+      return next
+    })
+  }
   const closeAssistant = () => {
     setAssistantOpen(false)
+    writeStoredAssistantOpen(false)
     toggleRef.current?.focus({ preventScroll: true })
   }
   const [mediaFilters, setMediaFilters] = useState<Partial<Record<TabKey, MediaFilter>>>({})
@@ -233,40 +260,61 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     () => undefined,
   )
   const currentSessionId = sessionId || selectedSession || liveSessions?.current
+  const [manualWorkspaceId, setManualWorkspaceId] = useState<string | null>(null)
+  useEffect(() => {
+    setManualWorkspaceId(null)
+  }, [currentSessionId])
+
+  const allWorkspaces = useMemo<Array<{
+    workspaceId?: string
+    path?: string
+    title?: string
+    sessionIds?: readonly string[]
+  }>>(() => (
+    Array.isArray(liveWorkspaces) && liveWorkspaces.length > 0
+      ? liveWorkspaces
+      : serverWorkspaces
+  ), [liveWorkspaces, serverWorkspaces])
 
   const activeWorkspace = useMemo(() => {
-    const allWs: Array<{
-      workspaceId?: string
-      path?: string
-      title?: string
-      sessionIds?: readonly string[]
-    }> =
-      Array.isArray(liveWorkspaces) && liveWorkspaces.length > 0
-        ? liveWorkspaces
-        : serverWorkspaces
-
-    if (allWs.length > 0) {
+    if (allWorkspaces.length > 0) {
+      if (!inSidebar && manualWorkspaceId !== null) {
+        const picked = allWorkspaces.find(ws => ws.workspaceId === manualWorkspaceId)
+        if (picked) return picked
+      }
       if (currentSessionId) {
-        const matched = allWs.find(
+        const matched = allWorkspaces.find(
           (ws) => Array.isArray(ws.sessionIds) && ws.sessionIds.includes(currentSessionId),
         )
         if (matched) return matched
       }
       if (serverActiveRoot) {
         const normActive = serverActiveRoot.replace(/\\/g, '/').toLowerCase()
-        const matched = allWs.find(
+        const matched = allWorkspaces.find(
           (ws) => ws.path && ws.path.replace(/\\/g, '/').toLowerCase() === normActive,
         )
         if (matched) return matched
       }
-      return allWs[0]
+      return allWorkspaces[0]
     }
     if (serverActiveRoot) {
       return { workspaceId: 'default', path: serverActiveRoot, title: 'Workspace', sessionIds: [] }
     }
     return null
-  }, [liveWorkspaces, serverWorkspaces, currentSessionId, serverActiveRoot])
+  }, [allWorkspaces, inSidebar, manualWorkspaceId, currentSessionId, serverActiveRoot])
   const chatSession = assistantSession(sessionId || selectedSession, activeWorkspace)
+
+  // Restore the user's last AI Assistant open preference once a session is confirmed,
+  // skipping narrow viewports where the drawer would cover the entire canvas.
+  useEffect(() => {
+    if (!assistant || chatSession === undefined || assistantAutoRestoredRef.current) return
+    assistantAutoRestoredRef.current = true
+    if (!readStoredAssistantOpen()) return
+    const width = bodyRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0)
+    if (width > ASSISTANT_MIN_AUTO_OPEN_WIDTH) {
+      setAssistantOpen(true)
+    }
+  }, [assistant, chatSession])
 
   // A guessed folder is not a safe video destination when no session is selected.
   const videoWorkspace = useMemo(() => {
@@ -429,14 +477,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
   const useInspirationPrompt = useCallback((prompt: string) => {
     setStudioDraft(prompt)
-    setActiveTab('studio')
-  }, [])
-
-  const useInspirationReference = useCallback((file: File, prompt: string) => {
-    setStudioDraft(prompt)
-    setStudioReference(file)
-    setStudioReferences(undefined)
-    setActiveTab('studio')
+    setActiveTab('canvas')
   }, [])
 
   const sendInspirationToCanvas = useCallback((item: { id: string; title: string; prompt: string; file?: File | undefined; asStyleCard?: boolean | undefined }) => {
@@ -485,7 +526,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     setStudioDraft(prompt.trim() || buildCharacterReferencePrompt(selection))
     setStudioReference(undefined)
     setStudioReferences(files)
-    setActiveTab('studio')
+    setActiveTab('canvas')
   }, [loadCharacterRecipeFiles])
 
   const useCharacterRecipeInSession = useCallback(async (selection: CharacterRecipeSelection, prompt: string) => {
@@ -1447,13 +1488,12 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     <div className={`dsh-ig-gallery-page${activeTab === 'canvas' ? ' is-canvas' : ''}${inSidebar ? ' dsh-ig-page-in-sidebar' : ''}`} data-room={activeTab} data-surface={inSidebar?"rail":props.onOpenFullConversation?"main":"conversation"} data-scale={density[activeTab]?"small":"large"} data-conversation-composer-overlay={inSidebar ? undefined : ''}>
       <div className={assistant ? 'ig-assistant-bar' : 'ig-tabs-only'}>
         <StudioNav
-          active={activeTab}
+          active={activeTab === 'studio' ? 'canvas' : activeTab}
           select={setActiveTab}
           lang={lang}
           label={lang === 'zh' ? '视觉创作' : 'Studio'}
           tabs={[
             ['gallery', t('tabGallery'), Library],
-            ['studio', t('tabStudio'), SlidersHorizontal],
             ['canvas', t('tabCanvas'), Frame],
             [
               'video-studio',
@@ -1469,7 +1509,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           lang={lang}
           panelId={panelId}
           open={assistantOpen}
-          onToggle={() => setAssistantOpen(open => !open)}
+          onToggle={toggleAssistant}
         />}
       </div>
 
@@ -1840,14 +1880,13 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
           <InspirationView key={JSON.stringify([owner, inSidebar])} workspace={owner ?? ''} sidebar={!!inSidebar} home={home}
             locale={locale}
             onUsePrompt={useInspirationPrompt}
-            onUseReference={useInspirationReference}
             onSendToCanvas={sendInspirationToCanvas}
             characterRecipe={characterRecipe}
             onCharacterRecipeChange={setCharacterRecipe}
             onUseCharacterRecipe={useCharacterRecipe}
             onUseCharacterRecipeToSession={useCharacterRecipeInSession}
           />
-        ) : activeTab === 'canvas' ? (
+        ) : (
           <CanvasArt.Provider value={items.filter(item=>isItemInWorkspace(item,activeWorkspace)).slice(0,3)}><CanvasDraftContext.Provider value={canvasDraft?.owner===owner?canvasDraft:null}><div className="ig-canvas-split">
             <div className="ig-canvas-stage" tabIndex={assistant && assistantOpen ? -1 : undefined}>
               <StudioView
@@ -1856,6 +1895,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 locale={locale}
                 credentialEvents={credentialEvents}
                 workspace={activeWorkspace}
+                workspaces={allWorkspaces}
+                onSelectWorkspace={!inSidebar ? (wsId: string) => setManualWorkspaceId(wsId) : undefined}
                 initialPrompt={studioDraft}
                 initialReference={studioReference}
                 initialReferences={studioReferences}
@@ -1880,7 +1921,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 }}
                 onSendToStudioEdit={file => {
                   setStudioReference(file)
-                  setActiveTab('studio')
+                  setActiveTab('canvas')
                 }}
               />
             </div>
@@ -1895,24 +1936,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               onClose={closeAssistant}
             /></StudioDraft.Provider>}
           </div></CanvasDraftContext.Provider></CanvasArt.Provider>
-        ) : (
-          <StudioView
-            key="studio"
-            sessionKey={`${inSidebar ? 'sidebar' : 'main'}:studio`}
-            locale={locale}
-            credentialEvents={credentialEvents}
-            workspace={activeWorkspace}
-            initialPrompt={studioDraft}
-            initialReference={studioReference}
-            initialReferences={studioReferences}
-            initialCanvasSurface="preview"
-            showInfiniteCanvasHint={false}
-            onInitialPromptApplied={clearStudioDraft}
-            onInitialReferenceApplied={clearStudioReference}
-            onInitialReferencesApplied={() => setStudioReferences(undefined)}
-            onOpenInspiration={() => setActiveTab('inspiration')}
-            onOpenSettings={onOpenSettings}
-          />
         )}
       </div>
 

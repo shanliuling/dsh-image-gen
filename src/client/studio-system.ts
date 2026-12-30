@@ -80,6 +80,7 @@ body .dsh-ig-gallery-page .sa-shelf .dsh-ig-studio-search-input:focus{border-col
  outline:2px solid var(--igx-blue);outline-offset:2px
 }
 :is(.dsh-ig-card,.dsh-ig-custom-card,.dsh-ig-workbench,.ig-plan-card,.dsh-ig-container,.dsh-ig-regenerate-dialog,.dsh-ig-gallery-page) :is(button,select,input,textarea){accent-color:var(--igx-ink);font-family:var(--igx-ui)}
+body :is(.dsh-ig-gallery-page,.dsh-ig-card,.dsh-ig-custom-card,.dsh-ig-workbench,.ig-plan-card,.dsh-ig-fav-dialog,.dsh-ig-regenerate-dialog,.ig-create-dialog) select option{background-color:var(--igx-panel);color:var(--igx-fg)}
 body :is(.dsh-ig-workbench,.ig-vs,.ig-plan-card,.dsh-ig-card,.dsh-ig-custom-card,.dsh-ig-fav-dialog,.dsh-ig-gallery-page){
  --ig-blue:var(--igx-fg);--ig-blue-line:color-mix(in srgb,var(--igx-fg) 34%,transparent);--ig-blue-soft:var(--igx-hover);--ig-fg-3:var(--igx-dim);--ig-line:var(--igx-line);--ig-soft:var(--igx-hover);--ig-fg:var(--igx-fg);--ig-fg-2:var(--igx-dim);--ig-muted:var(--igx-dim);
  --ig-bg:var(--igx-stage);--ig-bg-panel:var(--igx-panel);--ig-bg-thumb:var(--igx-stage);color:var(--igx-fg)
@@ -163,6 +164,7 @@ body .dsh-ig-rf-canvas :is(.dsh-ig-rf-node-meta,.dsh-ig-rf-node-title){color:var
 body .dsh-ig-rf-canvas .dsh-ig-rf-node-spec{color:var(--igx-dim)}
 body .dsh-ig-gallery-page .dsh-ig-rf-canvas .dsh-ig-rf-capsule{background:var(--igx-panel);border-color:var(--igx-line);box-shadow:var(--igx-shadow)}
 body .dsh-ig-gallery-page .dsh-ig-rf-canvas .dsh-ig-rf-capsule:focus-within{border-color:var(--igx-blue);box-shadow:0 0 0 3px var(--igx-tint),var(--igx-shadow)}
+body .dsh-ig-gallery-page .dsh-ig-rf-canvas .dsh-ig-rf-capsule :is(.dsh-ig-rf-capsule-textarea,.dsh-ig-rf-capsule-title-input):focus-visible{outline:none}
 body .dsh-ig-card,body .dsh-ig-custom-card,body .ig-plan-card{background:var(--igx-bg);color:var(--igx-fg);border-color:var(--igx-line);border-radius:var(--igx-r)}
 body .dsh-ig-card :is(.dsh-ig-section,.dsh-ig-provider-row,.dsh-ig-provider-group,.dsh-ig-settings-summary,.dsh-ig-compat-channel-row,.dsh-ig-workflow-row,.dsh-ig-provider-body),body .dsh-ig-custom-card :is(.dsh-ig-custom-card-preview,.dsh-ig-custom-card-details){
  background:var(--igx-panel);border-color:var(--igx-line);border-radius:var(--igx-r)

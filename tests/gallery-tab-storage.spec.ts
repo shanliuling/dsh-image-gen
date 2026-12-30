@@ -11,11 +11,13 @@ function stubStorage(map: Record<string, string>) {
 }
 
 describe('storedGalleryTab', () => {
-  it('restores canvas and all valid tabs', () => {
-    for (const tab of ['gallery', 'studio', 'canvas', 'inspiration', 'favorites', 'video-studio'] as const) {
+  it('restores canvas and all active tabs, migrating retired studio to canvas', () => {
+    for (const tab of ['gallery', 'canvas', 'inspiration', 'favorites', 'video-studio'] as const) {
       stubStorage({ 'k': tab })
       expect(storedGalleryTab('k', 'gallery')).toBe(tab)
     }
+    stubStorage({ 'k': 'studio' })
+    expect(storedGalleryTab('k', 'gallery')).toBe('canvas')
   })
 
   it('falls back to the provided default for unknown or missing values', () => {

@@ -63,6 +63,7 @@ import {
 import {
   CANVAS_MAX_PROMPT_CHARS,
   IMPORT_ROUTE,
+  STUDIO_MAX_REFERENCES,
   studioTargetKey,
   thumbUrlFor,
   VIDEO_PROVIDERS,
@@ -451,6 +452,12 @@ interface StudioCanvasProps {
   onSendFramesToVideo?: ((attachments: ImageAttachmentRef[]) => void) | undefined
   onOpenVideoInStudio?: ((asset: VideoAsset) => void) | undefined
   onSendToStudioEdit?: ((file: File) => void) | undefined
+  onOpenInspiration?: (() => void) | undefined
+  onSaveFavoritePrompt?: ((text: string) => void) | undefined
+  externalPrompt?: { id: number; text: string; workspaceId?: string | undefined } | undefined
+  onExternalPromptApplied?: ((id: number) => void) | undefined
+  incomingFiles?: { id: number; files: readonly File[]; prompt?: string | undefined; workspaceId?: string | undefined } | undefined
+  onIncomingFilesApplied?: ((id: number) => void) | undefined
   onOpenSettings?: (() => void) | undefined
   onToast?: ((message: string) => void) | undefined
 }
@@ -466,6 +473,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   onSendFramesToVideo,
   onOpenVideoInStudio,
   onSendToStudioEdit,
+  onOpenInspiration,
+  onSaveFavoritePrompt,
+  externalPrompt,
+  onExternalPromptApplied,
+  incomingFiles,
+  onIncomingFilesApplied,
   onOpenSettings,
   onToast,
 }) => {
@@ -4284,6 +4297,53 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return node.id
   }
 
+  const appliedIncomingFilesIdRef = useRef<number | null>(null)
+  const incomingLangRef = useRef(lang)
+  incomingLangRef.current = lang
+  const incomingToastRef = useRef(onToast)
+  incomingToastRef.current = onToast
+  const incomingAppliedRef = useRef(onIncomingFilesApplied)
+  incomingAppliedRef.current = onIncomingFilesApplied
+
+  useEffect(() => {
+    if (!canvasLoaded || !workspaceReady || incomingFiles === undefined) return
+    if (incomingFiles.workspaceId !== undefined && incomingFiles.workspaceId !== workspaceId) return
+    if (appliedIncomingFilesIdRef.current === incomingFiles.id) return
+    let cancelled = false
+    const handoffId = incomingFiles.id
+    const startGeneration = getTlLandingGeneration()
+    const startBucket = bucketKey
+    void (async () => {
+      try {
+        const refs: ImageAttachmentRef[] = []
+        for (const file of incomingFiles.files.slice(0, STUDIO_MAX_REFERENCES)) {
+          if (cancelled || startGeneration !== getTlLandingGeneration() || activeBucketRef.current !== startBucket) return
+          refs.push(await uploadImageFile(file))
+        }
+        if (cancelled || activeBucketRef.current !== startBucket) return
+        if (startGeneration !== getTlLandingGeneration()) {
+          // Canvas was explicitly cleared while uploading; discard this stale handoff.
+          appliedIncomingFilesIdRef.current = handoffId
+          incomingAppliedRef.current?.(handoffId)
+          return
+        }
+        appliedIncomingFilesIdRef.current = handoffId
+        addImageAt(getViewportCenter(), {
+          prompt: incomingFiles.prompt ?? '',
+          ...(refs.length > 0 ? { inputImages: refs } : {}),
+        })
+        incomingAppliedRef.current?.(handoffId)
+      } catch (err) {
+        if (!cancelled && startGeneration === getTlLandingGeneration() && activeBucketRef.current === startBucket) {
+          appliedIncomingFilesIdRef.current = handoffId
+          incomingAppliedRef.current?.(handoffId)
+          incomingToastRef.current?.(err instanceof Error ? err.message : pickLocaleText(incomingLangRef.current, { zh: '参考图导入失败', en: 'Failed to import references' }))
+        }
+      }
+    })()
+    return () => { cancelled = true }
+  }, [bucketKey, canvasLoaded, incomingFiles, workspaceId, workspaceReady])
+
   useCanvasDraft(canvasLoaded && workspaceReady, (job) => {
     if (job.image) {
       addImageAt(getViewportCenter(), { prompt: job.prompt, ratio: job.size, inputImages: job.refs })
@@ -4417,11 +4477,19 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   }
   const addLabel = pickLocaleText(lang, { zh: '添加节点', en: 'Add node', fr: 'Ajouter un nœud', ru: 'Добавить узел' })
 
+  const isEditableContextTarget = (target: EventTarget | null): boolean =>
+    target instanceof Element
+    && target.closest('input, textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]') !== null
+
   return (
     <div
       ref={wrapperRef}
       className="dsh-ig-rf-canvas"
       data-tool={effectiveTool}
+      onContextMenuCapture={event => {
+        if (isEditableContextTarget(event.target)) return
+        event.preventDefault()
+      }}
       onDoubleClick={event => {
         if (event.button !== 0 || effectiveTool !== 'select' || !(event.target instanceof Element)
           || !event.target.classList.contains('react-flow__pane')) return
@@ -4936,6 +5004,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           onQuickCreateVideoFromImage={handleQuickCreateVideoFromImage}
           onExtractVideoFrame={(nodeId, mode, chainNextVideo) => { void handleExtractVideoFrame(nodeId, mode, chainNextVideo) }}
           onOpenSettings={onOpenSettings}
+          onOpenInspiration={onOpenInspiration}
+          onSaveFavoritePrompt={onSaveFavoritePrompt}
+          externalPrompt={externalPrompt !== undefined && (externalPrompt.workspaceId === undefined || externalPrompt.workspaceId === workspaceId) ? externalPrompt : undefined}
+          onExternalPromptApplied={onExternalPromptApplied}
         />
       )}
 

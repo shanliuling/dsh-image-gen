@@ -36,10 +36,10 @@ function sidebar(tabs: SidebarRightTab[] = [], active?: { id: string; kind: stri
 
 describe('composer studio shortcut language', () => {
   it('names the next action in both languages', () => {
-    expect(shortcutTitle('zh', false)).toBe('打开图像工作台')
-    expect(shortcutTitle('zh', true)).toBe('关闭图像工作台')
-    expect(shortcutTitle('en', false)).toBe('Open Image Studio')
-    expect(shortcutTitle('en', true)).toBe('Close Image Studio')
+    expect(shortcutTitle('zh', false)).toBe('打开视觉创作')
+    expect(shortcutTitle('zh', true)).toBe('关闭视觉创作')
+    expect(shortcutTitle('en', false)).toBe('Open Visual Studio')
+    expect(shortcutTitle('en', true)).toBe('Close Visual Studio')
   })
 
   it('follows a locale switch while mounted and unsubscribes on cleanup', () => {
@@ -110,12 +110,12 @@ describe('composer studio shortcut button', () => {
   it('renders an icon only, with the localized tooltip as its accessible name', () => {
     const zh = render({ locale: localeStore('zh-CN') })
     expect(zh).toContain('<svg')
-    expect(zh).toContain('title="打开图像工作台"')
-    expect(zh).toContain('aria-label="打开图像工作台"')
+    expect(zh).toContain('title="打开视觉创作"')
+    expect(zh).toContain('aria-label="打开视觉创作"')
     expect(zh).not.toMatch(/<span|>图像</)
 
     const en = render({ locale: localeStore('en-US') })
-    expect(en).toContain('title="Open Image Studio"')
+    expect(en).toContain('title="Open Visual Studio"')
     expect(en).not.toContain('>Image<')
   })
 })

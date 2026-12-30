@@ -26,7 +26,7 @@ export const CREATION_STYLE = `
 .ig-home-modes [aria-pressed=true]{color:var(--igx-fg);background:var(--igx-hover);font-weight:550}
 .ig-home-right{margin-left:auto;gap:7px;min-width:0}
 .ig-home-right span{display:inline-flex;gap:5px;align-items:center;color:var(--igx-dim);font-size:12px;max-width:160px;overflow:hidden;margin-right:6px}
-.ig-home-editor .ig-home-primary,.ig-home-remix{padding:0 16px;height:36px;font-size:13px;color:var(--igx-invert);background:var(--igx-ink);font-weight:540;border-radius:10px}
+.ig-home-editor .ig-home-primary,.ig-home-remix,button.ig-home-remix:enabled{padding:0 16px;height:36px;font-size:13px;color:var(--igx-invert);background:var(--igx-ink);font-weight:540;border-radius:10px}
 .ig-home-remix{width:100%;margin:5px 0 18px}
 .ig-home-editor select,.ig-home-extra input,.ig-home-library input{border:1px solid var(--igx-line);font:inherit;font-size:12px;border-radius:8px;background:var(--igx-bg);color:inherit;height:31px;padding:0 8px}
 .ig-home-extra{gap:10px;margin:2px 0 13px}

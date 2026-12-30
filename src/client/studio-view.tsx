@@ -16,6 +16,7 @@ import {
   Copy,
   Download,
   Expand,
+  Folder,
   Frame,
   Heart,
   ImagePlus,
@@ -114,11 +115,30 @@ export function isSettingsActionableError(message: string): boolean {
   return /API\s*Key|尚未配置|未配置|未登录|插件设置|plugin settings|not configured|base URL|imported workflow/i.test(message)
 }
 
+/** Derive a short readable label for a workspace pill. */
+function workspaceDisplayLabel(workspace: StudioWorkspaceProps, lang: UiLanguage): string {
+  const title = workspace.title?.trim()
+  if (title) return title
+  const normalized = workspace.path?.replace(/[\\/]+$/, '')
+  if (normalized) {
+    const parts = normalized.split(/[\\/]/)
+    const base = parts[parts.length - 1]?.trim()
+    if (base) return base
+  }
+  const id = workspace.workspaceId?.trim()
+  if (id && id !== 'default') return id
+  return pickLocaleText(lang, { zh: '工作区', en: 'Workspace', fr: 'Espace', ru: 'Область' })
+}
+
 export const StudioView: FC<{
   locale?: LocaleService | undefined
   /** Host credential-change notifier; re-reads provider sign-in state silently. */
   credentialEvents?: { listen(callback: () => void): () => void } | undefined
   workspace?: StudioWorkspaceProps | null | undefined
+  /** Available DSH workspaces for quick switching on the global Visual Studio canvas. */
+  workspaces?: readonly StudioWorkspaceProps[] | undefined
+  /** Present on the global panel to switch the active canvas & save workspace; omitted in right-sidebar mode. */
+  onSelectWorkspace?: ((workspaceId: string) => void) | undefined
   initialPrompt?: string | undefined
   /** Reference image applied once on arrival (e.g. an inspiration card used as 图生图 input). */
   initialReference?: File | undefined
@@ -146,7 +166,7 @@ export const StudioView: FC<{
   onSendFramesToVideo?: ((attachments: ImageAttachmentRef[]) => void) | undefined
   onOpenVideoInStudio?: ((asset: VideoAsset) => void) | undefined
   onSendToStudioEdit?: ((file: File) => void) | undefined
-}> = ({ locale, credentialEvents, workspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendFramesToVideo, onOpenVideoInStudio, onSendToStudioEdit }) => {
+}> = ({ locale, credentialEvents, workspace, workspaces, onSelectWorkspace, sessionKey, initialPrompt, initialReference, initialReferences, initialCanvasSurface, showInfiniteCanvasHint, onInitialPromptApplied, onInitialReferenceApplied, onInitialReferencesApplied, onOpenInspiration, onOpenSettings, onSendToVideo, onSendFramesToVideo, onOpenVideoInStudio, onSendToStudioEdit }) => {
   const [lang, setLang] = useState<UiLanguage>(() => uiLanguage(locale?.getSnapshot?.().active))
   const [baseConfig, setConfig] = useState<StudioConfigResponse | null>(null)
   const [comfyOnline, setComfyOnline] = useState<boolean>()
@@ -307,6 +327,16 @@ export const StudioView: FC<{
   const isInfinite = canvasSurface === 'infinite'
   const recent = useStudioPanel('bottom-start')
   const picker = useStudioPanel('bottom-start')
+  const workspacePicker = useStudioPanel('bottom-start')
+  const canvasHandoffIdRef = useRef(0)
+  const [canvasExternalPrompt, setCanvasExternalPrompt] = useState<{ id: number; text: string; workspaceId?: string | undefined } | undefined>(undefined)
+  const [canvasIncomingFiles, setCanvasIncomingFiles] = useState<{ id: number; files: readonly File[]; prompt?: string | undefined; workspaceId?: string | undefined } | undefined>(undefined)
+  const clearCanvasExternalPrompt = useCallback((id: number) => {
+    setCanvasExternalPrompt(prev => (prev?.id === id ? undefined : prev))
+  }, [])
+  const clearCanvasIncomingFiles = useCallback((id: number) => {
+    setCanvasIncomingFiles(prev => (prev?.id === id ? undefined : prev))
+  }, [])
   const [showClearCanvasModal, setShowClearCanvasModal] = useState(false)
   useEffect(() => {
     if (!showClearCanvasModal) return
@@ -344,10 +374,17 @@ export const StudioView: FC<{
 
   useEffect(() => {
     if (initialPrompt === undefined) return
+    if (isInfinite) {
+      // When paired with incoming reference files, the reference effect carries the prompt together.
+      if (initialReference !== undefined || (initialReferences !== undefined && initialReferences.length > 0)) return
+      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: initialPrompt, workspaceId: workspace?.workspaceId })
+      onInitialPromptApplied?.()
+      return
+    }
     setMode('generate')
     setPrompt(initialPrompt)
     onInitialPromptApplied?.()
-  }, [initialPrompt, onInitialPromptApplied])
+  }, [initialPrompt, initialReference, initialReferences, isInfinite, onInitialPromptApplied, workspace?.workspaceId])
 
   // Narrow-column auto-fold: the right-sidebar seat is far narrower than the
   // conversation-view tab, and the form + canvas need the width more than the
@@ -974,18 +1011,24 @@ export const StudioView: FC<{
   }
 
   /** Keep the current prompt text in the favorites rail. */
-  const handleFavoritePrompt = async () => {
-    if (prompt.trim().length === 0) {
-      setError(t('needPrompt'))
+  const handleFavoritePrompt = async (overrideText?: string) => {
+    const text = overrideText ?? prompt
+    if (text.trim().length === 0) {
+      if (isInfinite) flash(t('needPrompt'))
+      else setError(t('needPrompt'))
       return
     }
-    if (await saveFavoritePrompt(prompt)) {
-      // Narrow seats auto-fold the rail; showing where the favorite landed
-      // outranks the fold, so expand it and stop the auto-folding.
-      railToggledByUserRef.current = true
-      setSidebarCollapsed(false)
-      setRailTab('favorites')
+    if (await saveFavoritePrompt(text)) {
+      if (!isInfinite) {
+        // Narrow seats auto-fold the rail; showing where the favorite landed
+        // outranks the fold, so expand it and stop the auto-folding.
+        railToggledByUserRef.current = true
+        setSidebarCollapsed(false)
+        setRailTab('favorites')
+      }
       flash(t('favPromptSaved'))
+    } else if (isInfinite) {
+      flash(t('favSaveFailed'))
     } else {
       setError(t('favSaveFailed'))
     }
@@ -1035,6 +1078,12 @@ export const StudioView: FC<{
   }
 
   const applyFavoritePrompt = (fav: FavoritePrompt) => {
+    if (isInfinite) {
+      setCanvasExternalPrompt({ id: ++canvasHandoffIdRef.current, text: fav.text, workspaceId: workspace?.workspaceId })
+      recent.setOpen(false)
+      flash(t('favPromptApplied'))
+      return
+    }
     setPrompt(fav.text)
     flash(t('favPromptApplied'))
   }
@@ -1094,10 +1143,16 @@ export const StudioView: FC<{
   useEffect(() => {
     if (initialReference === undefined || appliedReferenceRef.current === initialReference) return
     appliedReferenceRef.current = initialReference
+    if (isInfinite) {
+      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: [initialReference], prompt: initialPrompt, workspaceId: workspace?.workspaceId })
+      onInitialReferenceApplied?.()
+      if (initialPrompt !== undefined) onInitialPromptApplied?.()
+      return
+    }
     void addReferenceFiles([initialReference])
     setMode('edit')
     onInitialReferenceApplied?.()
-  }, [initialReference, onInitialReferenceApplied])
+  }, [initialReference, initialPrompt, isInfinite, onInitialReferenceApplied, onInitialPromptApplied, workspace?.workspaceId])
 
   // A handoff from a recipe is a complete reference set. Replace any
   // references restored from the previous Studio session before adding it,
@@ -1106,13 +1161,19 @@ export const StudioView: FC<{
   useEffect(() => {
     if (initialReferences === undefined || initialReferences.length === 0 || appliedReferencesRef.current === initialReferences) return
     appliedReferencesRef.current = initialReferences
+    if (isInfinite) {
+      setCanvasIncomingFiles({ id: ++canvasHandoffIdRef.current, files: initialReferences, prompt: initialPrompt, workspaceId: workspace?.workspaceId })
+      onInitialReferencesApplied?.()
+      if (initialPrompt !== undefined) onInitialPromptApplied?.()
+      return
+    }
     releasePreviews(referencesRef.current.map(item => item.previewUrl))
     referencesRef.current = []
     setReferences([])
     void addReferenceFiles(initialReferences)
     setMode('edit')
     onInitialReferencesApplied?.()
-  }, [initialReferences, onInitialReferencesApplied])
+  }, [initialReferences, initialPrompt, isInfinite, onInitialReferencesApplied, onInitialPromptApplied, workspace?.workspaceId])
 
   const removeReference = (id: string) => {
     const target = referencesRef.current.find(item => item.id === id)
@@ -1915,6 +1976,89 @@ export const StudioView: FC<{
                   <span>{t('recent')}</span>
                 </button>
               )}
+              {isInfinite && workspace !== null && workspace !== undefined && (() => {
+                const activeWsLabel = workspaceDisplayLabel(workspace, lang)
+                const wsTooltip = workspace.path
+                  ? `${pickLocaleText(lang, { zh: '当前画布工作区', en: 'Canvas workspace', fr: 'Espace du canevas', ru: 'Рабочая область холста' })}：${workspace.path}`
+                  : activeWsLabel
+                const selectableWorkspaces = (workspaces ?? []).filter((ws): ws is StudioWorkspaceProps & { workspaceId: string } =>
+                  typeof ws.workspaceId === 'string' && ws.workspaceId.trim().length > 0,
+                )
+                const canSwitchWorkspace = onSelectWorkspace !== undefined && selectableWorkspaces.length > 1
+                if (!canSwitchWorkspace) {
+                  return (
+                    <span className="dsh-ig-status-badge dsh-ig-ws-readonly" title={wsTooltip}>
+                      <Folder size={13} aria-hidden="true" />
+                      <span className="dsh-ig-status-text">{activeWsLabel}</span>
+                    </span>
+                  )
+                }
+                return (
+                  <div className={`dsh-ig-status-badge-wrap is-click-only${workspacePicker.open ? ' is-open' : ''}`}>
+                    <button
+                      type="button"
+                      className="dsh-ig-status-badge dsh-ig-ws-badge"
+                      {...workspacePicker.trigger}
+                      title={wsTooltip}
+                      aria-label={`${pickLocaleText(lang, { zh: '切换画布工作区', en: 'Switch canvas workspace', fr: "Changer d'espace", ru: 'Сменить рабочую область' })} · ${activeWsLabel}`}
+                    >
+                      <Folder size={13} aria-hidden="true" />
+                      <span className="dsh-ig-status-text">{activeWsLabel}</span>
+                      <ChevronDown size={11} className="dsh-ig-status-arrow" />
+                    </button>
+                    {workspacePicker.open && (
+                      <FloatingFocusManager context={workspacePicker.context} modal={false}>
+                        <div
+                          {...workspacePicker.panel}
+                          className="dsh-ig-status-popover is-canvas-picker dsh-ig-ws-popover"
+                          aria-label={pickLocaleText(lang, { zh: '画布工作区', en: 'Canvas workspace', fr: 'Espace du canevas', ru: 'Рабочая область холста' })}
+                        >
+                          <div className="dsh-ig-status-popover-title">
+                            <span>{pickLocaleText(lang, { zh: '当前画布工作区', en: 'Canvas workspace', fr: 'Espace du canevas', ru: 'Рабочая область холста' })}</span>
+                          </div>
+                          <div className="dsh-ig-ws-note">
+                            {pickLocaleText(lang, {
+                              zh: '画布内容与图片落盘均跟随所选工作区',
+                              en: 'Canvas nodes and saved images follow this workspace',
+                              fr: 'Le canevas et les images enregistrées suivent cet espace',
+                              ru: 'Холст и сохранённые изображения привязаны к этой области',
+                            })}
+                          </div>
+                          <ul className="dsh-ig-status-list">
+                            {selectableWorkspaces.map(ws => {
+                              const isCurrent = ws.workspaceId === workspace.workspaceId
+                              const label = workspaceDisplayLabel(ws, lang)
+                              return (
+                                <li key={ws.workspaceId} className="is-picker-item">
+                                  <button
+                                    type="button"
+                                    aria-pressed={isCurrent}
+                                    className={`dsh-ig-status-item-btn is-configured${isCurrent ? ' is-active' : ''}`}
+                                    onClick={() => {
+                                      onSelectWorkspace(ws.workspaceId)
+                                      workspacePicker.setOpen(false)
+                                    }}
+                                  >
+                                    <div className="dsh-ig-status-item-name">
+                                      <strong>{label}</strong>
+                                      {ws.path && <small title={ws.path}>{ws.path}</small>}
+                                    </div>
+                                    {isCurrent && (
+                                      <span className="dsh-ig-status-item-tag">
+                                        {pickLocaleText(lang, { zh: '当前', en: 'Active', fr: 'Actif', ru: 'Текущая' })}
+                                      </span>
+                                    )}
+                                  </button>
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        </div>
+                      </FloatingFocusManager>
+                    )}
+                  </div>
+                )
+              })()}
               <div className={`dsh-ig-status-badge-wrap${isInfinite ? ' is-click-only' : ''}${picker.open ? ' is-open' : ''}`}>
                 {canvasSurface === 'infinite' ? (
                   <>
@@ -2092,6 +2236,12 @@ export const StudioView: FC<{
               onSendFramesToVideo={onSendFramesToVideo}
               onOpenVideoInStudio={onOpenVideoInStudio}
               onSendToStudioEdit={onSendToStudioEdit}
+              onOpenInspiration={onOpenInspiration}
+              onSaveFavoritePrompt={text => { void handleFavoritePrompt(text) }}
+              externalPrompt={canvasExternalPrompt}
+              onExternalPromptApplied={clearCanvasExternalPrompt}
+              incomingFiles={canvasIncomingFiles}
+              onIncomingFilesApplied={clearCanvasIncomingFiles}
               onOpenSettings={onOpenSettings}
               onToast={flash}
             />

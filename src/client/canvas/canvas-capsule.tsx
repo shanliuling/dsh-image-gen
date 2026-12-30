@@ -16,6 +16,7 @@ import {
   Scissors,
   Settings2,
   Sparkles,
+  Star,
   X,
 } from 'lucide-react'
 import {
@@ -33,6 +34,14 @@ import {
   type ImageGenerationOptions,
   type VideoDraft,
 } from './canvas-composer.js'
+import {
+  deleteFavoritePrompt,
+  getFavoriteFolders,
+  getFavoritePrompts,
+  subscribeFavorites,
+  type FavoriteFolder,
+  type FavoritePrompt,
+} from '../gallery-store.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { studioProfileLabel } from '../studio-helpers.js'
 import type {
@@ -141,6 +150,132 @@ const StylePickerTrigger: FC<{
   )
 }
 
+const FavoritePromptPopover: FC<{
+  lang: UiLanguage
+  currentPrompt: string
+  pickDisabled?: boolean | undefined
+  onSave(text: string): void
+  onPick(text: string): void
+}> = ({ lang, currentPrompt, pickDisabled = false, onSave, onPick }) => {
+  const panel = useStudioPanel('top-end')
+  const [prompts, setPrompts] = useState<FavoritePrompt[]>([])
+  const [folders, setFolders] = useState<FavoriteFolder[]>([])
+  const [activeFolder, setActiveFolder] = useState('')
+
+  useEffect(() => {
+    if (!panel.open) return
+    let active = true
+    const load = () => {
+      void Promise.all([getFavoritePrompts(), getFavoriteFolders()]).then(([nextPrompts, nextFolders]) => {
+        if (!active) return
+        const promptFolders = nextFolders.filter(folder => folder.kind === 'prompt')
+        setPrompts(nextPrompts)
+        setFolders(promptFolders)
+        setActiveFolder(prev => (prev !== '' && !promptFolders.some(folder => folder.id === prev) ? '' : prev))
+      })
+    }
+    load()
+    const unsubscribe = subscribeFavorites(load)
+    return () => { active = false; unsubscribe() }
+  }, [panel.open])
+
+  const trimmed = currentPrompt.trim()
+  const filtered = activeFolder === '' ? prompts : prompts.filter(item => item.folderId === activeFolder)
+  const label = pickLocaleText(lang, { zh: '收藏提示词', en: 'Saved prompts', fr: 'Prompts enregistrés', ru: 'Сохранённые промпты' })
+  const short = pickLocaleText(lang, { zh: '收藏', en: 'Saved', fr: 'Favoris', ru: 'Избранное' })
+
+  return (
+    <>
+      <button
+        type="button"
+        {...panel.trigger}
+        title={label}
+        aria-label={label}
+        aria-expanded={panel.open}
+      >
+        <Star size={14} aria-hidden="true" />
+        <span>{short}</span>
+      </button>
+      {panel.open && (
+        <FloatingPortal root={panel.root}>
+          <FloatingFocusManager context={panel.context} modal={false}>
+            <div {...panel.panel} className="dsh-ig-rf-fav-popover nodrag nopan" aria-label={label}>
+              <div className="dsh-ig-rf-fav-head">
+                <strong>{label}</strong>
+                {trimmed.length > 0 && (
+                  <button
+                    type="button"
+                    className="dsh-ig-rf-fav-save-action"
+                    onClick={() => { onSave(trimmed) }}
+                  >
+                    <Star size={12} aria-hidden="true" />
+                    <span>{pickLocaleText(lang, { zh: '收藏当前', en: 'Save current', fr: 'Enregistrer', ru: 'Сохранить' })}</span>
+                  </button>
+                )}
+              </div>
+              {folders.length > 0 && (
+                <div className="dsh-ig-rf-fav-folders">
+                  <button
+                    type="button"
+                    aria-pressed={activeFolder === ''}
+                    onClick={() => setActiveFolder('')}
+                  >
+                    {pickLocaleText(lang, { zh: '全部', en: 'All', fr: 'Tous', ru: 'Все' })}
+                  </button>
+                  {folders.map(folder => (
+                    <button
+                      type="button"
+                      key={folder.id}
+                      aria-pressed={activeFolder === folder.id}
+                      onClick={() => setActiveFolder(activeFolder === folder.id ? '' : folder.id)}
+                    >
+                      {folder.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="dsh-ig-rf-fav-list">
+                {filtered.length === 0 ? (
+                  <div className="dsh-ig-rf-fav-empty">
+                    {trimmed.length > 0
+                      ? pickLocaleText(lang, { zh: '暂无收藏，点右上角「收藏当前」即可保存', en: 'No saved prompts yet. Click Save current above.', fr: 'Aucun prompt enregistré.', ru: 'Нет сохранённых промптов.' })
+                      : pickLocaleText(lang, { zh: '暂无收藏提示词，写好后可在此一键收藏与复用', en: 'No saved prompts yet. Write a prompt to save and reuse it here.', fr: 'Aucun prompt enregistré pour le moment.', ru: 'Пока нет сохранённых промптов.' })}
+                  </div>
+                ) : filtered.map(item => (
+                  <div key={item.id} className="dsh-ig-rf-fav-item">
+                    <button
+                      type="button"
+                      className="dsh-ig-rf-fav-pick"
+                      disabled={pickDisabled}
+                      title={item.text}
+                      onClick={() => {
+                        if (pickDisabled) return
+                        onPick(item.text)
+                        panel.setOpen(false)
+                      }}
+                    >
+                      {item.text}
+                    </button>
+                    <button
+                      type="button"
+                      className="dsh-ig-rf-fav-del"
+                      title={pickLocaleText(lang, { zh: '删除', en: 'Delete', fr: 'Supprimer', ru: 'Удалить' })}
+                      aria-label={pickLocaleText(lang, { zh: '删除', en: 'Delete', fr: 'Supprimer', ru: 'Удалить' })}
+                      onClick={() => { void deleteFavoritePrompt(item.id) }}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </FloatingFocusManager>
+        </FloatingPortal>
+      )}
+    </>
+  )
+}
+
 export interface CanvasCapsuleProps {
   storyEditorNode?: string | undefined
   onEditorOpened(): void
@@ -176,6 +311,14 @@ export interface CanvasCapsuleProps {
   onQuickCreateVideoFromImage(nodeId: string): void
   onExtractVideoFrame(nodeId: string, mode: 'tail' | 'current', chainNextVideo: boolean): void
   onOpenSettings?: (() => void) | undefined
+  /** Jump to the inspiration / creation-home tab. */
+  onOpenInspiration?: (() => void) | undefined
+  /** Save the current prompt into the user's favorite prompts list. */
+  onSaveFavoritePrompt?: ((text: string) => void) | undefined
+  /** One-shot prompt injected from favorite prompts or inspiration handoff. */
+  externalPrompt?: { id: number; text: string } | undefined
+  /** Acknowledge that the one-shot external prompt was consumed so it is not replayed. */
+  onExternalPromptApplied?: ((id: number) => void) | undefined
 }
 
 export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
@@ -213,6 +356,10 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   onQuickCreateVideoFromImage,
   onExtractVideoFrame,
   onOpenSettings,
+  onOpenInspiration,
+  onSaveFavoritePrompt,
+  externalPrompt,
+  onExternalPromptApplied,
 }) => {
   // Unsubmitted prompts belong to the composer, not to the graph or its undo history.
   const [mode, setMode] = useState<'image' | 'video'>('image')
@@ -220,11 +367,38 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   const [videoDraft, setVideoDraft] = useState<VideoDraft>({ prompt: '', size: '16:9', seconds: '5' })
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
   const previousFocusTrigger = useRef(focusTrigger)
+  const appliedExternalPromptIdRef = useRef<number | null>(null)
   useEffect(() => {
     if (previousFocusTrigger.current === focusTrigger) return
     previousFocusTrigger.current = focusTrigger
     promptRef.current?.focus({ preventScroll: true })
   }, [focusTrigger])
+
+  const isSelectedNodeBusy = node?.type === 'image'
+    ? (node.data.generating !== undefined && node.data.generating.error === undefined) || node.data.pending?.status === 'running'
+    : node?.type === 'video'
+      ? node.data.status === 'submitting' || node.data.status === 'processing' || node.data.status === 'downloading'
+      : false
+
+  useEffect(() => {
+    if (externalPrompt === undefined || appliedExternalPromptIdRef.current === externalPrompt.id) return
+    appliedExternalPromptIdRef.current = externalPrompt.id
+    if (node?.type === 'image') {
+      if (!isSelectedNodeBusy) onUpdateImageNode(node.id, { prompt: externalPrompt.text })
+    } else if (node?.type === 'video') {
+      if (!isSelectedNodeBusy) onUpdateVideoNode(node.id, { prompt: externalPrompt.text })
+    } else if (node?.type === 'prompt') {
+      onUpdatePromptNode(node.id, { prompt: externalPrompt.text })
+    } else if (mode === 'video') {
+      setVideoDraft(prev => ({ ...prev, prompt: externalPrompt.text }))
+    } else {
+      setImageDraft(prev => ({ ...prev, prompt: externalPrompt.text }))
+    }
+    onExternalPromptApplied?.(externalPrompt.id)
+    if (!isSelectedNodeBusy) {
+      requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }))
+    }
+  }, [externalPrompt, isSelectedNodeBusy, mode, node, onExternalPromptApplied, onUpdateImageNode, onUpdatePromptNode, onUpdateVideoNode])
 
   const zh = lang === 'zh'
   const [editor, setEditor] = useState<'story' | 'frames'>()
@@ -259,8 +433,18 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
   const title = node?.type === 'prompt'
     ? pickLocaleText(lang, { zh: '角色 / 风格', en: 'Character / Style', fr: 'Personnage / Style', ru: 'Персонаж / Стиль' })
     : node?.data.title || (node?.type === 'image' ? node.data.name || imageLabel : videoLabel)
-  const tasksLabel = zh ? '任务中心' : 'Tasks'
-  const header = (tools?: ReactNode) => (
+  const tasksLabel = pickLocaleText(lang, { zh: '任务中心', en: 'Tasks', fr: 'Tâches', ru: 'Задачи' })
+  const inspirationLabel = pickLocaleText(lang, { zh: '找灵感', en: 'Ideas', fr: 'Idées', ru: 'Идеи' })
+  const applyPickedPrompt = (text: string): void => {
+    if (isSelectedNodeBusy) return
+    if (node?.type === 'image') onUpdateImageNode(node.id, { prompt: text })
+    else if (node?.type === 'video') onUpdateVideoNode(node.id, { prompt: text })
+    else if (node?.type === 'prompt') onUpdatePromptNode(node.id, { prompt: text })
+    else if (mode === 'video') setVideoDraft(prev => ({ ...prev, prompt: text }))
+    else setImageDraft(prev => ({ ...prev, prompt: text }))
+    requestAnimationFrame(() => promptRef.current?.focus({ preventScroll: true }))
+  }
+  const header = (tools?: ReactNode, currentPromptText?: string, pickDisabled = false) => (
     <div className="dsh-ig-rf-composer-head">
       {node ? (
         <span className="dsh-ig-rf-composer-subject" title={title}>
@@ -278,6 +462,20 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
         </div>
       )}
       <div className="ig-create-tools">
+        {onOpenInspiration && (
+          <button type="button" title={inspirationLabel} aria-label={inspirationLabel} onClick={onOpenInspiration}>
+            <Sparkles size={14} aria-hidden="true" /><span>{inspirationLabel}</span>
+          </button>
+        )}
+        {onSaveFavoritePrompt && (
+          <FavoritePromptPopover
+            lang={lang}
+            currentPrompt={currentPromptText ?? ''}
+            pickDisabled={pickDisabled}
+            onSave={onSaveFavoritePrompt}
+            onPick={applyPickedPrompt}
+          />
+        )}
         {tools}
         <button type="button" title={tasksLabel} aria-label={tasksLabel} onClick={onOpenTasks}>
           <ListVideo size={16}/><span>{zh ? '任务' : 'Tasks'}</span>{runningCount > 0 && <em>{runningCount}</em>}
@@ -293,7 +491,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
     const refThumb = promptNodeThumb(node)
     return (
       <div className="dsh-ig-rf-capsule is-prompt nodrag nopan" onPointerDown={e => e.stopPropagation()}>
-        {header()}
+        {header(undefined, node.data.prompt)}
         <div className="dsh-ig-rf-capsule-prompt-top">
           <div className="dsh-ig-rf-capsule-thumb-slot">
             <button
@@ -405,7 +603,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
         {header(<ImageTools key={selected?.id ?? 'draft'} picker={picker} active={choice} choices={imageChoices}
           refs={refCount} base={options} output={output} seed={selected?.data.resultSeed} locked={locked}
           promptReady={hasPrompt} update={update} add={referenceInput.add}
-          compare={jobs => onCompare(selected?.id, promptValue, jobs)} />)}
+          compare={jobs => onCompare(selected?.id, promptValue, jobs)} />, promptValue, isBusy)}
         {currentImages.length > 0 && <InputImages images={currentImages} zh={zh} locked={locked}
           update={inputImages => { referenceInput.clearError(); update({ inputImages }) }}/>}
         {referenceInput.busy && <small role="status">{zh ? '正在添加参考图…' : 'Adding references…'}</small>}
@@ -646,7 +844,7 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
           disabled={!activeChannel || isRunning} onClick={() => setEditor('frames')}><ImagePlus size={15}/><span>{zh ? '帧与参考图' : 'Frames'}</span></button>
         <button type="button" title={zh ? '分镜编排' : 'Storyboard'} aria-label={zh ? '分镜编排' : 'Storyboard'}
           disabled={!activeChannel || isRunning} onClick={() => setEditor('story')}><PanelsTopLeft size={15}/><span>{zh ? '分镜' : 'Storyboard'}</span></button>
-      </>)}
+      </>, data.prompt, isRunning)}
       {editor && activeChannel && videoInput && <CanvasStoryboard key={selected?.id ?? 'draft'} picker={picker}
         input={{ ...videoInput, prompt: data.prompt }} channel={activeChannel} initialBoard={editor === 'story'}
         planId={selected?.data.planId} reuse={data.reuseDraft} linked={linked}

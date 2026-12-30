@@ -109,7 +109,7 @@ import { DEFAULT_COMPAT_QUALITIES, validateOfficialSize } from '../openai-output
 import { ImageProviderPill, PROVIDER_PILL_STYLE, type ProviderPillFace } from './provider-pill.js'
 import { writeSetting } from './settings-write.js'
 import { parseProxyEndpoint, type ProviderProxyMode, type ProviderProxySettings } from '../proxy-settings.js'
-import { StudioShortcutButton, type SidebarRightFace } from './studio-shortcut.js'
+import type { SidebarRightFace } from './studio-shortcut.js'
 import { createImageGenerationActivity, registerImageGenerationActivity, type SessionPanelActivities } from './session-activity.js'
 import { Image as ImageIcon } from 'lucide-react'
 
@@ -504,32 +504,50 @@ export function apply(ctx: Context): void {
     name: 'conversation.input.left', id: 'dsh-image-gen.create', order: 30, inject: chatFace,
   }, ChatLauncher))
 
-  // Composer shortcut (DSH slot 'conversation.input.right', rendered right
-  // before the model select): an icon that opens or closes the right-sidebar
-  // studio. Registered only when the host exposes `sidebarRight`, so older
-  // hosts keep the composer exactly as before.
-  const injectStudioShortcut = (owner: Context): void => {
-    const sidebarRight = owner.get('sidebarRight') as SidebarRightFace | undefined
-    if (sidebarRight === undefined) return
-    const ownerRegister = owner.slots.register.bind(owner.slots) as unknown as (options: object, component: unknown) => () => void
-    ;(owner.slots.inject as (key: string, factory: () => () => void) => void)('conversation.input.right', () => ownerRegister({
-      name: 'conversation.input.right',
-      id: 'image-studio',
-      // After the provider pill (order 10), so the icon is next to the model select.
-      order: 20,
-      inject: () => ({ locale, scope, sidebarRight, studioTab: { id: SIDEBAR_STUDIO_TAB_ID, kind: SIDEBAR_STUDIO_TAB_KIND } }),
-    }, StudioShortcutButton))
+  // Reactive holder for DSH's right-sidebar controller so the unified composer
+  // Dock renders the Visual Studio split toggle immediately when present and
+  // adopts it late on hosts that provide `sidebarRight` asynchronously.
+  const sidebarRightRef: { current: SidebarRightFace | undefined } = {
+    current: ctx.get('sidebarRight') as SidebarRightFace | undefined,
   }
-  ctx.inject(['sidebarRight'], injectStudioShortcut)
+  const sidebarRightListeners = new Set<() => void>()
+  const notifySidebarRightUpdated = (): void => { for (const listener of sidebarRightListeners) listener() }
+  const sidebarRightStore = {
+    getSnapshot: (): SidebarRightFace | undefined => sidebarRightRef.current,
+    subscribe(listener: () => void): () => void {
+      sidebarRightListeners.add(listener)
+      return () => { sidebarRightListeners.delete(listener) }
+    },
+  }
+  ctx.inject(['sidebarRight'], (owner) => {
+    const next = owner.get('sidebarRight') as SidebarRightFace | undefined
+    if (next === undefined) return
+    sidebarRightRef.current = next
+    notifySidebarRightUpdated()
+    owner.effect(() => () => {
+      if (sidebarRightRef.current === next) {
+        sidebarRightRef.current = undefined
+        notifySidebarRightUpdated()
+      }
+    }, 'dsh-image-gen: sidebarRight dock controller')
+  })
 
-  // Independent image and video defaults share one composer shortcut.
+  // Unified composer Dock: compact image/video switcher + optional right-sidebar Visual Studio toggle.
   const injectComposerPill = (owner: Context): void => {
     const ownerRegister = owner.slots.register.bind(owner.slots) as unknown as (options: object, component: unknown) => () => void
     ;(owner.slots.inject as (key: string, factory: () => () => void) => void)('conversation.input.right', () => ownerRegister({
       name: 'conversation.input.right',
       id: 'image-provider',
       order: 10,
-      inject: (): ProviderPillFace => ({ scope, credentials: credentialsProxy, locale, credentialEvents }),
+      inject: (): ProviderPillFace => ({
+        scope,
+        credentials: credentialsProxy,
+        locale,
+        credentialEvents,
+        sidebarRightStore,
+        studioTab: { id: SIDEBAR_STUDIO_TAB_ID, kind: SIDEBAR_STUDIO_TAB_KIND },
+        onOpenSettings: openPluginSettings,
+      }),
     }, ImageProviderPill))
   }
   // Credentials resolve through a mutable holder: hosts expose the service
@@ -599,21 +617,9 @@ export function apply(ctx: Context): void {
     }, VideoToolRow))
   }
 
-  // 3. Native conversation view tab (DSH official slot: 'conversation.view')
-  ;(ctx.slots.inject as SlotInject)('conversation.view', () => register({
-    name: 'conversation.view',
-    id: 'gallery',
-    order: 20,
-    label: () => {
-      const lang = uiLanguage(locale?.getSnapshot?.()?.active)
-      return pickLocaleText(lang, { zh: '视觉创作', en: 'Visual Studio', fr: 'Studio visuel', ru: 'Визуальная студия' })
-    },
-    inject: () => ({ locale, credentialEvents, selection, onUseCharacterRecipeToSession: useCharacterRecipeInSession, onOpenSettings: openPluginSettings }),
-  }, GalleryViewTab))
-
-  // 4. Global left-sidebar panel (DSH `main` + `sidebar.panellist`). Both
-  // injections are deferred seats: hosts without the global sidebar never call
-  // the factories, so older hosts keep only the conversation-view entry above.
+  // 3. Global left-sidebar panel (DSH `main` + `sidebar.panellist`).
+  // The legacy `conversation.view` tab was removed because it replaced the
+  // native conversation while being unable to embed `conversation.content`.
   ;(ctx.slots.inject as SlotInject)('main', () => register({
     name: 'main',
     key: 'image-gen',
@@ -656,7 +662,7 @@ export function apply(ctx: Context): void {
       const sidebarTabs = owner.get('sidebarRightTabs') as SidebarRightTabsFace
       const sidebarTitle = (): string => {
         const lang = uiLanguage(locale?.getSnapshot?.()?.active)
-        return pickLocaleText(lang, { zh: '图像工作台', en: 'Image Studio', fr: "Studio d'images", ru: 'Студия изображений' })
+        return pickLocaleText(lang, { zh: '视觉创作', en: 'Visual Studio', fr: 'Studio visuel', ru: 'Визуальная студия' })
       }
       // Stage one - the page type. The guide entry is the only one registered
       // (the shipped guide declares none), so `defaultSeed` lands every new
