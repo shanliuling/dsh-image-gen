@@ -45,6 +45,7 @@ import { comfyUIStudioOnline, comfyUIStudioTimeoutMs } from './studio-comfyui.js
 import { serveTestConnection } from './test-route.js'
 import { describeSettingsHealth, serveSettingsHealth } from './settings-health.js'
 import { SETTINGS_HEALTH_ROUTE, CUSTOM_CHANNEL_LIVE_TEST_ROUTE, type SettingsHealth } from './shared.js'
+import { registerChannelUpdateTool } from './channel-update-tool.js'
 import { handleCustomChannelLiveTest, registerCustomChannelTool } from './custom-channel-tool.js'
 import { canvasWorkspaceId, deleteImageFromWorkspace, getDshWorkspaceRoots, getDshWorkspacesFull, saveImageToWorkspace } from './workspace-save.js'
 import { xaiToolParameters } from './xai-params.js'
@@ -591,6 +592,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       + ' Never resubmit failed paid work or inspect files unless asked.'
   }
   registerCustomChannelTool(ctx)
+  registerChannelUpdateTool(ctx)
   registerCanvasTools(ctx, canvasMirror, {
     // Materialization hook: view_canvas persists a screenshot only when the
     // model actually views it. The content-addressed store dedupes repeat

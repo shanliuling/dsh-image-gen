@@ -54,7 +54,7 @@ export function createCanvasSessionSelection(): CanvasSessionSelection & { bind(
   }
 }
 
-function currentSessionId(sessions: CanvasSessions, selection?: CanvasSessionSelection): string | undefined {
+export function currentSessionId(sessions: CanvasSessions, selection?: CanvasSessionSelection): string | undefined {
   const selected = selection?.getSnapshot()
   // A present UI store with no key means no active conversation, not permission
   // to land images from a different retained/background session.

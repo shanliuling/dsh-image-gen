@@ -178,6 +178,41 @@ describe('test connection route', () => {
     if (running) await new Promise<void>(resolve => running.close(() => resolve()))
   })
 
+  const draftRequest = (body: unknown) => fetch(serverUrl, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+
+  it('uses only the supplied trial credential for an unsaved image or video channel', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [{ id: 'gpt-image-1' }] }))
+    await startServer({ key: 'saved-secret' })
+    const draft = { address: 'https://trial.example/v1', key: 'trial-secret' }
+    for (const fields of [{ provider: 'openai-compat', action: 'models', channel: 'new' }, { action: 'video', sourceId: 'openai-compat:new' }]) {
+      const result = await draftRequest({ ...fields, draft })
+      expect(await result.json()).toMatchObject({ ok: true })
+      expect(request.mock.calls.at(-1)?.[0]).toBe('https://trial.example/v1/models')
+      expect(JSON.stringify(request.mock.calls.at(-1)?.[1])).toContain('trial-secret')
+    }
+    expect(probeCalls).toEqual([])
+  })
+
+  it('rejects HTTP 200 error envelopes as failed model discovery', async () => {
+    stubProbeFetch(async () => Response.json({ error: 'invalid key', data: [] }))
+    await startServer({ key: 'stored' })
+    const result = await draftRequest({ provider: 'openai', action: 'models' })
+    expect(await result.json()).toEqual({ ok: false, reason: 'invalid-response' })
+  })
+
+  it('rejects partial drafts, URL secrets and remote plaintext before any provider call', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    await startServer({ key: 'saved-secret' })
+    for (const address of ['https://demo.example?key=secret', 'http://demo.example', 'https://user:pass@demo.example']) {
+      expect((await draftRequest({ provider: 'openai', draft: { address, key: 'draft' } })).status).toBe(400)
+    }
+    expect((await draftRequest({ provider: 'openai', draft: { address: 'https://example.org' } })).status).toBe(400)
+    expect(probeCalls).toEqual([])
+    expect(request).toHaveBeenCalledTimes(4)
+  })
+
   const checkVideo = async (sourceId: string) => fetch(serverUrl, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action: 'video', sourceId }),
@@ -245,6 +280,27 @@ describe('test connection route', () => {
     expect(probeCalls).toEqual([])
     expect(request).toHaveBeenCalledTimes(2)
     await expect((await checkVideo('openai-compat:solo')).json()).resolves.toEqual({ ok: true })
+  })
+
+  it('keeps video draft probes independent of saved and inherited credential conflicts', async () => {
+    const request = stubProbeFetch(async () => Response.json({ data: [] }))
+    const keyRef = 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY_SHARED'
+    await startServer({ key: 'saved-secret', config: () => ({ videoChannels: {
+      'openai-compat:default': { baseURL: 'https://a.example/v1', model: 'v', keyRef },
+      'openai-compat:other': { baseURL: 'https://b.example/v1', model: 'v', keyRef },
+    } }) })
+    const draft = { address: 'https://trial.example/v1', key: 'trial-secret' }
+    for (const sourceId of ['openai-compat:default', 'openai-compat:new']) {
+      const result = await draftRequest({ action: 'video', sourceId, draft })
+      expect(await result.json()).toEqual({ ok: true })
+      expect(request.mock.calls.at(-1)).toMatchObject(['https://trial.example/v1/models', {
+        headers: { authorization: 'Bearer trial-secret' },
+      }])
+    }
+    expect(await (await checkVideo('openai-compat:default')).json()).toMatchObject({
+      ok: false, message: expect.stringMatching(/shares credential slot/),
+    })
+    expect(probeCalls).toEqual([])
   })
 
   it('does not attempt an upstream video request without a stored key', async () => {

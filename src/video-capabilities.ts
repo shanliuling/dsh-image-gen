@@ -6,7 +6,10 @@ export type VideoFrameSupport = 'none' | 'first' | 'first-last'
 
 export interface VideoCapability {
   duration: { min: number; max: number; step: number }
+  automaticDuration?: boolean
   frames: VideoFrameSupport
+  requiresFirstFrame?: boolean
+  followFrameRatio?: boolean
   /** A soft reference image sent with the prompt. It is never an exact frame. */
   reference: boolean
   /** Image media types this channel accepts for frames and references. */
@@ -30,16 +33,16 @@ const TABLE: readonly Entry[] = [
   { provider: 'google', match: /^(?:models\/)?gemini-omni-(?:1\.1-flash|1\.2-flash)(?:-preview)?$/,
     duration: { min: 3, max: 15, step: 1 }, frames: 'none', reference: true, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?2[-_.]?[56](?:[-_.]|$)/,
-    duration: { min: 4, max: 30, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+    duration: { min: 4, max: 30, step: 1 }, automaticDuration: true, frames: 'first-last', followFrameRatio: true, reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?2[-_.]?0(?:[-_.]|$)/,
-    duration: { min: 4, max: 15, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
+    duration: { min: 4, max: 15, step: 1 }, automaticDuration: true, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?1[-_.]?5(?:[-_.]|$)/,
     duration: { min: 4, max: 12, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'seedream', match: /seedance[-_.]?1[-_.]?0(?:[-_.]|$)/,
     duration: { min: 2, max: 12, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'dashscope', match: /^wan3\.0-video(?:-prime)?(?:-\d{4}-\d{2}-\d{2})?$/,
     duration: { min: 2, max: 30, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
-  { provider: 'dashscope', match: /^wan2\.7-i2v(?:-\d{4}-\d{2}-\d{2})?$/,
+  { provider: 'dashscope', match: /^wan2\.7-i2v(?:-\d{4}-\d{2}-\d{2})?$/, requiresFirstFrame: true,
     duration: { min: 2, max: 15, step: 1 }, frames: 'first-last', reference: false, imageTypes: JPEG_PNG_WEBP },
   { provider: 'dashscope', match: /^wan2\.[67]-t2v(?:-\d{4}-\d{2}-\d{2})?$/,
     duration: { min: 2, max: 15, step: 1 }, frames: 'none', reference: false, imageTypes: JPEG_PNG_WEBP },
@@ -79,6 +82,21 @@ export function supportsVideoFrames(provider?: VideoProvider, model = '', custom
   return (videoCapability(provider, model, customProtocol)?.frames ?? 'none') !== 'none'
 }
 
+/** An advanced duration must not override the selected clip or exceed the model's range. */
+export function checkVideoDuration(provider: VideoProvider, model: string, duration: unknown, seconds?: string): void {
+  if (duration === undefined) return
+  const capability = videoCapability(provider, model)
+  if (!capability) return
+  const range = capability.duration
+  const n = typeof duration === 'number' || typeof duration === 'string' ? Number(duration) : NaN
+  // Ark uses -1 to choose the length automatically. An explicit clip still takes precedence.
+  const automatic = capability.automaticDuration && n === -1
+  if (!automatic && (!Number.isInteger(n) || n < range.min || n > range.max || (n - range.min) % range.step !== 0)) {
+    throw new Error('duration must be ' + range.min + '–' + range.max + ' seconds (step ' + range.step + ').')
+  }
+  if (seconds && (automatic || n !== Number(seconds))) throw new Error('Remove duration from advanced parameters or match the selected clip length.')
+}
+
 export interface FrameSelection {
   first?: boolean
   last?: boolean
@@ -93,6 +111,7 @@ export function frameProblem(provider: VideoProvider | undefined, model: string,
   const capability = videoCapability(provider, model, customProtocol)
   if (selection.reference && !capability?.reference) return 'This video channel does not support reference images.'
   const framed = Boolean(selection.first || selection.last || selection.shotFrames)
+  if (!framed && capability?.requiresFirstFrame) return 'This model needs a first frame. Add a starting image or choose a text-to-video model.'
   if (!framed) return undefined
   if (selection.reference) return 'A first or last frame cannot be combined with a reference image.'
   if (!capability || capability.frames === 'none') return 'This video channel does not support first or last frame images.'

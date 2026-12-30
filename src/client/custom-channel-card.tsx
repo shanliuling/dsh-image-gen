@@ -1,6 +1,8 @@
 /** In-chat interactive confirmation card for AI-proposed custom image and/or video channels. */
 import { useEffect, useState } from 'react'
-import { Check, ExternalLink, Film, PlugZap, Sparkles, Wrench } from 'lucide-react'
+import { Check, ExternalLink, Film, PlugZap, Sparkles } from 'lucide-react'
+import type { ChannelAssistant } from './channel-assistant.js'
+import { AssistantAction } from './channel-assistant-ui.js'
 import {
   CUSTOM_CHANNEL_LIVE_TEST_ROUTE,
   openAICompatKeyRef,
@@ -18,7 +20,7 @@ import {
 import type { Config } from '../config.js'
 import type { ConversationNodeDefinitionLike } from './image-result-node.js'
 import type { LocaleService } from './gallery-view.js'
-import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.js'
+import { uiLanguage } from './locale-language.js'
 import { writeSetting } from './settings-write.js'
 
 const CUSTOM_CHANNEL_PROPOSAL_KIND = 'dsh-custom-channel-proposal'
@@ -133,6 +135,7 @@ export const customChannelProposalDefinition: ConversationNodeDefinitionLike<Pro
 }
 
 interface CustomChannelProposalCardProps {
+  assistant?: ChannelAssistant
   node: { data: ProposalNode }
   scope: CardSettingsScope
   credentials: CardCredentials
@@ -186,7 +189,6 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
   const [testError, setTestError] = useState<{ mode: 'image' | 'video'; message: string } | undefined>(undefined)
   const [previewDataUrl, setPreviewDataUrl] = useState('')
   const [videoTestResult, setVideoTestResult] = useState<{ taskId: string; status: string } | undefined>(undefined)
-  const [copiedError, setCopiedError] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -353,7 +355,6 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
     setTestError(undefined)
     if (mode === 'image') setPreviewDataUrl('')
     else setVideoTestResult(undefined)
-    setCopiedError(false)
     try {
       const response = await fetch(CUSTOM_CHANNEL_LIVE_TEST_ROUTE, {
         method: 'POST',
@@ -381,19 +382,6 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
     }
   }
 
-  const handleCopyError = async (): Promise<void> => {
-    if (!testError) return
-    const modeLabel = testError.mode === 'video' ? (zh ? '视频提交' : 'video submit') : (zh ? '生图' : 'image generation')
-    const prompt = zh
-      ? `自定义渠道「${proposal.label}」实测${modeLabel}报错，请帮我修正协议并原地更新卡片（proposal_id: ${proposal.proposalId}，revision: ${String(proposal.revision + 1)}，channel_id: ${proposal.channelId}，mode: ${testError.mode}）：\n\n${testError.message}`
-      : `Live ${modeLabel} test failed for custom channel "${proposal.label}". Please fix the protocol and update the card in place (proposal_id: ${proposal.proposalId}, revision: ${String(proposal.revision + 1)}, channel_id: ${proposal.channelId}, mode: ${testError.mode}):\n\n${testError.message}`
-    try {
-      await navigator.clipboard.writeText(prompt)
-      setCopiedError(true)
-    } catch {
-      setCopiedError(false)
-    }
-  }
 
   const needsSingleKeyPlaceholder = (() => {
     if (useImage && useVideo && shareKey) {
@@ -577,142 +565,13 @@ export function CustomChannelProposalCard(props: CustomChannelProposalCardProps)
       {testError ? (
         <div className="dsh-ig-custom-card-error" role="alert">
           <div className="dsh-ig-status dsh-ig-status-error">{testError.message}</div>
-          <button type="button" className="dsh-ig-btn-secondary" onClick={() => { void handleCopyError() }}>
-            <Wrench size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} aria-hidden="true" />
-            {copiedError ? (zh ? '已复制报错，回对话框粘贴即可' : 'Copied! Paste it in chat') : (zh ? '复制报错发给 AI 自动修正' : 'Copy error for AI fix')}
-          </button>
+          <AssistantAction assistant={props.assistant} mode={testError.mode} lang={uiLanguage(props.locale?.getSnapshot?.().active)}
+            repair={{
+              proposalId: proposal.proposalId, revision: proposal.revision + 1, channel: proposal.channelId,
+              status: testError.message.match(/\bHTTP [45]\d\d\b/)?.[0] ?? 'error',
+            }} />
         </div>
       ) : null}
     </section>
-  )
-}
-
-/**
- * Group heading with a self-contained "Ask AI to adapt a new provider" trigger
- * and inline step-by-step callout so clicking gives immediate local feedback.
- */
-export function AskAiCompatGroupHeader({
-  title,
-  count,
-  mode,
-  lang,
-}: {
-  title: string
-  count: number
-  mode: 'image' | 'video'
-  lang: UiLanguage
-}) {
-  const zh = lang === 'zh'
-  const [open, setOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [copyFailed, setCopyFailed] = useState(false)
-  const [docInput, setDocInput] = useState('')
-
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 2500)
-    return () => clearTimeout(timer)
-  }, [copied])
-
-  const basePrompt = zh
-    ? (mode === 'video'
-      ? '请帮我用 propose_custom_channel 接入一个新的自定义视频生成渠道（video_model + video_protocol）。以下是厂商文档链接或 curl 示例：\n'
-      : '请帮我用 propose_custom_channel 接入一个新的自定义生图渠道。以下是厂商文档链接或 curl 示例：\n')
-    : (mode === 'video'
-      ? 'Please configure a custom video generation provider in dsh-image-gen using propose_custom_channel (video_model + video_protocol). Here is the provider docs URL or curl example:\n'
-      : 'Please configure a custom image generation provider in dsh-image-gen using propose_custom_channel. Here is the provider docs URL or curl example:\n')
-  const trimmedDoc = docInput.trim()
-  const fullPrompt = trimmedDoc.length > 0 ? `${basePrompt}${trimmedDoc}` : basePrompt
-
-  const copyPrompt = async (): Promise<void> => {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
-      await navigator.clipboard.writeText(fullPrompt)
-      setCopied(true)
-      setCopyFailed(false)
-    } catch {
-      setCopied(false)
-      setCopyFailed(true)
-    }
-  }
-
-  return (
-    <>
-      <div className="dsh-ig-provider-group-head">
-        <span className="dsh-ig-section-title">{title}</span>
-        <span className="dsh-ig-count">{count}</span>
-        <button
-          type="button"
-          className={`dsh-ig-btn-secondary dsh-ig-ai-trigger${copied ? ' dsh-ig-ai-trigger-copied' : ''}`}
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(true)
-            void copyPrompt()
-          }}
-        >
-          {copied ? (
-            <>
-              <Check size={13} aria-hidden="true" />
-              <span>{pickLocaleText(lang, { zh: '已复制，去对话粘贴', en: 'Copied! Paste in chat', fr: 'Copié ! Collez dans le chat', ru: 'Скопировано! Вставьте в чат' })}</span>
-            </>
-          ) : (
-            <>
-              <Sparkles size={13} aria-hidden="true" />
-              <span>{pickLocaleText(lang, { zh: '让 AI 自动适配新渠道', en: 'Ask AI to add provider', fr: "Demander à l'IA d'ajouter un canal", ru: 'Попросить ИИ добавить канал' })}</span>
-            </>
-          )}
-        </button>
-      </div>
-      {open ? (
-        <div className="dsh-ig-ai-guide" role="region" aria-label={zh ? 'AI 自动适配指引' : 'AI setup guide'}>
-          <div className="dsh-ig-ai-guide-head">
-            <strong>
-              {copied
-                ? (zh ? '✓ 引导词已复制到剪贴板' : '✓ Prompt copied to clipboard')
-                : copyFailed
-                  ? (zh ? '无法自动复制，请点击下方文本框手动复制' : 'Auto-copy unavailable — copy the prompt below manually')
-                  : (zh ? '按下面 2 步让 AI 帮你接新渠道' : 'Follow 2 quick steps to connect a provider')}
-            </strong>
-            <button type="button" className="dsh-ig-btn-secondary" onClick={() => setOpen(false)}>
-              {zh ? '收起' : 'Close'}
-            </button>
-          </div>
-          <ol className="dsh-ig-ai-guide-steps">
-            <li>
-              {zh
-                ? '可选：先在下面贴入厂商文档链接或 curl 示例，一键拼出完整指令。'
-                : 'Optional: paste the provider docs URL or curl example below to build the full prompt.'}
-            </li>
-            <li>
-              {zh
-                ? <>点击左侧 <strong>新会话</strong>（或打开任意对话），按 <code>Ctrl+V</code> 粘贴并发送；AI 会弹出接入卡片，在卡片里填 Key 保存即可。</>
-                : <>Click <strong>New session</strong> on the left (or open any chat), paste with <code>Ctrl+V</code>, and send. Enter your API key inside the setup card.</>}
-            </li>
-          </ol>
-          <input
-            className="dsh-ig-input"
-            value={docInput}
-            onChange={event => setDocInput(event.target.value)}
-            placeholder={zh ? '可选：粘贴文档链接（如 https://...）或 curl 示例' : 'Optional: paste docs URL (https://...) or curl example'}
-          />
-          <textarea
-            className="dsh-ig-input dsh-ig-ai-guide-preview"
-            aria-label={zh ? '生成的完整指令预览（只读）' : 'Generated prompt preview (read-only)'}
-            disabled={!copyFailed}
-            readOnly={copyFailed}
-            rows={3}
-            value={fullPrompt}
-            onClick={copyFailed ? event => (event.target as HTMLTextAreaElement).select() : undefined}
-          />
-          <div className="dsh-ig-row-buttons">
-            <button type="button" className="dsh-ig-save" onClick={() => { void copyPrompt() }}>
-              {copied
-                ? (zh ? '✓ 已复制' : '✓ Copied')
-                : (trimmedDoc.length > 0 ? (zh ? '复制完整指令' : 'Copy full prompt') : (zh ? '重新复制' : 'Copy again'))}
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </>
   )
 }

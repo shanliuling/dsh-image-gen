@@ -17,17 +17,17 @@ describe('SiliconFlow edits', () => {
   it.each(['https://api.siliconflow.cn.evil.test/v1', 'https://evil.test/api.siliconflow.cn/v1', 'https://api.siliconflow.cn/v2', 'http://api.siliconflow.cn/v1', 'https://api.siliconflow.cn/v1?proxy=1', 'https://api.siliconflow.cn:444/v1'])('does not guess the protocol from %s', baseURL => {
     expect(compatEditFormat({ openaiCompatBaseURL: baseURL, openaiCompatModel: 'Qwen/Qwen-Image-Edit' })).toBe('multipart')
   })
-  it('posts one data URL string to generations and does not leak generic size or quality', async () => {
+  it('posts images with URL entries on the China endpoint and does not leak generic size or quality', async () => {
     const fetchMock = vi.fn(async (url: unknown, _init?: RequestInit) => String(url).startsWith('https://cdn.example/') ? new Response(source.data, { headers: { 'content-type': 'image/png' } }) : Response.json({ images: [{ url: 'https://cdn.example/edited.png' }] }))
     vi.stubGlobal('fetch', fetchMock)
     await editOpenAICompatibleImage({ ...input(), editExtra: { num_inference_steps: 20 } })
     expect(fetchMock.mock.calls[0]![0]).toBe('https://api.siliconflow.cn/v1/images/generations')
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toEqual({ model: 'Qwen/Qwen-Image-Edit', prompt: 'blue boat', image: 'data:image/png;base64,iVBORw==', num_inference_steps: 20 })
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toEqual({ model: 'Qwen/Qwen-Image-Edit', prompt: 'blue boat', images: [{ url: 'data:image/png;base64,iVBORw==' }], num_inference_steps: 20 })
   })
-  it('maps the 2509 model to three separate string fields in reference order', async () => {
+  it.each(['https://api.siliconflow.com/v1', 'https://relay.example/v1'])('keeps the separate reference fields for %s', async baseURL => {
     const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json({ data: [{ b64_json: 'iVBORw0KGgo=' }] }))
     vi.stubGlobal('fetch', fetchMock)
-    await editOpenAICompatibleImage({ ...input('Qwen/Qwen-Image-Edit-2509', 3), sourceImages: [1, 2, 3].map(value => ({ ...source, data: new Uint8Array([...source.data, value]) })) })
+    await editOpenAICompatibleImage({ ...input('Qwen/Qwen-Image-Edit-2509', 3), baseURL, sourceImages: [1, 2, 3].map(value => ({ ...source, data: new Uint8Array([...source.data, value]) })) })
     const body = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))
     expect([body.image, body.image2, body.image3]).toEqual(['data:image/png;base64,iVBORwE=', 'data:image/png;base64,iVBORwI=', 'data:image/png;base64,iVBORwM='])
     expect(body.images).toBeUndefined()

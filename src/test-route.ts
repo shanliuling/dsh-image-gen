@@ -101,7 +101,7 @@ export type ProbeResult =
  */
 export type ModelsResult =
   | { ok: true; models: string[]; otherModels?: string[] }
-  | { ok: false; reason: 'missing-key' | 'unauthorized' | 'error'; message?: string }
+  | { ok: false; reason: 'missing-key' | 'unauthorized' | 'invalid-response' | 'error'; message?: string }
 
 /** Extract bare model ids from a Google `list models` payload (`models/{id}`). */
 export function parseGoogleModelIds(payload: unknown): string[] {
@@ -118,9 +118,9 @@ export function parseGoogleModelIds(payload: unknown): string[] {
   return ids
 }
 
-/** Heuristic filter: Gemini image models carry `image`/`imagen` in the id. */
+/** Recent Nano Banana models no longer carry "image" in their model id. */
 export function filterImageModelIds(ids: readonly string[]): string[] {
-  return ids.filter(id => /image|imagen/i.test(id))
+  return ids.filter(id => /image|^gemini-nano-banana-(?:2\.1|3)(?:-|$)/i.test(id))
 }
 
 /** Narrow filter for the official OpenAI catalog: gpt-image and DALL·E families. */
@@ -195,7 +195,7 @@ const GOOGLE_MODELS_PAGE_SIZE = 1000
 /** Shared HTTP outcome for probes and model pulls: a JSON payload or a classified failure. */
 type ClassifiedResponse =
   | { ok: true; payload: unknown }
-  | { ok: false; reason: 'unauthorized' | 'error'; message?: string }
+  | { ok: false; reason: 'unauthorized' | 'invalid-response' | 'error'; message?: string }
 
 /** Fetch with the shared timeout and classify the outcome; secrets never leave redacted. */
 async function fetchClassifiedJson(
@@ -213,7 +213,11 @@ async function fetchClassifiedJson(
   }).catch((error: unknown) => {
     throw new Error(error instanceof Error ? error.message : String(error))
   })
-  if (response.ok) return { ok: true, payload: await response.json().catch(() => null) }
+  if (response.ok) {
+    const payload = await response.json().catch(() => null)
+    // A 200 error envelope is not an empty catalog. Do not erase the last good discovery.
+    return classifyProbePayload(payload, false).ok ? { ok: true, payload } : { ok: false, reason: 'invalid-response' }
+  }
   if (response.status === 401 || response.status === 403) return { ok: false, reason: 'unauthorized' }
   const text = await response.text().catch(() => '')
   return {
@@ -234,7 +238,6 @@ export async function fetchGoogleImageModels(
   url.searchParams.set('pageSize', String(GOOGLE_MODELS_PAGE_SIZE))
   const result = await fetchClassifiedJson(providerTransport(config.providerProxies, 'google')?.fetch ?? fetch, url, { 'x-goog-api-key': apiKey }, apiKey, signal)
   if (!result.ok) return result
-  if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
   return { ok: true, models: filterImageModelIds(parseGoogleModelIds(result.payload)) }
 }
 
@@ -264,7 +267,6 @@ export async function fetchOpenAIImageModels(
   const path = provider === 'xai' ? 'image-generation-models' : 'models'
   const result = await fetchClassifiedJson(providerTransport(config.providerProxies, provider)?.fetch ?? fetch, joinUrl(base, path), { authorization: `Bearer ${apiKey}` }, apiKey, signal)
   if (!result.ok) return result
-  if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
   const ids = parseOpenAIModelIds(result.payload)
   if (provider === 'openai-compat') {
     // A relay's `/models` response has no portable capability field, so a
@@ -302,7 +304,6 @@ export async function fetchDashScopeImageModels(
   url.searchParams.set('page_size', '100')
   const result = await fetchClassifiedJson(providerTransport(config.providerProxies, 'dashscope')?.fetch ?? fetch, url, { authorization: `Bearer ${apiKey}` }, apiKey, signal)
   if (!result.ok) return result
-  if (result.payload === null) return { ok: false, reason: 'error', message: '响应不是有效的 JSON' }
   return { ok: true, models: parseDashScopeImageModelIds(result.payload) }
 }
 
@@ -330,7 +331,7 @@ export async function probeProviderConnection(
   }
   const target = probeTarget(provider, config, apiKey)
   const result = await fetchClassifiedJson(providerTransport(config.providerProxies, provider)?.fetch ?? fetch, target.url, target.headers, apiKey, signal)
-  return result.ok ? classifyProbePayload(result.payload, false) : result
+  return result.ok ? { ok: true } : result
 }
 
 /** Probe the local ComfyUI service without any credential. */
@@ -384,18 +385,21 @@ export interface TestRouteDeps {
   subscriptionManager: SubscriptionManager
 }
 
-/** Only read the saved channel's catalog or health endpoint. Never submit a generation. */
-async function probeVideoConnection(row: VideoRow, config: Config, deps: TestRouteDeps): Promise<ProbeResult> {
+/** Only read the requested channel's catalog or health endpoint. Never submit a generation. */
+async function probeVideoConnection(row: VideoRow, config: Config, deps: TestRouteDeps, draftKey?: string): Promise<ProbeResult> {
   const { provider, baseURL } = row
   if (!baseURL) return { ok: false, reason: 'error', message: 'Base URL is not configured' }
-  const conflict = videoCredentialConflicts(videoRows(config)).get(row.id)
-  if (conflict) return { ok: false, reason: 'error', message: videoCredentialConflictMessage(row.id, conflict) }
+  // A complete draft supplies its own key, even when a new relay borrows the default row.
+  if (draftKey === undefined) {
+    const conflict = videoCredentialConflicts(videoRows(config)).get(row.id)
+    if (conflict) return { ok: false, reason: 'error', message: videoCredentialConflictMessage(row.id, conflict) }
+  }
   // Checked before the credential is read, so a plaintext endpoint never receives it.
   if (provider !== 'comfyui') {
     try { assertSecureVideoEndpoint(baseURL) } catch (error) { return { ok: false, reason: 'error', message: (error as Error).message } }
   }
   const ref = videoKeyRef(row)
-  const key = ref ? await deps.resolveVideoKey(ref) : undefined
+  const key = draftKey ?? (ref ? await deps.resolveVideoKey(ref) : undefined)
   if (provider !== 'comfyui' && !key) return { ok: false, reason: 'missing-key' }
   const headers: Record<string, string> = {}
   if (key && provider === 'google') headers['x-goog-api-key'] = key
@@ -428,12 +432,29 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
   } catch {
     return jsonError(res, 400, 'invalid-request')
   }
-  if (record(body)?.action === 'video') {
-    const config = deps.config()
-    const row = videoRows(config).find(entry => entry.id === record(body)?.sourceId)
-    if (!row) return jsonError(res, 400, 'invalid-video-channel')
+  // A draft is self-contained. Never resolve a saved credential for a supplied URL.
+  const fields = record(body)
+  const draft = fields?.draft
+  let trial: { address: string; key: string } | undefined
+  if (draft !== undefined) {
+    const { address, key } = record(draft) ?? {}
+    if (typeof address !== 'string' || typeof key !== 'string' || !key.trim() || /[\r\n]/.test(key)) return jsonError(res, 400, 'invalid-draft')
     try {
-      return json(res, 200, await probeVideoConnection(row, config, deps))
+      const url = new URL(address)
+      if (url.username || url.password || url.search || url.hash) throw new Error()
+      assertSecureVideoEndpoint(address)
+    } catch { return jsonError(res, 400, 'invalid-draft-address') }
+    trial = { address: address.trim(), key: key.trim() }
+  }
+  if (fields?.action === 'video') {
+    const config = deps.config()
+    const saved = videoRows(config).find(entry => entry.id === fields.sourceId)
+    const row = trial && !saved && typeof fields.sourceId === 'string' && /^openai-compat:[a-z0-9_-]+$/i.test(fields.sourceId)
+      ? videoRows(config).find(entry => entry.id === 'openai-compat:default') : saved
+    if (!row) return jsonError(res, 400, 'invalid-video-channel')
+    if (trial && row.provider === 'comfyui') return jsonError(res, 400, 'invalid-draft')
+    try {
+      return json(res, 200, await probeVideoConnection(trial ? { ...row, baseURL: trial.address } : row, config, deps, trial?.key))
     } catch {
       return json(res, 200, { ok: false, reason: 'error' })
     }
@@ -449,7 +470,21 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
     return jsonError(res, 400, 'invalid-channel')
   }
   const channel = typeof rawChannel === 'string' ? rawChannel.trim() : undefined
-  const requestConfig = (): Config => active === 'openai-compat' ? withOpenAICompatChannel(deps.config(), channel) : deps.config()
+  if (trial && (active === 'comfyui' || isSubscriptionProvider(active))) return jsonError(res, 400, 'invalid-draft')
+  const requestConfig = (): Config => {
+    if (!trial) return active === 'openai-compat' ? withOpenAICompatChannel(deps.config(), channel) : deps.config()
+    const address = trial.address
+    const endpoints = {
+      google: { googleEndpoint: address, googleNative: fields?.native === true },
+      openai: { openaiBaseURL: address },
+      'openai-compat': { openaiCompatBaseURL: address },
+      seedream: { seedreamBaseURL: address },
+      dashscope: { dashscopeEndpoint: address },
+      xai: { xaiBaseURL: address },
+      zhipu: { zhipuBaseURL: address },
+    }
+    return { ...deps.config(), ...endpoints[active as CloudImageProvider] }
+  }
 
   if (action === 'models') {
     // Model pulling ships for every cloud provider; ComfyUI and the
@@ -457,14 +492,14 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
     if (active === 'comfyui' || isSubscriptionProvider(active)) return jsonError(res, 400, 'models-unsupported')
     let result: ModelsResult
     try {
-      const apiKey = await deps.resolveKey(active as CloudImageProvider, channel)
+      const apiKey = trial?.key ?? await deps.resolveKey(active as CloudImageProvider, channel)
       result = active === 'google'
         ? await fetchGoogleImageModels(requestConfig(), apiKey)
         : active === 'dashscope'
           ? await fetchDashScopeImageModels(requestConfig(), apiKey)
           : await fetchOpenAIImageModels(active as 'openai' | 'openai-compat' | 'seedream' | 'xai' | 'zhipu', requestConfig(), apiKey)
     } catch (error) {
-      result = { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) }
+      result = { ok: false, reason: 'error', message: redactSecrets(error instanceof Error ? error.message : String(error), trial?.key) }
     }
     return json(res, 200, result)
   }
@@ -476,11 +511,11 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
     } else if (isSubscriptionProvider(active)) {
       result = await probeSubscriptionConnection(active, deps.subscriptionManager)
     } else {
-      const apiKey = await deps.resolveKey(active as CloudImageProvider, channel)
+      const apiKey = trial?.key ?? await deps.resolveKey(active as CloudImageProvider, channel)
       result = await probeProviderConnection(active as CloudImageProvider, requestConfig(), apiKey)
     }
   } catch (error) {
-    result = { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) }
+    result = { ok: false, reason: 'error', message: redactSecrets(error instanceof Error ? error.message : String(error), trial?.key) }
   }
   json(res, 200, result)
 }

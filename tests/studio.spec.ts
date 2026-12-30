@@ -109,7 +109,9 @@ describe('image workbench provider capabilities', () => {
     const openai = studioProfile({}, 'openai', false)
     expect(openai).toMatchObject({ model: DEFAULT_OPENAI_MODEL, defaultRatio: '1:1', defaultQuality: 'auto', configured: false })
     expect(openai.ratioOptions.map(option => option.value)).toEqual(['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'])
-    expect(openai.qualityOptions.map(option => option.value)).toEqual(['auto', 'low', 'medium', 'high'])
+    expect(openai.qualityOptions.map(option => option.value)).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(studioProfile({ openaiModel: 'gpt-image-1' }, 'openai', true).qualityOptions.map(option => option.value))
+      .toEqual(['auto', 'low', 'medium', 'high'])
 
     const seedream = studioProfile({}, 'seedream', true)
     expect(seedream).toMatchObject({ model: DEFAULT_SEEDREAM_MODEL, defaultRatio: 'auto', defaultQuality: '2K', configured: true })
