@@ -1333,7 +1333,8 @@ ${CANVAS_CREATE_CSS}
 }
 .dsh-ig-rf-capsule-secondary:hover{background:#f1f5f9;border-color:rgba(15,23,42,0.16)}
 .dsh-ig-rf-capsule-secondary.is-resume{background:rgba(79,110,247,0.12);border-color:rgba(79,110,247,0.24);color:#4f6ef7}
-.dsh-ig-rf-capsule-primary{border:none;padding:0 14px;background:var(--igx-ink);color:var(--igx-invert)}
+button.dsh-ig-rf-capsule-primary{border:none;padding:0 14px;background:var(--igx-ink)}
+button.dsh-ig-rf-capsule-primary:enabled{color:var(--igx-invert)}
 .dsh-ig-rf-capsule-primary:hover:not(:disabled){background:color-mix(in srgb,var(--igx-ink) 84%,var(--igx-bg))}
 .dsh-ig-rf-capsule-primary:disabled{background:var(--igx-hover);color:var(--igx-dim);opacity:1;cursor:not-allowed}
 

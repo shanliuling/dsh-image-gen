@@ -2,6 +2,7 @@
  * Core types for the React Flow + perfect-freehand infinite canvas.
  */
 import type { Edge, Node, Viewport } from '@xyflow/react'
+import type { ImageGenerationOptions } from './canvas-composer.js'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { CanvasEdgeRole, CanvasSectionColor, StudioProvider, StudioProviderProfile, VideoAsset, VideoProvider, StudioWatermark, VideoStudioInput } from '../../shared.js'
 
@@ -46,6 +47,7 @@ export interface CanvasImageVersion {
 export interface CanvasImageGeneratingState {
   startedAt: number
   error?: string | undefined
+  job?: { id: string; nodeId: string; prompt: string; options: ImageGenerationOptions }
 }
 
 /** Tracks an Agent visual-review prompt rewrite so the canvas can offer targeted rework. */

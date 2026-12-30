@@ -107,7 +107,7 @@ dialog.ig-chat-dialog{position:fixed;width:min(484px,calc(100vw - 32px));max-hei
 .ig-chat-regen>div{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
 .ig-chat-switch{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(2,1fr);background:var(--chat-soft);border-radius:13px;padding:3px}
 .ig-chat-switch:before{content:'';position:absolute;z-index:-1;inset:3px auto 3px 3px;width:calc(50% - 3px);border-radius:10px;background:var(--chat-base);box-shadow:0 1px 4px #0c18321a,0 0 0 1px #0c183208;transition:transform .25s var(--chat-ease)}
-.ig-chat-switch[data-video=true]:before{transform:translateX(100%)}
+.ig-chat-switch:is([data-video=true],[data-redraw=true]):before{transform:translateX(100%)}
 .ig-chat-switch button{padding-inline:16px;color:var(--chat-quiet)}
 .ig-chat-switch button[aria-pressed=true]{color:var(--chat-fg);background:transparent;font-weight:500}
 .ig-chat-frames{display:flex;align-items:center;justify-content:center;gap:10px;color:var(--chat-quiet)}

@@ -40,7 +40,7 @@ import { CANVAS_STATE_ROUTE, DEFAULT_CLOUD_TIMEOUT_MS, GALLERY_ROUTE, IMAGE_GENE
 import { createInspirationRoute } from './inspiration-route.js'
 import { BUNDLED_INSPIRATION_CATALOG, searchInspirationCases } from './inspiration.js'
 import { channelPollsTask, channelSelectsGif, chatToolSize, generateFromStudio, describeStudio } from './studio.js'
-import { serveStudio } from './studio-route.js'
+import { serveStudio, type StudioRouteDeps } from './studio-route.js'
 import { comfyUIStudioOnline, comfyUIStudioTimeoutMs } from './studio-comfyui.js'
 import { serveTestConnection } from './test-route.js'
 import { describeSettingsHealth, serveSettingsHealth } from './settings-health.js'
@@ -584,6 +584,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (r.known) limits = `Selected video model accepts ${r.min}–${r.max} seconds per clip, step ${r.step}.`
     } catch { /* The tool will ask the user to choose the channel. */ }
     return limits + ' For an explicit single video request that fits, use generate_video then video_result once. Do not split it by default. Omit provider, channel and model unless named. '
+      + 'To animate a chat picture use generate_video first_frame_index (1 for the first distinct image in conversation order, -1 for the latest distinct image). Never search code, run commands or inspect files to obtain image metadata. If the picture is ambiguous or unavailable, ask the user to select it in chat. '
       + (hasVideoPlanner
         ? 'For previews, long videos or multiple scenes, first use plan_video(action=save) with the fewest suitable shots, preserving the requested total_seconds. Do not assume six seconds. Clips are independently generated, never promise continuous motion. Stop at the plan card. For edits read the current plan_id then save with its revision. Only after the user confirms, use plan_video(action=generate) with the same plan_id and latest revision.'
         : 'For longer videos use one generate_video call with ordered shots and seconds per shot, then video_result once.')
@@ -600,9 +601,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
   ctx.inject(['webServer'], (webCtx: Context) => {
     const register = (route: WebRoute) => webCtx.webServer.register(withWebAdmission(route, getWebAdmission))
+    const canvasJobs: StudioRouteDeps['canvasJobs'] = new Map()
     webCtx.effect(() => register({
       kind: 'exact', path: STUDIO_ROUTE,
       handler: (req, res) => serveStudio(req, res, {
+        canvasJobs,
         describe: async () => {
           const base = await describeStudio(ctx, current(), subscriptionManager)
           const workspaces = await getDshWorkspacesFull(ctx)

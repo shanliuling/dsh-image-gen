@@ -63,7 +63,6 @@ import {
 import {
   CANVAS_MAX_PROMPT_CHARS,
   IMPORT_ROUTE,
-  STUDIO_ROUTE,
   studioTargetKey,
   thumbUrlFor,
   VIDEO_PROVIDERS,
@@ -71,7 +70,6 @@ import {
   VIDEO_STUDIO_ROUTE,
   type StudioConfigResponse,
   type StudioGeneratedItem,
-  type StudioGenerateResponse,
   type StudioReference,
   type VideoAsset,
   type VideoStudioInput,
@@ -80,6 +78,7 @@ import {
 import { blobToDataUrl, copyImageBlob, downloadBlobUrl } from '../browser-image-utils.js'
 import { grabVideoFrame } from '../frame-grab.js'
 import { saveGalleryItem } from '../gallery-store.js'
+import { canvasImageResult, imageJobId } from './canvas-image-job.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { studioProfileLabel } from '../studio-helpers.js'
@@ -506,13 +505,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const [filmMergeError, setFilmMergeError] = useState<string | undefined>(undefined)
   const [bakingSketch, setBakingSketch] = useState(false)
   const [batchModal, setBatchModal] = useState<
-    | { mode: 'images' | 'videos'; scope: 'all' | 'selected' | { sectionId: string } }
+    | { mode: 'images'; scope: 'all' | 'selected' | { sectionId: string } }
+    | { mode: 'videos'; scope: 'selected' | { sectionId: string } }
     | { mode: 'rework'; nodeIds: string[] }
     | null
   >(null)
   const [batchRun, setBatchRun] = useState<{ mode: 'images' | 'videos' | 'rework'; progress: BatchRunProgress } | null>(null)
   const [dismissedImageHintKey, setDismissedImageHintKey] = useState('')
-  const [dismissedVideoHintKey, setDismissedVideoHintKey] = useState('')
   const [dismissedReworkKey, setDismissedReworkKey] = useState('')
   const batchAbortRef = useRef<AbortController | null>(null)
   const [tasksOpen, setTasksOpen] = useState(false)
@@ -827,7 +826,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         // Self-heal persisted VideoNode dimensions if orientation drifted from data.size,
         // and strip any transient ImageNode generating state left by a hard reload or older save.
         const liveNodes = rawLive.map(node => {
-          if (node.type === 'image' && node.data.generating !== undefined) {
+          if (node.type === 'image' && node.data.generating && node.data.generating.job?.nodeId !== node.id) {
             const { generating: _discardedGenerating, ...restData } = node.data
             return { ...node, data: restData }
           }
@@ -2140,17 +2139,21 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     return attachment
   }, [resolveNodeBlob, setNodes])
 
+  const observedImageJobs = useRef(new Set<string>())
   const handleGenerateImage = useCallback(async (
     nodeId: string,
     options: ImageGenerationOptions,
     queued = false,
+    resumeId?: string,
   ): Promise<boolean> => {
     const currentNodes = nodesRef.current
     const currentEdges = edgesRef.current
     const target = currentNodes.find((n): n is CanvasImageNode => n.id === nodeId && n.type === 'image')
-    if (!target || activeBucketRef.current !== bucketKey || (!queued && target.data.generating && !target.data.generating.error)) return false
+    if (!target || activeBucketRef.current !== bucketKey || !mountedRef.current) return false
+    const running = target.data.generating
+    if (resumeId ? running?.job?.id !== resumeId : running && !running.error && (!queued || running.job)) return false
     const upstream = resolveUpstreamInputs(nodeId, currentNodes, currentEdges)
-    const effectivePrompt = composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt ?? '')
+    const effectivePrompt = running?.job?.prompt ?? composeEffectivePrompt(upstream.combinedStylePrefix, target.data.prompt ?? '')
     if (effectivePrompt.length === 0) return false
 
     const profile = studioConfig?.providers.find(p => p.provider === options.provider && p.channel === options.channel)
@@ -2161,67 +2164,74 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const output = imageOutput(profile, options.model, options.ratio, settings,
       inputImages.length + upstream.referenceImages.length + upstream.styleReferenceImages.length, lang === 'zh')
 
-    setNodes(prev => prev.map(n =>
-      n.id === nodeId && n.type === 'image'
-        ? { ...n, data: { ...n.data, generating: { startedAt: Date.now() } } }
-        : n,
-    ))
+    const job = running?.job ?? {
+      id: imageJobId(), nodeId, prompt: effectivePrompt,
+      options: { ...options, quality, inputImages, imageSettings: settings },
+    }
+    if (observedImageJobs.current.has(job.id)) return false
+    observedImageJobs.current.add(job.id)
+    const isCurrent = () => mountedRef.current && activeBucketRef.current === bucketKey
+      && nodesRef.current.some(n => n.type === 'image' && n.id === nodeId && n.data.generating?.job?.id === job.id)
+    if (!resumeId) {
+      const generating = { startedAt: Date.now(), job }
+      nodesRef.current = currentNodes.map(n => n.id === nodeId && n.type === 'image'
+        ? { ...n, data: { ...n.data, generating } } : n)
+      setNodes(nodesRef.current)
+      flushSaveForBucket(workspaceId, bucketKey)
+    }
 
     try {
-      if (output.issue) throw new Error(output.issue)
-      const references: StudioReference[] = inputImages.map(attachment => ({ attachment }))
-      // Place connected style references before connected image nodes.
-      for (const styleRef of upstream.styleReferenceImages) {
-        if (styleRef.node.data.attachment !== undefined) {
-          references.push({ attachment: styleRef.node.data.attachment })
-        } else if (styleRef.node.data.imageSrc && styleRef.node.data.imageSrc.length > 0) {
-          const blob = await (await fetch(styleRef.node.data.imageSrc)).blob()
-          const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
-          references.push({
-            mediaType,
-            data: await blobToBase64Raw(blob),
-            ...(styleRef.node.data.title ? { name: styleRef.node.data.title } : {}),
-          })
+      let request: string | undefined
+      if (!resumeId) {
+        if (output.issue) throw new Error(output.issue)
+        const references: StudioReference[] = inputImages.map(attachment => ({ attachment }))
+        // Place connected style references before connected image nodes.
+        for (const styleRef of upstream.styleReferenceImages) {
+          if (styleRef.node.data.attachment !== undefined) {
+            references.push({ attachment: styleRef.node.data.attachment })
+          } else if (styleRef.node.data.imageSrc && styleRef.node.data.imageSrc.length > 0) {
+            const blob = await (await fetch(styleRef.node.data.imageSrc)).blob()
+            const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
+            references.push({
+              mediaType,
+              data: await blobToBase64Raw(blob),
+              ...(styleRef.node.data.title ? { name: styleRef.node.data.title } : {}),
+            })
+          }
         }
-      }
-      for (const ref of upstream.referenceImages) {
-        if (ref.node.data.attachment !== undefined) {
-          references.push({ attachment: ref.node.data.attachment })
-        } else if (ref.node.data.src.length > 0) {
-          const blob = await resolveNodeBlob(ref.node)
-          const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
-          references.push({
-            mediaType,
-            data: await blobToBase64Raw(blob),
-            ...(ref.node.data.name ? { name: ref.node.data.name } : {}),
-          })
+        for (const ref of upstream.referenceImages) {
+          if (ref.node.data.attachment !== undefined) {
+            references.push({ attachment: ref.node.data.attachment })
+          } else if (ref.node.data.src.length > 0) {
+            const blob = await resolveNodeBlob(ref.node)
+            const mediaType = (blob.type === 'image/jpeg' || blob.type === 'image/webp' || blob.type === 'image/gif' ? blob.type : 'image/png')
+            references.push({
+              mediaType,
+              data: await blobToBase64Raw(blob),
+              ...(ref.node.data.name ? { name: ref.node.data.name } : {}),
+            })
+          }
         }
+        const mode = references.length > 0 ? 'edit' : 'generate'
+        const body = {
+          mode,
+          provider: options.provider,
+          ...(options.channel === undefined ? {} : { channel: options.channel }),
+          model: options.model,
+          prompt: effectivePrompt,
+          ratio: options.ratio,
+          quality,
+          ...output.request,
+          count: output.single ? 1 : count,
+          ...(references.length > 0 ? { references } : {}),
+          ...(workspacePath ? { workspaceRoot: workspacePath } : {}),
+        }
+        request = JSON.stringify(body)
       }
-      const mode = references.length > 0 ? 'edit' : 'generate'
-      const body = {
-        mode,
-        provider: options.provider,
-        ...(options.channel === undefined ? {} : { channel: options.channel }),
-        model: options.model,
-        prompt: effectivePrompt,
-        ratio: options.ratio,
-        quality,
-        ...output.request,
-        count: output.single ? 1 : count,
-        ...(references.length > 0 ? { references } : {}),
-        ...(workspacePath ? { workspaceRoot: workspacePath } : {}),
-      }
-      const response = await fetch(STUDIO_ROUTE, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const text = await response.text()
-      const payload = JSON.parse(text) as StudioGenerateResponse & { error?: string }
-      if (!response.ok || typeof payload.error === 'string') {
-        throw new Error(payload.error || `HTTP ${response.status}`)
-      }
+      const result = await canvasImageResult(job.id, isCurrent, lang === 'zh', request)
+      if (!result) return false
+      if ('error' in result) throw new Error(result.error)
+      const payload = result.payload
       const rawItems = Array.isArray(payload.items) && payload.items.length > 0
         ? payload.items
         : (payload.attachment !== undefined ? [payload] : [])
@@ -2230,12 +2240,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       )
       if (validItems.length === 0) throw new Error('no-image-returned')
 
-      const baseTs = Date.now()
+      const baseTs = payload.createdAt ?? Date.now()
       const resolvedItems = await Promise.all(validItems.map(async (item, idx) => {
         const attachment = item.attachment
         const blob = await fetchAttachmentBlob(attachment)
         const dataUrl = await blobToDataUrl(blob)
-        const galleryId = `canvas-${baseTs}-${idx}-${Math.random().toString(36).slice(2, 7)}`
+        const galleryId = `canvas-${job.id}-${idx}`
         try {
           await saveGalleryItem({
             id: galleryId,
@@ -2260,7 +2270,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       }))
 
       // A late response must not add batch siblings to a deleted node or another canvas.
-      if (activeBucketRef.current !== bucketKey || !nodesRef.current.some(n => n.id === nodeId)) return false
+      if (!isCurrent()) return false
       const primary = resolvedItems[0]!
       const primarySize = imageDisplaySize(primary.attachment.width, primary.attachment.height)
       const incomingWorkflowEdges = edgesRef.current.filter(e =>
@@ -2412,6 +2422,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         edgesRef.current = nextEdges
         setEdges(nextEdges)
       }
+      flushSaveForBucket(workspaceId, bucketKey)
       if (output.request.output && (payload.gifReturnedStill || validItems.some(item => item.gifReturnedStill))) {
         onToast?.(lang === 'zh' ? '渠道只返回了静态图片，已保留结果' : 'The provider returned a still image. Result saved.')
         return true
@@ -2427,17 +2438,32 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       return true
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Generation failed'
-      if (activeBucketRef.current !== bucketKey) return false
+      if (!isCurrent()) return false
       // A sibling in a comparison may resolve before React commits this failure.
       const failed = nodesRef.current.map(n => n.id === nodeId && n.type === 'image'
         ? { ...n, data: { ...n.data, generating: { startedAt: Date.now(), error: message } } }
         : n)
       nodesRef.current = failed
       setNodes(failed)
+      flushSaveForBucket(workspaceId, bucketKey)
       onToast?.(message)
       return false
+    } finally {
+      observedImageJobs.current.delete(job.id)
     }
-  }, [bucketKey, lang, onToast, resolveNodeBlob, setEdges, setNodes, studioConfig, workspaceId, workspacePath])
+  }, [bucketKey, flushSaveForBucket, lang, onToast, resolveNodeBlob, setEdges, setNodes, studioConfig, workspaceId, workspacePath])
+
+  // Reconnect to persisted jobs on remount, refresh or a broadcast from another tab.
+  useEffect(() => {
+    if (!canvasLoaded || loadedBucketRef.current !== bucketKey) return
+    for (const node of nodes) {
+      if (node.type !== 'image') continue
+      const job = node.data.generating?.job
+      if (job?.nodeId === node.id && !observedImageJobs.current.has(job.id)) {
+        void handleGenerateImage(node.id, job.options, false, job.id)
+      }
+    }
+  }, [bucketKey, canvasLoaded, handleGenerateImage, nodes])
 
   const submitVideoPlan = useCallback(async (nodeId: string): Promise<string | undefined> => {
     const currentNodes = nodesRef.current
@@ -3607,10 +3633,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     () => (selectedIdSet.size >= 2 ? planDraftImageWaves(nodes, edges, selectedIdSet) : { waves: [], ordered: [], skippedMissingPrompt: [] }),
     [edges, nodes, selectedIdSet],
   )
-  const allDraftVideoPlan = useMemo(
-    () => planDraftVideoQueue(nodes, edges),
-    [edges, nodes],
-  )
   const selectedDraftVideoPlan = useMemo(
     () => (selectedIdSet.size >= 2 ? planDraftVideoQueue(nodes, edges, selectedIdSet) : { ready: [], waitingOnDraftFrames: [], skippedMissingPrompt: [], totalSeconds: 0 }),
     [edges, nodes, selectedIdSet],
@@ -3619,10 +3641,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const imageDraftHintKey = useMemo(
     () => allDraftImagePlan.ordered.map(n => n.id).join(','),
     [allDraftImagePlan.ordered],
-  )
-  const videoDraftHintKey = useMemo(
-    () => allDraftVideoPlan.ready.map(n => n.id).join(','),
-    [allDraftVideoPlan.ready],
   )
 
   const revisedNodeIdList = useMemo(() => {
@@ -3780,9 +3798,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     }
     const plan = batchModal.scope === 'selected'
       ? selectedDraftVideoPlan
-      : batchModal.scope === 'all'
-        ? allDraftVideoPlan
-        : planDraftVideoQueue(nodes, edges, sectionMemberIdSet(nodes, batchModal.scope.sectionId))
+      : planDraftVideoQueue(nodes, edges, sectionMemberIdSet(nodes, batchModal.scope.sectionId))
     const items: BatchConfirmItem[] = plan.ready.map(node => {
       const upstream = resolveUpstreamInputs(node.id, nodes, edges)
       const localPrompt = node.data.prompt.trim()
@@ -3811,7 +3827,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     activeBatchImageProfile,
     activeBatchVideoChannel,
     allDraftImagePlan,
-    allDraftVideoPlan,
     batchModal,
     edges,
     lang,
@@ -3976,7 +3991,11 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     void runWavesWithConcurrency(
       plan.ready.map(node => [node]),
       1,
-      (node, signal) => handleGenerateVideoAndWait(node.id, signal),
+      async (node, signal) => {
+        const current = nodesRef.current.find(n => n.id === node.id)
+        if (current?.type !== 'video' || current.data.status !== 'idle') return false
+        return handleGenerateVideoAndWait(node.id, signal)
+      },
       {
         signal: controller.signal,
         labelOf: node => node.data.title || node.id,
@@ -4532,10 +4551,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         || selectedDraftVideoPlan.ready.length >= 2
         || (selectedDurableImages.length >= 2)
         || selectedNonSectionCount >= 2
-        || (
-          (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2)
-          || (dismissedVideoHintKey !== videoDraftHintKey && allDraftVideoPlan.ready.length >= 2)
-        )
+        || (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2)
       ) && (
         <div className="dsh-ig-rf-multi-pill nodrag nopan" onPointerDown={e => e.stopPropagation()}>
           {batchRun !== null ? (
@@ -4770,7 +4786,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 <span>{pickLocaleText(lang, { zh: '打包为分区', en: 'Group section' })}</span>
               </button>
             </>
-          ) : (dismissedImageHintKey !== imageDraftHintKey && allDraftImagePlan.ordered.length >= 2) ? (
+          ) : (
             <>
               <span>
                 {pickLocaleText(lang, {
@@ -4787,27 +4803,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
                 className="dsh-ig-rf-multi-pill-dismiss"
                 aria-label={pickLocaleText(lang, { zh: '隐藏提示', en: 'Dismiss' })}
                 onClick={() => setDismissedImageHintKey(imageDraftHintKey)}
-              >
-                <X size={13} />
-              </button>
-            </>
-          ) : (
-            <>
-              <span>
-                {pickLocaleText(lang, {
-                  zh: `${allDraftVideoPlan.ready.length} 段视频草稿已就绪（约 ${allDraftVideoPlan.totalSeconds}s）`,
-                  en: `${allDraftVideoPlan.ready.length} video drafts ready (~${allDraftVideoPlan.totalSeconds}s)`,
-                })}
-              </span>
-              <button type="button" onClick={() => setBatchModal({ mode: 'videos', scope: 'all' })}>
-                <Clapperboard size={13} />
-                <span>{pickLocaleText(lang, { zh: '依次生成视频', en: 'Generate all' })}</span>
-              </button>
-              <button
-                type="button"
-                className="dsh-ig-rf-multi-pill-dismiss"
-                aria-label={pickLocaleText(lang, { zh: '隐藏提示', en: 'Dismiss' })}
-                onClick={() => setDismissedVideoHintKey(videoDraftHintKey)}
               >
                 <X size={13} />
               </button>

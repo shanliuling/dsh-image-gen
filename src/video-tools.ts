@@ -9,6 +9,7 @@ import { type VideoStudioInput, VIDEO_PROVIDERS, videoQuotaExhausted, type Video
 import { connectFailure, transientFailure, videoRatio, VideoTaskFailed, type VideoApi, type VideoRequest } from './video-api.js'
 import { mergeVideos } from './video-film.js'
 import { readVideoFrames, type VideoImages } from './video-reference.js'
+import { conversationFrame, findReferenceImage } from './reference-image.js'
 import { durationRange, validateTimings } from './video-plan.js'
 import { parameterWarnings } from './video-mp4.js'
 import { providerTransport } from './provider-transport.js'
@@ -617,7 +618,8 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       size: { type: 'string', description: 'Aspect ratio or dimensions, e.g. 9:16. Use the same value for clips that will be joined.' },
       seconds: { type: 'string', description: 'Duration per clip in seconds, e.g. 8. For shots this applies to EACH clip, not the total.' },
       reference: { type: 'object', additionalProperties: true, description: 'Soft visual reference for a channel supporting reference images. Use the host attachment of the supplied conversation image. Do not combine with first_frame or last_frame.' },
-      first_frame: { type: 'object', additionalProperties: true, description: 'Exact first frame: the host image attachment reference of an image already in this conversation. Never a file path or URL. Only for channels that take frames.' },
+      first_frame_index: { type: 'integer', description: 'Preferred for animating a chat image. Count distinct pictures in this conversation in chronological order from 1, including uploads. Use 1 for the first picture or -1 for the latest distinct picture. Omit first_frame and reference. No file lookup needed.' },
+      first_frame: { type: 'object', additionalProperties: true, description: 'If the user supplies a picture, accept its chat attachmentId alone or the full host image attachment. Prefer first_frame_index for an earlier picture. Never look up files or guess metadata.' },
       last_frame: { type: 'object', additionalProperties: true, description: 'Exact last frame, with first_frame. Only a single clip can end on one.' },
       path: { type: 'string', description: 'Optional relative .mp4 export path inside the workspace.' },
     },
@@ -631,7 +633,15 @@ export function registerVideoTools(ctx: Context, current: () => Config, hasPlann
       }
       const session = exec.agent?.session.header
       const workspace = session?.id && (await getDshWorkspacesFull(ctx)).find(ws => ws.sessionIds.includes(session.id))
-      const { first_frame: firstFrame, last_frame: lastFrame, reference, ...rest } = args
+      const { first_frame_index: index, first_frame: supplied, last_frame: lastFrame, reference, ...rest } = args
+      if (index !== undefined && supplied !== undefined) throw new Error('Choose only first_frame_index or first_frame.')
+      let firstFrame: unknown = supplied
+      if (index !== undefined) {
+        firstFrame = conversationFrame(exec.agent?.session.deriveMessages() ?? [], index)
+      } else if (supplied && 'attachmentId' in supplied && typeof supplied.attachmentId === 'string' && Object.keys(supplied).length === 1) {
+        firstFrame = findReferenceImage(exec.agent?.session.deriveMessages() ?? [], supplied.attachmentId)
+        if (!firstFrame) throw new Error('Image not found in this chat. Ask the user to select the picture. Do not search files or run commands.')
+      }
       const { task, run } = await prepareVideo(ctx, current(), owner, {
         // All image slots are validated by readVideoFrames before submitting.
         ...rest, ...(reference !== undefined ? { reference: reference as unknown as VideoStudioInput['reference'] } : {}),

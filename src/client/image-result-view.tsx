@@ -384,6 +384,7 @@ function ImageResultCard({
   const [toast, setToast] = useStudioToast()
   const [regenerateOpen, setRegenerateOpen] = useState(false)
   const [regeneratePrompt, setRegeneratePrompt] = useState('')
+  const [useCurrentImage, setUseCurrentImage] = useState(true)
   const [regenerateError, setRegenerateError] = useState<string>()
   // Set when the dialog regenerates from frame notes instead of the plain prompt.
   const [regenerateHint, setRegenerateHint] = useState<string>()
@@ -609,6 +610,7 @@ function ImageResultCard({
     setCompare(false)
     collection?.focus(true)
     setRegeneratePrompt(activeResult.prompt)
+    setUseCurrentImage(!gif.animated)
     setRegenerateError(undefined)
     setRegenerateHint(undefined)
     setRegenerateOpen(true)
@@ -622,8 +624,13 @@ function ImageResultCard({
     setRegenerateError(undefined)
   }
 
+  const regenerateRequest = canRegenerate && activeAttachment && regenerateOpen
+    ? conversationRegenerateRequest(activeResult, regeneratePrompt, selectedRevision,
+      useCurrentImage && !gif.animated ? activeAttachment : undefined)
+    : undefined
+
   const regenerate = async () => {
-    if (!canRegenerate || !originId || isRegenerating || regeneratePrompt.trim().length === 0) return
+    if (!regenerateRequest || !originId || isRegenerating || regeneratePrompt.trim().length === 0) return
     setIsRegenerating(true)
     setRegenerateError(undefined)
     // Non-blocking: close dialog immediately so user can continue chatting/scrolling!
@@ -631,11 +638,7 @@ function ImageResultCard({
     const controller = new AbortController()
     regenerateControllerRef.current = controller
     try {
-      const base = conversationRegenerateRequest(
-        activeResult,
-        regeneratePrompt,
-        selectedRevision === undefined ? undefined : { ratio: selectedRevision.ratio, quality: selectedRevision.quality, resolution: selectedRevision.resolution, generationQuality: selectedRevision.generationQuality, watermark: selectedRevision.watermark },
-      )
+      const base = regenerateRequest
       // An animated card asks for an animation again, with the frames and frame size it has.
       const request = gif.animated ? { ...base, output: gifOutputRequest(await gif.info()) } : base
       const response = await fetch(STUDIO_ROUTE, {
@@ -764,6 +767,7 @@ function ImageResultCard({
         collection?.focus(true)
         setCompare(!comparing)
       }}><Columns2 size={14}/>{zh ? '对比原图' : 'Compare'}</button>}
+      {selectedRevision && <small>{zh ? '原回答对应 V1' : 'Original reply refers to V1'}</small>}
     </div>}
     {details && shown && <div className="ig-chat-details">
       <div className="ig-chat-row">
@@ -801,6 +805,15 @@ function ImageResultCard({
           {shown && <img src={url} alt=""/>}
           <div><strong>{t('regenerateTitle')}</strong><small>{activeResult?.model}</small></div>
         </div>
+        {!gif.animated && <>
+          <div className="ig-chat-switch" data-redraw={!useCurrentImage}>
+            <button type="button" aria-pressed={useCurrentImage} onClick={() => setUseCurrentImage(true)}>{zh ? '用当前图修改' : 'Edit current image'}</button>
+            <button type="button" aria-pressed={!useCurrentImage} onClick={() => setUseCurrentImage(false)}>{zh ? '仅按文字重画' : 'Text only'}</button>
+          </div>
+          <small>{useCurrentImage
+            ? (zh ? `参考 V${versionCurrent} · 比例 ${regenerateRequest?.ratio === 'auto' ? '自动' : regenerateRequest?.ratio}，写下想改的地方。` : `Use V${versionCurrent} · ${regenerateRequest?.ratio}. Describe your changes.`)
+            : (zh ? '不使用参考图，主体、构图和比例可能改变。' : 'No reference image. The subject, composition and aspect ratio may change.')}</small>
+        </>}
         <div className="ig-chat-brief">
           <textarea aria-label={t('prompt')} rows={5}
             ref={regenerateTextareaRef}

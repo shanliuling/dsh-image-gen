@@ -290,6 +290,37 @@ describe('video generation from a configured source', () => {
     expect(start).toHaveBeenCalledOnce()
   })
 
+  it('selects distinct frames from this session in order and rejects a missing choice before starting a job', async () => {
+    await credential('DASHSCOPE_API_KEY', 'wan-test-key-123')
+    const tools: ToolDefinition[] = []
+    const start = vi.fn(() => 'job-test')
+    const frames = ['a', 'b', 'c'].map(id => ({ attachmentId: 'sha256:' + id, bytes: 5, width: 32, height: 48, mediaType: 'image/jpeg' }))
+    const readImage = vi.fn(async (ref: typeof frames[number]) => ({ ref, data: Buffer.from('frame') }))
+    const host = { ...ctx, effect() {}, get: (name: string) => name === 'jobs' ? { start } : undefined,
+      attachments: { ...ctx.attachments, readImage, imageLimits: { maxImageBytes: 1024 } },
+      tools: { register: (t: ToolDefinition) => tools.push(t) } } as unknown as Context
+    registerVideoTools(host, () => ({ dashscopeVideoModel: 'wan3.0-video' }))
+    const tool = tools.find(t => t.name === 'generate_video')!
+    const messages = [frames[0], frames[0], frames[1], frames[2]].map(attachment => ({
+      content: [{ type: 'tool_result', content: [{ type: 'image', attachment }] }],
+    }))
+    const exec = { agent: { id: 'session', session: { header: { id: 's-test', cwd: home }, deriveMessages: () => messages } },
+      callId: 'c', rootCallId: 'c', signal: new AbortController().signal } as never
+    const args = { provider: 'dashscope', seconds: '2', prompt: 'blink', first_frame_index: 1 }
+    await expect(tool.execute({ ...args, first_frame_index: 4 }, exec)).rejects.toThrow(/image/i)
+    await expect(tool.execute({ ...args, first_frame_index: 0 }, exec)).rejects.toThrow(/image/i)
+    await expect(tool.execute({ ...args, first_frame: frames[2] }, exec)).rejects.toThrow(/first_frame/)
+    const { first_frame_index: _, ...clip } = args
+    await expect(tool.execute({ ...clip, first_frame: { attachmentId: 'sha256:other-session' } }, exec)).rejects.toThrow(/image/i)
+    expect(start).not.toHaveBeenCalled()
+    await tool.execute(args, exec)
+    await tool.execute({ ...args, first_frame_index: 2 }, exec)
+    await tool.execute({ ...args, first_frame_index: -1 }, exec)
+    await tool.execute({ ...clip, first_frame: { attachmentId: frames[0]!.attachmentId } }, exec)
+    expect(readImage.mock.calls.map(([ref]) => ref.attachmentId)).toEqual(['sha256:a', 'sha256:b', 'sha256:c', 'sha256:a'])
+    expect(start).toHaveBeenCalledTimes(4)
+  })
+
   function chat(relay: string) {
     const tools: ToolDefinition[] = []
     const waits: string[] = []
