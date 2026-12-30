@@ -162,7 +162,7 @@ export const GalleryCard = memo(function GalleryCard({
   const toggleFavorite = async (e: MouseEvent) => {
     e.stopPropagation()
     const nextStatus = await toggleFavoriteGalleryItem(item.id)
-    actions.toast(nextStatus ? t('favoriteAdded') : t('favoriteRemoved'))
+    actions.toast(nextStatus === undefined ? t('batchFavoriteFailed') : nextStatus ? t('favoriteAdded') : t('favoriteRemoved'))
   }
 
   // Label for top badge: show model or fallback to provider
@@ -278,7 +278,7 @@ function CardMeta({ item, actions, t }: Pick<GalleryCardProps<GalleryMedia>, 'it
   const toggleFavorite = async (e: MouseEvent) => {
     e.stopPropagation()
     const nextStatus = await toggleFavoriteGalleryItem(item.id, isVideo(item))
-    actions.toast(nextStatus ? t('favoriteAdded') : t('favoriteRemoved'))
+    actions.toast(nextStatus === undefined ? t('batchFavoriteFailed') : nextStatus ? t('favoriteAdded') : t('favoriteRemoved'))
   }
 
   // Label for top badge: show model or fallback to provider

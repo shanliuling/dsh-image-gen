@@ -1,6 +1,6 @@
 import { stageCreation, type HomeDraft, type CanvasRequest } from './creation-draft.js'
 import { motion, AnimatePresence, Pill, Overlay } from './studio-motion.js'
-import { useState, useRef, useEffect, useContext, createContext } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useContext, createContext } from 'react'
 import {
   Plus,
   Library,
@@ -256,7 +256,24 @@ export function Creation({
     [q, setQ] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  // Only the operation that started in this draft and session owns its UI state.
+  const operation = useRef(0)
   const [proof, setProof] = useState('')
+  const begin = () => {
+    const ticket = ++operation.current
+    setBusy(true)
+    setError('')
+    return () => ticket === operation.current
+  }
+  useLayoutEffect(() => {
+    setBusy(false)
+    setError('')
+    setProof('')
+    return () => { operation.current++ }
+  }, [home.workspace, session, d.identity])
+  // The opener loses focus while disabled during async preview rendering.
+  const libraryFocus = useRef<HTMLElement | null>(null)
+  const proofButton = useRef<HTMLButtonElement>(null)
   useEffect(
     () => () => {
       if (proof) URL.revokeObjectURL(proof)
@@ -267,7 +284,7 @@ export function Creation({
     box = useRef<HTMLTextAreaElement>(null)
   const update = (patch: Partial<HomeDraft>) => {
     setError('')
-    setDraft((old) => ({ ...old, ...patch }))
+    setDraft(old => ({ ...old, fileLimit: false, ...patch }))
   }
   const ai = d.mode === 'ai' || d.mode === 'product',
     video = d.mode === 'video',
@@ -291,68 +308,64 @@ export function Creation({
       )
     )
       return setError('请选择小于 20 MB 的 PNG、JPG、WebP 或 GIF 图片。')
-    if (files.length + d.files.length > 4) return setError('最多添加四张图片，原图已保留。')
-    update({ files: [...d.files, ...files] })
+    setError('')
+    setDraft(old => {
+      if (old.identity !== d.identity) return old
+      if (old.files.length + files.length > 4) return { ...old, fileLimit: true }
+      return { ...old, files: [...old.files, ...files], fileLimit: false }
+    })
+    libraryFocus.current = box.current
     setPanel('')
     box.current?.focus()
   }
   const pick = async (item: GalleryItem) => {
-    setBusy(true)
+    const current = begin()
     try {
       const b = await fetchAttachmentBlob(item.attachment)
+      if (!current()) return
       add([new File([b], item.attachment.name || '素材库图片.png', { type: b.type })])
     } catch {
-      setError('无法读取这张图片，请重新选择。')
+      if (current()) setError('无法读取这张图片，请重新选择。')
     } finally {
-      setBusy(false)
+      if (current()) setBusy(false)
     }
   }
   const viewProof = async () => {
     if (!d.text.trim() && !d.style && !d.files.length) return setError('先写下想法，或添加一张参考图。')
-    setBusy(true)
-    setError('')
+    const current = begin()
     try {
       const file = await previewImage({ ...d, ir: video ? d.vr : d.ir })
-      setProof(URL.createObjectURL(file))
+      if (current()) setProof(URL.createObjectURL(file))
     } catch {
-      setError('图片暂时无法预览，请更换素材。')
+      if (current()) setError('图片暂时无法预览，请更换素材。')
     } finally {
-      setBusy(false)
+      if (current()) setBusy(false)
     }
   }
 
   const run = async () => {
     if (busy) return
-    setBusy(true)
-    setError('')
+    const current = begin()
     setPanel('')
     try {
-      await stageCreation(video ? { ...d, seconds: Number(timing.seconds) } : d, intent, home, upload)
+      await stageCreation(video ? { ...d, seconds: Number(timing.seconds) } : d, intent, {
+        ...home, createDraft: job => { if (current()) home.createDraft(job) },
+      }, upload)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '未能交接，原稿已保留。')
+      if (current()) setError(e instanceof Error ? e.message : '未能交接，原稿已保留。')
     } finally {
-      setBusy(false)
+      if (current()) setBusy(false)
     }
   }
   const list = items.filter((x) =>
     (x.prompt + ' ' + x.model + ' ' + (x.attachment.name || '')).toLowerCase().includes(q.toLowerCase()),
   )
-  useEffect(() => {
-    const end = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPanel('')
-        setProof('')
-      }
-    }
-    document.addEventListener('keydown', end)
-    return () => document.removeEventListener('keydown', end)
-  }, [])
   return (
     <>
       <AnimatePresence>
         {proof && (
-          <Overlay key="proof" close={() => setProof('')}>
-            <div className="ig-idea-proof" role="dialog" aria-label="本地排版预览" onClick={(e) => e.stopPropagation()}>
+          <Overlay returnFocus={proofButton} label="本地排版预览" key="proof" close={() => setProof('')}>
+            <div className="ig-idea-proof" onClick={(e) => e.stopPropagation()}>
               <button className="ig-home-x" aria-label="关闭预览" onClick={() => setProof('')}>
                 <X size={18} />
               </button>
@@ -416,7 +429,10 @@ export function Creation({
                 <Chip
                   key={f.name + ':' + f.lastModified + ':' + index}
                   file={f}
-                  remove={() => update({ files: d.files.filter((_, i) => i !== index) })}
+                  remove={() => {
+                    setError('')
+                    setDraft(old => ({ ...old, fileLimit: false, files: old.files.filter((_, i) => i !== index) }))
+                  }}
                 />
               ))}
               {d.style && (
@@ -456,6 +472,7 @@ export function Creation({
           <div className="ig-home-pick">
             <button
               onClick={() => {
+                libraryFocus.current = null
                 setPanel('library')
                 setQ('')
               }}
@@ -490,9 +507,9 @@ export function Creation({
             </motion.div>
           )}
         </AnimatePresence>
-        {(error || (shop && !d.files.length) || (video && d.files.length > 1)) && (
+        {(error || d.fileLimit || (shop && !d.files.length) || (video && d.files.length > 1)) && (
           <div className="ig-home-error">
-            {error || (shop ? '请先添加一张商品图。' : '请保留一张首帧图，多余的图片不会自动删除。')}
+            {error || (d.fileLimit ? '最多添加四张图片，原图已保留。' : shop ? '请先添加一张商品图。' : '请保留一张首帧图，多余的图片不会自动删除。')}
           </div>
         )}
         {d.files[0]?.name === '米白夹克.png' && (
@@ -573,7 +590,7 @@ export function Creation({
               </>
             )}
             {!ai && (
-              <button className="ig-idea-preview" disabled={busy} onClick={() => void viewProof()}>
+              <button ref={proofButton} className="ig-idea-preview" disabled={busy} onClick={() => void viewProof()}>
                 {video ? '预览分镜' : '预览构图'}
               </button>
             )}
@@ -592,11 +609,9 @@ export function Creation({
       </div>
       <AnimatePresence>
         {panel === 'library' && (
-          <Overlay key="library" close={() => setPanel('')}>
+          <Overlay returnFocus={libraryFocus} label="从素材库选图" key="library" close={() => setPanel('')}>
             <section
               className="ig-home-library"
-              role="dialog"
-              aria-label="从素材库选图"
               onClick={(e) => e.stopPropagation()}
             >
               <header>

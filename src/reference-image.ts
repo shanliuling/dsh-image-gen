@@ -114,6 +114,40 @@ export async function resolveReferenceImages(input: {
   }))
 }
 
+const missingChatImage = 'Invalid video reference image or ambiguous attachment in this chat. Ask the user to select the picture in chat. Do not inspect files or run commands.'
+
+/** Resolve only from this session. Never repair contradictory metadata or accept a path. */
+export function conversationImage(messages: readonly Message[], value: unknown): ImageAttachmentRef {
+  const input = record(value)
+  if (!input || typeof input.attachmentId !== 'string' || !input.attachmentId.trim()) throw new Error(missingChatImage)
+  const id = input.attachmentId
+  const matches = messages.flatMap(m => collectInBlocks(m.content)).filter(ref => attachmentIdsEqual(ref.attachmentId, id))
+  let ref: ImageAttachmentRef | undefined
+  for (const match of matches) {
+    const copy = parseImageAttachmentRef(match)
+    if (!copy) throw new Error(missingChatImage)
+    if (ref) {
+      const a = ref.originalDimensions, b = copy.originalDimensions
+      if (copy.width !== ref.width || copy.height !== ref.height || copy.mediaType !== ref.mediaType ||
+        copy.bytes !== ref.bytes || (copy.name !== undefined && ref.name !== undefined && copy.name !== ref.name) ||
+        (a && b && (a.width !== b.width || a.height !== b.height))) throw new Error(missingChatImage)
+    }
+    // Parsing omits absent optional fields. Keep the first trusted id for equivalent aliases.
+    ref = { ...copy, ...ref }
+  }
+  if (!ref) throw new Error(missingChatImage)
+  for (const [key, field] of Object.entries(input)) {
+    if (key === 'attachmentId') continue
+    if (key === 'originalDimensions') {
+      const size = parseDimensions(field)
+      if (!size || size.width !== ref.originalDimensions?.width || size.height !== ref.originalDimensions.height) throw new Error(missingChatImage)
+    } else if (!['width', 'height', 'bytes', 'mediaType', 'name'].includes(key) || field !== ref[key as keyof ImageAttachmentRef]) {
+      throw new Error(missingChatImage)
+    }
+  }
+  return ref
+}
+
 /** Index only images visible in the active conversation. Repeated references keep their original slot. */
 export function conversationFrame(messages: readonly Message[], index: number): ImageAttachmentRef {
   const images = new Map<string, ImageAttachmentRef>()
@@ -124,7 +158,7 @@ export function conversationFrame(messages: readonly Message[], index: number): 
     }
   }
   const frame = [...images.values()][index === -1 ? images.size - 1 : index - 1]
-  if (Number.isInteger(index) && frame) return frame
+  if (Number.isInteger(index) && frame) return conversationImage(messages, { attachmentId: frame.attachmentId })
   throw new Error('Conversation image not found. Ask the user to select or attach the picture in chat. Do not inspect files or run commands. No video was submitted.')
 }
 

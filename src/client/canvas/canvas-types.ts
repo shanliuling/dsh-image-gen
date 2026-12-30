@@ -47,6 +47,7 @@ export interface CanvasImageVersion {
 export interface CanvasImageGeneratingState {
   startedAt: number
   error?: string | undefined
+  unknown?: import('./canvas-image-job.js').UnknownResult | undefined
   job?: { id: string; nodeId: string; prompt: string; options: ImageGenerationOptions }
 }
 
@@ -58,6 +59,8 @@ export interface CanvasAgentRevision {
 }
 
 export interface CanvasImageSettings {
+  /** Persist resets through serialization and subsequent edits. */
+  inheritSaved?: false
   resolution?: string | undefined
   generationQuality?: string | undefined
   watermark?: StudioWatermark | undefined

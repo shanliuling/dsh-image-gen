@@ -69,7 +69,6 @@ import {
   videoUrl,
   VIDEO_STUDIO_ROUTE,
   type StudioConfigResponse,
-  type StudioGeneratedItem,
   type StudioReference,
   type VideoAsset,
   type VideoStudioInput,
@@ -77,8 +76,7 @@ import {
 } from '../../shared.js'
 import { blobToDataUrl, copyImageBlob, downloadBlobUrl } from '../browser-image-utils.js'
 import { grabVideoFrame } from '../frame-grab.js'
-import { saveGalleryItem } from '../gallery-store.js'
-import { canvasImageResult, imageJobId } from './canvas-image-job.js'
+import { canvasImageResult, imageJobId, imageJobNotice, storeImageReceipt, unverifiedLocalBatch, type UnknownResult } from './canvas-image-job.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
 import { studioProfileLabel } from '../studio-helpers.js'
@@ -2212,14 +2210,15 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     observedImageJobs.current.add(job.id)
     const isCurrent = () => mountedRef.current && activeBucketRef.current === bucketKey
       && nodesRef.current.some(n => n.type === 'image' && n.id === nodeId && n.data.generating?.job?.id === job.id)
-    if (!resumeId) {
-      const generating = { startedAt: Date.now(), job }
+    if (!resumeId || running?.unknown) {
+      const generating = { startedAt: running?.job ? running.startedAt : Date.now(), job }
       nodesRef.current = currentNodes.map(n => n.id === nodeId && n.type === 'image'
         ? { ...n, data: { ...n.data, generating } } : n)
       setNodes(nodesRef.current)
       flushSaveForBucket(workspaceId, bucketKey)
     }
 
+    let uncertain: UnknownResult | undefined
     try {
       let request: string | undefined
       if (!resumeId) {
@@ -2268,46 +2267,35 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         }
         request = JSON.stringify(body)
       }
-      const result = await canvasImageResult(job.id, isCurrent, lang === 'zh', request)
+      if (!isCurrent()) return false
+      uncertain = 'unreachable'
+      const result = await canvasImageResult(job.id, isCurrent, request, workspaceId)
       if (!result) return false
+      uncertain = undefined
+      if ('unknown' in result) {
+        uncertain = result.unknown
+        throw new Error(imageJobNotice(uncertain, lang === 'zh'))
+      }
       if ('error' in result) throw new Error(result.error)
       const payload = result.payload
-      const rawItems = Array.isArray(payload.items) && payload.items.length > 0
-        ? payload.items
-        : (payload.attachment !== undefined ? [payload] : [])
-      const validItems = rawItems.filter(
-        (item): item is StudioGeneratedItem & { attachment: ImageAttachmentRef } => item.attachment !== undefined,
-      )
-      if (validItems.length === 0) throw new Error('no-image-returned')
-
-      const baseTs = payload.createdAt ?? Date.now()
-      const resolvedItems = await Promise.all(validItems.map(async (item, idx) => {
-        const attachment = item.attachment
-        const blob = await fetchAttachmentBlob(attachment)
-        const dataUrl = await blobToDataUrl(blob)
-        const galleryId = `canvas-${job.id}-${idx}`
-        try {
-          await saveGalleryItem({
-            id: galleryId,
-            attachment,
-            prompt: effectivePrompt,
-            provider: options.provider,
-            ...(options.channel ? { channel: options.channel } : {}),
-            model: options.model,
-            aspectRatio: options.ratio,
-            imageSize: quality,
-            resolution: output.request.resolution,
-            generationQuality: output.request.generationQuality,
-            watermark: output.request.watermark,
-            seed: item.seed,
-            original: item.original,
-            output: item.output,
-            createdAt: baseTs + idx,
-            ...(workspaceId ? { workspaceId } : {}),
-          })
-        } catch { /* gallery write is best-effort */ }
-        return { attachment, dataUrl, galleryId, seed: item.seed, createdAt: baseTs + idx }
-      }))
+      uncertain = 'attachment'
+      const { baseTs, validItems, entries } = await storeImageReceipt(job.id, result, {
+        workspaceId, prompt: effectivePrompt, provider: options.provider, channel: options.channel,
+        model: options.model, aspectRatio: options.ratio, imageSize: quality,
+        resolution: output.request.resolution, generationQuality: output.request.generationQuality,
+        watermark: output.request.watermark,
+      })
+      if (!isCurrent()) return false
+      if (!entries.length) throw new Error('no-image-returned')
+      const partial = unverifiedLocalBatch(job.id, result.localIds, count)
+      // A sparse fallback may lack the primary image. Don't put a sibling in its version stack.
+      if (partial && result.localIds?.[0] !== `canvas-${job.id}-0`) {
+        uncertain = 'partial'
+        throw new Error(imageJobNotice(uncertain, lang === 'zh'))
+      }
+      const resolvedItems = await Promise.all(entries.map(async entry => ({
+        ...entry, dataUrl: await blobToDataUrl(await fetchAttachmentBlob(entry.attachment)),
+      })))
 
       // A late response must not add batch siblings to a deleted node or another canvas.
       if (!isCurrent()) return false
@@ -2328,6 +2316,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         const baseTitle = (target.data.title ?? target.data.name ?? pickLocaleText(lang, { zh: '画面', en: 'Image' })).trim()
         for (let i = 1; i < resolvedItems.length; i++) {
           const entry = resolvedItems[i]!
+          if (simulatedNodes.some(n => n.type === 'image' && n.data.galleryId === entry.galleryId)) continue
           const sSize = imageDisplaySize(entry.attachment.width, entry.attachment.height)
           const sPos = findFreePosition(
             { x: target.position.x + primarySize.w + 48, y: target.position.y },
@@ -2417,7 +2406,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
             naturalHeight: primary.attachment.height,
             createdAt: primary.createdAt,
           }
-          const versions = [...prevVersions, nextEntry]
+          const versions = [...prevVersions.filter(v => v.galleryId !== primary.galleryId), nextEntry]
           return {
             ...n,
             width: primarySize.w,
@@ -2443,7 +2432,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
               batchCount: count,
               versions,
               activeVersion: versions.length - 1,
-              generating: undefined,
+              generating: partial ? { startedAt: running?.startedAt ?? baseTs, job, unknown: 'partial' as const } : undefined,
               agentRevision: undefined,
             },
           }
@@ -2463,6 +2452,10 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         setEdges(nextEdges)
       }
       flushSaveForBucket(workspaceId, bucketKey)
+      if (partial) {
+        onToast?.(imageJobNotice('partial', lang === 'zh'))
+        return false
+      }
       if (output.request.output && (payload.gifReturnedStill || validItems.some(item => item.gifReturnedStill))) {
         onToast?.(lang === 'zh' ? '渠道只返回了静态图片，已保留结果' : 'The provider returned a still image. Result saved.')
         return true
@@ -2477,11 +2470,11 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       )
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Generation failed'
+      const message = uncertain ? imageJobNotice(uncertain, lang === 'zh') : err instanceof Error ? err.message : 'Generation failed'
       if (!isCurrent()) return false
       // A sibling in a comparison may resolve before React commits this failure.
       const failed = nodesRef.current.map(n => n.id === nodeId && n.type === 'image'
-        ? { ...n, data: { ...n.data, generating: { startedAt: Date.now(), error: message } } }
+        ? { ...n, data: { ...n.data, generating: uncertain ? { ...n.data.generating!, unknown: uncertain } : { startedAt: Date.now(), error: message } } }
         : n)
       nodesRef.current = failed
       setNodes(failed)
@@ -2499,7 +2492,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     for (const node of nodes) {
       if (node.type !== 'image') continue
       const job = node.data.generating?.job
-      if (job?.nodeId === node.id && !observedImageJobs.current.has(job.id)) {
+      if (job?.nodeId === node.id && !node.data.generating?.unknown && !observedImageJobs.current.has(job.id)) {
         void handleGenerateImage(node.id, job.options, false, job.id)
       }
     }
@@ -2872,8 +2865,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
 
   const resolveVideoPreviewFrames = useCallback((nodeId: string): { firstSrc?: string | undefined; lastSrc?: string | undefined } => {
     const upstream = resolveUpstreamInputs(nodeId, nodesRef.current, edgesRef.current)
-    const firstSrc = upstream.firstFrame?.node.data.src || undefined
-    const lastSrc = upstream.lastFrame?.node.data.src || undefined
+    const preview = (node?: CanvasImageNode) => node?.data.src || (node?.data.attachment && thumbUrlFor(node.data.attachment, 320))
+    const firstSrc = preview(upstream.firstFrame?.node)
+    const lastSrc = preview(upstream.lastFrame?.node)
     return {
       ...(firstSrc !== undefined ? { firstSrc } : {}),
       ...(lastSrc !== undefined ? { lastSrc } : {}),
@@ -4903,7 +4897,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           storyEditorNode={storyEditorNode}
           onEditorOpened={() => setStoryEditorNode(undefined)}
           onOpenTasks={() => setTasksOpen(true)}
-          runningCount={nodes.filter(n => n.type === 'image' ? !!n.data.generating && !n.data.generating.error
+          runningCount={nodes.filter(n => n.type === 'image' ? !!n.data.generating && !n.data.generating.error && !n.data.generating.unknown
             : n.type === 'video' && ['submitting', 'processing', 'downloading'].includes(n.data.status)).length}
           onCompare={compareImages}
           lang={lang}
@@ -4945,6 +4939,18 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           setNodes(prev => prev.map(n => ({ ...n, selected: n.id === id })))
           revealNewNode.current = id
           setTool('select')
+        }}
+        checkImage={(nodeId, jobId, abandon) => {
+          const node = nodesRef.current.find(n => n.id === nodeId)
+          const state = node?.type === 'image' && node.data.generating
+          if (!state || !state.unknown || state.job?.id !== jobId || activeBucketRef.current !== bucketKey) return
+          if (!abandon) {
+            void handleGenerateImage(nodeId, state.job.options, false, jobId)
+            return
+          }
+          nodesRef.current = nodesRef.current.map(n => n === node ? { ...node, data: { ...node.data, generating: undefined } } : n)
+          setNodes(nodesRef.current)
+          flushSaveForBucket(workspaceId, bucketKey)
         }}
         resume={id => { void handleResumeVideo(id) }}
         image={draft => addImageAt(getViewportCenter(), draft)}

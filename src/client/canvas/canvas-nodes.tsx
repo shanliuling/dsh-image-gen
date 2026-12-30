@@ -9,6 +9,7 @@
  */
 import { createContext, memo, useContext, useEffect, useRef, useState, type FC, type PointerEvent as ReactPointerEvent } from 'react'
 import { CanvasNodeToolbar } from './node-toolbar.js'
+import { imageJobNotice } from './canvas-image-job.js'
 import { taskMessage } from './task-message.js'
 import { Handle, NodeResizer, Position, useReactFlow, type NodeProps, type NodeTypes } from '@xyflow/react'
 import {
@@ -386,7 +387,9 @@ const ImageNodeComponent: FC<NodeProps<CanvasImageNode>> = memo(({ id, data, sel
         <div className="dsh-ig-rf-image-placeholder">{pickLocaleText(lang, { zh: '加载中…', en: 'Loading…' })}</div>
       )}
 
-      {isGenerating && (
+      {data.generating?.unknown ? (
+        <div className="dsh-ig-rf-image-gen-error">{imageJobNotice(data.generating.unknown, lang === 'zh')}</div>
+      ) : isGenerating && (
         <div className="dsh-ig-rf-image-gen-overlay">
           <LoaderCircle className="dsh-ig-spin" size={20} />
           <span>{pickLocaleText(lang, { zh: '正在生成…', en: 'Generating…' })}</span>

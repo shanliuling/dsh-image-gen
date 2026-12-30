@@ -1,5 +1,5 @@
 import { useId, useRef, useEffect, useState, useCallback } from 'react'
-import { createPortal } from 'react-dom'
+import { StudioNoticePortal } from './studio-dialog.js'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import { ChevronDown, Info, type LucideIcon } from 'lucide-react'
 import type { TabKey } from './gallery-view.js'
@@ -187,8 +187,7 @@ export function useStudioToast() {
 
 export function StudioToast({ message }: { message: string | undefined }) {
   const reduce = useReducedMotion()
-  if (typeof document === 'undefined') return null
-  return createPortal(
+  return <StudioNoticePortal>
     <div className="ig-studio-notifications" role="status" aria-live="polite" aria-atomic="true">
       <AnimatePresence mode="wait">
         {message && (
@@ -205,7 +204,6 @@ export function StudioToast({ message }: { message: string | undefined }) {
           </motion.div>
         )}
       </AnimatePresence>
-    </div>,
-    document.body,
-  )
+    </div>
+  </StudioNoticePortal>
 }

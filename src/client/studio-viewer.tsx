@@ -1,4 +1,5 @@
-import { useRef, useState, useLayoutEffect, type ReactNode } from 'react'
+import { copyStudioText, useStudioDialog } from './studio-dialog.js'
+import { useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Clapperboard, Copy, ImageIcon, PanelRight, PanelRightClose, X } from 'lucide-react'
 import { galleryT } from './gallery-i18n.js'
 import { pickLocaleText, type UiLanguage } from './locale-language.js'
@@ -42,47 +43,24 @@ export function StudioViewer({
 }: ViewerProps) {
   const [details, setDetails] = useState(true)
   const [notice, notify] = useStudioToast()
-  const closeButton = useRef<HTMLButtonElement>(null)
+  const dialog = useStudioDialog(close, true, '.dsh-ig-lightbox-close-btn')
   const t = galleryT(lang)
   const label = title || (video ? t('videos') : t('images'))
-  useLayoutEffect(() => {
-    const original = document.activeElement
-    closeButton.current?.focus({ preventScroll: true })
-    return () => {
-      if (original instanceof HTMLElement && original.isConnected) original.focus({ preventScroll: true })
-    }
-  }, [])
   async function copyPrompt() {
     try {
-      await navigator.clipboard.writeText(prompt)
+      await copyStudioText(prompt)
       notify(t('copiedPrompt'))
     } catch {
       notify(t('copyFailed'))
     }
   }
   return (
-    <div
+    <dialog {...dialog}
       className={'dsh-ig-lightbox-backdrop ig-viewer' + (details ? ' with-details' : '')}
       role="dialog"
       aria-modal="true"
       aria-label={label}
       onClick={close}
-      onKeyDown={(e) => {
-        if (e.key !== 'Tab') return
-        const stops = e.currentTarget.querySelectorAll<HTMLElement>(
-          'button:not(:disabled),a[href],video[controls],[tabindex="0"]',
-        )
-        const start = stops[0],
-          end = stops[stops.length - 1]
-        if (e.shiftKey && e.target === start) {
-          e.preventDefault()
-          end?.focus()
-        }
-        if (!e.shiftKey && e.target === end) {
-          e.preventDefault()
-          start?.focus()
-        }
-      }}
     >
       <div className="dsh-ig-lightbox-topbar" onClick={(e) => e.stopPropagation()}>
         <div className="dsh-ig-lightbox-meta">
@@ -104,7 +82,6 @@ export function StudioViewer({
           {pickLocaleText(lang, { zh: '详情', en: 'Details', fr: 'Détails', ru: 'Подробности' })}
         </button>
         <button
-          ref={closeButton}
           type="button"
           className="dsh-ig-lightbox-close-btn"
           aria-label={t('close')}
@@ -187,6 +164,6 @@ export function StudioViewer({
         </aside>
       )}
       {notice && <StudioToast message={notice} />}
-    </div>
+    </dialog>
   )
 }

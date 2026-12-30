@@ -1,6 +1,7 @@
 import { motion, AnimatePresence, MotionHome, Pill, Overlay, useStudioEntrance, useStyleFlight } from './studio-motion.js'
 import { ArrowUpRight, SlidersHorizontal, ScanLine, Camera, Film, WandSparkles, Package, PanelsTopLeft } from 'lucide-react'
 import { Creation, type HomeBridge } from './creation-home.js'
+import { copyStudioText, StudioNoticePortal } from './studio-dialog.js'
 import { StudioViewer } from './studio-viewer.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FC } from 'react'
 import { readBrowse, saveBrowse } from './inspiration-browse.js'
@@ -182,6 +183,8 @@ export const InspirationView: FC<{
   const [scene, setScene] = useState(initial.scene)
   const [visibleLimit, setVisibleLimit] = useState(initial.visibleLimit)
   const [selected, setSelected] = useState<InspirationCase | null>(null)
+  const detailFocus = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => { if (selected) detailFocus.current = null }, [selected])
   const [refreshing, setRefreshing] = useState(false)
   const [clearingCache, setClearingCache] = useState(false)
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
@@ -396,7 +399,9 @@ export const InspirationView: FC<{
       setSelected(null)
       const el = scope.current?.querySelector('.ig-home-editor') as HTMLElement
       el?.closest('.dsh-ig-gallery-page-body')?.scrollTo({ top: 0 })
-      el?.querySelector('textarea')?.focus({ preventScroll: true })
+      detailFocus.current = el?.querySelector('textarea') ?? null
+      // Inline cards have no dialog to hand off focus on unmount.
+      detailFocus.current?.focus({ preventScroll: true })
       showToast('已添加风格参考，原有内容已保留')
     } catch {
       showToast('未能读取案例图片，请重试。', true)
@@ -404,14 +409,6 @@ export const InspirationView: FC<{
       setReferenceBusy(false)
     }
   }
-  useEffect(() => {
-    if (!selected || lightboxCase) return
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelected(null)
-    }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [lightboxCase, selected])
   const useSelectedReference = async () => {
     if (selected === null || source === null || onUseReference === undefined) return
     setReferenceBusy(true)
@@ -607,16 +604,6 @@ export const InspirationView: FC<{
     return () => observer.disconnect()
   }, [matchingCases.length, visibleCases.length])
 
-  // ESC 关闭大图预览
-  useEffect(() => {
-    if (lightboxCase === null) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxCase(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightboxCase])
-
   const refresh = async () => {
     if (refreshing) return
     setRefreshing(true)
@@ -656,7 +643,7 @@ export const InspirationView: FC<{
   const copyPrompt = async () => {
     if (selected === null) return
     try {
-      await copyText(selected.prompt)
+      await copyStudioText(selected.prompt)
       setCopied(true)
       showToast(t('copied'))
       window.setTimeout(() => setCopied(false), 1_800)
@@ -665,6 +652,12 @@ export const InspirationView: FC<{
     }
   }
 
+  const notice = toast && (
+    <div className={`dsh-ig-inspiration-toast ${toast.isError ? 'is-error' : 'is-success'}`} role="status">
+      {toast.isError ? <X size={14} /> : <Check size={14} />}
+      <span>{toast.text}</span>
+    </div>
+  )
   return <MotionHome><section ref={scope} className={'dsh-ig-inspiration ig-home-page'+(filters?' ig-idea-filtering':'')} aria-label={t('title')}>
     <div className="ig-idea-layout">
     <div className="ig-idea-hero">
@@ -897,8 +890,8 @@ export const InspirationView: FC<{
             </>
           )}
         </div>
-        <AnimatePresence>{selected&&<Overlay key="detail" close={()=>setSelected(null)}>
-        <aside className="dsh-ig-inspiration-inspector" role="dialog" aria-label="灵感详情" onClick={e=>e.stopPropagation()}>
+        <AnimatePresence>{selected&&<Overlay returnFocus={detailFocus} label="灵感详情" key="detail" close={()=>setSelected(null)}>
+        <aside className="dsh-ig-inspiration-inspector" onClick={e=>e.stopPropagation()}>
         <button className="ig-home-x" aria-label="关闭详情" onClick={()=>setSelected(null)}><X size={17}/></button>
               <div
                 className="dsh-ig-inspiration-inspector-image"
@@ -1005,12 +998,7 @@ export const InspirationView: FC<{
 
     </div></div>
     {/* 全局浮动轻量 Toast 提示（2.4 秒自动消失） */}
-    {toast !== null && (
-      <div className={`dsh-ig-inspiration-toast ${toast.isError ? 'is-error' : 'is-success'}`} role="status">
-        {toast.isError ? <X size={14} /> : <Check size={14} />}
-        <span>{toast.text}</span>
-      </div>
-    )}
+    {notice && <StudioNoticePortal inline>{notice}</StudioNoticePortal>}
   </section></MotionHome>
 }
 
@@ -1288,19 +1276,6 @@ const InspirationImage: FC<{ sourceId: string; caseId: string; revision: string;
       )}
     </div>
   )
-}
-
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(value)
-  const textarea = document.createElement('textarea')
-  textarea.value = value
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  const copied = document.execCommand('copy')
-  textarea.remove()
-  if (!copied) throw new Error('copy-failed')
 }
 
 export function resolveActiveCatalog(bundled?: InspirationCatalog, cached?: InspirationCatalog): InspirationCatalog | undefined {

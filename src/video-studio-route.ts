@@ -10,7 +10,7 @@ import { selectVideoSource, videoSources, videoKey } from './video-sources.js'
 import { mergeVideos } from './video-film.js'
 import { readVideo, videoGalleryHistory, videoHistory } from './video-store.js'
 import { listPending, type PendingClip } from './video-pending.js'
-import { customVideoProtocolCapabilities } from './custom-video-protocol.js'
+import { videoCapability } from './video-capabilities.js'
 import { prepareVideo, resumeVideo, snapshot, videoTasks, videoTarget, type VideoTask } from './video-tools.js'
 import { STUDIO_OWNER as OWNER, type VideoPlans, type PlanAction } from './video-plans.js'
 
@@ -182,9 +182,7 @@ export function videoStudioHandler(ctx: Context, current: () => Config, plans?: 
         if (query.has('poll')) return json(res, 200, { tasks })
         const config = current()
         const channels = await Promise.all(videoSources(config).map(async source => {
-          const capabilities = source.provider === 'openai-compat'
-            ? customVideoProtocolCapabilities(source.customProtocol)
-            : undefined
+          const capabilities = videoCapability(source.provider, source.model, source.customProtocol)
           return {
             id: source.id, provider: source.provider, ...(source.channel ? { channel: source.channel } : {}), label: source.label, model: source.model,
             configured: source.ready && await videoKey(ctx, source) !== undefined,

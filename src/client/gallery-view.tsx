@@ -1,4 +1,5 @@
 import {emptyHome} from './creation-draft.js'
+import { useStudioDialog } from './studio-dialog.js'
 import { StudioViewer } from './studio-viewer.js'
 import { StudioNav, StudioToast, useStudioToast } from './studio-nav.js'
 import { usePrintRows, Shelf, Tile, FirstPicks, CanvasArt } from './gallery-layout.js'
@@ -310,6 +311,13 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [deleteWorkspaceFiles, setDeleteWorkspaceFiles] = useState(true)
   const [isDeleting, setIsDeleting] = useState(false)
+  const cancelDelete = () => {
+    if (isDeleting) return
+    setShowDeleteModal(false)
+    if (!isManageMode) setSelectedIds(new Set())
+  }
+  const deleteDialog = useStudioDialog(cancelDelete, showDeleteModal, '.dsh-ig-modal-btn-cancel')
+  const deleteTitleId = useId()
   const [showStorageModal, setShowStorageModal] = useState(false)
   const [isStorageScanning, setIsStorageScanning] = useState(false)
   const [storageStats, setStorageStats] = useState<GalleryStorageStats | null>(null)
@@ -851,6 +859,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const handleCancelRegeneratePrompt = () => {
     setShowRegenerateModal(false)
   }
+  const regenerateDialog = useStudioDialog(handleCancelRegeneratePrompt, showRegenerateModal && !!canRegenerate, 'textarea')
 
   const handleAbortRegenerating = () => {
     regenerateControllerRef.current?.abort()
@@ -961,21 +970,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
         return
       }
-      if (showRegenerateModal) {
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          setShowRegenerateModal(false)
-        }
-        return
-      }
-      if (showDeleteModal) {
-        if (e.key === 'Escape' && !isDeleting) {
-          e.preventDefault()
-          setShowDeleteModal(false)
-          if (!isManageMode) setSelectedIds(new Set())
-        }
-        return
-      }
+      if (showRegenerateModal || showDeleteModal) return
       if (preview) {
         if ((e.target as HTMLElement)?.tagName === 'VIDEO' && e.key !== 'Escape') return
         if (e.key === 'Escape') {
@@ -1926,21 +1921,13 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       {/* 4. Floating Batch Action Bar */}
       {/* 5. Delete Confirmation Modal (Unified for single & batch) */}
       {showDeleteModal && (
-        <div
-          className="dsh-ig-modal-backdrop"
-          onClick={() => {
-            if (!isDeleting) {
-              setShowDeleteModal(false)
-              if (!isManageMode) setSelectedIds(new Set())
-            }
-          }}
-        >
+        <dialog {...deleteDialog} className="dsh-ig-modal-backdrop" aria-labelledby={deleteTitleId} onClick={cancelDelete}>
           <div className="dsh-ig-modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="dsh-ig-modal-header">
               <div className="dsh-ig-modal-icon-danger">
                 <AlertTriangle size={20} />
               </div>
-              <div className="dsh-ig-modal-title">
+              <div className="dsh-ig-modal-title" id={deleteTitleId}>
                 {selectedVideoIds.length > 0 && selectedImageIds.length === 0
                   ? t('removeVideosTitle', { n: String(selectedVideoIds.length) })
                   : selectedIds.size === 1
@@ -1972,10 +1959,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               <button
                 type="button"
                 className="dsh-ig-modal-btn dsh-ig-modal-btn-cancel"
-                onClick={() => {
-                  setShowDeleteModal(false)
-                  if (!isManageMode) setSelectedIds(new Set())
-                }}
+                onClick={cancelDelete}
                 disabled={isDeleting}
               >
                 {t('cancel')}
@@ -1994,7 +1978,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* 5b. Storage usage modal (read-only) */}
@@ -2062,7 +2046,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
       {/* 6. Regenerate Prompt Modal */}
       {showRegenerateModal && canRegenerate && (
-        <div
+        <dialog {...regenerateDialog} aria-label={t('regenerateTitle')}
           className="dsh-ig-modal-backdrop"
           onClick={handleCancelRegeneratePrompt}
         >
@@ -2089,7 +2073,6 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 onChange={(e) => setRegeneratePrompt(e.target.value)}
                 placeholder={t('prompt')}
                 rows={4}
-                autoFocus
               />
             </div>
 
@@ -2112,7 +2095,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* 4. Lightbox Preview Modal */}

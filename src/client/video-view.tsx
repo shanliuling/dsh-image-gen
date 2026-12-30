@@ -179,21 +179,21 @@ export function VideoToolRow(props: PropsRuntime<'tool.call.toolview'> & { local
 function VideoCard({ asset, lang, children }: {
   asset: VideoAsset; lang: Language; children?: ReactNode
 }) {
-  const zh = lang === 'zh'
+  return <article className="dsh-ig-video ig-chat">
+    <ClipPlayer key={asset.id} asset={asset} zh={lang === 'zh'} />
+    {children}
+    <ClipDetails key={'details-' + asset.id} asset={asset} zh={lang === 'zh'} />
+  </article>
+}
+
+function ClipPlayer({ asset, zh }: { asset: VideoAsset; zh: boolean }) {
   const [error, setError] = useState('')
   const url = videoUrl(asset.id)
   const player = useRef<HTMLVideoElement>(null)
   const [started, start] = useState(false)
-  const [details, show] = useState(false)
-  const [copy, copied] = useState<'ok' | 'failed'>()
-  useEffect(() => {
-    if (!copy) return
-    const timer = window.setTimeout(() => copied(undefined), 2000)
-    return () => window.clearTimeout(timer)
-  }, [copy])
   const label = zh ? '播放视频' : 'Play video'
   const thumb = asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 16 / 9
-  return <article className="dsh-ig-video ig-chat">
+  return <>
     <div className="ig-chat-movie" style={{ aspectRatio: String(thumb), width: 'min(100%, ' + (thumb * 52) + 'vh)' }}>
       <video ref={player} controls={started} playsInline preload="metadata" src={url + '#t=0.01'} aria-label={asset.prompt}
         onPlay={() => start(true)}
@@ -208,7 +208,20 @@ function VideoCard({ asset, lang, children }: {
         {asset.seconds > 0 && <small>{Math.floor(asset.seconds / 60)}:{String(Math.floor(asset.seconds % 60)).padStart(2, '0')}</small>}
       </button>}
     </div>
-    {children}
+    {error && <div role="alert">{error}</div>}
+  </>
+}
+
+function ClipDetails({ asset, zh }: { asset: VideoAsset; zh: boolean }) {
+  const url = videoUrl(asset.id)
+  const [details, show] = useState(false)
+  const [copy, copied] = useState<'ok' | 'failed'>()
+  useEffect(() => {
+    if (!copy) return
+    const timer = window.setTimeout(() => copied(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copy])
+  return <>
     <div className="ig-chat-row ig-chat-actions">
       <span className="ig-chat-caption" title={asset.model}>{asset.model}</span>
       <span>{asset.width} × {asset.height} · {asset.seconds || '—'}s</span>
@@ -225,8 +238,7 @@ function VideoCard({ asset, lang, children }: {
       {copy === 'failed' ? zh ? '复制失败' : 'Copy failed' : zh ? '复制提示词' : 'Copy prompt'}</button></div>
     </div>}
     {asset.warnings.map((warning, i) => <div key={i} role="note">{warning}</div>)}
-    {error && <div role="alert">{error}</div>}
-  </article>
+  </>
 }
 
 /** Decode a single frame only for visible thumbnails, then release the decoder. */
@@ -312,7 +324,7 @@ export function VideoResultNode({ node, locale, sessionId, input }: {
     return () => { current = false }
   }, [assets, film, sessionId, input])
   return <>
-    <VideoCard key={film && !showClips ? film.id : asset.id} asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>
+    <VideoCard asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>
       {film && <div className="ig-chat-row">
         <strong style={{ marginRight: 'auto', overflowWrap: 'anywhere' }}>{film.prompt}</strong>
         <button type="button" aria-expanded={showClips} onClick={() => setShowClips(!showClips)}>

@@ -280,14 +280,22 @@ describe('video generation from a configured source', () => {
       tools: { register: (t: ToolDefinition) => tools.push(t) } } as unknown as Context
     registerVideoTools(host, () => ({ googleVideoModel: 'gemini-omni-1.2-flash' }))
     const tool = tools.find(t => t.name === 'generate_video')!
-    const exec = { agent: { id: 'session', session: { header: { id: 's-test', cwd: home } } }, callId: 'c', rootCallId: 'c', signal: new AbortController().signal } as never
+    const exec = { agent: { id: 'session', session: { header: { id: 's-test', cwd: home },
+      deriveMessages: () => [{ content: [{ type: 'image', attachment: ref }] }] } },
+      callId: 'c', rootCallId: 'c', signal: new AbortController().signal } as never
     const args = { provider: 'google', prompt: 'move', reference: ref }
     await expect(tool.execute({ ...args, first_frame: ref }, exec)).rejects.toThrow(/cannot be combined/)
     await expect(tool.execute({ ...args, reference: { path: 'camera.jpg' } }, exec)).rejects.toThrow(/Invalid video reference/)
     expect(start).not.toHaveBeenCalled()
-    await expect(tool.execute(args, exec)).resolves.toMatchObject({ job_id: 'job-test' })
-    expect(readImage).toHaveBeenCalledOnce()
-    expect(start).toHaveBeenCalledOnce()
+    for (const reference of [{ attachmentId: 'other' }, { ...ref, width: 80 }, { ...ref, attachmentId: 'another-chat' }]) {
+      await expect(tool.execute({ ...args, reference }, exec)).rejects.toThrow(/select the picture/)
+    }
+    expect(start).not.toHaveBeenCalled()
+    for (const reference of [ref, { attachmentId: ref.attachmentId }, { attachmentId: ref.attachmentId, width: ref.width, height: ref.height }]) {
+      await expect(tool.execute({ ...args, reference }, exec)).resolves.toMatchObject({ job_id: 'job-test' })
+    }
+    expect(readImage).toHaveBeenCalledTimes(3)
+    expect(start).toHaveBeenCalledTimes(3)
   })
 
   it('selects distinct frames from this session in order and rejects a missing choice before starting a job', async () => {
@@ -319,6 +327,11 @@ describe('video generation from a configured source', () => {
     await tool.execute({ ...clip, first_frame: { attachmentId: frames[0]!.attachmentId } }, exec)
     expect(readImage.mock.calls.map(([ref]) => ref.attachmentId)).toEqual(['sha256:a', 'sha256:b', 'sha256:c', 'sha256:a'])
     expect(start).toHaveBeenCalledTimes(4)
+    await tool.execute({ ...args, last_frame: { attachmentId: 'sha256:b', width: 32 } }, exec)
+    expect(readImage.mock.calls.at(-1)?.[0].attachmentId).toBe('sha256:b')
+    messages.push({ content: [{ type: 'tool_result', content: [{ type: 'image', attachment: { ...frames[0]!, bytes: 99 } }] }] })
+    await expect(tool.execute(args, exec)).rejects.toThrow(/ambiguous/)
+    expect(start).toHaveBeenCalledTimes(5)
   })
 
   function chat(relay: string) {

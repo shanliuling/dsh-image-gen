@@ -261,6 +261,7 @@ export function FirstPicks({
                   setSaving(true)
                   try {
                     const saved = await toggleFavoriteGalleryItem(it.id)
+                    if (saved === undefined) return toast(label('收藏失败，请重试', 'Could not save. Try again.'))
                     toast(
                       saved ? label('已加入收藏', 'Added to favorites') : label('已取消收藏', 'Removed from favorites'),
                     )

@@ -1,4 +1,5 @@
 import { motion, AnimatePresence, LayoutGroup, MotionConfig, useReducedMotion, useIsPresent } from 'motion/react'
+import { useStudioDialog } from './studio-dialog.js'
 import { animate } from 'motion/mini'
 import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 export { motion, AnimatePresence }
@@ -96,11 +97,14 @@ export function useStudioEntrance(scope: RefObject<HTMLElement | null>, ready: b
     return () => clear(list)
   }, [ready, reduce])
 }
-export function Overlay({ children, close }: { children: ReactNode; close: () => void }) {
+export function Overlay({ children, close, label, returnFocus }: {
+  children: ReactNode; close: () => void; label: string; returnFocus?: RefObject<HTMLElement | null>
+}) {
+  const dialog = useStudioDialog(close, true, undefined, returnFocus)
   const present = useIsPresent(),
     reduce = useReducedMotion()
   return (
-    <motion.div
+    <motion.dialog {...dialog} aria-label={label}
       className="ig-home-overlay"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -118,7 +122,7 @@ export function Overlay({ children, close }: { children: ReactNode; close: () =>
       >
         {children}
       </motion.div>
-    </motion.div>
+    </motion.dialog>
   )
 }
 export function useStyleFlight(scope: RefObject<HTMLElement | null>, styleFile: File | undefined) {

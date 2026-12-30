@@ -127,7 +127,7 @@ export interface VideoStudioTask extends VideoStudioInput {
 
 export interface VideoStudioState {
   defaultSource?: string
-  channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean; capabilities?: { frames: 'none' | 'first' | 'first-last'; reference: boolean } }[]
+  channels: { id: string; provider: VideoProvider; channel?: string; label: string; model: string; configured: boolean; capabilities?: { frames: 'none' | 'first' | 'first-last'; reference: boolean; imageTypes?: readonly string[] } }[]
   tasks: VideoStudioTask[]
   history: VideoHistoryAsset[]
   /** All process-persisted video metadata used to restore the browser gallery. */

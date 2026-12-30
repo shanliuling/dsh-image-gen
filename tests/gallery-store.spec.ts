@@ -14,7 +14,7 @@ function createFakeIndexedDB() {
   const records = new Map<string, Record<string, unknown>>()
   const videoRecords = new Map<string, Record<string, unknown>>()
   const tombstoneIds = new Set<string>()
-  const state = { openCalls: 0, failOpens: false }
+  const state = { openCalls: 0, failOpens: false, abort: false, failPut: false }
 
   const schedule = (request: FakeRequest, error?: unknown): void => {
     queueMicrotask(() => { (error === undefined ? request.onsuccess : request.onerror)?.({ target: request }) })
@@ -33,6 +33,11 @@ function createFakeIndexedDB() {
       return request
     },
     put: (record: Record<string, unknown>) => {
+      if (state.failPut) {
+        const request: FakeRequest = { onsuccess: null, onerror: null, result: undefined, error: new Error('quota exceeded') }
+        schedule(request, request.error)
+        return request
+      }
       if (name === 'gallery_tombstones') tombstoneIds.add(String(record.id))
       else if (name === 'gallery_videos') videoRecords.set(String(record.id), record)
       else records.set(String(record.id), record)
@@ -58,8 +63,8 @@ function createFakeIndexedDB() {
   const db = {
     objectStoreNames: { contains: () => true },
     transaction: (_names: string | string[]) => {
-      const tx = { objectStore: (name: string) => objectStore(name), oncomplete: null as (() => void) | null, onerror: null, onabort: null }
-      setTimeout(() => tx.oncomplete?.(), 0)
+      const tx = { objectStore: (name: string) => objectStore(name), oncomplete: null as (() => void) | null, onerror: null, onabort: null as (() => void) | null }
+      setTimeout(() => state.abort ? tx.onabort?.() : tx.oncomplete?.(), 0)
       return tx
     },
     onversionchange: null,
@@ -97,6 +102,41 @@ const item = (id: string): GalleryItem => ({
 
 beforeEach(() => { vi.resetModules() })
 afterEach(() => { vi.unstubAllGlobals() })
+
+describe('favorite transaction outcome', () => {
+  it('distinguishes a committed removal from a missing record and failed writes', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})))
+    const { toggleFavoriteGalleryItem, subscribeGallery } = await loadStore()
+    const listener = vi.fn()
+    subscribeGallery(listener)
+    fake.records.set('cat', { ...item('cat') })
+    await expect(toggleFavoriteGalleryItem('cat')).resolves.toBe(true)
+    await expect(toggleFavoriteGalleryItem('cat')).resolves.toBe(false)
+    await expect(toggleFavoriteGalleryItem('missing')).resolves.toBeUndefined()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      fake.state.failPut = true
+      await expect(toggleFavoriteGalleryItem('cat')).resolves.toBeUndefined()
+      expect(fake.records.get('cat')?.isFavorite).toBe(false)
+      fake.state.failPut = false
+      fake.state.abort = true
+      await expect(toggleFavoriteGalleryItem('cat')).resolves.toBeUndefined()
+      expect(listener).toHaveBeenCalledTimes(2)
+    } finally { warn.mockRestore() }
+  })
+
+  it('does not read or toggle an image with the same id as a video', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    fake.videoRecords.set('clip', { id: 'clip', isFavorite: true })
+    const { toggleFavoriteGalleryItem } = await loadStore()
+    await expect(toggleFavoriteGalleryItem('clip', true)).resolves.toBe(false)
+    expect(fake.videoRecords.get('clip')?.isFavorite).toBe(false)
+    expect(fake.records.size).toBe(0)
+  })
+})
 
 describe('saveGalleryItem failure signalling', () => {
   it('mirrors a saved record to the process store without delaying IndexedDB', async () => {

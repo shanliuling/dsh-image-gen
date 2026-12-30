@@ -6,6 +6,8 @@ export function emptyHome() {
     scene: '',
     text: '',
     files: [] as File[],
+    identity: Symbol('home-draft'),
+    fileLimit: false,
     style: null as null | { file: File; title: string },
     use: '',
     point: '',

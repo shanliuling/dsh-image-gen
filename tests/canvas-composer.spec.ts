@@ -148,9 +148,45 @@ describe('canvas image settings', () => {
   })
 })
 
+it('joins only the exact workspace asset, preserving explicit next-generation settings', () => {
+  const item = { id: 'asset', provider: 'openai-compat', channel: 'east', model: 'm', aspectRatio: '1:1',
+    imageSize: '2K', seed: 0, resolution: '1024x1024', prompt: 'cat', createdAt: 1, workspaceId: 'ws', attachment: { attachmentId: 'cat' } }
+  const node = { id: 'n', type: 'image', position, data: { kind: 'image', src: '', galleryId: 'asset', provider: item.provider, model: 'm' } }
+  const before = canvasTasks([], [], [item as never], 'ws')
+  const after = canvasTasks([node as never], [], [item as never], 'ws')
+  expect(after).toHaveLength(1)
+  expect(after[0]?.image).toMatchObject(before[0]!.image!)
+  expect(after[0]?.image).toMatchObject({ ratio: '1:1', quality: '2K', generationTarget: 'openai-compat:east', imageSettings: { seed: '0' } })
+  expect(canvasTasks([node as never], [], [item as never], 'other')[0]?.image?.quality).toBeUndefined()
+  for (const imageSettings of [undefined, { inheritSaved: false }, { inheritSaved: false, seed: '9' }]) {
+    const reset = structuredClone({ ...node, data: { ...node.data, imageSettings } })
+    expect(canvasTasks([reset as never], [], [item as never], 'ws')[0]?.image?.imageSettings).toEqual(imageSettings)
+  }
+  const edited = { ...node, data: { ...node.data, ratio: '3:4', quality: '1K', generationTarget: 'openai-compat:west', imageSettings: { seed: '8' } } }
+  expect(canvasTasks([edited as never], [], [item as never], 'ws')[0]?.image).toMatchObject({
+    ratio: '3:4', quality: '1K', generationTarget: 'openai-compat:west', imageSettings: { seed: '8', resolution: item.resolution },
+  })
+})
+
 describe('canvas storyboard', () => {
   const input = { prompt: 'dawn', provider: 'dashscope' as const, size: '16:9', shots: ['bridge', 'street'], shotSeconds: [5, 10] }
   const channel = channels[1]!
+  it('checks declared formats on all manual and linked frame slots, updating with the channel', () => {
+    const kling = { ...channel, provider: 'kling' as const, model: 'kling-4.0' }
+    const wan = { ...channel, provider: 'dashscope' as const, model: 'wan3.0-video' }
+    const webp = { mediaType: 'image/webp' } as never
+    const png = { mediaType: 'image/png' } as never
+    const clip = { prompt: 'hat', size: '16:9', seconds: '5' }
+    for (const request of [{ ...clip, firstFrame: webp }, { ...clip, firstFrame: png, lastFrame: webp },
+      { ...input, shotFrames: [null, webp] }, { ...clip, reference: webp }]) {
+      expect(videoIssue(request, kling, true)).toMatch(/WebP.*JPEG.*PNG/)
+    }
+    expect(videoIssue(clip, kling, true, { firstFrame: true, mediaTypes: ['image/webp'] })).toContain('JPEG')
+    expect(videoIssue({ ...clip, firstFrame: png }, kling, true)).toBe('')
+    expect(videoIssue({ ...clip, firstFrame: webp }, wan, true)).toBe('')
+    expect(videoIssue({ ...clip, firstFrame: webp }, { ...wan, model: 'custom', capabilities: { frames: 'first', reference: false } }, true)).toBe('')
+  })
+
   it('combines a connected frame with a manual frame only in the other slot', () => {
     const wan = { ...channel, model: 'wan3.0-video' }
     const image = { attachmentId: 'frame', mediaType: 'image/png' as const, width: 256, height: 256, name: 'frame.png', size: 1024 }

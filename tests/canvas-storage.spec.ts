@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  sanitizeNodesForStorage,
   canvasBucketKey,
   clearCanvasDocument,
   DEFAULT_BUCKET_KEY,
@@ -8,6 +9,17 @@ import {
   saveCanvasDocument,
 } from '../src/client/canvas/canvas-storage.js'
 import type { CanvasDocumentV1 } from '../src/client/canvas/canvas-types.js'
+
+it('persists a paused receipt with the original settings only on its owning node', () => {
+  const generating = { startedAt: 10, unknown: 'missing', job: {
+    id: 'c'.repeat(32), nodeId: 'original', prompt: 'cat', options: { ratio: '1:1', count: 4, quality: '2K' },
+  } }
+  const [original, clone] = sanitizeNodesForStorage(['original', 'copy'].map(id => ({
+    type: 'image', id, data: { src: '', generating },
+  } as never)))
+  expect(original?.data.generating).toEqual(generating)
+  expect(clone?.data.generating).toBeUndefined()
+})
 
 /** Minimal in-memory IndexedDB fake sufficient for single-store get/put/delete transactions. */
 function installMemoryIndexedDb() {

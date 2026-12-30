@@ -62,7 +62,7 @@ export const CanvasImagePicker: FC<CanvasImagePickerProps> = ({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('dialog'))) onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

@@ -1670,6 +1670,7 @@ export const StudioView: FC<{
     const targetId = selected.id
     if (isSelectedInGallery) {
       const nextFav = await toggleFavoriteGalleryItem(targetId)
+      if (nextFav === undefined) return flash(t('favSaveFailed'))
       setSelected(curr => (curr !== null && curr.id === targetId ? { ...curr, isFavorite: nextFav } : curr))
       if (currentBatch) {
         setCurrentBatch(prev => prev ? prev.map(i => i.id === targetId ? { ...i, isFavorite: nextFav } : i) : null)
