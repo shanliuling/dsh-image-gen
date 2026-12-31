@@ -101,24 +101,27 @@ function outputSettings(provider: CloudImageProvider, output?: string | undefine
       ...(resolution === undefined ? {} : { resolution }),
       ...(provider === 'openai-compat' && requestedQuality ? { generationQuality: requestedQuality } : {}) }
   }
-  if (provider === 'dashscope') {
+  if (provider === 'dashscope' || provider === 'qwen-token-plan') {
     const pixels = normalized.replace('*', 'x')
     // 1664x928 is the historical 16:9 size and sits just outside the geometric
     // ratio tolerance, so it is named explicitly. Every other published size
     // matches its ratio directly.
     const known: Record<string, string> = { '1664x928': '16:9', '928x1664': '9:16' }
-    const ratio = known[pixels] ?? ratioFromSize(pixels, 'x')
-    const tier = (['2K', '512', '1K'] as const).find(candidate => CLOUD_CAPABILITIES.dashscope.sizeFor?.(ratio, candidate) === pixels)
+    const ratio = known[pixels] ?? ratioFromSize(pixels, 'x', ['4:5', '5:4', '21:9'])
+    const cap = cloudCapability(provider === 'qwen-token-plan' ? provider : 'dashscope', model)
+    // Walk only the tiers this model actually offers (and largest first so a
+    // wide tier that shares pixels with another wins deterministically).
+    const tier = [...cap.qualityOptions].reverse().find(option => cap.sizeFor?.(ratio, option.value) === pixels)?.value
     return { ratio, quality: tier ?? '1K' }
   }
   return { ratio: ratioFromSize(normalized, '*'), quality: 'standard' }
 }
 
-function ratioFromSize(size: string, separator: 'x' | '*'): string {
+function ratioFromSize(size: string, separator: 'x' | '*', extraRatios: readonly string[] = []): string {
   const dimensions = size.split(separator).map(Number)
   if (dimensions.length === 2 && dimensions.every(value => Number.isFinite(value) && value > 0)) {
     const target = dimensions[0]! / dimensions[1]!
-    for (const ratio of ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16']) {
+    for (const ratio of ['1:1', '3:2', '2:3', '4:3', '3:4', ...extraRatios, '16:9', '9:16']) {
       const [width, height] = ratio.split(':').map(Number)
       if (Math.abs(target - width! / height!) < 0.015) return ratio
     }

@@ -18,7 +18,7 @@
  */
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { GalleryItem } from './gallery-store.js'
-import { STUDIO_WATERMARK_VALUES, studioModelOptionsForMode, studioProfileConfigured, studioTargetKey, studioWatermarkCapability, type StudioConfigResponse, type StudioProvider, type StudioProviderProfile, type StudioWatermark } from '../shared.js'
+import { STUDIO_WATERMARK_VALUES, studioModelOptionsForMode, studioProfileConfigured, studioProfileForModel, studioTargetKey, studioWatermarkCapability, type StudioConfigResponse, type StudioProvider, type StudioProviderProfile, type StudioWatermark } from '../shared.js'
 
 export type StudioBatchKind = 'multi-model' | 'multi-image'
 
@@ -215,11 +215,12 @@ function optionFallback(options: readonly { value: string }[], preferred: string
 
 /** Default output values for a profile, matching the reset `applyProvider` used before per-provider memory. */
 export function studioProviderDefaultParams(profile: StudioProviderProfile): StudioProviderOutputParams {
+  const selected = studioProfileForModel(profile, profile.model)
   return {
-    ratio: profile.defaultRatio,
-    quality: profile.defaultQuality,
-    resolution: profile.defaultResolution ?? profile.defaultQuality,
-    generationQuality: profile.defaultGenerationQuality ?? profile.defaultQuality,
+    ratio: selected.defaultRatio,
+    quality: selected.defaultQuality,
+    resolution: selected.defaultResolution ?? selected.defaultQuality,
+    generationQuality: selected.defaultGenerationQuality ?? selected.defaultQuality,
     watermark: 'default',
   }
 }
@@ -232,18 +233,21 @@ export function restoreStudioProviderParams(
   profile: StudioProviderProfile,
   remembered: StudioProviderOutputParams | undefined,
 ): StudioProviderOutputParams {
+  // Capabilities depend on the selected model when a provider offers several
+  // parameter matrices (Qwen vs Wan on Token Plan / DashScope).
   const defaults = studioProviderDefaultParams(profile)
+  const capabilities = studioProfileForModel(profile, profile.model)
   if (remembered === undefined) return defaults
-  const ratio = validOption(remembered.ratio, profile.ratioOptions) ? remembered.ratio : defaults.ratio
+  const ratio = validOption(remembered.ratio, capabilities.ratioOptions) ? remembered.ratio : defaults.ratio
   const qualityOptions = profile.provider === 'openai-compat'
     ? profile.resolutionOptions?.[ratio] ?? profile.qualityOptions
-    : profile.qualityOptions
+    : capabilities.qualityOptions
   const qualityFallback = optionFallback(qualityOptions, defaults.quality)
   const quality = validOption(remembered.quality, qualityOptions) ? remembered.quality : qualityFallback
   const resolutionOptions = profile.resolutionOptions?.[ratio] ?? []
   const resolutionFallback = optionFallback(resolutionOptions, defaults.resolution)
   const resolution = resolutionOptions.length > 0 && validOption(remembered.resolution, resolutionOptions) ? remembered.resolution : resolutionFallback
-  const generationQualityOptions = profile.generationQualityOptions ?? []
+  const generationQualityOptions = capabilities.generationQualityOptions ?? []
   const generationQualityFallback = optionFallback(generationQualityOptions, defaults.generationQuality)
   const generationQuality = generationQualityOptions.length > 0 && validOption(remembered.generationQuality, generationQualityOptions) ? remembered.generationQuality : generationQualityFallback
   return {

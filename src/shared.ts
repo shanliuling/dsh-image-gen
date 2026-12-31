@@ -444,7 +444,7 @@ export const IMAGE_GENERATION_NAMESPACE = 'image-generation'
 export const IMAGE_GENERATION_ENTRY_ID = 'image-gen'
 
 /** Supported providers. */
-export const IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu', 'comfyui', 'chatgpt-sub', 'grok-sub', 'google-sub'] as const
+export const IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'qwen-token-plan', 'xai', 'zhipu', 'comfyui', 'chatgpt-sub', 'grok-sub', 'google-sub'] as const
 export type ImageProvider = typeof IMAGE_PROVIDERS[number]
 
 /**
@@ -461,7 +461,7 @@ export function isSubscriptionProvider(provider: string): provider is Subscripti
 }
 
 /** Providers supported by the first browser workbench release. */
-export const CLOUD_IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu'] as const
+export const CLOUD_IMAGE_PROVIDERS = ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'qwen-token-plan', 'xai', 'zhipu'] as const
 export type CloudImageProvider = typeof CLOUD_IMAGE_PROVIDERS[number]
 /** API-key providers with their own model fields, excluding the relay row. */
 export type OfficialImageProvider = Exclude<CloudImageProvider, 'openai-compat'>
@@ -713,6 +713,8 @@ export const OPENAI_COMPAT_API_KEY_ENV = 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY'
 export const SEEDREAM_API_KEY_ENV = 'ARK_API_KEY'
 /** DashScope credential reference. */
 export const DASHSCOPE_API_KEY_ENV = 'DASHSCOPE_API_KEY'
+/** Reuse the Qwen Token Plan credential already configured for chat models. */
+export const QWEN_TOKEN_PLAN_API_KEY_ENV = 'QWEN_TOKEN_PLAN_API_KEY'
 /** xAI credential reference; matches the official xAI SDK environment name. */
 export const XAI_API_KEY_ENV = 'XAI_API_KEY'
 /** Zhipu credential reference; matches the official Zhipu SDK environment name. */
@@ -726,6 +728,7 @@ export const CLOUD_CREDENTIAL_REFS: Record<CloudImageProvider, string> = {
   'openai-compat': OPENAI_COMPAT_API_KEY_ENV,
   seedream: SEEDREAM_API_KEY_ENV,
   dashscope: DASHSCOPE_API_KEY_ENV,
+  'qwen-token-plan': QWEN_TOKEN_PLAN_API_KEY_ENV,
   xai: XAI_API_KEY_ENV,
   zhipu: ZHIPU_API_KEY_ENV,
 }
@@ -744,6 +747,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<ImageProvider, string> = {
   'openai-compat': 'OpenAI 兼容',
   seedream: 'Seedream',
   dashscope: 'DashScope',
+  'qwen-token-plan': 'Qwen Token Plan',
   xai: 'xAI Grok',
   zhipu: '智谱 GLM',
   comfyui: 'ComfyUI',
@@ -759,6 +763,7 @@ export const PROVIDER_ENGLISH_NAMES: Record<ImageProvider, string> = {
   'openai-compat': 'OpenAI Compatible',
   seedream: 'Seedream',
   dashscope: 'DashScope',
+  'qwen-token-plan': 'Qwen Token Plan',
   xai: 'xAI Grok',
   zhipu: 'Zhipu GLM',
   comfyui: 'ComfyUI',
@@ -781,6 +786,7 @@ export const PROVIDER_LOCALIZED_NAMES: Record<'fr' | 'ru', Record<ImageProvider,
     'openai-compat': 'Compatible OpenAI',
     seedream: 'Seedream',
     dashscope: 'DashScope',
+    'qwen-token-plan': 'Qwen Token Plan',
     xai: 'xAI Grok',
     zhipu: 'Zhipu GLM',
     comfyui: 'ComfyUI',
@@ -794,6 +800,7 @@ export const PROVIDER_LOCALIZED_NAMES: Record<'fr' | 'ru', Record<ImageProvider,
     'openai-compat': 'OpenAI-совместимый',
     seedream: 'Seedream',
     dashscope: 'DashScope',
+    'qwen-token-plan': 'Qwen Token Plan',
     xai: 'xAI Grok',
     zhipu: 'Zhipu GLM',
     comfyui: 'ComfyUI',
@@ -869,6 +876,8 @@ export interface StudioProviderProfile {
   qualityOptions: StudioOption[]
   defaultRatio: string
   defaultQuality: string
+  /** Per-model parameter matrices for a row's selectable models (e.g. Qwen vs Wan tiers). */
+  modelCapabilities?: Record<string, Pick<StudioProviderProfile, 'ratioOptions' | 'qualityOptions' | 'defaultRatio' | 'defaultQuality'>>
   /** Independent pixel tiers for OpenAI-shaped APIs, keyed by ratio. */
   resolutionOptions?: Record<string, StudioOption[]>
   defaultResolution?: string
@@ -903,6 +912,15 @@ export function studioModelOptionsForMode(profile: StudioProviderProfile, mode: 
     return [{ value: profile.editModel, label: profile.editModel }]
   }
   return profile.modelOptions ?? [{ value: profile.model, label: profile.model }]
+}
+
+/**
+ * The profile narrowed to the parameter matrix of the model the picker
+ * currently selects. Rows whose models share one matrix are returned as-is.
+ */
+export function studioProfileForModel(profile: StudioProviderProfile, model: string): StudioProviderProfile {
+  const caps = profile.modelCapabilities?.[model]
+  return caps === undefined ? profile : { ...profile, ...caps }
 }
 
 /** Whether a provider profile can serve the requested operation. */
@@ -1024,6 +1042,8 @@ export const DEFAULT_GOOGLE_ENDPOINT = 'https://generativelanguage.googleapis.co
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1'
 export const DEFAULT_SEEDREAM_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3'
 export const DEFAULT_DASHSCOPE_ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1'
+/** Native API origin for Qwen AI Platform's (China) Token Plan. Not the pay-as-you-go DashScope host. */
+export const DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT = 'https://token-plan.maas.qianwenaiapi.com/api/v1'
 export const DEFAULT_XAI_BASE_URL = 'https://api.x.ai/v1'
 export const DEFAULT_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4'
 export const DEFAULT_COMFYUI_BASE_URL = 'http://127.0.0.1:8188'
@@ -1132,6 +1152,8 @@ export function currentSeedreamModel(model: string | undefined): string {
   return id.length > 0 ? id : DEFAULT_SEEDREAM_MODEL
 }
 export const DEFAULT_DASHSCOPE_MODEL = 'qwen-image-3.0'
+export const DEFAULT_QWEN_TOKEN_PLAN_MODEL = 'qwen-image-3.0-pro'
+export const QWEN_TOKEN_PLAN_IMAGE_MODELS = ['qwen-image-3.0-pro', 'qwen-image-3.5', 'qwen-image-2.0-pro', 'qwen-image-2.0', 'wan2.7-image', 'wan2.7-image-pro'] as const
 
 /** Model families documented for DashScope's native multimodal image endpoint. */
 export function isDashScopeImageModel(model: string): boolean {
@@ -1230,6 +1252,7 @@ export const DEFAULT_MODELS: Record<ImageProvider, string> = {
   'openai-compat': '',
   seedream: DEFAULT_SEEDREAM_MODEL,
   dashscope: DEFAULT_DASHSCOPE_MODEL,
+  'qwen-token-plan': DEFAULT_QWEN_TOKEN_PLAN_MODEL,
   xai: DEFAULT_XAI_MODEL,
   zhipu: DEFAULT_ZHIPU_MODEL,
   comfyui: DEFAULT_COMFYUI_WORKFLOW_LABEL,
@@ -1244,6 +1267,7 @@ export interface OfficialModelSettings {
   openaiModel?: string
   seedreamModel?: string
   dashscopeModel?: string
+  qwenTokenPlanModel?: string
   xaiModel?: string
   zhipuModel?: string
   imageModels?: Partial<Record<OfficialImageProvider, readonly string[]>>
@@ -1255,6 +1279,7 @@ const OFFICIAL_MODEL_FIELDS = {
   openai: 'openaiModel',
   seedream: 'seedreamModel',
   dashscope: 'dashscopeModel',
+  'qwen-token-plan': 'qwenTokenPlanModel',
   xai: 'xaiModel',
   zhipu: 'zhipuModel',
 } as const satisfies Record<OfficialImageProvider, keyof OfficialModelSettings>
@@ -1296,6 +1321,7 @@ export const API_KEY_CONSOLE_URLS: Partial<Record<ImageProvider, string>> = {
   openai: 'https://platform.openai.com/api-keys',
   seedream: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
   dashscope: 'https://bailian.console.aliyun.com/',
+  'qwen-token-plan': 'https://platform.qianwenai.com/docs/token-plan/best-practices/image-generation',
   xai: 'https://console.x.ai/team/default/api-keys',
   zhipu: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',
 }
@@ -1384,6 +1410,7 @@ export const DEFAULT_BASE_URLS: Record<ImageProvider, string> = {
   'openai-compat': '',
   seedream: DEFAULT_SEEDREAM_BASE_URL,
   dashscope: DEFAULT_DASHSCOPE_ENDPOINT,
+  'qwen-token-plan': DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT,
   xai: DEFAULT_XAI_BASE_URL,
   zhipu: DEFAULT_ZHIPU_BASE_URL,
   comfyui: DEFAULT_COMFYUI_BASE_URL,

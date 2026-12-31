@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  studioProfileForModel,
   thumbUrlFor,
   type StudioConfigResponse,
   type VideoStudioState,
@@ -551,7 +552,10 @@ export const CanvasCapsule: FC<CanvasCapsuleProps> = ({
       else setImageDraft(prev => ({ ...prev, ...patch }))
     }
     const choice = activeImageChoice(imageChoices, data, selectedImageTarget)
-    const activeImageProfile = choice?.profile
+    // A provider row can publish one capability matrix per selectable model
+    // (Qwen vs Wan on Token Plan / DashScope). Narrow the profile to the model
+    // the capsule actually selects before deriving ratio, quality and sizing.
+    const activeImageProfile = choice === undefined ? undefined : studioProfileForModel(choice.profile, choice.model)
     const generating = selected?.data.generating
     const isBusy = (generating !== undefined && generating.error === undefined) || selected?.data.pending?.status === 'running'
     const hasImage = selected && (selected.data.src.length > 0 || selected.data.attachment !== undefined)

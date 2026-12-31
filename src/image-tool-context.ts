@@ -61,6 +61,7 @@ export function imageToolContext(config: Config, configuredProviders?: readonly 
     `Image tools current default provider: ${provider}; generation model: ${JSON.stringify(model)}; editing model: ${JSON.stringify(editModel)}.`,
     ...(configured === undefined ? [] : [`Configured image providers (credential saved, subscription logged in, or ComfyUI workflow present): ${configured.length > 0 ? configured.join(', ') : 'none'}. Do not select unlisted providers; configuration presence does not guarantee service reachability.`]),
     ...comfyUIWorkflowLine(config),
+    ...(provider === 'qwen-token-plan' ? ['Qwen Token Plan uses size for an exact output, e.g. 1024x1536. Otherwise aspect_ratio is mapped to a supported pixel size.'] : []),
     ...(provider === 'dashscope' ? ['DashScope requires pixel dimensions in size for an exact output, e.g. 1024x1536. Otherwise aspect_ratio is mapped to a supported pixel size.'] : []),
     'Unless the user explicitly requests a different image provider or model, OMIT provider and model from generate_image, generate_images and edit_image. Do not guess a channel or switch channels after an error.',
     'Omit unused optional arguments entirely; never fill them with empty strings. size and aspect_ratio are alternatives: provide at most one.',

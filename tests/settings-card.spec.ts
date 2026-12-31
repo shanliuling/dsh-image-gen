@@ -238,6 +238,7 @@ function formHarness(lang = 'zh', initialValue: Record<string, unknown> = { open
     removeChannel: () => findChannel(element => element.type === 'button' && text(element) === (lang === 'zh' ? '删除渠道' : 'Remove channel'))!.props.onClick(),
     typeURL: (value: string) => find(element => element.props.type === 'url').props.onChange({ target: { value } }),
     urlValue: () => find(element => element.props.type === 'url').props.value,
+    hasPasswordInput: () => find(element => element.props.type === 'password') !== undefined,
     typeKey: (value: string) => find(element => element.props.type === 'password').props.onChange({ target: { value } }),
     keyValue: () => find(element => element.props.type === 'password').props.value,
     field: (label: string, value: string) => {
@@ -288,10 +289,74 @@ describe('settings card credential actions', () => {
     }))
   })
 
+  it('reuses the Token Plan key without an editable copy or clearing it on save', async () => {
+    const form = formHarness('en', { provider: 'qwen-token-plan', qwenTokenPlanModel: 'qwen-image-3.5', qwenTokenPlanEndpoint: 'https://token-plan.maas.qianwenaiapi.com/api/v1' }, 'qwen-token-plan')
+    form.syncScope()
+    await form.probeKeys()
+    expect(form.stored().qwenTokenPlanEndpoint).toBe('https://token-plan.maas.qianwenaiapi.com/api/v1')
+    await vi.waitFor(() => expect(form.rowText()).toContain('QWEN_TOKEN_PLAN_API_KEY is not configured'))
+    expect(form.rowText()).not.toContain('API key')
+    expect(form.rowText()).toContain('Fetch models')
+    expect(form.rowText()).toContain('No images will be generated')
+    const model = form.settingInput('Model')
+    expect(model?.props.value).toBe('qwen-image-3.5')
+    model.props.onChange({ target: { value: 'qwen-image-3.0-pro' } })
+    form.save()
+    await vi.waitFor(() => expect(form.stored()).toMatchObject({ qwenTokenPlanModel: 'qwen-image-3.0-pro' }))
+    expect(form.stored().qwenTokenPlanEndpoint).toBe('https://token-plan.maas.qianwenaiapi.com/api/v1')
+    expect(form.stored().provider).toBe('qwen-token-plan')
+    expect(form.stored().qwenTokenPlanModel).toBe('qwen-image-3.0-pro')
+    expect(form.setKey).not.toHaveBeenCalled()
+    expect(form.unsetKey).not.toHaveBeenCalled()
+  })
+
+  it('saves a configured shared Token Plan key selection without touching the credential', async () => {
+    const form = formHarness('en', { provider: 'qwen-token-plan', qwenTokenPlanModel: 'qwen-image-3.5', qwenTokenPlanEndpoint: 'https://token-plan.maas.qianwenaiapi.com/api/v1' }, 'qwen-token-plan')
+    form.syncScope()
+    await form.probeKeys('QWEN_TOKEN_PLAN_API_KEY')
+    await vi.waitFor(() => expect(form.rowText()).toContain('Uses the existing QWEN_TOKEN_PLAN_API_KEY'))
+    expect(form.rowText()).not.toContain('Clear key')
+    const model = form.settingInput('Model')
+    model.props.onChange({ target: { value: 'qwen-image-3.0-pro' } })
+    form.save()
+    await vi.waitFor(() => expect(form.stored()).toMatchObject({ qwenTokenPlanModel: 'qwen-image-3.0-pro' }))
+    expect(form.stored().qwenTokenPlanEndpoint).toBe('https://token-plan.maas.qianwenaiapi.com/api/v1')
+    expect(form.setKey).not.toHaveBeenCalled()
+    expect(form.unsetKey).not.toHaveBeenCalled()
+  })
+
+  it('shows the Token Plan key as checking rather than missing before the credential lookup settles', () => {
+    const form = formHarness('en', { provider: 'qwen-token-plan', qwenTokenPlanModel: 'qwen-image-3.0-pro' }, 'qwen-token-plan')
+    expect(form.rowText()).toContain('Checking…')
+    expect(form.rowText()).not.toContain('QWEN_TOKEN_PLAN_API_KEY is not configured')
+  })
+
+  it('does not treat a failed Token Plan credential lookup as a missing key', async () => {
+    const form = formHarness('en', { provider: 'qwen-token-plan', qwenTokenPlanModel: 'qwen-image-3.0-pro' }, 'qwen-token-plan')
+    form.describeKeys.mockImplementation(async () => ({ ok: false, error: { message: 'unavailable' } }))
+    form.syncScope()
+    for (const setup of hooks.credentialEffects.splice(0)) setup()
+    await vi.waitFor(() => {
+      expect(form.rowText()).toContain('Unknown')
+      expect(form.rowText()).not.toContain('QWEN_TOKEN_PLAN_API_KEY is not configured')
+      expect(form.rowText()).not.toContain('Uses the existing QWEN_TOKEN_PLAN_API_KEY')
+    })
+  })
+
+  it('never offers Clear key for the shared Token Plan credential', async () => {
+    const form = formHarness('en', { provider: 'qwen-token-plan', qwenTokenPlanModel: 'qwen-image-3.0-pro' }, 'qwen-token-plan')
+    form.syncScope()
+    await form.probeKeys('QWEN_TOKEN_PLAN_API_KEY')
+    expect(form.rowText()).toContain('Test connection')
+    expect(form.rowText()).not.toContain('Clear key')
+    expect(form.hasPasswordInput()).toBe(false)
+    expect(form.unsetKey).not.toHaveBeenCalled()
+  })
+
   it('shows grouped configured channels first and reveals local channels with All', () => {
     const form = formHarness('zh')
     expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription'])
-    form.channelFilter('全部 12')
+    form.channelFilter('全部 13')
     expect(form.channelGroupIds()).toEqual(['native', 'compat', 'subscription', 'local'])
     form.videoTab()
     expect(form.channelGroupIds()).toEqual(['native', 'compat'])
@@ -952,7 +1017,7 @@ describe('settings card compat channels', () => {
 
   it('lists the built-in ModelGo channel after OpenAI with its preset endpoint and model', () => {
     const form = formHarness('zh')
-    expect(form.groupRowKeys('native')).toEqual(['google', 'openai', BUILT_IN_ROW_KEY, 'seedream', 'dashscope', 'xai', 'zhipu'])
+    expect(form.groupRowKeys('native')).toEqual(['google', 'openai', BUILT_IN_ROW_KEY, 'seedream', 'dashscope', 'qwen-token-plan', 'xai', 'zhipu'])
     expect(form.groupRowKeys('compat')).toEqual(['openai-compat'])
     const rowText = text(form.builtInRow())
     expect(rowText).toContain('ModelGo')

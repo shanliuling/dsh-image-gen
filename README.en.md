@@ -92,6 +92,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 1. **Install** (Node.js `^22.19.0` or `>= 24.0.0`): run the command at the top in your DSH root, or paste it into chat for the Agent to install.
 2. **Connect a channel** (**Plugins → Installed → dsh-image-gen**): click **Sign in** for 0-Key subscriptions, paste an API key to fetch models, or click **Ask AI to add provider / Set up with AI** to review and apply a diff card with undo support.
+- **Qwen Token Plan** → choose the native `Qwen Token Plan` image provider. It reuses the existing `QWEN_TOKEN_PLAN_API_KEY` in DSH for generation and editing through the subscription endpoint. The default image model is `qwen-image-3.0-pro`; select another supported subscription model if needed. This is separate from pay-as-you-go DashScope.
 
 <p align="center">
   <img src="docs/assets/readme/demo-channel-ai.webp" alt="Simplified channel settings and reviewable AI configuration diff card" width="82%" />
@@ -112,7 +113,7 @@ Major official providers, key-free subscriptions, and local ComfyUI work out of 
 | Integration | Built-in & extensible support |
 | :-- | :-- |
 | **Key-free subscriptions** | **ChatGPT** · **Grok** · **Google** — sign in directly with zero API key cost |
-| **Official image & video engines** | **Google Gemini** (Interactions / `generateContent`) · **OpenAI GPT Image** (`svg` / `gif` / transparent alpha) · **ByteDance Seedream** (layer decomposition) · **Alibaba Qwen / Wan** · **xAI Grok** · **Zhipu GLM-Image** · **Seedance** · **Kling** · **Gemini Omni** |
+| **Official image & video engines** | **Google Gemini** (Interactions / `generateContent`) · **OpenAI GPT Image** (`svg` / `gif` / transparent alpha) · **ByteDance Seedream** (layer decomposition) · **Alibaba Qwen / Wan** (DashScope or Qwen Token Plan) · **xAI Grok** · **Zhipu GLM-Image** · **Seedance** · **Kling** · **Gemini Omni** |
 | **Any relay & local workflows** | **Any OpenAI-compatible gateway** · **Any custom third-party API (Agent reads public docs, wires protocol & live-tests)** · **Local ComfyUI multi-workflow** |
 
 Per-provider parameters, isolated proxies (HTTP / HTTPS / SOCKS5), and strict SSRF-safe downloads → [Provider reference](docs/providers.en.md)

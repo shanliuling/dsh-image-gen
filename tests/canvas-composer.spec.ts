@@ -6,7 +6,7 @@ import { activeImageChoice, activeVideoChannel, imageModelChoices, videoParamete
 import { imageOutput, compareOutput, clipInput, draftFromInput, reusableShots, videoIssue } from '../src/client/canvas/canvas-output.js'
 import { canvasTasks } from '../src/client/canvas/canvas-tasks.js'
 import { revealCard } from '../src/client/canvas/canvas-placement.js'
-import type { StudioProviderProfile, VideoStudioState } from '../src/shared.js'
+import { studioProfileForModel, type StudioProviderProfile, type VideoStudioState } from '../src/shared.js'
 
 const profile: StudioProviderProfile = {
   provider: 'openai', label: 'OpenAI', model: 'full', editModel: 'edit', supportsEditing: true, configured: true,
@@ -138,6 +138,22 @@ describe('canvas image settings', () => {
     expect(imageOutput(config, 'edit', '16:9', {}, 1, false).issue).toBeTruthy()
     expect(imageOutput(config, 'edit', '16:9', { seed: '-1' }, 2, false).issue).toBeTruthy()
     expect(imageOutput({ ...profile, provider: 'dashscope' }, 'edit', '16:9', {}, 4, false).issue).toBeTruthy()
+    const qwenTokenPlan: StudioProviderProfile = {
+      ...profile, provider: 'qwen-token-plan', model: 'wan2.7-image-pro',
+      ratioOptions: [{ value: '1:1', label: '1:1' }, { value: '16:9', label: '16:9' }],
+      qualityOptions: [{ value: '1K', label: '1K' }, { value: '2K', label: '2K' }],
+      defaultRatio: '1:1', defaultQuality: '1K',
+      modelOptions: [{ value: 'qwen-image-3.0-pro', label: 'qwen-image-3.0-pro' }, { value: 'wan2.7-image-pro', label: 'wan2.7-image-pro' }],
+      modelCapabilities: {
+        'qwen-image-3.0-pro': { ratioOptions: [{ value: '1:1', label: '1:1' }], qualityOptions: [{ value: '512', label: '512' }, { value: '1K', label: '1K' }, { value: '2K', label: '2K' }], defaultRatio: '1:1', defaultQuality: '1K' },
+        'wan2.7-image-pro': { ratioOptions: [{ value: '1:1', label: '1:1' }, { value: '16:9', label: '16:9' }], qualityOptions: [{ value: '1K', label: '1K' }, { value: '2K', label: '2K' }], defaultRatio: '1:1', defaultQuality: '1K' },
+      },
+    }
+    const qwenChoice = activeImageChoice(imageModelChoices([qwenTokenPlan], 'generate'), { generationTarget: 'qwen-token-plan', generationModel: 'qwen-image-3.0-pro' }, 'qwen-token-plan')
+    expect(qwenChoice?.profile.modelOptions?.map(option => option.value)).toEqual(['qwen-image-3.0-pro', 'wan2.7-image-pro'])
+    expect(qwenChoice && studioProfileForModel(qwenChoice.profile, qwenChoice.model).ratioOptions.map(option => option.value)).toEqual(['1:1'])
+    const wanChoice = activeImageChoice(imageModelChoices([qwenTokenPlan], 'generate'), { generationTarget: 'qwen-token-plan', generationModel: 'wan2.7-image-pro' }, 'qwen-token-plan')
+    expect(wanChoice && studioProfileForModel(wanChoice.profile, wanChoice.model).ratioOptions.map(option => option.value)).toEqual(['1:1', '16:9'])
   })
 
   it('keeps two models on one channel distinct and requests one output per model', () => {

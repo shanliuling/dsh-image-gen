@@ -1,4 +1,4 @@
-import { studioWatermarkCapability, studioWorkflow, STUDIO_MAX_REFERENCES,
+import { studioProfileForModel, studioWatermarkCapability, studioWorkflow, STUDIO_MAX_REFERENCES,
   type StudioProviderProfile, type VideoStudioInput, type VideoStudioState } from '../../shared.js'
 import { workbenchGifOutput } from '../../openai-output.js'
 import { durationRange, inputError, sameShot } from '../../video-plan.js'
@@ -9,8 +9,11 @@ import type { ImageGenerationOptions, VideoDraft, imageModelChoices } from './ca
 
 export type ModelChoice = ReturnType<typeof imageModelChoices>[number]
 
-export function imageOutput(profile: StudioProviderProfile | undefined, model: string, ratio: string,
+export function imageOutput(baseProfile: StudioProviderProfile | undefined, model: string, ratio: string,
   settings: CanvasImageSettings = {}, refs: number, zh: boolean) {
+  // Resolve capabilities for the selected model when the provider row publishes
+  // per-model matrices (Qwen vs Wan tiers on the same Token Plan / DashScope row).
+  const profile = baseProfile === undefined ? undefined : studioProfileForModel(baseProfile, model)
   const mode = refs ? 'edit' : 'generate'
   const workflow = studioWorkflow(profile, model)
   const seedEnabled = !!workflow && workflow.seed !== false
@@ -18,7 +21,7 @@ export function imageOutput(profile: StudioProviderProfile | undefined, model: s
   const gifEnabled = !!(refs ? profile?.supportsGifEditing : profile?.supportsGif)
   const gif = gifEnabled ? settings.gif : undefined
   const output = gif && workbenchGifOutput(gif.frames, gif.duration)
-  const limit = gif ? 1 : profile?.provider === 'dashscope' ? 3 : STUDIO_MAX_REFERENCES
+  const limit = gif ? 1 : profile?.provider === 'dashscope' || profile?.provider === 'qwen-token-plan' ? 3 : STUDIO_MAX_REFERENCES
   const resolutions = profile?.resolutionOptions?.[ratio] ?? []
   const resolution = resolutions.find(o => o.value === settings.resolution)?.value
     ?? resolutions.find(o => o.value === profile?.defaultResolution)?.value ?? resolutions[0]?.value

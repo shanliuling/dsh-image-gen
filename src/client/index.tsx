@@ -33,6 +33,7 @@ import {
   currentSeedreamModel,
   CLOUD_CREDENTIAL_REFS,
   CLOUD_IMAGE_PROVIDERS,
+  QWEN_TOKEN_PLAN_API_KEY_ENV,
   API_KEY_CONSOLE_URLS,
   OPENAI_COMPAT_PRESETS,
   openAICompatEndpointIdentity,
@@ -185,6 +186,8 @@ interface ImageSettings {
   seedreamBackground?: 'opaque' | 'transparent'
   dashscopeEndpoint?: string
   dashscopeModel?: string
+  qwenTokenPlanEndpoint?: string
+  qwenTokenPlanModel?: string
   xaiBaseURL?: string
   xaiModel?: string
   zhipuBaseURL?: string
@@ -939,6 +942,7 @@ const CLOUD_MODEL_FIELDS = {
   'openai-compat': 'openaiCompatModel',
   seedream: 'seedreamModel',
   dashscope: 'dashscopeModel',
+  'qwen-token-plan': 'qwenTokenPlanModel',
   xai: 'xaiModel',
   zhipu: 'zhipuModel',
 } as const satisfies Record<CloudImageProvider, keyof ImageSettings>
@@ -950,6 +954,7 @@ const CLOUD_URL_FIELDS = {
   'openai-compat': 'openaiCompatBaseURL',
   seedream: 'seedreamBaseURL',
   dashscope: 'dashscopeEndpoint',
+  'qwen-token-plan': 'qwenTokenPlanEndpoint',
   xai: 'xaiBaseURL',
   zhipu: 'zhipuBaseURL',
 } as const satisfies Record<CloudImageProvider, keyof ImageSettings>
@@ -961,6 +966,7 @@ const CLOUD_HINT_KEYS = {
   'openai-compat': 'endpointHintOpenAICompat',
   seedream: 'endpointHintSeedream',
   dashscope: 'endpointHintDashScope',
+  'qwen-token-plan': 'endpointHintQwenTokenPlan',
   xai: 'endpointHintXAI',
   zhipu: 'endpointHintZhipu',
 } as const satisfies Record<CloudImageProvider, DictKey>
@@ -1455,6 +1461,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     'openai-compat': t('providerOpenAICompat'),
     seedream: t('providerSeedream'),
     dashscope: t('providerDashScope'),
+    'qwen-token-plan': t('providerQwenTokenPlan'),
     xai: t('providerXAI'),
     zhipu: t('providerZhipu'),
     comfyui: t('providerComfyUI'),
@@ -1540,7 +1547,16 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
       })
       return () => { active = false }
     }
+    // Only credential status is updated here; never replace the row's model draft.
+    void credentials.describe([QWEN_TOKEN_PLAN_API_KEY_ENV]).then(response => {
+      if (!active) return
+      const info = response.ok ? response.value?.[QWEN_TOKEN_PLAN_API_KEY_ENV] : undefined
+      setRows(current => ({ ...current, 'qwen-token-plan': { ...current['qwen-token-plan'], keyStatus: response.ok ? (info?.configured ? 'configured' : 'missing') : 'unknown', keyInfo: info } }))
+    }).catch(() => {
+      if (active) setRows(current => ({ ...current, 'qwen-token-plan': { ...current['qwen-token-plan'], keyStatus: 'unknown', keyInfo: undefined } }))
+    })
     for (const target of targets) {
+      if (target.key === 'qwen-token-plan') continue // the image row observes the DSH credential, including an ambient key
       setRows(current => ({ ...current, [target.key]: { ...current[target.key], keyStatus: 'checking' } }))
       void credentials.describe([target.keyRef]).then(response => {
         if (!active) return
@@ -1968,7 +1984,9 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
         }
         const savedModel = official === undefined ? row.model : canonicalOfficialModelId(official, row.model)
         if (provider === 'openai' && savedModel.length > 0) for (const tiers of Object.values(sizeTable)) for (const size of Object.values(tiers)) validateOfficialSize(savedModel, size)
-        if (endpointChanged && storedCredentialConfigured) await clearPreviousKey()
+        // This row inherits the chat credential by name and hides the connection
+        // fields. Never unset the shared key when saving a model or proxy setting.
+        if (endpointChanged && storedCredentialConfigured && provider !== 'qwen-token-plan') await clearPreviousKey()
         if (changed('baseURL')) await saveSetting(baseURLFieldOf(provider), row.baseURL)
         const selectedModels = selectableModelsOf(row, official)
         const excludedModels = resolveModelExclusions(
@@ -2895,6 +2913,19 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             </label>
           ) : null}
           <div className="dsh-ig-connection">
+          {provider === 'qwen-token-plan' ? <>
+            {row.keyStatus === 'missing' ? (
+              <p className="dsh-ig-hint dsh-ig-hint-error">{t('qwenTokenPlanMissing')}</p>
+            ) : row.keyStatus === 'configured' ? (
+              <p className="dsh-ig-hint">{t('qwenTokenPlanHint')}</p>
+            ) : (
+              <p className="dsh-ig-hint" role="status">{t(
+                row.keyStatus === 'checking' ? 'badgeChecking'
+                  : row.keyStatus === 'unavailable' ? 'badgeUnavailable'
+                  : 'badgeUnknown',
+              )}</p>
+            )}
+          </> : <>
           <label className="dsh-ig-field">
             <span className="dsh-ig-label">{t('apiKeyLabel', { provider: providerLabel })}</span>
             <input
@@ -2939,6 +2970,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             </div>
             <span className="dsh-ig-hint">{t(provider === 'google' && row.googleNative ? 'endpointHintGoogleNative' : CLOUD_HINT_KEYS[provider])}</span>
           </label>
+          </>}
           </div>
           <label className="dsh-ig-field">
             <span className="dsh-ig-label">{t(provider === 'openai-compat' ? 'defaultModel' : 'model')}</span>
@@ -3235,7 +3267,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
             {assist('image', provider, target, row)}
             <span className="dsh-ig-row-buttons">
               <button type="button" className="dsh-ig-btn-secondary" disabled={row.testing || row.saving} onClick={() => { void testConnection(provider, channel) }}>{row.testing ? t('testing') : t('testConnection')}</button>
-              {row.keyStatus === 'configured' && !keyReadOnly ? (
+              {row.keyStatus === 'configured' && !keyReadOnly && provider !== 'qwen-token-plan' ? (
                 <button type="button" className="dsh-ig-btn-secondary dsh-ig-btn-danger" disabled={row.saving || row.testing} onClick={() => { void clearProviderKey(provider, channel) }}>{t('clearKey')}</button>
               ) : null}
               {saveControl(row, automatic(row, persistedRows.current[target]), row.saving || row.testing || row.fetchingModels)}

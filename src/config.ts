@@ -10,7 +10,9 @@ import {
   ARK_OUTPUT_FORMATS,
   DEFAULT_CLOUD_TIMEOUT_MS,
   DEFAULT_DASHSCOPE_ENDPOINT,
+  DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT,
   DEFAULT_DASHSCOPE_MODEL,
+  DEFAULT_QWEN_TOKEN_PLAN_MODEL,
   DEFAULT_COMFYUI_BASE_URL,
   DEFAULT_COMFYUI_TIMEOUT_MS,
   DEFAULT_COMFYUI_WORKFLOW_LABEL,
@@ -28,6 +30,7 @@ import {
   DEFAULT_ZHIPU_BASE_URL,
   DEFAULT_ZHIPU_MODEL,
   DASHSCOPE_API_KEY_ENV,
+  QWEN_TOKEN_PLAN_API_KEY_ENV,
   GOOGLE_API_KEY_ENV,
   IMAGE_PROVIDERS,
   OPENAI_API_KEY_ENV,
@@ -66,6 +69,7 @@ export {
   DEFAULT_ZHIPU_BASE_URL,
   DEFAULT_ZHIPU_MODEL,
   DASHSCOPE_API_KEY_ENV,
+  QWEN_TOKEN_PLAN_API_KEY_ENV,
   GOOGLE_API_KEY_ENV,
   IMAGE_PROVIDERS,
   OPENAI_API_KEY_ENV,
@@ -190,6 +194,10 @@ export interface Config extends VideoSettings {
   seedreamBackground?: ArkBackgroundMode
   dashscopeEndpoint?: string
   dashscopeModel?: string
+  /** Qwen Token Plan native endpoint to display in settings; not shared with DashScope. */
+  qwenTokenPlanEndpoint?: string
+  /** Model entered in the Qwen Token Plan image row. */
+  qwenTokenPlanModel?: string
   xaiBaseURL?: string
   xaiModel?: string
   zhipuBaseURL?: string
@@ -328,6 +336,8 @@ export const Config = z.object({
   seedreamBackground: volatile(z.union(ARK_BACKGROUND_MODES).default('opaque')),
   dashscopeEndpoint: volatile(z.string().default(DEFAULT_DASHSCOPE_ENDPOINT)),
   dashscopeModel: volatile(z.string().default(DEFAULT_DASHSCOPE_MODEL)),
+  qwenTokenPlanEndpoint: volatile(z.string().default(DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT)),
+  qwenTokenPlanModel: volatile(z.string().default(DEFAULT_QWEN_TOKEN_PLAN_MODEL)),
   xaiBaseURL: volatile(z.string().default(DEFAULT_XAI_BASE_URL)),
   xaiModel: volatile(z.string().default(DEFAULT_XAI_MODEL)),
   zhipuBaseURL: volatile(z.string().default(DEFAULT_ZHIPU_BASE_URL)),
@@ -358,6 +368,7 @@ export function resolveProvider(config: Config):
   | { provider: 'openai-compat'; apiKeyEnv: string; model: string; baseURL: string; imageSize: string; editFormat: CompatEditFormat; editExtra: Record<string, unknown>; customProtocol?: CustomImageProtocol }
   | { provider: 'seedream'; apiKeyEnv: string; model: string; baseURL: string; imageSize: string; arkOptions: ArkOutputOptions }
   | { provider: 'dashscope'; apiKeyEnv: string; model: string; endpoint: string; imageSize: string }
+  | { provider: 'qwen-token-plan'; apiKeyEnv: string; model: string; baseURL: string; imageSize: string }
   | { provider: 'xai'; apiKeyEnv: string; model: string; baseURL: string; imageSize: string }
   | { provider: 'zhipu'; apiKeyEnv: string; model: string; baseURL: string; imageSize: string }
   | { provider: 'comfyui'; baseURL: string; workflows: ComfyUIWorkflowEntry[]; workflow?: ComfyUIWorkflowEntry; timeoutMs: number }
@@ -407,6 +418,7 @@ export function resolveProvider(config: Config):
       }
     }
     case 'dashscope': return { provider: 'dashscope', apiKeyEnv: DASHSCOPE_API_KEY_ENV, model: config.dashscopeModel ?? DEFAULT_DASHSCOPE_MODEL, endpoint: config.dashscopeEndpoint ?? DEFAULT_DASHSCOPE_ENDPOINT, imageSize: '1024*1024' }
+    case 'qwen-token-plan': return { provider: 'qwen-token-plan', apiKeyEnv: QWEN_TOKEN_PLAN_API_KEY_ENV, model: config.qwenTokenPlanModel?.trim() || DEFAULT_QWEN_TOKEN_PLAN_MODEL, baseURL: config.qwenTokenPlanEndpoint?.trim() || DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT, imageSize: '1024*1024' }
     case 'xai': return { provider: 'xai', apiKeyEnv: XAI_API_KEY_ENV, model: config.xaiModel ?? DEFAULT_XAI_MODEL, baseURL: config.xaiBaseURL ?? DEFAULT_XAI_BASE_URL, imageSize: '1024x1024' }
     case 'zhipu': return { provider: 'zhipu', apiKeyEnv: ZHIPU_API_KEY_ENV, model: config.zhipuModel ?? DEFAULT_ZHIPU_MODEL, baseURL: config.zhipuBaseURL ?? DEFAULT_ZHIPU_BASE_URL, imageSize: '1024x1024' }
     case 'comfyui': {
@@ -468,6 +480,7 @@ export function withProviderOverrides(config: Config, provider?: ImageProvider, 
     case 'openai-compat': return { ...base, openaiCompatModel: trimmed, ...(mode === 'edit' ? { openaiCompatEditModel: trimmed } : {}) }
     case 'seedream': return { ...base, seedreamModel: trimmed }
     case 'dashscope': return { ...base, dashscopeModel: trimmed }
+    case 'qwen-token-plan': return { ...base, qwenTokenPlanModel: trimmed }
     case 'xai': return { ...base, xaiModel: trimmed }
     case 'zhipu': return { ...base, zhipuModel: trimmed }
     // Subscription models are fixed by the bridge protocol; the override is ignored.
