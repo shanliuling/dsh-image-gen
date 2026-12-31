@@ -11,11 +11,13 @@ import type { SubscriptionManager } from './subscription.js'
 import {
   DEFAULT_COMFYUI_BASE_URL,
   DEFAULT_DASHSCOPE_ENDPOINT,
+  DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT,
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_SEEDREAM_BASE_URL,
   DEFAULT_XAI_BASE_URL,
   DEFAULT_ZHIPU_BASE_URL,
   IMAGE_PROVIDERS,
+  QWEN_TOKEN_PLAN_IMAGE_MODELS,
   isSubscriptionProvider,
   TEST_CONNECTION_ROUTE,
   type CloudImageProvider,
@@ -57,6 +59,10 @@ export function probeTarget(
   const headers = { authorization: `Bearer ${apiKey ?? ''}` }
   if (provider === 'dashscope') {
     return { url: joinUrl(config.dashscopeEndpoint ?? DEFAULT_DASHSCOPE_ENDPOINT, 'models'), headers }
+  }
+  if (provider === 'qwen-token-plan') {
+    // /api/v1/models is the model-list endpoint paired with the native image generation API.
+    return { url: joinUrl(config.qwenTokenPlanEndpoint?.trim() || DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT, 'models'), headers }
   }
   if (provider === 'seedream') {
     return { url: joinUrl(config.seedreamBaseURL ?? DEFAULT_SEEDREAM_BASE_URL, 'models'), headers }
@@ -243,7 +249,7 @@ export async function fetchGoogleImageModels(
 
 /** Pull and filter image-capable models from an OpenAI-compatible endpoint (official, relay, Ark, xAI, Zhipu). */
 export async function fetchOpenAIImageModels(
-  provider: 'openai' | 'openai-compat' | 'seedream' | 'xai' | 'zhipu',
+  provider: 'openai' | 'openai-compat' | 'seedream' | 'qwen-token-plan' | 'xai' | 'zhipu',
   config: Config,
   apiKey: string | undefined,
   signal?: AbortSignal | undefined,
@@ -252,12 +258,14 @@ export async function fetchOpenAIImageModels(
   const configured = provider === 'openai' ? config.openaiBaseURL?.trim() ?? ''
     : provider === 'openai-compat' ? config.openaiCompatBaseURL?.trim() ?? ''
     : provider === 'seedream' ? config.seedreamBaseURL?.trim() ?? ''
+    : provider === 'qwen-token-plan' ? config.qwenTokenPlanEndpoint?.trim() ?? ''
     : provider === 'xai' ? config.xaiBaseURL?.trim() ?? ''
     : config.zhipuBaseURL?.trim() ?? ''
   // Official rows fall back to their vendor defaults like the probe does; the
   // relay row is dead without its user-specific address.
   const fallback = provider === 'openai' ? DEFAULT_OPENAI_BASE_URL
     : provider === 'seedream' ? DEFAULT_SEEDREAM_BASE_URL
+    : provider === 'qwen-token-plan' ? DEFAULT_QWEN_TOKEN_PLAN_ENDPOINT
     : provider === 'xai' ? DEFAULT_XAI_BASE_URL
     : provider === 'zhipu' ? DEFAULT_ZHIPU_BASE_URL
     : ''
@@ -282,6 +290,7 @@ export async function fetchOpenAIImageModels(
     ok: true,
     models: provider === 'openai' ? filterOpenAIImageModelIds(ids)
       : provider === 'seedream' ? filterSeedreamImageModelIds(ids)
+      : provider === 'qwen-token-plan' ? ids.filter(id => (QWEN_TOKEN_PLAN_IMAGE_MODELS as readonly string[]).includes(id))
       : provider === 'xai' ? ids
       : filterZhipuImageModelIds(ids),
   }
@@ -379,6 +388,8 @@ export interface TestRouteDeps {
   resolveVideoKey(keyRef: string): Promise<string | undefined>
   /** The credential each cloud provider or named relay channel probes with, when one is stored. */
   resolveKey(provider: CloudImageProvider, channel?: string): Promise<string | undefined>
+  /** Whether a provider has a key when the value cannot be resolved in one pass (for example a process-only key). */
+  keyConfigured?(provider: CloudImageProvider, channel?: string): Promise<boolean>
   /** The currently authoritative config, including unsaved defaults. */
   config(): Config
   /** The internal subscription account manager for the login-state probes. */
@@ -480,6 +491,7 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
       'openai-compat': { openaiCompatBaseURL: address },
       seedream: { seedreamBaseURL: address },
       dashscope: { dashscopeEndpoint: address },
+      'qwen-token-plan': { qwenTokenPlanEndpoint: address },
       xai: { xaiBaseURL: address },
       zhipu: { zhipuBaseURL: address },
     }
@@ -493,11 +505,12 @@ export async function serveTestConnection(req: IncomingMessage, res: ServerRespo
     let result: ModelsResult
     try {
       const apiKey = trial?.key ?? await deps.resolveKey(active as CloudImageProvider, channel)
+        ?? (active === 'qwen-token-plan' && await deps.keyConfigured?.(active, channel) === true ? await deps.resolveKey(active as CloudImageProvider, channel) : undefined)
       result = active === 'google'
         ? await fetchGoogleImageModels(requestConfig(), apiKey)
         : active === 'dashscope'
           ? await fetchDashScopeImageModels(requestConfig(), apiKey)
-          : await fetchOpenAIImageModels(active as 'openai' | 'openai-compat' | 'seedream' | 'xai' | 'zhipu', requestConfig(), apiKey)
+          : await fetchOpenAIImageModels(active as 'openai' | 'openai-compat' | 'seedream' | 'qwen-token-plan' | 'xai' | 'zhipu', requestConfig(), apiKey)
     } catch (error) {
       result = { ok: false, reason: 'error', message: redactSecrets(error instanceof Error ? error.message : String(error), trial?.key) }
     }

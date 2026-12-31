@@ -92,6 +92,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 1. **安装**（Node.js `^22.19.0` 或 `>= 24.0.0`）：在 DSH 根目录运行顶部命令，或直接发给 DSH Agent 替你装。
 2. **连渠道**（左侧 **插件 → 已安装 → dsh-image-gen**）：点订阅「登录」0 Key 开画，或填 API Key 拉取模型；接新中转/调参数直接点 **「让 AI 自动适配新渠道 / AI 帮我配置」**，勾选 Diff 确认卡一键应用。
+- **Qwen Token Plan** → 选择原生的 `Qwen Token Plan` 图像渠道，直接复用 DSH 中现有的 `QWEN_TOKEN_PLAN_API_KEY`，通过订阅接口进行文生图和图生图。默认模型为 `qwen-image-3.0-pro`，可按订阅支持的模型切换。此渠道独立于按量计费的 DashScope。
 
 <p align="center">
   <img src="docs/assets/readme/demo-channel-ai.webp" alt="渠道设置与 AI 自动适配弹出勾选修改确认卡一键回写设置" width="82%" />
@@ -112,7 +113,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 | 接入方式 | 开箱内置与扩展能力 |
 | :-- | :-- |
 | **免 Key 订阅** | **ChatGPT** · **Grok** · **Google** 登录即用，零 API Key 成本 |
-| **官方图像 & 视频引擎** | **Gemini**（Interactions / `generateContent`）· **OpenAI GPT Image**（支持 SVG / GIF / 透明背景）· **Seedream**（支持拆图层）· **通义 Qwen / Wan** · **xAI Grok** · **智谱 GLM-Image** · **火山 Seedance** · **可灵 Kling** · **Gemini Omni** |
+| **官方图像 & 视频引擎** | **Gemini**（Interactions / `generateContent`）· **OpenAI GPT Image**（支持 SVG / GIF / 透明背景）· **Seedream**（支持拆图层）· **通义 Qwen / Wan**（DashScope 或 Qwen Token Plan） · **xAI Grok** · **智谱 GLM-Image** · **火山 Seedance** · **可灵 Kling** · **Gemini Omni** |
 | **任意中转 & 本地工作流** | **任意 OpenAI 兼容网关** · **任意第三方协议中转（Agent 读公开文档自动适配并实测连通）** · **本地 ComfyUI 多工作流** |
 
 详细参数、独立代理（HTTP / HTTPS / SOCKS5）与防 SSRF 严格下载 → [Provider 配置参考](docs/providers.md)

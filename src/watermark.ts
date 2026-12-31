@@ -104,7 +104,7 @@ export function watermarkProfile(config: Config, provider: StudioProvider, model
   watermarkOptions?: StudioOption[]
 } {
   const capability = (mode: Mode): StudioWatermarkCapability => {
-    if (provider === 'seedream' || (provider === 'dashscope' && isDashScopeImageModel(model))) return { status: 'supported' }
+    if (provider === 'seedream' || ((provider === 'dashscope' || provider === 'qwen-token-plan') && isDashScopeImageModel(model))) return { status: 'supported' }
     if (provider === 'openai-compat') {
       if (compatWatermarkField(config, mode) !== undefined) return { status: 'supported' }
       if (hasCustomImageProtocol(config.openaiCompatCustomProtocol)) return { status: 'unavailable', reason: 'no-api-control' }

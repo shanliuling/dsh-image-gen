@@ -20,6 +20,7 @@ import { editOpenAICompatibleImage, generateOpenAICompatibleImage, rasterOnly } 
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, vendorOf, type SubscriptionManager } from './subscription.js'
 import {
+  canonicalOfficialModelId,
   CLOUD_IMAGE_PROVIDERS,
   DEFAULT_SUBSCRIPTION_MODELS,
   SUBSCRIPTION_PROVIDERS,
@@ -226,7 +227,12 @@ export async function describeStudio(
   const compatChannels = resolveOpenAICompatChannels(effectiveConfig)
   const configuredEntries = await Promise.all([
     ...CLOUD_IMAGE_PROVIDERS.filter(provider => provider !== 'openai-compat').map(async provider => {
-      return [provider, await resolveApiKey(ctx, provider) !== undefined] as const
+      const selected = resolveProvider(withProviderOverrides(effectiveConfig, provider))
+      // The workbench selects the first allowed model when the flat field is
+      // blank or excluded; check the effective picker model, not the raw field.
+      const hasModel = selected.provider !== 'comfyui'
+        && (resolveOfficialModelSelection(effectiveConfig, provider).model.length > 0 || selected.model.length > 0)
+      return [provider, hasModel && await resolveApiKey(ctx, provider) !== undefined] as const
     }),
     ...compatChannels.map(async channel => {
       return [`openai-compat:${channel.id}`, await resolveApiKey(ctx, 'openai-compat', channel.keyRef) !== undefined] as const
@@ -240,7 +246,7 @@ export async function describeStudio(
   let modelDiscoveryPending = false
   const cloudProfiles = cloudRows.map(row => {
     if (!row.configured) return row
-    const widened = widenProfileModels(row, effectiveConfig)
+    const widened = widenOfficialProfile(row, effectiveConfig)
     if (widened.refresh) {
       modelDiscoveryPending = true
       refreshProfileModels(ctx, effectiveConfig, widened.profile)
@@ -339,10 +345,15 @@ export async function generateFromStudio(
   }
   const channel = input.provider === 'openai-compat' ? resolveOpenAICompatChannel(config, input.channel) : undefined
   const requestConfig = input.provider === 'openai-compat' ? withOpenAICompatChannel(config, input.channel) : config
-  const profile = widenProfileModels(studioProfile(requestConfig, input.provider, true, channel?.id), requestConfig).profile
+  const profile = widenOfficialProfile(studioProfile(requestConfig, input.provider, true, channel?.id), requestConfig).profile
   const model = withGenerationModel(profile, input).model
   const channelGif = channelSelectsGif(config, input)
-  assertAllowed(profile, { ...input, model }, input.output?.format === 'gif' || channelGif)
+  const allowedInput = { ...input, model }
+  // Validate model membership against the offered list, then enforce the
+  // parameter capabilities of the model this request actually selects.
+  if (!studioModelOptionsForMode(profile, input.mode).some(option => option.value === model)) throw new Error('模型配置已变化，请刷新工作台后重试')
+  const selectedProfile = parameterProfileForModel(profile, model)
+  assertAllowed(selectedProfile, allowedInput, input.output?.format === 'gif' || channelGif)
   const active = resolveProvider(withProviderOverrides(requestConfig, input.provider, model))
   const transport = providerTransport(requestConfig.providerProxies, active.provider)
   if (active.provider === 'comfyui') throw new Error('ComfyUI 应通过工作流渠道执行')
@@ -429,6 +440,14 @@ export async function generateFromStudio(
           onTransparentBackgroundDropped: () => { ctx.logger.warn('dsh-image-gen: Seedream rejected the transparent background for these reference images; retrying with an opaque background') },
         })
         : await generateOpenAICompatibleImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, provider: 'seedream', apiKey: credential, baseURL: wired.baseURL, model: wired.model, prompt: input.prompt, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, arkOptions }))
+      output = size
+    } else if (wired.provider === 'qwen-token-plan') {
+      if (input.mode === 'edit' && sourceImages.length > 3) throw new Error('Qwen Token Plan image editing supports at most 3 reference images')
+      const size = cloudCapability('qwen-token-plan', wired.model).sizeFor?.(input.ratio, input.quality) ?? '1024x1024'
+      const watermark = selectedWatermark(input.watermark)
+      generated = input.mode === 'edit'
+        ? await editDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: wired.baseURL, model: wired.model, prompt: input.prompt, sourceImages, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(watermark === undefined ? {} : { watermark }), tokenPlanCatalog: true })
+        : await generateDashScopeImage({ transport, strictImageDownloads: requestConfig.strictImageDownloads === true, apiKey: credential, endpoint: wired.baseURL, model: wired.model, prompt: input.prompt, size, maxBytes: ctx.attachments.imageLimits.maxImageBytes, signal, ...(watermark === undefined ? {} : { watermark }), tokenPlanCatalog: true })
       output = size
     } else if (wired.provider === 'dashscope') {
       if (input.mode === 'edit' && sourceImages.length > 3) {
@@ -680,9 +699,9 @@ export function studioProfile(config: Config, provider: CloudImageProvider, conf
   const channel = provider === 'openai-compat' && channelId !== undefined ? resolveOpenAICompatChannel(config, channelId) : undefined
   const scoped = channel === undefined ? config : withOpenAICompatChannel(config, channel.id)
   const result = cloudStudioProfile(scoped, provider, configured)
+  const editModel = provider === 'openai-compat' ? scoped.openaiCompatEditModel?.trim() : undefined
   const gifEditFormat = provider === 'openai-compat' && hostOf(scoped.openaiCompatBaseURL ?? '') !== 'api.openai.com'
     ? compatEditFormat(scoped) : undefined
-  const editModel = provider === 'openai-compat' ? scoped.openaiCompatEditModel?.trim() : undefined
   return {
     ...result,
     ...(channel === undefined ? {} : { channel: channel.id, label: channel.label }),
@@ -728,6 +747,13 @@ function cloudStudioProfile(config: Config, provider: CloudImageProvider, config
     const defaultRatio = groups.some(group => group.ratio === '1:1') ? '1:1' : groups[0]?.ratio ?? '1:1'
     return { ...profile(provider, effectiveModel, profileConfigured, groups.map(group => option(group.ratio)), officialQualityOptions(effectiveModel), defaultRatio, 'auto', selectedImageModelOptions(selection)),
       resolutionOptions, defaultResolution: resolutionOptions[defaultRatio]?.[0]?.value ?? '1K' }
+  }
+  if (provider === 'dashscope' || provider === 'qwen-token-plan') {
+    // A selectable model id can resolve to another parameter matrix than the
+    // saved default (Qwen 512 tier versus Wan 1K/2K). Publish that matrix in
+    // the profile so the picker and request validation agree for every allowed model.
+    const cap = cloudCapability(provider, effectiveModel)
+    return withProfileModelCapabilities(profile(provider, effectiveModel, profileConfigured, cap.ratioOptions, cap.qualityOptions, cap.defaultRatio, cap.defaultQuality, selectedImageModelOptions(selection)), provider)
   }
   // Every remaining cloud row reads its picker shape from the capability table.
   const cap = cloudCapability(provider, effectiveModel)
@@ -810,6 +836,57 @@ function profile(
   }
 }
 
+/**
+ * Publish output capabilities that depend on the selected model in a row
+ * profile. `assertAllowed` keeps checking the offered model list, while the
+ * quality/ratio options used for each model follow its own capability matrix.
+ */
+function withProfileModelCapabilities(
+  base: StudioProviderProfile,
+  provider: 'dashscope' | 'qwen-token-plan',
+): StudioProviderProfile {
+  const values = [...new Set([base.model, ...(base.modelOptions ?? []).map(entry => entry.value)])]
+    .map(value => canonicalOfficialModelId(provider, value))
+    .filter(Boolean)
+  if (values.length === 0) return base
+  const modelCapabilities = Object.fromEntries(values.map(model => {
+    const cap = cloudCapability(provider, model)
+    return [model, {
+      ratioOptions: cap.ratioOptions,
+      qualityOptions: cap.qualityOptions,
+      defaultRatio: cap.defaultRatio,
+      defaultQuality: cap.defaultQuality,
+    }]
+  }))
+  return { ...base, modelCapabilities }
+}
+
+/**
+ * Keep the per-model parameter map in step with a widened picker list:
+ * cached discovery adds ids to `modelOptions` after the profile is assembled,
+ * and those ids must validate with their own model matrix rather than the
+ * configured default's.
+ */
+function widenOfficialProfile(
+  profile: StudioProviderProfile,
+  config: Config,
+  now?: number,
+): { profile: StudioProviderProfile; refresh: boolean } {
+  const widened = widenProfileModels(profile, config, now)
+  if (widened.profile === profile || (profile.provider !== 'dashscope' && profile.provider !== 'qwen-token-plan')) return widened
+  return { ...widened, profile: withProfileModelCapabilities(widened.profile, profile.provider) }
+}
+
+/**
+ * A request carries its own model; validate that model's parameter matrix rather
+ * than the saved default profile's matrix. The model membership check is kept
+ * on the original profile so stale or unoffered ids are still rejected.
+ */
+function parameterProfileForModel(profile: StudioProviderProfile, model: string): StudioProviderProfile {
+  const caps = profile.modelCapabilities?.[model]
+  return caps === undefined ? profile : { ...profile, ...caps }
+}
+
 /** Display names for the BYOK cloud rows, mirroring the settings card. */
 const CLOUD_DISPLAY_LABELS: Record<CloudImageProvider, string> = {
   google: 'Google Gemini',
@@ -817,6 +894,7 @@ const CLOUD_DISPLAY_LABELS: Record<CloudImageProvider, string> = {
   'openai-compat': 'OpenAI 兼容',
   seedream: 'Seedream',
   dashscope: 'DashScope',
+  'qwen-token-plan': 'Qwen Token Plan',
   xai: 'xAI Grok',
   zhipu: '智谱 GLM',
 }
@@ -845,8 +923,8 @@ function assertAllowed(profile: StudioProviderProfile, input: StudioGenerateRequ
   // channel (a relay with a size table lists only pixel tiers, never the legacy
   // `standard`). OpenAI's quality is not a tier but a field sent as is, so a
   // GIF request still has it checked.
-  // `standard` is the pre-tier DashScope workbench value; it is the 1K size.
-  const quality = input.provider === 'dashscope' && input.quality === 'standard' ? '1K' : input.quality
+  // `standard` is the pre-tier value for DashScope and Qwen Token Plan; it is the 1K size.
+  const quality = (input.provider === 'dashscope' || input.provider === 'qwen-token-plan') && input.quality === 'standard' ? '1K' : input.quality
   const selectedQuality = input.provider === 'openai' ? input.generationQuality ?? input.quality : input.resolution ?? quality
   if (!gif) {
     if (!profile.ratioOptions.some(option => option.value === input.ratio)) throw new Error('该 Provider 不支持所选比例')

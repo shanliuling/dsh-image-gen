@@ -37,7 +37,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_MAX_REFERENCES, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioProfileConfigured, studioTargetKey, studioWorkflow, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
+import { GIF_FRAME_COUNT_MIN, GIF_FRAME_COUNT_MAX, GIF_FRAME_DURATION_MS_MIN, GIF_FRAME_DURATION_MS_MAX, DELETE_ROUTE, SAVE_WORKSPACE_ROUTE, STUDIO_MAX_REFERENCES, STUDIO_ROUTE, thumbUrlFor, isSubscriptionProvider, studioWatermarkCapability, studioModelForMode, studioModelOptionsForMode, studioProfileConfigured, studioProfileForModel, studioTargetKey, studioWorkflow, type CloudImageProvider, type StudioConfigResponse, type StudioGenerateResponse, type StudioGeneratedItem, type StudioProvider, type StudioProviderProfile, type StudioReference, type StudioWatermark, type VideoAsset } from '../shared.js'
 import { deleteGalleryItem, getGalleryItems, subscribeGallery, toggleFavoriteGalleryItem, type GalleryItem, saveFavoritePrompt, getFavoritePrompts, deleteFavoritePrompt, subscribeFavorites, addFavoriteFolder, getFavoriteFolders, deleteFavoriteFolder, moveFavoritePrompt, updateFavoritePrompt, type FavoritePrompt, type FavoriteFolder } from './gallery-store.js'
 import { extensionFor, fetchGalleryItemBlob, persistGalleryRecord } from './gallery-media.js'
 import { imageVersionKey } from './image-result-node.js'
@@ -813,7 +813,7 @@ export const StudioView: FC<{
   )
   const selectedComparisonProfiles = useMemo(() => comparisonProfiles.filter(profile => comparisonProviderKeys.includes(comparisonTargetKey(profile))), [comparisonProfiles, comparisonProviderKeys])
   const maxReferences = useGif ? 1 : comparisonEnabled ? comparisonReferenceLimit(selectedComparisonProfiles)
-    : provider === 'dashscope' ? 3 : activeWorkflow?.images || STUDIO_MAX_REFERENCES
+    : provider === 'dashscope' || provider === 'qwen-token-plan' ? 3 : activeWorkflow?.images || STUDIO_MAX_REFERENCES
   const comparisonResolutionOpts = useMemo(() => comparisonOutputOptions(selectedComparisonProfiles, ratio, 'resolution', mode), [selectedComparisonProfiles, ratio, mode])
   const comparisonGenerationQualityOpts = useMemo(() => localizeQualityOptions(comparisonOutputOptions(selectedComparisonProfiles, ratio, 'generationQuality', mode), lang), [selectedComparisonProfiles, ratio, lang, mode])
   const comparisonResolution = comparisonResolutionOpts.some(option => option.value === resolution) ? resolution : comparisonResolutionOpts[0]?.value ?? 'standard'
@@ -823,10 +823,13 @@ export const StudioView: FC<{
     [comparisonProfiles, comparisonProviderKeys, ratio, quality, comparisonResolution, comparisonGenerationQuality, mode],
   )
   const resolutionOpts = provider === 'openai' ? activeProfile?.resolutionOptions?.[ratio] ?? [] : []
-  const singleQualityOpts = provider === 'openai-compat' ? activeProfile?.resolutionOptions?.[ratio] ?? activeProfile?.qualityOptions ?? [] : activeProfile?.qualityOptions ?? []
+  // Capabilities follow the model selected in the picker, not only the saved
+  // default (Qwen and Wan expose different quality tiers on the same row).
+  const activeCapabilities = activeProfile === undefined ? undefined : studioProfileForModel(activeProfile, requestModel)
+  const singleQualityOpts = provider === 'openai-compat' ? activeCapabilities?.resolutionOptions?.[ratio] ?? activeCapabilities?.qualityOptions ?? [] : activeCapabilities?.qualityOptions ?? []
   const selectedQuality = singleQualityOpts.some(option => option.value === quality) ? quality : singleQualityOpts[0]?.value ?? quality
   const selectedResolution = resolutionOpts.some(option => option.value === resolution) ? resolution : resolutionOpts[0]?.value
-  const selectedGenerationQuality = activeProfile?.generationQualityOptions?.some(option => option.value === generationQuality) ? generationQuality : activeProfile?.defaultGenerationQuality ?? PROVIDER_DEFAULT_QUALITY
+  const selectedGenerationQuality = activeCapabilities?.generationQualityOptions?.some(option => option.value === generationQuality) ? generationQuality : activeCapabilities?.defaultGenerationQuality ?? PROVIDER_DEFAULT_QUALITY
   const canvasEraseTarget = useMemo<CanvasEraseTarget | undefined>(() => {
     if (activeProfile === undefined) return undefined
     const editModel = activeProfile.editModel ? studioModelForMode(activeProfile, 'edit') : requestModel
@@ -904,7 +907,7 @@ export const StudioView: FC<{
       applyProvider(profile, nextParams[studioTargetKey(profile.provider, profile.channel)])
       setSeedLock(undefined)
       const editWorkflow = mode === 'edit' ? studioWorkflow(profile, studioModelForMode(profile, 'edit')) : undefined
-      const providerMax = value === 'dashscope' ? 3 : editWorkflow !== undefined && editWorkflow.images > 0 ? editWorkflow.images : STUDIO_MAX_REFERENCES
+      const providerMax = value === 'dashscope' || value === 'qwen-token-plan' ? 3 : editWorkflow !== undefined && editWorkflow.images > 0 ? editWorkflow.images : STUDIO_MAX_REFERENCES
       if (referencesRef.current.length > providerMax) {
         const keep = referencesRef.current.slice(0, providerMax)
         const overflow = referencesRef.current.slice(providerMax)
@@ -969,9 +972,10 @@ export const StudioView: FC<{
     if (!profile) return
     applyProvider(profile)
     if (studioModelOptionsForMode(profile, 'generate').some(option => option.value === item.model)) setModel(item.model)
-    const nextRatio = profile.ratioOptions.some(option => option.value === item.aspectRatio) ? item.aspectRatio! : profile.defaultRatio
+    const capabilities = studioProfileForModel(profile, item.model)
+    const nextRatio = capabilities.ratioOptions.some(option => option.value === item.aspectRatio) ? item.aspectRatio! : capabilities.defaultRatio
     setRatio(nextRatio)
-    if (profile.qualityOptions.some(option => option.value === item.imageSize)) {
+    if (capabilities.qualityOptions.some(option => option.value === item.imageSize)) {
       setQuality(item.imageSize!)
       if (profile.provider === 'openai') setGenerationQuality(item.imageSize!)
     }
@@ -1190,7 +1194,7 @@ export const StudioView: FC<{
     if (selected === null) return
     const targetItem = selected
     const targetAttId = targetItem.attachment.attachmentId
-    const targetMax = targetItem.provider === 'dashscope' ? 3 : STUDIO_MAX_REFERENCES
+    const targetMax = targetItem.provider === 'dashscope' || targetItem.provider === 'qwen-token-plan' ? 3 : STUDIO_MAX_REFERENCES
 
     if (referencesRef.current.some(r => r.attachment?.attachmentId === targetAttId)) {
       setMode('edit')
@@ -1238,8 +1242,8 @@ export const StudioView: FC<{
     setError(null)
     if (!enabled) {
       if (activeProfile !== undefined) {
-        if (!activeProfile.ratioOptions.some(option => option.value === ratio)) setRatio(activeProfile.defaultRatio)
-        if (!activeProfile.qualityOptions.some(option => option.value === quality)) setQuality(activeProfile.defaultQuality)
+        if (!activeCapabilities!.ratioOptions.some(option => option.value === ratio)) setRatio(activeCapabilities!.defaultRatio)
+        if (!activeCapabilities!.qualityOptions.some(option => option.value === quality)) setQuality(activeCapabilities!.defaultQuality)
       }
       return
     }
@@ -2542,10 +2546,10 @@ export const StudioView: FC<{
                   <FieldSelect label={t('model')} value={requestModel} onChange={setModel} options={activeProfile === undefined ? [] : studioModelOptionsForMode(activeProfile, mode)} />
                 </div>
                 <div className="dsh-ig-field-grid is-output-grid">
-                  <FieldSelect label={t('ratio')} value={ratio} onChange={setRatio} options={localizeRatioOptions(activeProfile?.ratioOptions ?? [], lang)} disabled={activeWorkflow !== undefined && !activeWorkflow.size} {...(activeWorkflow !== undefined && !activeWorkflow.size ? { title: t('comfyuiRatioIgnored') } : {})} />
+                  <FieldSelect label={t('ratio')} value={ratio} onChange={setRatio} options={localizeRatioOptions(activeCapabilities?.ratioOptions ?? [], lang)} disabled={activeWorkflow !== undefined && !activeWorkflow.size} {...(activeWorkflow !== undefined && !activeWorkflow.size ? { title: t('comfyuiRatioIgnored') } : {})} />
                   {resolutionOpts.length > 0 ? <FieldSelect label={pickLocaleText(lang, { zh: '分辨率', en: 'Resolution', fr: 'Résolution', ru: 'Разрешение' })} value={selectedResolution ?? ''} onChange={setResolution} options={resolutionOpts} /> : null}
                   {provider !== 'comfyui' && <FieldSelect label={['openai', 'chatgpt-sub', 'zhipu'].includes(provider) ? pickLocaleText(lang, { zh: '生成质量', en: 'Generation quality', fr: 'Qualité de génération', ru: 'Качество генерации' }) : pickLocaleText(lang, { zh: '分辨率', en: 'Resolution', fr: 'Résolution', ru: 'Разрешение' })} value={selectedQuality} onChange={value => { setQuality(value); if (provider === 'openai') setGenerationQuality(value); else setResolution(value) }} options={provider === 'openai-compat' ? localizeResolutionOptions(singleQualityOpts, lang) : localizeQualityOptions(singleQualityOpts, lang)} />}
-                  {activeProfile?.generationQualityOptions ? <FieldSelect label={pickLocaleText(lang, { zh: '生成质量', en: 'Generation quality', fr: 'Qualité de génération', ru: 'Качество генерации' })} value={selectedGenerationQuality} onChange={setGenerationQuality} options={localizeQualityOptions(activeProfile.generationQualityOptions, lang)} /> : null}
+                  {activeCapabilities?.generationQualityOptions ? <FieldSelect label={pickLocaleText(lang, { zh: '生成质量', en: 'Generation quality', fr: 'Qualité de génération', ru: 'Качество генерации' })} value={selectedGenerationQuality} onChange={setGenerationQuality} options={localizeQualityOptions(activeCapabilities.generationQualityOptions, lang)} /> : null}
                   <WatermarkControl capability={watermarkCapability} value={watermark} onChange={setWatermark} lang={lang} />
                 </div>
                 {provider === 'chatgpt-sub' && <div className="dsh-ig-inline-note is-info">{t('subscriptionParameterHint')}</div>}

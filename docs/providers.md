@@ -13,6 +13,7 @@
 | OpenAI Compatible  | 自定义                       | 自定义 Base URL                                                 |
 | ByteDance Seedream | `doubao-seedream-5-5-261028` | `https://ark.cn-beijing.volces.com/api/v3`                      |
 | Aliyun DashScope   | `qwen-image-3.0`             | `https://dashscope.aliyuncs.com/api/v1`                         |
+| Qwen Token Plan    | `qwen-image-3.0-pro`         | `https://token-plan.maas.qianwenaiapi.com/api/v1`               |
 | xAI Grok Imagine   | `grok-imagine-image-2.0`     | `https://api.x.ai/v1`                                           |
 | 智谱 GLM-Image     | `glm-image`                  | `https://open.bigmodel.cn/api/paas/v4`                         |
 | Local ComfyUI      | 用户导入的 API Workflow      | `http://127.0.0.1:8188`                                         |
@@ -21,6 +22,16 @@
 | Google 订阅       | `gemini-3.1-flash-image`（通道固定） | 账号登录，无需配置                                        |
 
 > 火山方舟于 2026-11-24 下线 `doubao-seedream-5-0-260128`（插件原默认）、`doubao-seedream-5-0-lite-260128` 与 `doubao-seedream-4-5-251128`；设置里保存的这些型号会自动改用当前默认的 `doubao-seedream-5-5-261028`，清晰度为 1K / 1.5K / 2K。
+
+### Qwen Token Plan（图像）
+
+选择 **Qwen Token Plan** 图像渠道，用现有的 **Qwen Token Plan 订阅**文生图和图生图。它复用 DSH 已保存的 `QWEN_TOKEN_PLAN_API_KEY`（或宿主环境中的同名变量），无需再输入一次密钥。它不同于独立的账号登录订阅按钮，也不是按量计费的 DashScope 或第三方 ChatGPT 订阅。
+
+- 文生图和图生图都请求 `POST {endpoint}/services/aigc/multimodal-generation/generation`，使用原生 `input.messages` 和 `WIDTH*HEIGHT` 格式的 `parameters.size`；图生图最多传入 3 张 data URL 参考图。默认模型为 `qwen-image-3.0-pro`，可在「模型」中切换；「拉取模型」仅保留该套餐支持的图像模型。
+- 清单包括 `qwen-image-3.0-pro`、`qwen-image-3.5`、`qwen-image-2.0-pro`、`qwen-image-2.0`、`wan2.7-image` 和 `wan2.7-image-pro`，实际可用模型取决于套餐。分辨率和比例档位沿用 Qwen / Wan 能力表：工作台支持全部十种比例（含 `4:5`、`5:4`、`21:9`）；工具调用通过 `aspect_ratio` 只接受 7 种比例（`1:1`、`3:2`、`2:3`、`4:3`、`3:4`、`16:9`、`9:16`），会映射到 1K 预设。需要精确尺寸或其它比例时请传 `size: "WIDTHxHEIGHT"`（如 `1024x1024`、`1024x1280`、`1568x672`），不要依赖 `aspect_ratio` 推导。默认使用中国区平台地址（`token-plan.maas.qianwenaiapi.com`）；国际版账号请将 `qwenTokenPlanEndpoint` 设为 `https://token-plan.maas.qwencloudapi.com/api/v1`（在宿主 overlay 中配置，或在图像设置行可见时填写）。
+- 生成和编辑只请求本渠道的接口，不会自动降级到 DashScope 或其他服务。工具可以显式指定 `provider=qwen-token-plan`，也可将其设为图片默认渠道。该改动未新增视频接口；现有视频工具独立保留。
+
+参见[阿里云 Qwen Token Plan 图像生成指南](https://platform.qianwenai.com/docs/token-plan/best-practices/image-generation)。
 
 ## OpenDesign Router（OpenAI 兼容快捷预设）
 
@@ -86,6 +97,7 @@ AI 调用 `video_result`，用 `task_ids` 传入任务编号。默认最多等�
 | OpenAI Compatible  | 由 `openaiCompatSizes` 配置决定（默认 1:1 · 3:2 · 2:3）           | 分辨率由尺寸表决定；生成质量独立配置，默认不发送 |
 | ByteDance Seedream | 自动 · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9           | 5.5、5.0 pro / flash：1K / 1.5K / 2K；更早的模型：2K / 3K / 4K |
 | Aliyun DashScope   | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16                         | 标准；Wan 2.7：1K / 2K                  |
+| Qwen Token Plan    | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 4:5 · 5:4 · 16:9 · 9:16 · 21:9      | Qwen：512 / 1K / 2K；Wan 2.7：1K / 2K |
 | xAI Grok Imagine   | 自动 · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9           | 1K / 2K                                 |
 | 智谱 GLM-Image     | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16                         | 高清                                    |
 | ChatGPT 订阅       | 自动 · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16                  | 自动 / low / medium / high / xhigh / max |

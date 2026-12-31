@@ -166,6 +166,13 @@ export const CLOUD_CAPABILITIES: Record<Exclude<CloudImageProvider, 'openai-comp
     '1K',
     (ratio, quality) => DASHSCOPE_SIZE_TABLE[ratio]?.[dashscopeTier(quality)] ?? DASHSCOPE_SIZE_TABLE[ratio]?.['1K'] ?? '1024x1024',
   ),
+  'qwen-token-plan': capability(
+    Object.keys(DASHSCOPE_SIZE_TABLE),
+    DASHSCOPE_TIERS.map(value => ({ value, label: value })),
+    '1:1',
+    '1K',
+    (ratio, quality) => DASHSCOPE_SIZE_TABLE[ratio]?.[dashscopeTier(quality)] ?? DASHSCOPE_SIZE_TABLE[ratio]?.['1K'] ?? '1024x1024',
+  ),
   xai: capability(
     ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9'],
     [{ value: '1k', label: '1K' }, { value: '2k', label: '2K' }],
@@ -190,6 +197,9 @@ const SEEDREAM_PRO_CAPABILITY = capability(
   (ratio, quality) => ratio === 'auto' ? quality : (SEEDREAM_PRO_SIZE_TABLE[ratio]?.[quality] ?? quality),
 )
 
+/** Qwen Image 3.0 (including the Token Plan Pro model) keeps the 512 tier and offers ratios through 21:9. */
+const DASHSCOPE_QWEN30_CAPABILITY = CLOUD_CAPABILITIES['qwen-token-plan']
+
 /** Wan 2.7 starts at 768*768, so the Qwen-only 512 tier is outside its contract. */
 const DASHSCOPE_WAN27_CAPABILITY = capability(
   Object.keys(DASHSCOPE_SIZE_TABLE),
@@ -202,6 +212,7 @@ const DASHSCOPE_WAN27_CAPABILITY = capability(
 /** The pickers of a cloud row for the model it runs. */
 export function cloudCapability(provider: Exclude<CloudImageProvider, 'openai-compat'>, model: string): ProviderCapability {
   if (provider === 'seedream' && /seedream-5-(?:0-(?:pro|flash)(?:$|-)|5(?:-\d+)?$)/.test(model)) return SEEDREAM_PRO_CAPABILITY
+  if (provider === 'qwen-token-plan') return isDashScopeWan27ImageModel(model) ? DASHSCOPE_WAN27_CAPABILITY : DASHSCOPE_QWEN30_CAPABILITY
   if (provider === 'dashscope' && isDashScopeWan27ImageModel(model)) return DASHSCOPE_WAN27_CAPABILITY
   return CLOUD_CAPABILITIES[provider]
 }

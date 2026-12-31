@@ -57,6 +57,7 @@ export interface PillSettings {
   openaiCompatActiveChannel?: string
   seedreamModel?: string
   dashscopeModel?: string
+  qwenTokenPlanModel?: string
   xaiModel?: string
   zhipuModel?: string
   imageModels?: Partial<Record<OfficialImageProvider, readonly string[]>>
@@ -230,6 +231,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     'openai-compat': 'OpenAI 兼容',
     seedream: 'Seedream',
     dashscope: 'DashScope',
+    'qwen-token-plan': 'Qwen Token Plan',
     xai: 'Grok',
     zhipu: '智谱 GLM',
     comfyui: 'ComfyUI',
@@ -243,6 +245,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     'openai-compat': 'OpenAI Compatible',
     seedream: 'Seedream',
     dashscope: 'DashScope',
+    'qwen-token-plan': 'Qwen Token Plan',
     xai: 'Grok',
     zhipu: 'Zhipu GLM',
     comfyui: 'ComfyUI',
@@ -256,6 +259,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     'openai-compat': 'Compatible OpenAI',
     seedream: 'Seedream',
     dashscope: 'DashScope',
+    'qwen-token-plan': 'Qwen Token Plan',
     xai: 'Grok',
     zhipu: 'Zhipu GLM',
     comfyui: 'ComfyUI',
@@ -269,6 +273,7 @@ const PILL_PROVIDER_LABELS: Record<UiLanguage, Record<ImageProvider, string>> = 
     'openai-compat': 'OpenAI-совместимый',
     seedream: 'Seedream',
     dashscope: 'DashScope',
+    'qwen-token-plan': 'Qwen Token Plan',
     xai: 'Grok',
     zhipu: 'Zhipu GLM',
     comfyui: 'ComfyUI',
@@ -369,6 +374,7 @@ const PILL_MODEL_FIELDS: Partial<Record<ImageProvider, keyof PillSettings>> = {
   'openai-compat': 'openaiCompatModel',
   seedream: 'seedreamModel',
   dashscope: 'dashscopeModel',
+  'qwen-token-plan': 'qwenTokenPlanModel',
   xai: 'xaiModel',
   zhipu: 'zhipuModel',
 }

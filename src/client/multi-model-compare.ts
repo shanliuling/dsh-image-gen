@@ -1,4 +1,4 @@
-import { STUDIO_MAX_REFERENCES, studioModelOptionsForMode, studioProfileConfigured, studioTargetKey, studioWorkflow, type StudioOption, type StudioProvider, type StudioProviderProfile } from '../shared.js'
+import { STUDIO_MAX_REFERENCES, studioModelForMode, studioModelOptionsForMode, studioProfileConfigured, studioProfileForModel, studioTargetKey, studioWorkflow, type StudioOption, type StudioProvider, type StudioProviderProfile } from '../shared.js'
 import { PROVIDER_DEFAULT_QUALITY } from '../openai-output.js'
 
 export interface ComparisonTarget {
@@ -29,7 +29,7 @@ export function expandComparisonProfiles(profiles: readonly StudioProviderProfil
 export function comparisonReferenceLimit(profiles: readonly StudioProviderProfile[]): number {
   let limit = STUDIO_MAX_REFERENCES
   for (const profile of profiles) {
-    if (profile.provider === 'dashscope') limit = Math.min(limit, 3)
+    if (profile.provider === 'dashscope' || profile.provider === 'qwen-token-plan') limit = Math.min(limit, 3)
     const workflow = studioWorkflow(profile, profile.model)
     if (workflow !== undefined && workflow.images > 0) limit = Math.min(limit, workflow.images)
   }
@@ -75,6 +75,7 @@ export function buildComparisonTargets(
   return profiles
     .filter(profile => studioProfileConfigured(profile, mode) && selected.has(comparisonTargetKey(profile)))
     .map(profile => {
+      const capabilities = studioProfileForModel(profile, studioModelForMode(profile, mode))
       if (profile.provider === 'comfyui') {
         // The workflow decides quality; the ratio only applies through {{width}}/{{height}}.
         const workflow = studioWorkflow(profile, profile.model)
@@ -86,11 +87,11 @@ export function buildComparisonTargets(
           adjusted: workflow?.size !== true || !ratioSupported,
         }
       }
-      const targetRatio = profile.ratioOptions.some(option => option.value === ratio) ? ratio : profile.defaultRatio
+      const targetRatio = capabilities.ratioOptions.some(option => option.value === ratio) ? ratio : capabilities.defaultRatio
       const generationOptions = generationQualityOptions(profile)
       const qualityIntent = output === undefined ? quality
         : profile.provider === 'openai' || profile.provider === 'chatgpt-sub' || profile.provider === 'zhipu' ? output.generationQuality : output.resolution
-      const targetQuality = profile.qualityOptions.some(option => option.value === qualityIntent) ? qualityIntent : profile.defaultQuality
+      const targetQuality = capabilities.qualityOptions.some(option => option.value === qualityIntent) ? qualityIntent : capabilities.defaultQuality
       const resolutions = profile.resolutionOptions?.[targetRatio]
       const targetResolution = output && resolutions ? (resolutions.some(option => option.value === output.resolution) ? output.resolution : resolutions[0]?.value) : undefined
       const targetGenerationQuality = output && profile.provider === 'openai-compat' && generationOptions.length > 0
@@ -117,9 +118,10 @@ export function comparisonOutputOptions(profiles: readonly StudioProviderProfile
   const options = new Map<string, StudioOption>()
   for (const profile of profiles) {
     if (!studioProfileConfigured(profile, mode) || profile.provider === 'comfyui') continue
+    const capabilities = studioProfileForModel(profile, studioModelForMode(profile, mode))
     const entries = kind === 'generationQuality' ? generationQualityOptions(profile)
       : profile.resolutionOptions ? profile.resolutionOptions[ratio] ?? profile.resolutionOptions[profile.defaultRatio] ?? []
-      : ['chatgpt-sub', 'zhipu'].includes(profile.provider) ? [] : profile.qualityOptions
+      : ['chatgpt-sub', 'zhipu'].includes(profile.provider) ? [] : capabilities.qualityOptions
     for (const entry of entries) if (!options.has(entry.value)) options.set(entry.value, { value: entry.value, label: entry.value === PROVIDER_DEFAULT_QUALITY ? entry.label : entry.value })
   }
   return [...options.values()]

@@ -13,6 +13,7 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 | OpenAI Compatible | Custom | Custom Base URL |
 | ByteDance Seedream | `doubao-seedream-5-5-261028` | `https://ark.cn-beijing.volces.com/api/v3` |
 | Aliyun DashScope | `qwen-image-3.0` | `https://dashscope.aliyuncs.com/api/v1` |
+| Qwen Token Plan | `qwen-image-3.0-pro` | `https://token-plan.maas.qianwenaiapi.com/api/v1` |
 | xAI Grok Imagine | `grok-imagine-image-2.0` | `https://api.x.ai/v1` |
 | Zhipu GLM-Image | `glm-image` | `https://open.bigmodel.cn/api/paas/v4` |
 | Local ComfyUI | Imported API Workflow | `http://127.0.0.1:8188` |
@@ -21,6 +22,16 @@ Default models, endpoints, aspect ratios / quality tiers, and advanced configura
 | Google subscription | `gemini-3.1-flash-image` (channel-fixed) | Account sign-in, no configuration |
 
 > Volcano Ark retires `doubao-seedream-5-0-260128` (the former plugin default), `doubao-seedream-5-0-lite-260128` and `doubao-seedream-4-5-251128` on 2026-11-24; a saved setting naming one of them now runs on the current default `doubao-seedream-5-5-261028`, with 1K / 1.5K / 2K tiers.
+
+### Qwen Token Plan (images)
+
+Choose **Qwen Token Plan** for images generated or edited with the existing **Qwen Token Plan subscription**. The image row uses the existing `QWEN_TOKEN_PLAN_API_KEY` credential in DSH (or the same variable in the host environment); do not enter the key again. Unlike the separate account sign-in buttons, this is an API-key subscription channel, not a pay-as-you-go charge to DashScope or a third-party ChatGPT subscription.
+
+- Both generation and editing use `POST {endpoint}/services/aigc/multimodal-generation/generation` with native `input.messages` and `parameters.size` in `WIDTH*HEIGHT` form. Image editing sends up to three references as data URLs in that native payload. The image model defaults to `qwen-image-3.0-pro` and can be changed under **Model**; **Fetch models** keeps the supported image IDs reported for the plan.
+- The native catalog is `qwen-image-3.0-pro`, `qwen-image-3.5`, `qwen-image-2.0-pro`, `qwen-image-2.0`, `wan2.7-image`, and `wan2.7-image-pro`. Availability depends on your plan. Qwen models offer 512 / 1K / 2K; Wan 2.7 offers 1K / 2K in the workbench, and accepts `standard` as its 1K tier in explicit API requests. Studio accepts all ten native ratios, including `4:5`, `5:4`, and `21:9`. Tool calls accept only seven ratios via `aspect_ratio` (`1:1`, `3:2`, `2:3`, `4:3`, `3:4`, `16:9`, `9:16`), mapped to 1K presets; pass `size: "1024x1024"` (or another explicit `WIDTHxHEIGHT`, e.g. `1024x1280` for 4:5 or `1568x672` for 21:9) to request an exact shape or one of the other ratios. The default endpoint is the China platform (`token-plan.maas.qianwenaiapi.com`); accounts on the international edition set `qwenTokenPlanEndpoint` to `https://token-plan.maas.qwencloudapi.com/api/v1` in the host overlay, or in the image settings row when the endpoint field is visible.
+- Generation and editing route only to this provider's endpoint; there is no automatic fallback to DashScope or another service. Tool calls can select `qwen-token-plan` explicitly or use it as the saved default. This provider does not add video endpoints; the existing video tools remain separate.
+
+See the [Qwen Token Plan image-generation guide](https://platform.qianwenai.com/docs/token-plan/best-practices/image-generation) for account requirements and native request details.
 
 ## OpenDesign Router (OpenAI-Compatible Preset)
 
@@ -86,6 +97,7 @@ Enable “This channel supports animated GIF output” in the settings for a com
 | OpenAI Compatible | Driven by `openaiCompatSizes` (default 1:1 · 3:2 · 2:3) | Resolution from the size table; separate configurable quality, omitted by default |
 | ByteDance Seedream | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9 | 5.5, 5.0 pro / flash: 1K / 1.5K / 2K; earlier models: 2K / 3K / 4K |
 | Aliyun DashScope | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | standard; Wan 2.7: 1K / 2K |
+| Qwen Token Plan | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 4:5 · 5:4 · 16:9 · 9:16 · 21:9 | Qwen: 512 / 1K / 2K; Wan 2.7: 1K / 2K |
 | xAI Grok Imagine | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 · 21:9 | 1K / 2K |
 | Zhipu GLM-Image | 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | hd |
 | ChatGPT subscription | auto · 1:1 · 3:2 · 2:3 · 4:3 · 3:4 · 16:9 · 9:16 | auto / low / medium / high / xhigh / max |

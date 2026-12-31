@@ -55,6 +55,12 @@ describe('independent OpenAI output parameters', () => {
   it('preserves the chosen dimensions and quality when regenerating saved images', () => {
     expect(conversationRegenerateRequest({ provider: 'openai-compat', model: 'relay' }, 'again', { ratio: '16:9', quality: '2K', generationQuality: 'high', watermark: 'off' })).toMatchObject({ quality: '2K', generationQuality: 'high', watermark: 'off' })
     expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '3840x2160, quality=high' }, 'again')).toMatchObject({ ratio: '16:9', resolution: '4K', quality: 'high' })
+    // The default OpenAI Studio table has no 4:5/5:4, so regeneration from a
+    // flexible-size tool result falls back to the square rather than sending a
+    // ratio Studio would reject.
+    expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '1024x1280, quality=high' }, 'again')).toMatchObject({ model: 'gpt-image-2' })
+    expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '1024x1280, quality=high' }, 'again').ratio).toBe('1:1')
+    expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '1280x1024, quality=high' }, 'again').ratio).toBe('1:1')
   })
   it('validates advanced JSON without losing false or nested provider fields', () => {
     expect(parseExtraFields('{"watermark":false,"vendor":{"strength":0}}', 'invalid')).toEqual({ watermark: false, vendor: { strength: 0 } })

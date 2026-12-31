@@ -148,7 +148,7 @@ export function primeChannelModels(
 }
 
 /** Official cloud rows that publish an image model list at their own endpoint. */
-const DISCOVERABLE_OFFICIAL = ['google', 'openai', 'seedream', 'dashscope', 'xai', 'zhipu'] as const
+const DISCOVERABLE_OFFICIAL = ['google', 'openai', 'seedream', 'dashscope', 'qwen-token-plan', 'xai', 'zhipu'] as const
 
 type DiscoverableOfficial = typeof DISCOVERABLE_OFFICIAL[number]
 

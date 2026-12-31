@@ -18,7 +18,7 @@ export function imageOutput(profile: StudioProviderProfile | undefined, model: s
   const gifEnabled = !!(refs ? profile?.supportsGifEditing : profile?.supportsGif)
   const gif = gifEnabled ? settings.gif : undefined
   const output = gif && workbenchGifOutput(gif.frames, gif.duration)
-  const limit = gif ? 1 : profile?.provider === 'dashscope' ? 3 : STUDIO_MAX_REFERENCES
+  const limit = gif ? 1 : profile?.provider === 'dashscope' || profile?.provider === 'qwen-token-plan' ? 3 : STUDIO_MAX_REFERENCES
   const resolutions = profile?.resolutionOptions?.[ratio] ?? []
   const resolution = resolutions.find(o => o.value === settings.resolution)?.value
     ?? resolutions.find(o => o.value === profile?.defaultResolution)?.value ?? resolutions[0]?.value

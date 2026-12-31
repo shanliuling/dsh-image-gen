@@ -1,6 +1,6 @@
 /** DashScope Qwen Image / Wan 2.7 image generation and editing adapter. */
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
-import { isDashScopeImageModel } from './shared.js'
+import { isDashScopeImageModel, QWEN_TOKEN_PLAN_IMAGE_MODELS } from './shared.js'
 import { assertStrictDownloadTransport, type WithProviderTransport } from './provider-transport.js'
 import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
@@ -17,6 +17,8 @@ export interface DashScopeImageOptions extends WithProviderTransport {
   maxBytes: number
   strictImageDownloads?: boolean
   signal?: AbortSignal
+  /** Restrict the adapter to the Qwen Token Plan catalog instead of all DashScope image models. */
+  tokenPlanCatalog?: boolean
 }
 
 export interface DashScopeEditOptions extends DashScopeImageOptions {
@@ -43,6 +45,7 @@ export async function generateDashScopeImage(options: DashScopeImageOptions): Pr
   mediaType: ImageAttachmentRef['mediaType']
 }> {
   assertDashScopeImageModel(options.model)
+  assertImageCatalogModel(options)
   const formattedSize = formatSize(options.size)
   return requestQwenImage({
     ...options,
@@ -66,6 +69,7 @@ export async function editDashScopeImage(options: DashScopeEditOptions): Promise
 }> {
   if (options.sourceImages.length > 3) throw new Error(`DashScope image editing supports at most 3 reference images; this selection resolved ${options.sourceImages.length}. Select fewer images or choose a provider that supports more references. No images were omitted.`)
   assertDashScopeImageModel(options.model)
+  assertImageCatalogModel(options)
   const formattedSize = formatSize(options.size)
   return requestQwenImage({
     ...options,
@@ -93,6 +97,12 @@ export async function editDashScopeImage(options: DashScopeEditOptions): Promise
 function assertDashScopeImageModel(model: string): void {
   if (!isDashScopeImageModel(model)) {
     throw new Error(`Unsupported DashScope image model ${model}. Configure a qwen-image or wan2.7-image model.`)
+  }
+}
+
+function assertImageCatalogModel(options: DashScopeImageOptions): void {
+  if (options.tokenPlanCatalog === true && !QWEN_TOKEN_PLAN_IMAGE_MODELS.includes(options.model as (typeof QWEN_TOKEN_PLAN_IMAGE_MODELS)[number])) {
+    throw new Error(`Unsupported Qwen Token Plan image model ${options.model}. Supported models: ${QWEN_TOKEN_PLAN_IMAGE_MODELS.join(', ')}.`)
   }
 }
 
@@ -130,6 +140,14 @@ async function requestQwenImage(options: DashScopeImageOptions & {
   const imageUrl = extractImageUrl(payload)
   if (imageUrl === undefined) {
     throw new Error(`DashScope image ${options.operation} returned no image URL: ${redactSecrets(payload.message ?? JSON.stringify(payload), options.apiKey)}`)
+  }
+  if (/^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(imageUrl)) {
+    const data = Uint8Array.from(Buffer.from(imageUrl.slice(imageUrl.indexOf(',') + 1), 'base64'))
+    if (data.byteLength === 0) throw new Error(`DashScope image ${options.operation} returned empty image data`)
+    if (data.byteLength > options.maxBytes) throw new Error(`DashScope generated image (${String(data.byteLength)} bytes) exceeds the ${String(options.maxBytes)} byte limit`)
+    const mediaType = detectImageMediaType(data) ?? imageMediaType(imageUrl.slice(0, imageUrl.indexOf(';')))
+    if (mediaType === undefined) throw new Error('DashScope image download returned an unsupported content type')
+    return { data, mediaType }
   }
   return downloadImageBlob(imageUrl, options)
 }
