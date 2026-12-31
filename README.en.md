@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen — Native AI Visual Studio for DeepSeek Harness" width="100%" />
+<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen turns a whale sketch into a short film in DeepSeek Harness. Generate images in chat with a subscription, repaint details on an infinite canvas, storyboard with AI and export an MP4. Includes 10,000+ creative resources and AI-assisted provider setup." width="100%" />
 
 <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
@@ -55,7 +55,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 - **Zero-key start**: No API key required—sign in with your existing ChatGPT, Grok, or Google subscription and start generating right away.
 - **Connect any provider or relay**: Major image/video engines and local ComfyUI are built in, and any new relay or custom API can be wired automatically by handing its public docs to the Agent—complete with AI diagnostics, one-click setup, reviewable diff cards, instant undo, and keys kept strictly local.
-- **Batch in chat, refine on canvas**: Generate up to 10 cohesive images in one prompt, keep editing or turn any shot straight into video; open the infinite canvas for side-by-side multi-model PK, sketch-to-image, red-brush circle-to-edit, and one-click object removal with outside pixels untouched.
+- **Batch in chat, sketch & refine on canvas**: Generate up to 10 cohesive images in one prompt and keep editing or turn any shot straight into video; open the infinite canvas to turn rough hand-drawn doodles into finished artwork faithful to your composition, compare models side by side, and circle-to-edit or erase in place with outside pixels untouched.
 - **AI-directed short films**: The canvas assistant lays out up to 12 storyboard shots and reworks only the broken takes after visual review—nothing bills until you confirm; pure-JS lossless MP4 assembly in ~1s with no FFmpeg required.
 - **12,000+ assets out of the box**: 970+ curated visual cases, 5,500+ cover recipes, and 6,000+ character references ready to send to canvas, plus transparent layer decomposition, native SVG vector output, and animated GIF generation & per-frame redraw.
 
@@ -76,9 +76,9 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>Infinite Canvas Refinement: Multi-Model PK &amp; Circle-to-Edit</b><br />
-      <sub>Quick-pick saved prompts, compare models side by side, sketch-to-image, add arrow/text notes, and inpaint or erase in place with outside pixels untouched.</sub><br /><br />
-      <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="Infinite canvas selection-aware capsule, multi-model PK, annotations, and circle-to-edit" width="100%" />
+      <b>Infinite Canvas: Sketch-to-Image · Multi-Model PK · Circle-to-Edit</b><br />
+      <sub>Sketch rough doodles on the canvas to generate finished art matching your exact composition, compare models side by side, annotate with arrows/text, and inpaint or erase in place.</sub><br /><br />
+      <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="Infinite canvas hand-drawn sketch-to-image, multi-model PK, and red-brush circle-to-edit" width="100%" />
     </td>
     <td width="50%" valign="top">
       <b>AI Storyboard Director: Layout · Review · ~1s Lossless MP4</b><br />

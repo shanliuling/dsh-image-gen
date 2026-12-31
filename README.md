@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen — DeepSeek Harness 原生 AI 视觉工作台" width="100%" />
+<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen 将鲸鱼草图变成短片。在 DeepSeek Harness 原生对话中用订阅免 Key 生图，在无限画布上圈选重绘，再由 AI 编排镜头，导出 MP4。插件内置上万份灵感素材，支持 AI 自动适配全渠道。" width="100%" />
 
 <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
@@ -55,7 +55,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 - **零门槛开画**：不用申请 API Key，登录你已有的 ChatGPT / Grok / Google 订阅就能直接生图。
 - **全渠道随便接**：开箱内置主流图像、视频引擎和本地 ComfyUI；遇到任意新中转站或第三方接口，贴上公开 API 文档即可由 Agent 自动接好，自带 AI 排查修复与一键配置；改渠道参数前先列清改动让你确认，随时可撤销，密钥不出本机。
-- **对话出组图，画布做精修**：一句话出 10 张统一画风组图，可以继续改图或直接转视频；点开无限画布还能多模型同屏 PK、草图成图，红笔圈哪改哪、一键区域消除等功能，圈外像素原样不动。
+- **对话出组图，画布涂鸦精修**：一句话出 10 张统一画风组图，可以继续改图或直接转视频；点开无限画布，随手画几笔草图涂鸦就能按你的构图直接成图，还支持多模型同屏 PK、红笔圈哪改哪和一键区域消除，圈外像素原样不动。
 - **AI 帮你做短片**：助手自动铺最多 12 个分镜，审片时只重做不合格的镜头，你确认后才扣费；不用装 FFmpeg，约 1 秒无损拼成 MP4。
 - **12,000+ 素材开箱即用**：970+ 图文案例、5,500+ 封面配方、6,000+ 角色参考，一键发到画布；还支持透明图层拆分、SVG 矢量直出、GIF 生成与逐帧重绘。
 
@@ -76,9 +76,9 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>无限画布精修：多模型同屏 PK · 红笔圈哪改哪</b><br />
-      <sub>画布底部随时调参、快选收藏提示词与多模型同屏比图；支持草图成图、箭头 / 文字标注、红笔局部重绘与一键区域消除，圈外原样不动。</sub><br /><br />
-      <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="画布底部创作条收藏浮层、多模型对比、箭头文字标注与红笔圈选局部重绘" width="100%" />
+      <b>无限画布：草图秒变大片 · 多模型 PK · 红笔圈哪改哪</b><br />
+      <sub>在画布上随手画几笔涂鸦即可严格按你的构图直接成图；同时支持多模型同屏比图、箭头 / 文字标注、红笔局部重绘与一键区域消除，圈外原样不动。</sub><br /><br />
+      <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="无限画布手绘草图直接成图、多模型同屏对比与红笔圈选局部重绘" width="100%" />
     </td>
     <td width="50%" valign="top">
       <b>AI 当分镜导演：铺分镜 · 审片改单镜 · 1 秒拼 MP4</b><br />
