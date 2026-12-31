@@ -84,7 +84,7 @@ async function browserClient(t, root, env) {
         if (url.searchParams.get('page') !== 'canvas') throw new Error('Unexpected browser launch')
         writeFileSync(${json(launch)}, JSON.stringify({ base, headers }))
         cb(null)
-      } catch (e) { console.error('Mock browser failed:', e.code ?? e.name); cb(e) }
+      } catch (e) { console.error('Mock browser failed:', e.cause?.code ?? e.cause?.message ?? e.code ?? e.name); cb(e) }
     }
     syncBuiltinESMExports()`)
   const mcp = await connect(t, root, env, ['--import', pathToFileURL(mock).href])
@@ -230,6 +230,13 @@ test('open_settings sends a private link only to the browser and releases it on 
   const mock = join(home, 'browser.mjs')
   const launch = join(home, 'browser.json')
   await writeFile(mock, [
+    "import { Server } from 'node:http'",
+    'const listen = Server.prototype.listen',
+    'Server.prototype.listen = function(...args) {',
+    '  Server.prototype.listen = listen',
+    "  process.nextTick(() => this.emit('error', Object.assign(new Error(), { code: 'EADDRINUSE' })))",
+    '  return this',
+    '}',
     "import processApi from 'node:child_process'",
     "import { syncBuiltinESMExports } from 'node:module'",
     "import { writeFileSync } from 'node:fs'",
@@ -245,6 +252,7 @@ test('open_settings sends a private link only to the browser and releases it on 
   const { args } = await read(launch)
   const url = new URL(args.at(-1))
   assert.equal(url.hostname, '127.0.0.1')
+  assert.ok(Number(url.port) >= 49152)
   assert.match(url.hash, /^#[\w-]{43}$/)
   assert.ok(!json(result).includes(url.hash.slice(1)))
   assert.ok(!json(result).includes('http://'))
@@ -375,6 +383,7 @@ test('MCP discovery, both inspiration sources, detail lookup and cover compositi
   assert.equal(tools.length, 16)
   assert.ok(tools.every(t => !t._meta?.ui))
   assert.deepEqual((await client.listResources()).resources, [])
+  assert.deepEqual((await client.listResourceTemplates()).resourceTemplates, [])
   assert.ok((await client.callTool({ name: 'connect_workbench_view', arguments: {} })).isError)
   await assert.rejects(client.readResource({ uri: 'ui://dsh-image-gen/workbench.html' }))
   assert.ok(tools.some(tool => tool.name === 'open_settings'))
@@ -442,6 +451,7 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   const inline = find('generate_image')._meta.ui.resourceUri
   assert.notEqual(inline, ui)
   assert.equal((await client.listResources()).resources.length, 2)
+  assert.deepEqual((await client.listResourceTemplates()).resourceTemplates, [])
   await assert.rejects(client.readResource({ uri: 'ui://dsh-image-gen/../settings.js' }))
   const resource = (await client.readResource({ uri: ui })).contents[0]
   assert.equal(resource.mimeType, 'text/html;profile=mcp-app')
@@ -736,7 +746,11 @@ test('MCP creates, edits by asset ID and reports ordered partial failures withou
   const state = await call('status')
   assert.ok(!json(state).includes(secret))
   assert.ok(state.channels[0].ready)
-  const message = await client.callTool({ name: 'generate_image', arguments: { prompt: 'mountains', size: '1024x1024' } })
+  const progress = []
+  const message = await client.callTool({ name: 'generate_image', arguments: { prompt: 'mountains', size: '1024x1024' } },
+    undefined, { onprogress: event => progress.push(event) })
+  assert.equal(progress[0].progress, 0)
+  assert.doesNotMatch(json(progress), /mountains|only-in-test-credentials/)
   assert.equal(message.content[0].type, 'text')
   assert.equal(message.content[1].type, 'image')
   assert.equal(message.content[1].data, png)

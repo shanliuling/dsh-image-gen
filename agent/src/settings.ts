@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
+import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
@@ -177,10 +178,18 @@ async function start(root: string) {
       res.writeHead(400).end(JSON.stringify({ error }))
     }
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
+  // Windows may assign a low port blocked by fetch or the webview. Bind
+  // directly in the dynamic range and retry reserved or occupied ports.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      server.listen(randomInt(49152, 65536), '127.0.0.1')
+      await once(server, 'listening')
+      break
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (attempt >= 8 || (code !== 'EADDRINUSE' && code !== 'EACCES')) throw error
+    }
+  }
   const addr = server.address()
   if (!addr || typeof addr === 'string') throw new Error('无法启动本机设置。')
   host = '127.0.0.1:' + addr.port

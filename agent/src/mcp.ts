@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { CallToolRequestSchema, ListToolsRequestSchema, ListResourcesRequestSchema, ReadResourceRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
+import { CallToolRequestSchema, ListToolsRequestSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema,
+  ReadResourceRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { appTools, hasApps, openPanel, outputTools, publishResult, readApp, resources } from './apps.js'
 import { tabs } from './panels.js'
 import { previewImage } from './attachments.js'
@@ -43,11 +44,13 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
   const apps = () => options.ui === 'auto' && hasApps(server.getClientCapabilities())
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: apps() ? appTools(list) : list }))
   server.setRequestHandler(ListResourcesRequestSchema, () => ({ resources: apps() ? resources : [] }))
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({ resourceTemplates: [] }))
   server.setRequestHandler(ReadResourceRequestSchema, ({ params }) => {
     if (!apps()) throw new Error('MCP Apps not enabled')
     return readApp(root, params.uri, version)
   })
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal, sendNotification }) => {
+    let ticker: NodeJS.Timeout | undefined
     try {
       const context = params._meta?.['com.qoder/turnContext'] as { sessionId?: unknown } | undefined
       const thread = typeof context?.sessionId === 'string' && context.sessionId.length ? context.sessionId : undefined
@@ -93,6 +96,22 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
         return { content }
       }
       if (params.name === 'workbench_draft' && host.draft?.thread && host.draft.thread !== thread) throw new Error('请在原会话读取草稿。')
+      // Opt-in MCP progress. Report elapsed time, never guess provider percentages
+      // or expose prompts. Notifications are not required to complete the request.
+      const progressToken = params._meta?.progressToken
+      if (progressToken !== undefined && outputTools.includes(params.name)) {
+        const start = Date.now()
+        const report = () => {
+          if (signal.aborted) return
+          const progress = Math.floor((Date.now() - start) / 1000)
+          void sendNotification({ method: 'notifications/progress', params: {
+            progressToken, progress, message: '处理请求中，已等待 ' + progress + ' 秒。请勿重复提交。',
+          } }).catch(() => {})
+        }
+        report()
+        ticker = setInterval(report, 15_000)
+        ticker.unref()
+      }
       const result = await invoke(params.name, params.arguments ?? {}, root, signal, thread)
       if (params.name === 'status') {
         const canvas = host.canvasStatus(thread)
@@ -111,7 +130,7 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
         ...(embedded && structuredContent ? { structuredContent } : {}) }
     } catch (e) {
       return { content: [{ type: 'text', text: cleanError(e) }], isError: true }
-    }
+    } finally { clearInterval(ticker) }
   })
   server.onclose = () => { void import('./settings.js').then(m => m.closeSettings()).finally(closeWorkbench) }
   await server.connect(new StdioServerTransport())
