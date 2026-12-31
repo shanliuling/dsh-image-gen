@@ -122,7 +122,9 @@ describe('workbench with Qwen Token Plan', () => {
       mode: 'generate', provider: 'qwen-token-plan', model: 'qwen-image-3.0-pro', prompt: 'a winter fox', ratio: '4:5', quality: '512',
     }, new AbortController().signal)
     expect(result.output).toBe('512x640')
-    const [, init] = fetchMock.mock.calls[0]!
+    const generationCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/services/aigc/multimodal-generation/generation'))
+    expect(generationCalls).toHaveLength(1)
+    const [, init] = generationCalls[0]!
     expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'qwen-image-3.0-pro', parameters: { size: '512*640' } })
     fetchMock.mockClear()
     await expect(generateFromStudio(ctx, config, {

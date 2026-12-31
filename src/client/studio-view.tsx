@@ -481,6 +481,12 @@ export const StudioView: FC<{
   const count = useGif || seedLocked ? 1 : requestedCount
   const referencesRef = useRef(references)
   referencesRef.current = references
+  // Snapshot of the active provider/model state used when pending uploads
+  // finish. addReferenceFiles awaits file bytes, so the provider can change
+  // while the file was being read; the late append must use the fresh limit.
+  const referenceLimitRef = useRef<{ provider: StudioProvider; model: string; channel?: string | undefined; key: string; max: number }>({
+    provider, model, channel, key: '', max: STUDIO_MAX_REFERENCES,
+  })
   const itemsRef = useRef(items)
   itemsRef.current = items
   const releasePreviews = (urls: readonly string[]): void => {
@@ -814,6 +820,16 @@ export const StudioView: FC<{
   const selectedComparisonProfiles = useMemo(() => comparisonProfiles.filter(profile => comparisonProviderKeys.includes(comparisonTargetKey(profile))), [comparisonProfiles, comparisonProviderKeys])
   const maxReferences = useGif ? 1 : comparisonEnabled ? comparisonReferenceLimit(selectedComparisonProfiles)
     : provider === 'dashscope' || provider === 'qwen-token-plan' ? 3 : activeWorkflow?.images || STUDIO_MAX_REFERENCES
+  referenceLimitRef.current = { provider, model, channel, key: `${provider}:${channel ?? ''}:${model}:${mode}:${comparisonEnabled ? comparisonProviderKeys.join(',') : ''}:${gifTarget}`, max: maxReferences }
+  const trimReferencesToLimit = (limit: number): void => {
+    if (referencesRef.current.length <= limit) return
+    const keep = referencesRef.current.slice(0, limit)
+    const overflow = referencesRef.current.slice(limit)
+    releasePreviews(overflow.map(item => item.previewUrl))
+    referencesRef.current = keep
+    setReferences(keep)
+    setError(t('maxReferencesExceeded', { max: String(limit) }))
+  }
   const comparisonResolutionOpts = useMemo(() => comparisonOutputOptions(selectedComparisonProfiles, ratio, 'resolution', mode), [selectedComparisonProfiles, ratio, mode])
   const comparisonGenerationQualityOpts = useMemo(() => localizeQualityOptions(comparisonOutputOptions(selectedComparisonProfiles, ratio, 'generationQuality', mode), lang), [selectedComparisonProfiles, ratio, lang, mode])
   const comparisonResolution = comparisonResolutionOpts.some(option => option.value === resolution) ? resolution : comparisonResolutionOpts[0]?.value ?? 'standard'
@@ -906,16 +922,7 @@ export const StudioView: FC<{
       setProviderConfirmed(true)
       applyProvider(profile, nextParams[studioTargetKey(profile.provider, profile.channel)])
       setSeedLock(undefined)
-      const editWorkflow = mode === 'edit' ? studioWorkflow(profile, studioModelForMode(profile, 'edit')) : undefined
-      const providerMax = value === 'dashscope' || value === 'qwen-token-plan' ? 3 : editWorkflow !== undefined && editWorkflow.images > 0 ? editWorkflow.images : STUDIO_MAX_REFERENCES
-      if (referencesRef.current.length > providerMax) {
-        const keep = referencesRef.current.slice(0, providerMax)
-        const overflow = referencesRef.current.slice(providerMax)
-        releasePreviews(overflow.map(item => item.previewUrl))
-        setReferences(keep)
-        referencesRef.current = keep
-        setError(t('maxReferencesExceeded', { max: String(providerMax) }))
-      }
+      trimReferencesToLimit(comparisonReferenceLimit([profile]))
     }
   }
 
@@ -1105,6 +1112,7 @@ export const StudioView: FC<{
     }
     if (validFiles.length === 0) return
 
+    const pendingLimit = referenceLimitRef.current
     const currentLen = referencesRef.current.length
     const available = maxReferences - currentLen
     if (available <= 0) {
@@ -1137,7 +1145,24 @@ export const StudioView: FC<{
       file,
       previewUrl: ownPreview(URL.createObjectURL(file)),
     }))
-    setReferences(prev => [...prev, ...newItems])
+    const latest = referenceLimitRef.current
+    const latestMax = pendingLimit.key === latest.key
+      ? maxReferences
+      : (() => {
+        const latestProfile = config?.providers.find(item => item.provider === latest.provider && (latest.channel === undefined || item.channel === latest.channel))
+        return comparisonEnabled ? comparisonReferenceLimit(selectedComparisonProfiles) : latestProfile === undefined ? STUDIO_MAX_REFERENCES : comparisonReferenceLimit([latestProfile])
+      })()
+    const merged = referencesRef.current
+    const keepCount = Math.max(0, Math.min(newItems.length, latestMax - merged.length))
+    if (keepCount < newItems.length) {
+      releasePreviews(newItems.slice(keepCount).map(item => item.previewUrl))
+      setError(t('maxReferencesExceeded', { max: String(latestMax) }))
+    }
+    const kept = newItems.slice(0, keepCount)
+    if (kept.length === 0) return
+    const next = [...merged, ...kept]
+    referencesRef.current = next
+    setReferences(next)
   }
 
   // Apply an externally supplied reference (inspiration card) exactly once per

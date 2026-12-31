@@ -1,4 +1,4 @@
-import { studioWatermarkCapability, studioWorkflow, STUDIO_MAX_REFERENCES,
+import { studioProfileForModel, studioWatermarkCapability, studioWorkflow, STUDIO_MAX_REFERENCES,
   type StudioProviderProfile, type VideoStudioInput, type VideoStudioState } from '../../shared.js'
 import { workbenchGifOutput } from '../../openai-output.js'
 import { durationRange, inputError, sameShot } from '../../video-plan.js'
@@ -9,8 +9,11 @@ import type { ImageGenerationOptions, VideoDraft, imageModelChoices } from './ca
 
 export type ModelChoice = ReturnType<typeof imageModelChoices>[number]
 
-export function imageOutput(profile: StudioProviderProfile | undefined, model: string, ratio: string,
+export function imageOutput(baseProfile: StudioProviderProfile | undefined, model: string, ratio: string,
   settings: CanvasImageSettings = {}, refs: number, zh: boolean) {
+  // Resolve capabilities for the selected model when the provider row publishes
+  // per-model matrices (Qwen vs Wan tiers on the same Token Plan / DashScope row).
+  const profile = baseProfile === undefined ? undefined : studioProfileForModel(baseProfile, model)
   const mode = refs ? 'edit' : 'generate'
   const workflow = studioWorkflow(profile, model)
   const seedEnabled = !!workflow && workflow.seed !== false

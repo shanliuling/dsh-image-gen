@@ -61,6 +61,10 @@ describe('independent OpenAI output parameters', () => {
     expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '1024x1280, quality=high' }, 'again')).toMatchObject({ model: 'gpt-image-2' })
     expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '1024x1280, quality=high' }, 'again').ratio).toBe('1:1')
     expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '1280x1024, quality=high' }, 'again').ratio).toBe('1:1')
+    // 21:9 is likewise limited to providers whose Studio profile offers it.
+    expect(conversationRegenerateRequest({ provider: 'openai', model: 'gpt-image-2', output: '2016x864, quality=high' }, 'again').ratio).toBe('1:1')
+    expect(conversationRegenerateRequest({ provider: 'dashscope', model: 'qwen-image-3.0', output: '2016*864' }, 'again')).toMatchObject({ ratio: '21:9', quality: '2K' })
+    expect(conversationRegenerateRequest({ provider: 'qwen-token-plan', model: 'qwen-image-3.0-pro', output: '2016x864' }, 'again')).toMatchObject({ ratio: '21:9', quality: '2K' })
   })
   it('validates advanced JSON without losing false or nested provider fields', () => {
     expect(parseExtraFields('{"watermark":false,"vendor":{"strength":0}}', 'invalid')).toEqual({ watermark: false, vendor: { strength: 0 } })

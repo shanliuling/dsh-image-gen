@@ -107,7 +107,7 @@ function outputSettings(provider: CloudImageProvider, output?: string | undefine
     // ratio tolerance, so it is named explicitly. Every other published size
     // matches its ratio directly.
     const known: Record<string, string> = { '1664x928': '16:9', '928x1664': '9:16' }
-    const ratio = known[pixels] ?? ratioFromSize(pixels, 'x', ['4:5', '5:4'])
+    const ratio = known[pixels] ?? ratioFromSize(pixels, 'x', ['4:5', '5:4', '21:9'])
     const cap = cloudCapability(provider === 'qwen-token-plan' ? provider : 'dashscope', model)
     // Walk only the tiers this model actually offers (and largest first so a
     // wide tier that shares pixels with another wins deterministically).
@@ -121,7 +121,7 @@ function ratioFromSize(size: string, separator: 'x' | '*', extraRatios: readonly
   const dimensions = size.split(separator).map(Number)
   if (dimensions.length === 2 && dimensions.every(value => Number.isFinite(value) && value > 0)) {
     const target = dimensions[0]! / dimensions[1]!
-    for (const ratio of ['1:1', '3:2', '2:3', '4:3', '3:4', ...extraRatios, '16:9', '9:16', '21:9']) {
+    for (const ratio of ['1:1', '3:2', '2:3', '4:3', '3:4', ...extraRatios, '16:9', '9:16']) {
       const [width, height] = ratio.split(':').map(Number)
       if (Math.abs(target - width! / height!) < 0.015) return ratio
     }

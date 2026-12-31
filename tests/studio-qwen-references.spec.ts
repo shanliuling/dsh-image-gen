@@ -85,3 +85,45 @@ it('trims excess references when switching from Google to Qwen Token Plan', asyn
   expect(container.textContent).toContain('最多支持添加 3 张参考图')
   expect(container.textContent).not.toContain('参考图 (4/')
 })
+
+it('releases a pending upload that finishes after switching to the 3-reference Qwen limit', async () => {
+  const session = studioSession('qwen-pending-upload-spec')
+  session.keepForm({
+    mode: 'edit', provider: 'google', model: 'gemini-3.1-flash-image', ratio: '1:1', quality: '1K', resolution: '1K',
+    generationQuality: 'standard', watermark: 'default', prompt: 'edit', references: Array.from({ length: 3 }, (_, index) => ({ id: `ref-${index}`, file: png } as never)),
+    requestedCount: 1, gifTarget: '', frameCount: '', frameDuration: '', comparisonEnabled: false, comparisonProviderKeys: [], providerConfirmed: true,
+  })
+  let resolveBytes: ((bytes: ArrayBuffer) => void) | undefined
+  const slowFile = new File([new Uint8Array([137, 80, 78, 71])], 'pending.png', { type: 'image/png' })
+  Object.defineProperty(slowFile, 'arrayBuffer', {
+    value: () => new Promise<ArrayBuffer>(resolve => { resolveBytes = resolve }),
+  })
+  let pendingCreates = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:pending-ref-${++pendingCreates}`)
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const container = document.body.appendChild(document.createElement('div'))
+  root = createRoot(container)
+  await act(async () => {
+    root!.render(h(StudioView, { sessionKey: 'qwen-pending-upload-spec', initialCanvasSurface: 'preview', onOpenSettings: noop, onOpenInspiration: noop }))
+  })
+  await vi.waitFor(() => expect(container.textContent).toContain('参考图 (3/5)'))
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+  await act(async () => {
+    Object.defineProperty(input, 'files', { configurable: true, value: [slowFile] })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await vi.waitFor(() => expect(resolveBytes).toBeTypeOf('function'))
+  const providerSelect = [...document.querySelectorAll('label')].find(label => label.textContent?.includes('Provider'))?.querySelector('select')
+  await act(async () => {
+    providerSelect!.value = 'qwen-token-plan'
+    providerSelect!.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await vi.waitFor(() => expect(container.textContent).toContain('参考图 (3/3)'))
+  await act(async () => {
+    resolveBytes!(new Uint8Array([137, 80, 78, 71]).buffer)
+  })
+  await vi.waitFor(() => expect(revokeUrl).toHaveBeenCalledWith('blob:pending-ref-4'))
+  expect(pendingCreates).toBe(4)
+  expect(container.textContent).toContain('参考图 (3/3)')
+  expect(container.textContent).not.toContain('参考图 (4/')
+})
