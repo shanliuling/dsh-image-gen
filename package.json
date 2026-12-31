@@ -36,7 +36,16 @@
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
-    "docs/assets/readme/*.webp",
+    "docs/assets/readme/hero-zh.webp",
+    "docs/assets/readme/demo-dock-chat.webp",
+    "docs/assets/readme/demo-inspiration-canvas.webp",
+    "docs/assets/readme/demo-canvas-capsule.webp",
+    "docs/assets/readme/demo-canvas-film.webp",
+    "docs/assets/readme/demo-channel-ai.webp",
+    "docs/assets/readme/modelgo-sponsor.webp",
+    "docs/assets/readme/modelgo-logo.svg",
+    "docs/assets/readme/opendesign-router-logo.svg",
+    "docs/assets/readme/qq-group.webp",
     "LICENSE"
   ],
   "dsh": {
