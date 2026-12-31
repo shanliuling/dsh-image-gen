@@ -39,7 +39,13 @@ describe('Qwen Token Plan connection check and model discovery', () => {
   })
 })
 
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
+afterEach(async () => {
+  // describeStudio may have launched background model discovery; let it settle
+  // before restoring fetch and clear the shared cache for the next test.
+  await new Promise(resolve => setTimeout(resolve, 0))
+  forgetDiscoveredChannelModels()
+  vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks()
+})
 
 describe('workbench with Qwen Token Plan', () => {
   const image = Buffer.from('iVBORw0KGgo=', 'base64')
@@ -56,8 +62,21 @@ describe('workbench with Qwen Token Plan', () => {
     } as unknown as Context
     return ctx
   }
+  /** Keep describeStudio's background catalog probes offline in unit tests. */
+  function stubDiscovery() {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const href = String(url)
+      if (href.endsWith('/models') || href.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ data: [] }), { headers: { 'content-type': 'application/json' } })
+      }
+      return Response.json({ output: { choices: [{ message: { content: [{ image: 'https://result.example/generated.png' }] } }] } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
 
   it('offers generation and editing as one configured provider for the existing key only', async () => {
+    stubDiscovery()
     const ctx = setup('sk-sp-plan')
     ctx.credentials.resolve = vi.fn(async (name: string) => name === QWEN_TOKEN_PLAN_API_KEY_ENV ? { value: 'sk-sp-plan' } : undefined) as never
     const description = await describeStudio(ctx, { provider: 'qwen-token-plan' }, undefined, { comfyui: false })
@@ -70,6 +89,7 @@ describe('workbench with Qwen Token Plan', () => {
   })
 
   it('does not call the model configured unless the plan credential is available', async () => {
+    stubDiscovery()
     vi.stubEnv(QWEN_TOKEN_PLAN_API_KEY_ENV, '')
     const ctx = setup(undefined)
     ctx.credentials.resolve = vi.fn(async () => undefined) as never
@@ -82,6 +102,7 @@ describe('workbench with Qwen Token Plan', () => {
   })
 
   it('uses the exact credential reference without accepting unrelated provider keys', async () => {
+    stubDiscovery()
     const ctx = setup('sk-sp-plan')
     ctx.credentials.resolve = vi.fn(async (name: string) => name === credentialRef(QWEN_TOKEN_PLAN_API_KEY_ENV) ? { value: 'sk-sp-plan' } : undefined) as never
     const description = await describeStudio(ctx, { provider: 'qwen-token-plan' }, undefined, { comfyui: false })
@@ -105,7 +126,10 @@ describe('workbench with Qwen Token Plan', () => {
 
   it('routes a Wan default with a Qwen 512 selection and rejects its offered-but-invalid sized pair', async () => {
     const image = Buffer.from('iVBORw0KGgo=', 'base64')
-    const fetchMock = vi.fn(async () => Response.json({ output: { choices: [{ message: { content: [{ image: `data:image/png;base64,${image.toString('base64')}` }] } }] } }))
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith('/models')) return new Response(JSON.stringify({ data: [] }), { headers: { 'content-type': 'application/json' } })
+      return Response.json({ output: { choices: [{ message: { content: [{ image: `data:image/png;base64,${image.toString('base64')}` }] } }] } })
+    })
     vi.stubGlobal('fetch', fetchMock)
     const ctx = setup('sk-sp-plan')
     ctx.credentials.resolve = vi.fn(async (name: string) => name === QWEN_TOKEN_PLAN_API_KEY_ENV ? { value: 'sk-sp-plan' } : undefined) as never
@@ -136,6 +160,7 @@ describe('workbench with Qwen Token Plan', () => {
   })
 
   it('reports an allowed Google fallback model as configured when googleModel is empty', async () => {
+    stubDiscovery()
     const ctx = setup('google-key')
     const description = await describeStudio(ctx, {
       provider: 'google', googleModel: '', imageModels: { google: ['gemini-3-pro-image'] },
@@ -185,6 +210,7 @@ describe('workbench with Qwen Token Plan', () => {
   })
 
   it('keeps the model entered in Studio instead of falling back to a DashScope or default model', async () => {
+    stubDiscovery()
     const ctx = setup('sk-sp-plan')
     ctx.credentials.resolve = vi.fn(async (name: string) => name === QWEN_TOKEN_PLAN_API_KEY_ENV ? { value: 'sk-sp-plan' } : undefined) as never
     const description = await describeStudio(ctx, { provider: 'qwen-token-plan', dashscopeModel: 'qwen-image-3.0', qwenTokenPlanModel: 'qwen-image-3.5' })

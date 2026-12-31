@@ -850,7 +850,7 @@ export const StudioView: FC<{
     if (activeProfile === undefined) return undefined
     const editModel = activeProfile.editModel ? studioModelForMode(activeProfile, 'edit') : requestModel
     return {
-      profile: activeProfile,
+      profile: studioProfileForModel(activeProfile, editModel),
       form: {
         provider,
         ...(channel === undefined ? {} : { channel }),
@@ -922,7 +922,7 @@ export const StudioView: FC<{
       setProviderConfirmed(true)
       applyProvider(profile, nextParams[studioTargetKey(profile.provider, profile.channel)])
       setSeedLock(undefined)
-      trimReferencesToLimit(comparisonReferenceLimit([profile]))
+      trimReferencesToLimit(comparisonReferenceLimit([{ ...profile, model: studioModelForMode(profile, mode) }]))
     }
   }
 
@@ -1112,7 +1112,6 @@ export const StudioView: FC<{
     }
     if (validFiles.length === 0) return
 
-    const pendingLimit = referenceLimitRef.current
     const currentLen = referencesRef.current.length
     const available = maxReferences - currentLen
     if (available <= 0) {
@@ -1145,13 +1144,7 @@ export const StudioView: FC<{
       file,
       previewUrl: ownPreview(URL.createObjectURL(file)),
     }))
-    const latest = referenceLimitRef.current
-    const latestMax = pendingLimit.key === latest.key
-      ? maxReferences
-      : (() => {
-        const latestProfile = config?.providers.find(item => item.provider === latest.provider && (latest.channel === undefined || item.channel === latest.channel))
-        return comparisonEnabled ? comparisonReferenceLimit(selectedComparisonProfiles) : latestProfile === undefined ? STUDIO_MAX_REFERENCES : comparisonReferenceLimit([latestProfile])
-      })()
+    const latestMax = referenceLimitRef.current.max
     const merged = referencesRef.current
     const keepCount = Math.max(0, Math.min(newItems.length, latestMax - merged.length))
     if (keepCount < newItems.length) {
