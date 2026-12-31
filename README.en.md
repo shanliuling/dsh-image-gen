@@ -136,11 +136,36 @@ Per-provider parameters, isolated proxies (HTTP / HTTPS / SOCKS5), and strict SS
 
 </details>
 
-## 💬 QQ Group
+## 💬 Community
 
-Scan the QR code or click to join [2152028059](https://qm.qq.com/q/tSdwksCXrW).
-
-<a href="https://qm.qq.com/q/tSdwksCXrW"><img src="docs/assets/readme/qq-group.webp" alt="dsh-image-gen QQ Group 2152028059 QR code" width="200" /></a>
+<table>
+  <tr>
+    <td width="38%" align="center" valign="middle">
+      <b>QQ Group</b><br />
+      <sub>Scan or join <a href="https://qm.qq.com/q/tSdwksCXrW">2152028059</a></sub><br /><br />
+      <a href="https://qm.qq.com/q/tSdwksCXrW"><img src="docs/assets/readme/qq-group.webp" alt="dsh-image-gen QQ Group 2152028059 QR code" width="160" /></a>
+    </td>
+    <td width="62%" align="center" valign="middle">
+      <sub>Thanks to every developer helping build this project · <a href="https://github.com/shanliuling/dsh-image-gen/graphs/contributors">View all contributors</a></sub><br /><br />
+      <p>
+        <a href="https://github.com/shanliuling" title="shanliuling"><img src="https://avatars.githubusercontent.com/u/83563400?s=96&v=4" width="46" alt="shanliuling" /></a>&nbsp;
+        <a href="https://github.com/thisTom" title="thisTom"><img src="https://avatars.githubusercontent.com/u/19346741?s=96&v=4" width="46" alt="thisTom" /></a>&nbsp;
+        <a href="https://github.com/Cross2pro" title="Cross2pro"><img src="https://avatars.githubusercontent.com/u/30151531?s=96&v=4" width="46" alt="Cross2pro" /></a>&nbsp;
+        <a href="https://github.com/ymting" title="ymting"><img src="https://avatars.githubusercontent.com/u/108313616?s=96&v=4" width="46" alt="ymting" /></a>&nbsp;
+        <a href="https://github.com/lingyun14beta" title="lingyun14beta"><img src="https://avatars.githubusercontent.com/u/223098829?s=96&v=4" width="46" alt="lingyun14beta" /></a>&nbsp;
+        <a href="https://github.com/Chsw-CC" title="Chsw-CC"><img src="https://avatars.githubusercontent.com/u/124874801?s=96&v=4" width="46" alt="Chsw-CC" /></a>&nbsp;
+        <a href="https://github.com/mufanmu" title="mufanmu"><img src="https://avatars.githubusercontent.com/u/75148434?s=96&v=4" width="46" alt="mufanmu" /></a><br />
+        <a href="https://github.com/VanemKrAu" title="VanemKrAu"><img src="https://avatars.githubusercontent.com/u/119379128?s=96&v=4" width="46" alt="VanemKrAu" /></a>&nbsp;
+        <a href="https://github.com/cheche2221" title="cheche2221"><img src="https://avatars.githubusercontent.com/u/218031022?s=96&v=4" width="46" alt="cheche2221" /></a>&nbsp;
+        <a href="https://github.com/charleswg" title="charleswg"><img src="https://avatars.githubusercontent.com/u/17626873?s=96&v=4" width="46" alt="charleswg" /></a>&nbsp;
+        <a href="https://github.com/Nyarlathoteppppp" title="Nyarlathoteppppp"><img src="https://avatars.githubusercontent.com/u/126082256?s=96&v=4" width="46" alt="Nyarlathoteppppp" /></a>&nbsp;
+        <a href="https://github.com/NekogamiJam" title="NekogamiJam"><img src="https://avatars.githubusercontent.com/u/347435492?s=96&v=4" width="46" alt="NekogamiJam" /></a>&nbsp;
+        <a href="https://github.com/mvanhorn" title="mvanhorn"><img src="https://avatars.githubusercontent.com/u/455140?s=96&v=4" width="46" alt="mvanhorn" /></a>&nbsp;
+        <a href="https://github.com/Astral-Yang" title="Astral-Yang"><img src="https://avatars.githubusercontent.com/u/33065020?s=96&v=4" width="46" alt="Astral-Yang" /></a>
+      </p>
+    </td>
+  </tr>
+</table>
 
 ## 📚 More
 
