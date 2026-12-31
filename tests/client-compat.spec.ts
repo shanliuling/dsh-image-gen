@@ -297,9 +297,15 @@ describe('DSH client compatibility', () => {
     }
     const toolRegistrations = harness.slotRegistrations.filter(({ options }) =>
       options.name === 'tool.call.toolview')
-    expect(toolRegistrations.map(({ options }) => options.key)).toEqual(['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result', 'merge_videos', 'plan_video'])
+    expect(toolRegistrations.map(({ options }) => options.key)).toEqual(['generate_image', 'dsh_generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result', 'merge_videos', 'plan_video'])
+    const conversation = { createDrafts: vi.fn() }
+    harness.ctx.provide('conversation', conversation)
     for (const { options } of toolRegistrations) {
-      expect((options.inject as () => unknown)()).toMatchObject({ promoted: true })
+      const face = (options.inject as () => unknown)()
+      expect(face).toMatchObject({ promoted: true })
+      if (options.key === 'generate_image' || options.key === 'dsh_generate_image') {
+        expect(face).toMatchObject({ draftOwner: conversation, openSettings: expect.any(Function) })
+      }
     }
 
     await fiber.dispose()

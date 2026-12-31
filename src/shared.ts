@@ -11,6 +11,9 @@ function pluginRoute(route: string): string {
 /** Browser route used by the generated-image card. */
 export const IMAGE_ROUTE = pluginRoute('image')
 
+/** Single-image tool name when another plugin owns generate_image. */
+export const FALLBACK_IMAGE_TOOL = 'dsh_generate_image'
+
 /** Encode a durable image reference for the cacheable GET form of IMAGE_ROUTE. */
 export function encodeImageRef(ref: ImageAttachmentRef): string {
   const bytes = new TextEncoder().encode(JSON.stringify(ref))

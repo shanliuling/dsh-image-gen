@@ -15,7 +15,7 @@ import { CanvasMutationQueue } from './canvas-mutations.js'
 import { serveCanvasMutations } from './canvas-mutations-route.js'
 import { serveCanvasState } from './canvas-state-route.js'
 import { serveCanvasAsset } from './canvas-asset-route.js'
-import { CANVAS_ASSET_ROUTE, CANVAS_MUTATIONS_ROUTE } from './shared.js'
+import { CANVAS_ASSET_ROUTE, CANVAS_MUTATIONS_ROUTE, FALLBACK_IMAGE_TOOL } from './shared.js'
 import { registerCanvasTools, resolveCanvasSelectionReferences } from './canvas-tools.js'
 import { editComfyUIImage, generateComfyUIImage } from './comfyui.js'
 import { assertImageCount, comfyUIRequestedSize, comfyUIWorkflowSlots, COMFYUI_DEFAULT_SIZE, type ComfyUISize } from './comfyui-workflow.js'
@@ -538,6 +538,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       }),
     }), 'dsh-image-gen: canvas asset route')
   })
+  const generateTool = ctx.tools.get?.('generate_image') ? FALLBACK_IMAGE_TOOL : 'generate_image'
   // A few lines of live canvas context per model request. The service is an
   // optional dependency: hosts without dsh-system-prompt boot unchanged and
   // the canvas tools remain the model's way to discover the canvas.
@@ -553,7 +554,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     promptCtx.effect(() => promptCtx.systemPrompt.context({
       name: 'dsh-image-gen:image-defaults',
       order: 59,
-      text: () => imageToolContext(current(), configuredImageProviders),
+      text: () => imageToolContext(current(), configuredImageProviders, generateTool),
     }), 'dsh-image-gen: image tool context')
     promptCtx.effect(() => promptCtx.systemPrompt.context({
       name: 'dsh-image-gen:canvas',
@@ -699,7 +700,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     const runCloud = <T>(operation: (signal: AbortSignal) => Promise<T>, gif = false): Promise<T> =>
       withGenerationTimeout(cloudTimeoutFor(current().cloudTimeoutMs, gif), exec.signal, operation)
-    const credential = await requireApiKey(ctx, active.provider, 'generate_image', active.provider === 'openai-compat' ? resolveOpenAICompatChannel(requestConfig, args.channel).keyRef : undefined)
+    const credential = await requireApiKey(ctx, active.provider, generateTool, active.provider === 'openai-compat' ? resolveOpenAICompatChannel(requestConfig, args.channel).keyRef : undefined)
     if (active.provider === 'google') {
       const aspectRatio = (args.aspect_ratio ?? active.aspectRatio) as AspectRatio
       const imageSize = (args.image_size ?? active.imageSize) as ImageSize
@@ -813,7 +814,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   ctx.tools.register(defineTool({
-    name: 'generate_image',
+    name: generateTool,
     description: 'Generate a new image with the configured provider. Use when the user asks to create or draw a new image; use edit_image instead when they want to change an existing image. Give a complete visual prompt including subject, composition, style, lighting, and any exact text that should appear. The optional provider/model arguments switch provider or model for this call only when the user asks for a specific one. A successful image is attached directly to the conversation and may also be saved under the session workspace. Do not call read, glob, or other tools to locate or verify the image.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Complete description of the image to generate.' },
@@ -837,7 +838,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'generate_images',
-    description: 'Generate several images in one call, one per prompt, in order. Use for batches, variations, or illustration sets; prefer generate_image for a single image. Every successful image is attached to the conversation and may be saved under the session workspace. Items generate sequentially; a failed item is reported in the failures list and does not abort the rest. The optional provider/model/size arguments apply to every item.',
+    description: `Generate several images in one call, one per prompt, in order. Use for batches, variations, or illustration sets; prefer ${generateTool} for a single image. Every successful image is attached to the conversation and may be saved under the session workspace. Items generate sequentially; a failed item is reported in the failures list and does not abort the rest. The optional provider/model/size arguments apply to every item.`,
     parameters: {
       prompts: { type: 'array', items: { type: 'string' }, required: true, description: 'Ordered complete prompts; one image is generated per entry (1-10).' },
       provider: { type: 'string', enum: ['google', 'openai', 'openai-compat', 'seedream', 'dashscope', 'xai', 'zhipu', 'comfyui', 'chatgpt-sub', 'grok-sub', 'google-sub'], description: 'OMIT unless the user explicitly requests a specific image provider. Uses the saved default for all items; never guess a channel or fill unused fields with empty strings.' },
@@ -1156,7 +1157,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'find_inspiration',
-    description: 'Search the bundled inspiration libraries for ready-made image prompts: the handdraw-style cookbook (styles 风格, layouts 排版, theme colors 单色) plus the awesome-gpt-image-2 example set. Use before generate_image whenever the user wants a specific art style, layout template, or theme color, mentions a numbered style like 风格 #123, or asks for reference or example prompts. Each hit carries a full prompt reusable with generate_image; handdraw style prompts contain a 主题 placeholder to replace with the user\'s topic, and may be combined with a layout and a theme-color prompt.',
+    description: `Search the bundled inspiration libraries for ready-made image prompts: the handdraw-style cookbook (styles 风格, layouts 排版, theme colors 单色) plus the awesome-gpt-image-2 example set. Use before ${generateTool} whenever the user wants a specific art style, layout template, or theme color, mentions a numbered style like 风格 #123, or asks for reference or example prompts. Each hit carries a full prompt reusable with ${generateTool}; handdraw style prompts contain a 主题 placeholder to replace with the user's topic, and may be combined with a layout and a theme-color prompt.`,
     parameters: {
       query: { type: 'string', description: 'Keyword matched against titles, prompts, categories, and style/scene tags; Chinese or English. Omit to sample what a library offers.' },
       category: { type: 'string', description: 'Optional exact category filter, for example "风格 · D 日本作者 / 当代插画体系", "排版 · 信息图", or "单色 · 中性色系".' },
