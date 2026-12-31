@@ -34,6 +34,16 @@
 
 > 注：以上 OpenDesign Router 链接为项目推广链接，通过该链接订阅可支持本项目持续维护；你也可以在 OpenAI 兼容渠道中自由配置任意其他网关或官方直连。
 
+## MartLLM（OpenAI 兼容快捷预设）
+
+[MartLLM](https://martllm.com/docs/quickstart) 是按量付费的 API，一个 Key 可调用图像、视频、音乐、语音与对话模型。其图像接口与 OpenAI 一致：`POST /v1/images/generations` 与 `POST /v1/images/edits`（multipart），默认编辑格式即可使用。
+
+- **快捷配置**：展开「OpenAI 兼容（中转站）」（或点 `+` 新增兼容渠道），点击快捷预设中的 **MartLLM**，填入 API Key 并保存。
+- **手动配置**：
+  - 接口地址：`https://api.martllm.com/v1`
+  - 推荐模型：`google/nano-banana-3`、`bytedance/seedream-v5-5`、`black-forest-labs/flux-2-dev`；全部图像模型及价格见 `https://api.martllm.com/v1/models?type=image`（无需 Key）
+  - 获取 API Key：[MartLLM 控制台](https://martllm.com/signup?ref=agent:dsh-image-gen&next=/dashboard/keys)
+
 ## 生成视频
 
 需要支持 Jobs 和文件附件的 DSH 0.3。视频模型填在“视频生成”设置页的独立渠道中，每行单独保存视频 API Key 和接口地址。旧版视频字段仍可作为迁移兼容值读取，推荐使用“从图片配置复制凭据”完成迁移。视频生成可能单独计费。
