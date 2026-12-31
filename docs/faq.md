@@ -1,6 +1,6 @@
 # 常见问题与进阶配置（FAQ）
 
-返回 [README](../README.md) · [画布与短片指南](canvas.md) · [Provider 配置参考](providers.md) · [数据与隐私](privacy.md)
+返回 [README](../README.md) · [Provider 配置参考](providers.md) · [数据与隐私](privacy.md)
 
 ---
 

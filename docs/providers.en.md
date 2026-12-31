@@ -2,7 +2,7 @@
 
 <p><a href="providers.md">简体中文</a> · <strong>English</strong></p>
 
-Default models, endpoints, aspect ratios / quality tiers, and advanced configuration fields for each Provider. For the capability overview, see the [README](../README.en.md#-all-supported-channels).
+Default models, endpoints, aspect ratios / quality tiers, and advanced configuration fields for each Provider. For the capability overview, see the [README](../README.en.md#universal-provider--engine-support).
 
 ## Current default models and endpoints (all configurable)
 

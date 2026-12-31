@@ -2,7 +2,7 @@
 
 <p><strong>简体中文</strong> · <a href="providers.en.md">English</a></p>
 
-各 Provider 的默认模型、Endpoint、比例 / 清晰度，以及高级配置字段说明。功能支持概览见 [README](../README.md#-全渠道支持)。
+各 Provider 的默认模型、Endpoint、比例 / 清晰度，以及高级配置字段说明。功能支持概览见 [README](../README.md#全渠道接入与引擎支持)。
 
 ## 当前默认模型与 Endpoint（均可修改）
 

@@ -1,6 +1,6 @@
 # 数据与隐私
 
-返回 [README](../README.md) · [常见问题](faq.md) · [画布与短片指南](canvas.md) · [Provider 配置参考](providers.md)
+返回 [README](../README.md) · [常见问题](faq.md) · [Provider 配置参考](providers.md)
 
 ---
 

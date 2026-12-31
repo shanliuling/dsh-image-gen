@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen — Native AI Image, Video & Infinite Canvas Plugin for DeepSeek Harness" width="100%" />
+<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen — Native AI Visual Studio for DeepSeek Harness" width="100%" />
 
 <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### Native Key-Free Image, Video & Infinite Canvas Engine for DeepSeek Harness
+### Turn DeepSeek Harness into a Native AI Visual Studio
 
-**0-API-Key ChatGPT / Grok / Google subscriptions · 11 image + 6 video engines + local ComfyUI · 15 native Agent tools · Pure-JS ~1s lossless MP4 remux.**
+**Zero-key subscriptions · Connect any image/video model, relay, or local ComfyUI (AI auto-adapts new APIs) · Batch chat generation, infinite-canvas refinement, and AI-directed short films remuxed to MP4 in ~1s.**
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -52,7 +52,7 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 ## What makes it different
 
 - **Zero-key start**: No API key required—sign in with your existing ChatGPT, Grok, or Google subscription and start generating right away.
-- **Connect any model or relay**: 11 image engines, 6 video engines, and local ComfyUI built in. Paste a new relay's public API docs to auto-wire it with AI diagnostics and one-click setup; parameter changes show a reviewable diff card before applying, with instant undo and keys kept strictly local.
+- **Connect any provider or relay**: Major image/video engines and local ComfyUI are built in, and any new relay or custom API can be wired automatically by handing its public docs to the Agent—complete with AI diagnostics, one-click setup, reviewable diff cards, instant undo, and keys kept strictly local.
 - **Batch in chat, refine on canvas**: Generate up to 10 cohesive images in one prompt, keep editing or turn any shot straight into video; open the infinite canvas for side-by-side multi-model PK, sketch-to-image, red-brush circle-to-edit, and one-click object removal with outside pixels untouched.
 - **AI-directed short films**: The canvas assistant lays out up to 12 storyboard shots and reworks only the broken takes after visual review—nothing bills until you confirm; pure-JS lossless MP4 assembly in ~1s with no FFmpeg required.
 - **12,000+ assets out of the box**: 970+ curated visual cases, 5,500+ cover recipes, and 6,000+ character references ready to send to canvas, plus transparent layer decomposition, native SVG vector output, and animated GIF generation & per-frame redraw.
@@ -62,25 +62,25 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 <table>
   <tr>
     <td width="50%" valign="top">
-      <b>0-Key Chat Batch &amp; Split Visual Studio</b><br />
-      <sub>Switch to a key-free ChatGPT subscription from the composer Dock, batch 4 cohesive comic tiles, and toggle the split canvas.</sub><br /><br />
+      <b>Batch Images &amp; Video in Chat, Split Canvas in One Click</b><br />
+      <sub>Switch between key-free subscriptions or any image/video model beside the composer, run concurrent batch prompts, and slide out the canvas anytime.</sub><br /><br />
       <img src="docs/assets/readme/demo-dock-chat.webp" alt="Unified composer Dock, key-free subscription batch generation, and split Visual Studio toggle" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <b>Inspiration Home → One-Click Send to Canvas</b><br />
-      <sub>Collapsible capsule across 5 views; 4-mode creation hero and 970+ curated cases wired directly into canvas nodes.</sub><br /><br />
+      <b>Inspiration Home: 970+ Cases Sent Straight to Canvas</b><br />
+      <sub>4 creation starter modes plus curated cases, cover recipes, and character references—send any style straight to canvas or ask AI to remix it.</sub><br /><br />
       <img src="docs/assets/readme/demo-inspiration-canvas.webp" alt="Inspiration Home, collapsible capsule navigation, and one-click send to canvas" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>Selection Capsule · Multi-Model PK · Circle-to-Edit</b><br />
-      <sub>Mini favorite prompt picker, side-by-side model comparison, arrow (A) / text (T) notes, and byte-identical inpainting.</sub><br /><br />
+      <b>Infinite Canvas Refinement: Multi-Model PK &amp; Circle-to-Edit</b><br />
+      <sub>Quick-pick saved prompts, compare models side by side, sketch-to-image, add arrow/text notes, and inpaint or erase in place with outside pixels untouched.</sub><br /><br />
       <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="Infinite canvas selection-aware capsule, multi-model PK, annotations, and circle-to-edit" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <b>Embedded AI Assistant: Storyboard · Review · ~1s MP4</b><br />
-      <sub>Agent lays out a 3-shot DAG, rewrites only Shot 2 after review with a confirmation bar, and remuxes an 18s MP4 in ~1s.</sub><br /><br />
+      <b>AI Storyboard Director: Layout · Review · ~1s Lossless MP4</b><br />
+      <sub>Expand the embedded DSH assistant to draft a storyboard DAG, rewrite only broken shots with a confirmation bar, and remux MP4 in ~1s without FFmpeg.</sub><br /><br />
       <img src="docs/assets/readme/demo-canvas-film.webp" alt="Infinite canvas embedded AI assistant storyboard layout, targeted review rework, and lossless MP4 export" width="100%" />
     </td>
   </tr>
@@ -103,13 +103,15 @@ Lay out an 18-second 3-shot storyboard on this canvas with auto-sectioned layout
 Use Seedream to decompose this poster into separate transparent PNG layers
 ```
 
-## Supported providers & engines
+## Universal provider & engine support
 
-| Category | Supported providers & models |
+Major official providers, key-free subscriptions, and local ComfyUI work out of the box—and the Agent can parse public API docs to adapt any new relay or custom protocol on the fly:
+
+| Integration | Built-in & extensible support |
 | :-- | :-- |
-| **Key-free subscriptions (3)** | **ChatGPT** (`gpt-image-2.6-flare`, incl. image-to-GIF) · **Grok** (`grok-imagine-image-2.0`) · **Google** (`gemini-3.1-flash-image`, up to 4K) |
-| **Image engines (8)** | **Google Gemini** (Interactions / native `generateContent`) · **OpenAI GPT Image** (`svg` / `gif` / transparent alpha) · **ByteDance Seedream 5.5** (layer decomposition) · **Alibaba Qwen 3.0 / Wan 2.7** · **xAI Grok** · **Zhipu GLM-Image** · **OpenAI-compatible / AI custom relays** · **Local ComfyUI** |
-| **Video engines (6)** | **Seedance** · **Kling** · **Alibaba Wan** · **Gemini Omni** · **OpenAI-compatible / AI custom relays** · **Local ComfyUI** |
+| **Key-free subscriptions** | **ChatGPT** · **Grok** · **Google** — sign in directly with zero API key cost |
+| **Official image & video engines** | **Google Gemini** (Interactions / `generateContent`) · **OpenAI GPT Image** (`svg` / `gif` / transparent alpha) · **ByteDance Seedream** (layer decomposition) · **Alibaba Qwen / Wan** · **xAI Grok** · **Zhipu GLM-Image** · **Seedance** · **Kling** · **Gemini Omni** |
+| **Any relay & local workflows** | **Any OpenAI-compatible gateway** · **Any custom third-party API (Agent reads public docs, wires protocol & live-tests)** · **Local ComfyUI multi-workflow** |
 
 Per-provider parameters, isolated proxies (HTTP / HTTPS / SOCKS5), and strict SSRF-safe downloads → [Provider reference](docs/providers.en.md)
 
@@ -131,7 +133,6 @@ Per-provider parameters, isolated proxies (HTTP / HTTPS / SOCKS5), and strict SS
 | **Self-adapting channels** | `propose_custom_channel` / `propose_channel_update` | Parses public API docs into live-tested custom protocols, or emits key-free reviewable parameter diff cards |
 
 - **Under the hood**: SHA-256 content-addressed original vault (preserves lossless PNG/GIF bytes) · streaming server-side ZIP export · workspace-scoped canvas persistence · 2 bundled skills (`install-dsh-image-gen`, `configure-custom-provider`) · UI in English / 中文 / Français / Русский.
-- **Deep dive**: [Canvas &amp; film guide](docs/canvas.md)
 
 </details>
 
@@ -143,7 +144,7 @@ Scan the QR code or click to join [2152028059](https://qm.qq.com/q/tSdwksCXrW).
 
 ## 📚 More
 
-[FAQ](docs/faq.md) · [Canvas &amp; film guide](docs/canvas.md) · [Provider reference](docs/providers.en.md) · [Data &amp; privacy](docs/privacy.md) · [Releases](https://github.com/shanliuling/dsh-image-gen/releases) · [Contributing](CONTRIBUTING.md)
+[FAQ](docs/faq.md) · [Provider reference](docs/providers.en.md) · [Data &amp; privacy](docs/privacy.md) · [Releases](https://github.com/shanliuling/dsh-image-gen/releases) · [Contributing](CONTRIBUTING.md)
 
 <div align="center">
 
