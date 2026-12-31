@@ -8,7 +8,7 @@
 
 ### Turn DeepSeek Harness into a Native AI Visual Studio
 
-**Zero-key subscriptions · Connect any image/video model, relay, or local ComfyUI (AI auto-adapts new APIs) · Batch chat generation, infinite-canvas refinement, and AI-directed short films remuxed to MP4 in ~1s.**
+**Zero-key subscriptions · Connect any image/video model, relay, or local ComfyUI (AI auto-adapts new APIs) · Batch chat generation, infinite-canvas refinement, and AI-directed short films.**
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
