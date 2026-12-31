@@ -25,7 +25,7 @@
   <a href="https://atomgit.com/shanliuling/dsh-image-gen"><img src="https://atomgit.com/shanliuling/dsh-image-gen/star/new_badge.svg" alt="AtomGit" height="40" /></a>
 </p>
 
-<p><sub>⚡ Actively updated—run the command below frequently to stay on the latest release (restart DSH after upgrading)</sub></p>
+<p><sub>⚡ Actively shipping updates — upgrading to the latest release is recommended</sub></p>
 
 ```bash
 pnpm dsh plugin --profile web add dsh-image-gen@latest
