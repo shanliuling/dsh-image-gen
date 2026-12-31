@@ -2,7 +2,7 @@
 
 <p><strong>简体中文</strong> · <a href="providers.en.md">English</a></p>
 
-各 Provider 的默认模型、Endpoint、比例 / 清晰度，以及高级配置字段说明。功能支持概览见 [README](../README.md#provider-支持情况)。
+各 Provider 的默认模型、Endpoint、比例 / 清晰度，以及高级配置字段说明。功能支持概览见 [README](../README.md#-全渠道支持)。
 
 ## 当前默认模型与 Endpoint（均可修改）
 
@@ -55,7 +55,7 @@
 
 **ComfyUI。** 在 ComfyUI 行导入视频工作流并选为「视频工作流」。可用占位符 `{{prompt}}`、`{{seed}}`、`{{width}}`、`{{height}}` 和 `{{seconds}}`（默认 5）。比例映射到 1280×720、720×1280、960×960、1088×832 和 832×1088，也可传精确像素。输出须为 MP4（SaveVideo 或 Video Combine 节点）。跟踪时长取 10 分钟与 ComfyUI 超时设置中的较大值。
 
-**选择来源。** 在对话输入栏打开模型选择器，切到「视频」选择默认渠道。「图片」和「视频」分别保存。视频工作台打开时沿用这个默认值，工作台里临时改选不会改动对话设置。明确指定的 `provider` 和 `channel` 优先。未保存视频默认渠道时，只有一个匹配的视频来源才会自动选中。有多个来源时请手动选择，切换图片渠道不会影响视频。已选渠道移除后需要重新选择，插件不会自动改用其他付费渠道。
+**选择来源。** 在对话输入栏的连体胶囊 Dock 分别切换「图片」与「视频」默认渠道，二者独立保存。视频工作台与无限画布打开时沿用该默认值，画布或工作台里的临时改选不会改动对话默认设置。明确指定的 `provider` 和 `channel` 优先。未保存视频默认渠道时，只有一个匹配的视频来源才会自动选中。有多个来源时请手动选择，切换图片渠道不会影响视频。已选渠道移除后需要重新选择，插件不会自动改用其他付费渠道。
 
 对话里请求单个视频时，AI 调用一次 `generate_video`。在支持 `plan_video` 的宿主上制作短片时，先用 `plan_video(action=save)` 创建并保存方案，展示方案卡片并取得用户确认，再用同一个 `plan_id` 和最新 `revision` 调用 `plan_video(action=generate)`。没有 `plan_video` 的旧宿主才直接用 `generate_video` 的 `shots` 一次传入 2–32 个分镜。插件在后台最多同时生成 3 段，全部完成后按序拼接，保留原声。每段各发起一次生成并单独计费，`seconds` 是每段的期望时长。可选的 `path` 指定成片位置。独立备选视频请分别生成。
 
@@ -63,7 +63,7 @@ AI 调用 `video_result`，用 `task_ids` 传入任务编号。默认最多等�
 
 只有连接未建立时才会自动重试提交，最多 3 次。单段生成通常有 10 分钟跟踪时限，下载独立计时，连续 60 秒无数据时重试下载，最多 3 次，总计 10 分钟。分镜失败后停止安排后续镜头，已提交的任务可能继续执行，已完成的片段仍可查看。请保持 DSH 运行，重启后可查询已存储的成片和原片。
 
-首次显示会将视频加入当前浏览器的「画廊 → 视频」。移除画廊条目会保留对话附件和工作区副本。可用 `path` 指定工作区内的相对文件名（如 `clips/cat.mp4`），已有文件不会被覆盖。是否自动保存视频由独立的 `saveVideoToWorkspace` 设置控制，工作区文件夹与图片共享。若时长或画幅与请求不符，结果的 `warnings` 会说明差异。
+首次显示会将视频加入当前浏览器的 **视觉创作 → 素材库（视频筛选）**。移除素材库条目会保留对话附件和工作区副本。可用 `path` 指定工作区内的相对文件名（如 `clips/cat.mp4`），已有文件不会被覆盖。是否自动保存视频由独立的 `saveVideoToWorkspace` 设置控制，工作区文件夹与图片共享。若时长或画幅与请求不符，结果的 `warnings` 会说明差异。
 
 ## Seedream PNG 原图与透明背景编辑
 
@@ -73,9 +73,9 @@ AI 调用 `video_result`，用 `task_ids` 传入任务编号。默认最多等�
 
 在已打开的工作区上传一张 PNG 或 JPEG，或指定工作区内的图片，然后说「用 Seedream 把这张图拆成图层」。插件会返回保存目录，里面有底图 `base.png`、各层 PNG 和记录堆叠顺序与坐标的 `manifest.json`。源图至少需要 262144 像素。支持 Seedream 5.0 pro、5.0 flash 和 5.5，使用 5.5 时还可以要求最多输出多少张图，包含底图。个别图层下载失败时，其余图层照常保存，失败的图层连同原因和 24 小时内有效的下载链接记在 `manifest.json` 的 `missing` 里。
 
-## 画廊工作台生成 GIF
+## 无限画布创作胶囊生成 GIF
 
-在支持动图的 OpenAI 兼容渠道设置里勾选「此渠道支持生成 GIF 动图」并保存。在工作台选择该渠道，勾选「自定义 GIF 动图」，即可填写帧数和每帧时长。两个输入框都可留空，沿用渠道参数。动图每次生成一段，使用多部分表单编辑接口时可以带一张参考图。
+在支持动图的 OpenAI 兼容渠道设置里勾选「此渠道支持生成 GIF 动图」并保存。在无限画布创作胶囊选择该渠道并展开高级参数，勾选「自定义 GIF 动图」，即可填写帧数和每帧时长。两个输入框都可留空，沿用渠道参数。动图每次生成一段，使用多部分表单编辑接口时可以带一张参考图。
 
 ## 各 Provider 可选比例与清晰度
 
@@ -95,7 +95,7 @@ AI 调用 `video_result`，用 `task_ids` 传入任务编号。默认最多等�
 > 「自动」比例表示由模型按 Prompt 自行决定构图；上游已移除的档位（如 Seedream 5.0 的 1K）插件不会暴露。
 > DashScope 同时支持 `wan2.7-image` 和 `wan2.7-image-pro`；它们与 Qwen Image 使用同一个 multimodal-generation 端点。Wan 2.7 的最小尺寸是 768×768，工作台只提供 1K / 2K，不提供 512 档。
 > Google 订阅会使用有效的平台枚举发现账号项目，并提供普通 daily 入口作为兼容回退。项目发现未返回项目且提示 `UNSUPPORTED_CLIENT` 时，会再用 Antigravity 客户端身份重试；该过程不自动开户。仍未返回项目时保留旧兼容项目尝试，但不会把它缓存成账号真实项目；若生图仍失败，错误会保留项目发现、账号资格及各生图入口的脱敏响应，避免只显示最后一个 429。设置中的订阅「测试连接」只检查登录记录，实际生图成功才验证该账号的生图链路；`UNSUPPORTED_CLIENT` 的 Code Assist 提示也不单独判定生图不可用。
-> OpenAI 与兼容渠道的 Studio 控件分别显示「比例 / 分辨率 / 生成质量」，分辨率选项会显示实际像素。多模型对比及再次生成也保留这两类参数。
+> OpenAI 与兼容渠道在无限画布创作胶囊中分别显示「比例 / 分辨率 / 生成质量」，分辨率选项会显示实际像素。多模型对比及再次生成也保留这两类参数。
 > OpenAI 官方可通过设置中的 `openaiSizes` 自定义尺寸表，格式为「比例 → 档位 → 像素」，例如 `{ "16:9": { "2K": "2048x1152", "4K": "3840x2160" } }`。gpt-image-2 系列按官方限制校验：边长为 16 的倍数、最大 3840、比例在 1:3 到 3:1、总像素 655360–8294400；超过 3686400 像素的输出属于上游实验支持。[官方说明](https://developers.openai.com/api/reference/resources/images/methods/generate)。旧版 GPT Image 模型仍只使用三种标准尺寸。
 > 对话生图与图生图（`generate_image`、`generate_images`、`edit_image`）可请求 GIF：`output_format: gif`，可选 `frame_count`（2–16）与 `frame_duration_ms`（20–2000 ms，服务端按 10 ms 取整），需 OpenAI 或兼容渠道的模型与中转支持。ChatGPT 订阅（`chatgpt-sub`）也可通过 `edit_image` 将参考图做成 GIF，是否可用取决于账号。图生图只按单次调用的参数出 GIF，不读取下面的文生图额外字段。GIF 的 `size` 是单帧尺寸。`chatgpt-sub` 改图时，显式指定的尺寸与比例匹配就保留该尺寸。仅指定 `aspect_ratio` 时，插件会按比例推算尺寸，例如 `1:1` 对应 `1024x1024`。要让服务端决定尺寸，请同时省略 `size` 和 `aspect_ratio`。插件校验单帧边长为 16 的倍数且不超过 3840。所有帧拼成的整张图最长边也不得超过 3840，帧越多单帧应越小。上游仍可能套用静态图的像素下限（实测有中转要求所有帧拼成的 sheet 总像素不低于 655360，而不是单帧），也可能忽略帧数、帧时长与尺寸参数而按默认值出图。
 > OpenAI Compatible 的尺寸表为 `openaiCompatSizes`，格式相同；留空时保持原来的标准尺寸。`openaiCompatQuality` 设置默认生成质量（留空不发送），`openaiCompatQualityOptions` 设置 Studio 可选值。选择「渠道默认（不发送）」可在单次请求中省略 quality；对话工具也支持独立的 `size` 和 `quality` 参数。
@@ -105,4 +105,4 @@ AI 调用 `video_result`，用 `task_ids` 传入任务编号。默认最多等�
 > 兼容渠道可设置独立的「图生图模型」`openaiCompatEditModel`，留空沿用文生图模型；对话中的显式 `model` 仍可覆盖单次编辑。硅基流动官方 `/v1` 地址自动使用 `siliconflowJson` 编辑格式，其他采用同一协议的中转可手动选择：通过 `/images/generations` 发送 `image` 字符串。`Qwen/Qwen-Image-Edit` 支持一张参考图，`Qwen/Qwen-Image-Edit-2509` 最多三张，依次使用 `image`、`image2`、`image3`。编辑不发送通用尺寸和质量字段；图生图额外字段中的 `size`、`image_size`、`quality` 会给出明确错误，图片字段由插件填入。协议以[硅基流动官方文档](https://docs.siliconflow.cn/docs/api/images-generations-post)为准。
 > 接口地址填魔搭 [ModelScope API-Inference](https://modelscope.ai/docs/model-service/API-Inference/intro) 官方地址 `https://api-inference.modelscope.cn/v1`（如模型 `MiniMax/MiniMax-H3-Image`）时自动识别，无需额外设置。魔搭只以异步任务出图：插件带 `X-ModelScope-Async-Mode: true` 提交 `POST /images/generations`，再每 5 秒轮询 `GET /v1/tasks/{task_id}`（带 `X-ModelScope-Task-Type: image_generation`），最长 300 秒，任务 `SUCCEED` 后下载 `output_images` 第一张。「云端超时」保持默认时，魔搭渠道自动放宽到 300 秒；手动设置的超时照常生效。图生图把参考图转成 data URL 放进 `image_url` 数组提交到同一端点；文生图发送 `size`、不发送 `quality`，图生图两者都不发送，图生图额外字段中的 `size`、`image_size`、`quality` 会给出明确错误。其他地址的同步生成或 JSON 图生图若直接收到 `{task_id, task_status}` 任务信封，也会自动转入同一轮询流程；该回退只作用于本会报「未返回图片」错误的响应。
 > 普通对话生图无需指定 provider 或 model，会使用已保存的默认渠道；模型可读取随配置更新的默认渠道及参数提示。无关可选字段应省略，空白尺寸会按未提供处理；两个有效的 `size` / `aspect_ratio` 仍互斥。ChatGPT 订阅不支持 `image_size`，请使用 `size` 或 `aspect_ratio`，不要填入 `1K` 等档位。
-> 工作台在比例、分辨率旁提供「可见水印：渠道默认 / 关闭 / 开启」，分别判断文生图和图生图支持情况。Seedream、通义原生 Qwen Image，以及已确认的商汤和通义官方兼容接口自动启用；官方兼容接口同时自动使用对应的 JSON 编辑格式。商汤匹配 `https://token.sensenova.cn/v1` 与 `sensenova-u1.5-lite`；通义匹配官方工作空间域名的 `/compatible-mode/v1` 与 Qwen Image 3.0/3.0 Pro、2.1 Pro/Turbo。其他兼容渠道可通过对应操作的额外字段绑定布尔值 `watermark`、`watermark_enabled` 或 `parameters.watermark`；图生图绑定仅用于 JSON 编辑格式。未知渠道和智谱显示禁用的「支持未确认」，无已确认开关的接口也显示说明。不会仅凭模型名识别未知中转。渠道默认保留原配置或省略参数，单次选择只覆盖水印字段；批量生成、支持该操作的对比模型及再次生成会保留选择。
+> 无限画布创作胶囊在高级参数中提供「可见水印：渠道默认 / 关闭 / 开启」，分别判断文生图和图生图支持情况。Seedream、通义原生 Qwen Image，以及已确认的商汤和通义官方兼容接口自动启用；官方兼容接口同时自动使用对应的 JSON 编辑格式。商汤匹配 `https://token.sensenova.cn/v1` 与 `sensenova-u1.5-lite`；通义匹配官方工作空间域名的 `/compatible-mode/v1` 与 Qwen Image 3.0/3.0 Pro、2.1 Pro/Turbo。其他兼容渠道可通过对应操作的额外字段绑定布尔值 `watermark`、`watermark_enabled` 或 `parameters.watermark`；图生图绑定仅用于 JSON 编辑格式。未知渠道和智谱显示禁用的「支持未确认」，无已确认开关的接口也显示说明。不会仅凭模型名识别未知中转。渠道默认保留原配置或省略参数，单次选择只覆盖水印字段；批量生成、支持该操作的对比模型及再次生成会保留选择。
