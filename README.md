@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen：把 DeepSeek Harness 变成全能 AI 视觉创作工作台" width="100%" />
+<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen — DeepSeek Harness 原生 AI 图像、视频与无限画布插件" width="100%" />
 
 <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### 把 DeepSeek Harness 变成全能 AI 视觉创作空间
+### 给 DeepSeek Harness 装上免 Key 生图、无限画布和 AI 短片编排
 
-**订阅免 Key 直接生图 · 11 路图像 + 6 路视频引擎全打通 · 从对话连体胶囊 Dock、灵感创作首页，到无限画布 × 内置 AI 助手一键编排短片成片。**
+**ChatGPT / Grok / Google 订阅 0 Key 直出 · 11 路图像 + 6 路视频 + 本地 ComfyUI · 15 个原生 Agent 工具 · 纯 JS 1 秒无损拼 MP4。**
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -31,16 +31,6 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 </div>
 
-<!--
-  数字口径（改文案前先核对源码）：
-  - 图像渠道 11 路：8 路 API/本地（Gemini / OpenAI / OpenAI 兼容 / Seedream / DashScope / Grok / GLM / ComfyUI）+ 3 路免 Key 订阅（ChatGPT / Grok / Google）（src/shared.ts IMAGE_PROVIDERS）
-  - 视频渠道 6 路：Seedance / Wan / Kling / Gemini Omni / OpenAI 兼容 / ComfyUI（src/shared.ts VIDEO_PROVIDERS）
-  - 对话批量：单次 ≤ 10 张（src/index.ts）；画布单次多张：×1 / ×2 / ×4（src/client/canvas/canvas-capsule.tsx）
-  - 分镜：STORYBOARD_MAX_SHOTS = 12，每镜 1–30s，角色卡 STORYBOARD_MAX_CHARACTERS = 8（src/canvas-storyboard.ts）
-  - 灵感与角色库：976 条公开图文案例（541 + 435）+ 5,544 种宝玉维度封面组合 + 6,162 条角色参考词条（src/inspiration.ts & src/character-reference/data）
-  - 画布编排工具（layout_canvas_storyboard / canvas_mutate）严格仅操作草稿，确认后才执行付费生成
--->
-
 ## 💛 赞助商与合作伙伴
 
 <sub>以下链接已明确标注为赞助或合作链接。点击完全自愿，优惠、奖励和服务条款以赞助商当前页面为准，不影响插件功能或 Provider 选择。</sub>
@@ -59,92 +49,91 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
   </tr>
 </table>
 
-## ⚡ 为什么装完就回不去了？
+## 核心能力
 
-- 🔑 **订阅免 Key 直出，新供应商 AI 自动适配**：ChatGPT / Grok / Google 订阅登录即画，**0 API Key 成本**（ChatGPT 订阅还支持对话图生 GIF）；**11 路图像 + 6 路视频引擎 + 本地 ComfyUI** 全打通，遇到新中转或参数调整，点「AI 帮我配置 / 让 AI 自动适配新渠道」生成**可勾选确认卡**，一键回写并支持撤销。
-- 🎛️ **入口极致收敛，随手开画不切页**：对话输入栏内置**连体胶囊 Dock**（图片渠道 · 视频渠道 · 视觉创作分栏开关），一键切渠道、一键拉出右侧分栏；左侧主导航统一收口为 **「视觉创作」**，顶部折叠胶囊导航串联 **素材库 · 无限画布 · 视频工作台 · 灵感 · 收藏** 五大视图。
-- ✨ **从灵感创作首页到无限画布无缝流转**：内置 **970+ 精选图文案例 · 5,500+ 封面配方 · 6,000+ 角色参考**，看中案例一键 **「发到画布做同款」** 或 **「设为风格参考 · 搭配主体 / 问 AI」**；画布底部常驻**选择感知创作胶囊**（找灵感、迷你收藏提示词浮层、自动撑高输入、参考图、多模型同屏 PK、任务中心），并支持箭头 (`A`) / 文字 (`T`) 标注、草图成图与红笔圈选局部重绘（**圈外像素逐字节不变**）。
-- 🎬 **无限画布 × 右侧内置 DSH AI 助手，短片 4 步闭环**：支持顶部工作区快速切换、右侧按需展开原生 DSH AI 助手——一句话铺出最多 **12 镜**草稿分镜并自动分区（严格零自动扣费）→ 波次并发出首帧与视频 → 框选分区让 Agent 审片并只改写问题镜提示词、确认后定向重跑 → 调序 / 静音，**1 秒无损直拼导出 MP4**。
+- **零门槛开画**：不用申请 API Key，登录你已有的 ChatGPT / Grok / Google 订阅就能直接生图。
+- **模型随便接**：内置 11 路图像、6 路视频和本地 ComfyUI。遇到新的中转站，贴上公开 API 文档就能自动接好，自带 AI 排查修复与一键配置；改渠道参数前会先列出改动让你确认，随时可撤销，密钥不出本机。
+- **对话出组图，画布做精修**：一句话出 10 张统一画风组图，可以继续改图或直接转视频；点开无限画布还能多模型同屏 PK、草图成图，红笔圈哪改哪、一键区域消除等功能，圈外像素原样不动。
+- **AI 帮你做短片**：助手自动铺最多 12 个分镜，审片时只重做不合格的镜头，你确认后才扣费；不用装 FFmpeg，约 1 秒无损拼成 MP4。
+- **12,000+ 素材开箱即用**：970+ 图文案例、5,500+ 封面配方、6,000+ 角色参考，一键发到画布；还支持透明图层拆分、SVG 矢量直出、GIF 生成与逐帧重绘。
 
-## 🎯 四大核心工作流
+## 实机演示
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <b>🎛️ 连体胶囊 Dock × 订阅免 Key 对话批量出图</b><br />
-      <sub>输入栏连体胶囊一键切图/视频渠道（含 0 Key 订阅），单次批量规划最多 10 张风格统一组图，点右侧开关即时呼出视觉创作分栏。</sub><br /><br />
-      <img src="docs/assets/readme/demo-dock-chat.webp" alt="对话输入栏连体胶囊 Dock、订阅免 Key 批量生图与一键视觉创作分栏" width="100%" />
+      <b>0 Key 对话批量出图 &amp; 一键分屏画布</b><br />
+      <sub>输入栏直接切 ChatGPT 免 Key 订阅出 4 格组图，点右侧按钮滑出视觉创作分栏。</sub><br /><br />
+      <img src="docs/assets/readme/demo-dock-chat.webp" alt="对话输入栏切免 Key 订阅批量出 4 张鲸鱼娘×奶龙图并拉出右侧视觉创作分栏" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <b>✨ 灵感创作首页 → 一键发到画布做同款</b><br />
-      <sub>顶部折叠胶囊导航收口 5 大视图；大输入框支持 4 种模式，970+ 精选案例一键「发到画布做同款」或「设为风格参考 · 问 AI」。</sub><br /><br />
-      <img src="docs/assets/readme/demo-inspiration-canvas.webp" alt="灵感创作首页、顶部折叠胶囊导航与一键发到画布做同款" width="100%" />
+      <b>灵感首页 → 一键发到画布做同款</b><br />
+      <sub>顶部胶囊切换 5 大视图；4 模式大输入框 + 970+ 案例一键发画布或设风格参考。</sub><br /><br />
+      <img src="docs/assets/readme/demo-inspiration-canvas.webp" alt="灵感首页、顶部 5 视图切换与案例一键发到画布做同款" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>🎨 选择感知创作胶囊 · 多模型 PK · 标注与圈选精修</b><br />
-      <sub>画布底部胶囊内置迷你收藏提示词浮层、多模型同屏 PK 与参数微调；配合箭头 (A)、文字 (T) 标注与红笔圈选局部重绘，圈外像素不变。</sub><br /><br />
-      <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="无限画布选择感知创作胶囊、多模型对比、箭头文字标注与红笔圈选局部重绘" width="100%" />
+      <b>选择感知创作条 · 多模型 PK · 红笔圈选重绘</b><br />
+      <sub>内置收藏提示词浮层与多模型对比，配合箭头 (A) / 文字 (T) 标注和圈外无损局部重绘。</sub><br /><br />
+      <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="画布底部创作条收藏浮层、多模型对比、箭头文字标注与红笔圈选局部重绘" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <b>🎬 无限画布 × 内置 AI 助手：AI 短片 4 步闭环</b><br />
-      <sub>多工作区切换 + 右侧展开内置 DSH AI 助手：Agent 自动铺分镜 DAG → 波次出片 → 审片只改问题镜并弹确认条 → 1 秒无损合成 MP4。</sub><br /><br />
-      <img src="docs/assets/readme/demo-canvas-film.webp" alt="无限画布内置 AI 助手自动编排分镜、审片定向修改与 1 秒无损导出 MP4" width="100%" />
+      <b>画布内置 AI 助手：铺分镜 · 审片改单镜 · 1 秒拼 MP4</b><br />
+      <sub>右侧 DSH 助手自动铺 3 镜 DAG、审片只改第 2 镜弹确认条，最后约 1 秒无损合片。</sub><br /><br />
+      <img src="docs/assets/readme/demo-canvas-film.webp" alt="多工作区画布、右侧内置 AI 助手铺分镜、审片只改单镜与 1 秒无损拼 MP4" width="100%" />
     </td>
   </tr>
 </table>
 
+## 快速开始
+
+1. **安装**（Node.js `^22.19.0` 或 `>= 24.0.0`）：在 DSH 根目录运行顶部命令，或直接发给 DSH Agent 替你装。
+2. **连渠道**（左侧 **插件 → 已安装 → dsh-image-gen**）：点订阅「登录」0 Key 开画，或填 API Key 拉取模型；接新中转/调参数直接点 **「让 AI 自动适配新渠道 / AI 帮我配置」**，勾选 Diff 确认卡一键应用。
+
+<p align="center">
+  <img src="docs/assets/readme/demo-channel-ai.webp" alt="渠道设置与 AI 自动适配弹出勾选修改确认卡一键回写设置" width="82%" />
+</p>
+
+3. **试试这 3 句**：
+
+```text
+给《DSH 鲸鱼娘与奶龙的深夜修 Bug 日常》画 4 张连环梗图，统一 2D 日系动画风，16:9
+在当前画布铺一支 18 秒的鲸鱼娘×奶龙短片分镜，3 个镜头，自动分区排版
+用 Seedream 把这张海报拆成独立透明 PNG 图层
+```
+
+## 支持的渠道与引擎
+
+| 类别 | 已支持渠道 / 模型 |
+| :-- | :-- |
+| **免 Key 订阅（3）** | **ChatGPT**（`gpt-image-2.6-flare`，支持图生 GIF）· **Grok**（`grok-imagine-image-2.0`）· **Google**（`gemini-3.1-flash-image`，最高 4K） |
+| **图像引擎（8）** | **Gemini**（Interactions / `generateContent`）· **OpenAI GPT Image**（支持 `svg` / `gif` / 透明通道）· **Seedream 5.5**（支持拆图层）· **通义 Qwen 3.0 / Wan 2.7** · **xAI Grok** · **智谱 GLM-Image** · **OpenAI 兼容 / AI 自定义协议中转** · **本地 ComfyUI** |
+| **视频引擎（6）** | **Seedance** · **Kling** · **通义 Wan** · **Gemini Omni** · **OpenAI 兼容 / AI 自定义协议中转** · **本地 ComfyUI** |
+
+详细参数、独立代理（HTTP / HTTPS / SOCKS5）与防 SSRF 严格下载 → [Provider 配置参考](docs/providers.md)
+
 <details>
-<summary><strong>🎬 展开查看 AI 短片 4 步闭环明细（铺分镜 → 波次出片 → 审片返工 → 无损成片）</strong></summary>
+<summary><strong>🛠️ 架构细节与 15 个原生 Agent 工具清单</strong></summary>
 
 <br />
 
-| 步骤 | 做了什么 | 亮点 |
+| 分类 | Agent 工具 | 能力与安全边界 |
 | :-- | :-- | :-- |
-| **① 铺分镜** | 在独立「视觉创作 → 无限画布」展开右侧内置 AI 助手，一句话搭出「角色卡 → 首帧 → 视频」DAG（最多 12 镜、8 张角色卡） | 自动打包成独立分区与拓扑排版，**严格草稿态、零自动扣费** |
-| **② 波次出片** | 点击「批量生成」，首帧按依赖分波并发，视频按序串行衔接首尾帧 | 开跑前先核对镜头数、总秒数（单镜 1–30s）与逐镜 Prompt |
-| **③ 审片返工** | 框选分区让 AI 助手审片，Agent 调用 `canvas_mutate` 只改问题镜并附审片备注，弹出「重跑已修改节点」确认条 | 绝不重跑已满意镜头，经你确认才触发付费生成 |
-| **④ 无损成片** | 点击分区「本区成片」：拖拽调序、剔除废镜、支持保留原声或一键静音 | 约 **1 秒无损直拼导出 MP4**（详见 [画布与短片指南](docs/canvas.md)） |
+| **图像与资产** | `generate_image` / `generate_images` | 单图或最多 10 张队列生图；支持位图、`gif`、原生 `svg` 与透明背景，单张失败隔离 |
+| | `edit_image` | 多参考图编辑、遮罩重绘、GIF 逐帧拼图重绘；支持 `source_path` 供纯文本 LLM 驱动改图 |
+| | `decompose_image_layers` | Seedream 5.0/5.5 拆图层，导出 `base.png` + 独立透明 PNG + 含坐标的 `manifest.json` |
+| | `find_inspiration` | 检索内置 976 条图文案例快照库 |
+| **视频与无损合成** | `plan_video` / `generate_video` / `video_result` | 带 `revision` 锁的分镜确认卡片；文生 / 首尾帧 / 参考图生视频与后台断点续查 |
+| | `merge_videos` | 基于 `mediabunny` 的纯 JS 内存级 H.264/AAC 无损重封装（自动重写关键帧 SPS/PPS，零 FFmpeg 依赖） |
+| **无限画布导演** | `canvas_state` / `view_canvas` | 读取画布 DAG 与 `stale` 标记，或截取选区 + 最多 4 张原图供 Agent 视觉审片（只读零扣费） |
+| | `layout_canvas_storyboard` / `canvas_mutate` | 声明式分镜编译器（≤ 12 镜 / ≤ 8 角色卡）与增量审片批注（`review_note`），**Strictly Draft-Only 零自动扣费** |
+| **自适应供应商** | `propose_custom_channel` / `propose_channel_update` | 读公开 API 文档生成自定义图/视频协议并实测，或输出不触碰密钥的可勾选 Diff 确认卡 |
+
+- **底层机制**：SHA-256 内容寻址原图保险库（防宿主附件有损转码）· 服务端流式 ZIP 打包 · 工作区独立画布持久化 · 随包内置 2 个 Skill（`install-dsh-image-gen` / `configure-custom-provider`）· 中 / 英 / 法 / 俄 4 语界面。
+- **短片与画布深度指南**：[画布与短片指南](docs/canvas.md)
 
 </details>
-
-<sub>还内置：角色一致性 · GIF 动图倍速播放与按帧写评论重绘 · Seedream 图层拆分 · OpenAI SVG 矢量输出 · 本地 ComfyUI 多工作流（画布胶囊与多模型对比均可用）· 中 / 英 / 法 / 俄界面</sub>
-
-## 🚀 30 秒开画
-
-**1. 安装**：在 DeepSeek Harness 项目根目录执行顶部安装命令，或把命令直接发给 DSH Agent 替你安装。<sub>（需要 Node.js `^22.19.0` 或 `>= 24.0.0`）</sub>
-
-**2. 接入渠道**：左侧边栏 **插件 → 已安装 → dsh-image-gen**
-
-- **有 ChatGPT / Grok / Google 订阅** → 点 **「登录」**，0 API Key 直接开画
-- **有 API Key** → 填 Key → **测试连接** → **拉取模型**（常规参数自动保存，敏感密钥与地址变更需显式确认；可选模型列表与删除黑名单持久化保存）
-- **接新中转或调参数** → 点 **「让 AI 自动适配新渠道」** 或渠道内的 **「AI 帮我配置」** → 自动发到新 DSH 会话（不发送密钥与报错原文）→ 勾选 **「建议修改」确认卡**，一键回写设置并支持撤销
-
-<p align="center">
-  <img src="docs/assets/readme/demo-channel-ai.webp" alt="简化渠道配置与可审阅 AI 自动适配确认卡" width="84%" />
-</p>
-
-**3. 两种随手开画方式**
-
-- **对话里直接画**：点输入栏右侧 **连体胶囊 Dock** 切换图片 / 视频渠道，或直接点最右侧开关呼出视觉创作分栏；点选组图中的单张即可继续改图、做成视频或滑动对比重新生成。
-- **独立大空间创作**：点左侧主导航 **「视觉创作」**，从 **灵感创作首页** 找案例一键发到画布，或在 **无限画布** 中使用底部选择感知创作胶囊与右侧内置 AI 助手完成精修和短片编排。
-
-```text
-给《DSH 鲸鱼娘与奶龙的深夜修 Bug 日常》批量画 4 张可爱梗图，统一 2D 日系动画风，16:9
-把这个角色做成一段挥手的 GIF 动图
-帮我在画布铺一支 18 秒的鲸鱼娘×奶龙短片分镜，3 个镜头，吉卜力暖色
-```
-
-## 🔌 全渠道支持
-
-| | |
-| :-- | :-- |
-| **免 Key 订阅（3 路）** | ChatGPT（含对话图生 GIF）· Grok · Google |
-| **图像引擎（8 路 API/本地）** | Google Gemini · OpenAI GPT Image · 字节 Seedream（支持拆图层）· 阿里通义 / Wan 2.7 · xAI Grok Imagine · 智谱 GLM-Image · 任意 OpenAI 兼容 / AI 自适应协议中转 · 本地 ComfyUI |
-| **视频引擎（6 路）** | Seedance · Kling · 通义 Wan · Gemini Omni · 任意 OpenAI 兼容 / AI 自适应协议中转 · 本地 ComfyUI |
-
-各渠道能力矩阵、默认模型、尺寸与中转参数 → [Provider 配置参考](docs/providers.md)
 
 ## 💬 交流群
 
@@ -164,6 +153,6 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 <sub>[Apache-2.0](LICENSE) · 国内镜像由 [AtomGit](https://atomgit.com/shanliuling/dsh-image-gen) 提供</sub>
 
-**觉得好用？点个 ⭐ Star，让更多创作者看到。**
+**觉得好用？点个 ⭐ Star，让更多创作者和 Agent 看到。**
 
 </div>

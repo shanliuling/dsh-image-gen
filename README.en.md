@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen: Turn DeepSeek Harness into an All-in-One AI Visual Studio" width="100%" />
+<img src="docs/assets/readme/hero-zh.webp" alt="dsh-image-gen — Native AI Image, Video & Infinite Canvas Plugin for DeepSeek Harness" width="100%" />
 
 <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### Turn DeepSeek Harness into an All-in-One AI Visual Studio
+### Native Key-Free Image, Video & Infinite Canvas Engine for DeepSeek Harness
 
-**Key-free subscription generation · 11 image + 6 video engines in one place · From a unified composer Dock and Inspiration Home to an infinite canvas with a built-in AI assistant for end-to-end short films.**
+**0-API-Key ChatGPT / Grok / Google subscriptions · 11 image + 6 video engines + local ComfyUI · 15 native Agent tools · Pure-JS ~1s lossless MP4 remux.**
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -31,16 +31,6 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 </div>
 
-<!--
-  Fact sheet (verify against source before editing copy):
-  - 11 image channels: 8 API/local (Gemini / OpenAI / OpenAI-compatible / Seedream / DashScope / Grok / GLM / ComfyUI) + 3 key-free subscriptions (ChatGPT / Grok / Google) (src/shared.ts IMAGE_PROVIDERS)
-  - 6 video channels: Seedance / Wan / Kling / Gemini Omni / OpenAI-compatible / ComfyUI (src/shared.ts VIDEO_PROVIDERS)
-  - Chat batch: ≤ 10 images per call (src/index.ts); canvas batch candidates: ×1 / ×2 / ×4 (src/client/canvas/canvas-capsule.tsx)
-  - Storyboard: STORYBOARD_MAX_SHOTS = 12, 1–30 s per shot, STORYBOARD_MAX_CHARACTERS = 8 (src/canvas-storyboard.ts)
-  - Inspiration & character library: 976 curated visual cases (541 + 435) + 5,544 cover combinations + 6,162 character references (src/inspiration.ts & src/character-reference/data)
-  - Canvas orchestration tools (layout_canvas_storyboard / canvas_mutate) are strictly draft-only; billing happens only after confirmation
--->
-
 ## 💛 Sponsors & partners
 
 <sub>Clearly disclosed sponsor or affiliate links. Clicking is optional; offers, bonuses, and terms are governed by each sponsor's page and never affect plugin features or provider choice.</sub>
@@ -59,92 +49,91 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
   </tr>
 </table>
 
-## ⚡ Why you won't go back after installing
+## What makes it different
 
-- 🔑 **Zero API keys to start — and AI wires up new relays for you.** Sign in with ChatGPT, Grok, or Google subscriptions and generate right away (ChatGPT subscribers can also turn reference images into animated GIFs in chat). **11 image + 6 video engines + local ComfyUI** under one roof; click **Ask AI to add provider / Set up with AI** to get a **reviewable diff card** you can apply and undo in one click.
-- 🎛️ **Streamlined entry points, zero clutter.** The composer hosts a **unified capsule Dock** (image channel · video channel · split Visual Studio toggle) right beside the prompt box, while the left rail consolidates everything under **Visual Studio** with a collapsible top capsule bar (**Library · Canvas · Video Studio · Inspiration · Favorites**).
-- ✨ **Seamless flow from Inspiration Home to the Infinite Canvas.** Browse **970+ curated cases · 5,500+ cover recipes · 6,000+ character references** and send any example straight to canvas (**Send to Canvas** or **Use as style ref / Ask AI**). A persistent, **selection-aware creation capsule** at the bottom of the canvas unifies inspiration lookup, a mini favorite prompt picker, auto-growing input, references, side-by-side multi-model PK, task center, arrow (`A`) & text (`T`) annotations, sketch-to-image, and circle-to-edit inpainting (**outside pixels stay byte-identical**).
-- 🎬 **Infinite Canvas × Built-in DSH AI Assistant: 4-step short film loop.** Switch workspaces in the header and expand the native DSH AI Assistant on the right — one sentence lays out up to **12 draft storyboard shots** in an isolated section (strictly zero auto-billing) → wave-parallel keyframes & queued video clips → select a section for Agent review that rewrites only the broken shot and waits for your click to rerun → reorder, optionally mute, and export a **lossless MP4 in ~1 second**.
+- **Zero-key start**: No API key required—sign in with your existing ChatGPT, Grok, or Google subscription and start generating right away.
+- **Connect any model or relay**: 11 image engines, 6 video engines, and local ComfyUI built in. Paste a new relay's public API docs to auto-wire it with AI diagnostics and one-click setup; parameter changes show a reviewable diff card before applying, with instant undo and keys kept strictly local.
+- **Batch in chat, refine on canvas**: Generate up to 10 cohesive images in one prompt, keep editing or turn any shot straight into video; open the infinite canvas for side-by-side multi-model PK, sketch-to-image, red-brush circle-to-edit, and one-click object removal with outside pixels untouched.
+- **AI-directed short films**: The canvas assistant lays out up to 12 storyboard shots and reworks only the broken takes after visual review—nothing bills until you confirm; pure-JS lossless MP4 assembly in ~1s with no FFmpeg required.
+- **12,000+ assets out of the box**: 970+ curated visual cases, 5,500+ cover recipes, and 6,000+ character references ready to send to canvas, plus transparent layer decomposition, native SVG vector output, and animated GIF generation & per-frame redraw.
 
-## 🎯 Four core workflows
+## Live demos
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <b>🎛️ Unified Composer Dock × Key-Free Chat Batch</b><br />
-      <sub>Switch image/video channels (including 0-Key subscriptions) from the composer Dock, batch up to 10 cohesive images in one prompt, and toggle split Visual Studio in one click.</sub><br /><br />
+      <b>0-Key Chat Batch &amp; Split Visual Studio</b><br />
+      <sub>Switch to a key-free ChatGPT subscription from the composer Dock, batch 4 cohesive comic tiles, and toggle the split canvas.</sub><br /><br />
       <img src="docs/assets/readme/demo-dock-chat.webp" alt="Unified composer Dock, key-free subscription batch generation, and split Visual Studio toggle" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <b>✨ Inspiration Home → One-Click Send to Canvas</b><br />
-      <sub>Collapsible top capsule navigation across 5 views; 4-mode creation hero plus 970+ curated examples with one-click Send to Canvas or Style Reference handoff.</sub><br /><br />
+      <b>Inspiration Home → One-Click Send to Canvas</b><br />
+      <sub>Collapsible capsule across 5 views; 4-mode creation hero and 970+ curated cases wired directly into canvas nodes.</sub><br /><br />
       <img src="docs/assets/readme/demo-inspiration-canvas.webp" alt="Inspiration Home, collapsible capsule navigation, and one-click send to canvas" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>🎨 Selection-Aware Capsule · Multi-Model PK · Annotations &amp; Inpainting</b><br />
-      <sub>Mini favorite prompt picker, side-by-side multi-model comparison, arrow (A) &amp; text (T) director notes, and red-brush circle-to-edit with byte-identical preservation outside the mask.</sub><br /><br />
+      <b>Selection Capsule · Multi-Model PK · Circle-to-Edit</b><br />
+      <sub>Mini favorite prompt picker, side-by-side model comparison, arrow (A) / text (T) notes, and byte-identical inpainting.</sub><br /><br />
       <img src="docs/assets/readme/demo-canvas-capsule.webp" alt="Infinite canvas selection-aware capsule, multi-model PK, annotations, and circle-to-edit" width="100%" />
     </td>
     <td width="50%" valign="top">
-      <b>🎬 Infinite Canvas × Built-in AI Assistant: 4-Step Film Loop</b><br />
-      <sub>Workspace switcher + embedded DSH AI Assistant: auto-sectioned storyboard DAG → wave batch → targeted Agent review rework with confirmation bar → ~1s lossless MP4 export.</sub><br /><br />
+      <b>Embedded AI Assistant: Storyboard · Review · ~1s MP4</b><br />
+      <sub>Agent lays out a 3-shot DAG, rewrites only Shot 2 after review with a confirmation bar, and remuxes an 18s MP4 in ~1s.</sub><br /><br />
       <img src="docs/assets/readme/demo-canvas-film.webp" alt="Infinite canvas embedded AI assistant storyboard layout, targeted review rework, and lossless MP4 export" width="100%" />
     </td>
   </tr>
 </table>
 
+## Quick start
+
+1. **Install** (Node.js `^22.19.0` or `>= 24.0.0`): run the command at the top in your DSH root, or paste it into chat for the Agent to install.
+2. **Connect a channel** (**Plugins → Installed → dsh-image-gen**): click **Sign in** for 0-Key subscriptions, paste an API key to fetch models, or click **Ask AI to add provider / Set up with AI** to review and apply a diff card with undo support.
+
+<p align="center">
+  <img src="docs/assets/readme/demo-channel-ai.webp" alt="Simplified channel settings and reviewable AI configuration diff card" width="82%" />
+</p>
+
+3. **Try these prompts**:
+
+```text
+4 cohesive comic panels of "DSH Whale-chan & Nailong debugging at 2 AM", bright 2D anime style, 16:9
+Lay out an 18-second 3-shot storyboard on this canvas with auto-sectioned layout
+Use Seedream to decompose this poster into separate transparent PNG layers
+```
+
+## Supported providers & engines
+
+| Category | Supported providers & models |
+| :-- | :-- |
+| **Key-free subscriptions (3)** | **ChatGPT** (`gpt-image-2.6-flare`, incl. image-to-GIF) · **Grok** (`grok-imagine-image-2.0`) · **Google** (`gemini-3.1-flash-image`, up to 4K) |
+| **Image engines (8)** | **Google Gemini** (Interactions / native `generateContent`) · **OpenAI GPT Image** (`svg` / `gif` / transparent alpha) · **ByteDance Seedream 5.5** (layer decomposition) · **Alibaba Qwen 3.0 / Wan 2.7** · **xAI Grok** · **Zhipu GLM-Image** · **OpenAI-compatible / AI custom relays** · **Local ComfyUI** |
+| **Video engines (6)** | **Seedance** · **Kling** · **Alibaba Wan** · **Gemini Omni** · **OpenAI-compatible / AI custom relays** · **Local ComfyUI** |
+
+Per-provider parameters, isolated proxies (HTTP / HTTPS / SOCKS5), and strict SSRF-safe downloads → [Provider reference](docs/providers.en.md)
+
 <details>
-<summary><strong>🎬 Expand the 4-step AI film loop (Storyboard → Wave Batch → Review &amp; Rework → Lossless MP4)</strong></summary>
+<summary><strong>🛠️ Architecture &amp; 15 native Agent tools</strong></summary>
 
 <br />
 
-| Step | What happens | Highlight |
+| Area | Agent tools | Capabilities &amp; safety guarantees |
 | :-- | :-- | :-- |
-| **① Storyboard** | Open the embedded AI Assistant on **Visual Studio → Canvas**; one prompt wires a character → keyframe → video DAG (up to 12 shots, 8 character cards) | Auto-grouped into an isolated section with topological layout; **strictly draft-only, zero auto-billing** |
-| **② Wave batch** | Click Batch Generate; keyframes render in parallel waves, videos queue with first/last frames | Preview shot count, total seconds (1–30s per shot), and every prompt before running |
-| **③ Review &amp; rework** | Select a section for Agent review; `canvas_mutate` rewrites only the broken shot with a review note and pops a "Rerun modified nodes" bar | Good takes stay untouched; paid reruns wait for your explicit confirmation |
-| **④ Lossless MP4** | Click Compose MP4 on the section: drag to reorder, drop bad takes, keep original audio or mute | ~1 s lossless remux to MP4 (see [Canvas &amp; film guide](docs/canvas.md)) |
+| **Image &amp; assets** | `generate_image` / `generate_images` | Single or up to 10 queued images; bitmaps, animated `gif`, native `svg`, alpha transparency, per-item failure isolation |
+| | `edit_image` | Multi-reference edits, mask inpainting, per-frame GIF redraw; accepts `source_path` so text-only LLMs can drive edits |
+| | `decompose_image_layers` | Seedream 5.0/5.5 layer split exporting `base.png`, transparent layer PNGs, and coordinate `manifest.json` |
+| | `find_inspiration` | Searches the bundled 976-case prompt snapshot library |
+| **Video &amp; lossless remux** | `plan_video` / `generate_video` / `video_result` | Revision-locked film plans with user confirmation; text/first-last-frame/reference video &amp; resumable background polling |
+| | `merge_videos` | Pure-JS in-memory H.264/AAC remuxer powered by `mediabunny` (rewrites keyframe SPS/PPS, optional mute, zero FFmpeg dependency) |
+| **Canvas director** | `canvas_state` / `view_canvas` | Reads DAG state &amp; `stale` flags or renders selection screenshots + up to 4 originals for visual review (read-only, zero billing) |
+| | `layout_canvas_storyboard` / `canvas_mutate` | Declarative storyboard compiler (≤ 12 shots / ≤ 8 character cards) &amp; targeted `review_note` rewrites (**strictly draft-only, zero auto-billing**) |
+| **Self-adapting channels** | `propose_custom_channel` / `propose_channel_update` | Parses public API docs into live-tested custom protocols, or emits key-free reviewable parameter diff cards |
+
+- **Under the hood**: SHA-256 content-addressed original vault (preserves lossless PNG/GIF bytes) · streaming server-side ZIP export · workspace-scoped canvas persistence · 2 bundled skills (`install-dsh-image-gen`, `configure-custom-provider`) · UI in English / 中文 / Français / Русский.
+- **Deep dive**: [Canvas &amp; film guide](docs/canvas.md)
 
 </details>
-
-<sub>Also built in: character consistency · GIF speed playback &amp; frame-level redraw comments · Seedream layer decomposition · OpenAI SVG vector output · multiple local ComfyUI workflows (available in the canvas capsule &amp; multi-model compare) · UI in English / 中文 / Français / Русский</sub>
-
-## 🚀 Up and running in 30 seconds
-
-**1. Install.** Run the command at the top in your DeepSeek Harness project root, or paste it into chat and let the DSH Agent install it for you. <sub>(Requires Node.js `^22.19.0` or `>= 24.0.0`)</sub>
-
-**2. Connect a channel.** Left sidebar → **Plugins → Installed → dsh-image-gen**
-
-- **ChatGPT / Grok / Google subscriber** → click **Sign in** and start with zero API keys
-- **Have an API key** → paste it → **Test connection** → **Fetch models** (ordinary options autosave; sensitive credential/endpoint edits require explicit confirmation, and your selectable/removed model choices persist)
-- **New relay or tuning** → click **Ask AI to add provider** or **Set up with AI** inside a channel → dispatches safely to a fresh DSH chat (never sends keys or raw errors) → review and tick the **Suggested settings card** to apply back with undo support
-
-<p align="center">
-  <img src="docs/assets/readme/demo-channel-ai.webp" alt="Simplified channel settings and reviewable AI configuration card" width="84%" />
-</p>
-
-**3. Two effortless ways to create**
-
-- **Right in chat**: Use the **unified capsule Dock** next to the composer to switch image/video channels or open the split Visual Studio pane; click any batch tile to edit, turn into video, or regenerate with a before/after slider.
-- **Full Visual Studio**: Click **Visual Studio** in the left rail to start from **Inspiration Home** or dive straight into the **Infinite Canvas** with the bottom creation capsule and embedded AI Assistant.
-
-```text
-4 cohesive comic illustrations of "DSH Whale-chan & Nailong debugging at 2 AM", bright 2D anime style, 16:9
-Turn this character into a waving animated GIF
-Lay out an 18-second 3-shot storyboard on the canvas for Whale-chan & Nailong, warm Ghibli palette
-```
-
-## 🔌 All supported channels
-
-| | |
-| :-- | :-- |
-| **Key-free subscriptions (3)** | ChatGPT (incl. chat image-to-GIF) · Grok · Google |
-| **Image engines (8 API/local)** | Google Gemini · OpenAI GPT Image · ByteDance Seedream (layer split) · Alibaba Qwen / Wan 2.7 · xAI Grok Imagine · Zhipu GLM-Image · any OpenAI-compatible or AI-adapted custom relay · local ComfyUI |
-| **Video engines (6)** | Seedance · Kling · Wan · Gemini Omni · any OpenAI-compatible or AI-adapted custom relay · local ComfyUI |
-
-Capability matrix, default models, sizes, and relay setup → [Provider reference](docs/providers.en.md)
 
 ## 💬 QQ Group
 
@@ -164,6 +153,6 @@ Scan the QR code or click to join [2152028059](https://qm.qq.com/q/tSdwksCXrW).
 
 <sub>[Apache-2.0](LICENSE) · China mirror by [AtomGit](https://atomgit.com/shanliuling/dsh-image-gen)</sub>
 
-**Like it? Drop a ⭐ Star so more creators find it.**
+**Useful? Drop a ⭐ Star so more creators and Agents discover it.**
 
 </div>
