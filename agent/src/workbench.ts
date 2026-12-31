@@ -3,10 +3,12 @@ import { mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { apply } from '../../src/index.js'
+import { readGalleryRecords } from '../../src/gallery-store.js'
+import type { VideoAsset } from '../../src/shared.js'
 import { migrateOpenAICompatConfig, type Config } from '../../src/config.js'
 import { attachmentStore } from './attachments.js'
 import { credentials, preferences } from './preferences.js'
-import { atomicJson, controlledDir, home, optionalText, parseJson } from './files.js'
+import { atomicJson, controlledDir, home, optionalText, parseJson, reference } from './files.js'
 import { exclusive } from './vault.js'
 import { createPanels } from './panels.js'
 
@@ -29,6 +31,15 @@ async function mount(root: string) {
   process.chdir(root)
   const workspace = { workspaceId: id, title: basename(root), path: root, sessionIds: [id] }
   const attachments = await attachmentStore(project)
+  // A gallery id is scoped to the current project. It never grants access to
+  // arbitrary attachment paths or exports a private original into the workspace.
+  async function inputImage(value: string) {
+    if (!value.startsWith('gallery:')) return reference(root, value)
+    const galleryId = value.slice(8)
+    const record = (await readGalleryRecords()).find(row => row.id === galleryId && row.workspaceId === id)
+    if (!record) throw new Error('当前项目中找不到这张素材，请检查是否已删除或切换了工作区。')
+    return attachments.readImage(record.attachment)
+  }
   const tools = new Map<string, Tool>()
   const routes: Route[] = []
   const cleanup: (() => unknown)[] = []
@@ -101,6 +112,7 @@ async function mount(root: string) {
   let enabled = ((await optionalText(accessPath))?.trim() ?? 'true') === 'true'
   let editor: { base: string; thread?: string | undefined; lastSeen: number } | undefined
   const deliveries: object[] = []
+  const landedVideos = new Set<string>()
   function current() {
     if (editor && editor.lastSeen < Date.now() - (editor.base === 'browser' ? 90_000 : 12_000)) {
       editor = undefined
@@ -109,10 +121,22 @@ async function mount(root: string) {
     return editor
   }
   return {
-    root, workspace, attachments, routes, tools, refresh, document, execute, panels, deliveries,
-    permitted(thread?: string) {
+    root, workspace, attachments, inputImage, routes, tools, refresh, document, execute, panels, deliveries,
+    canvasStatus(thread?: string) {
       const owner = current()
-      return !!owner && (!owner.thread || owner.thread === thread)
+      if (!enabled) return 'disabled'
+      if (!owner) return 'not_open'
+      if (owner.thread && owner.thread !== thread) return 'other_session'
+      return 'connected'
+    },
+    permitted(thread?: string) {
+      return this.canvasStatus(thread) === 'connected'
+    },
+    deliverVideo(video: VideoAsset, thread?: string) {
+      if (!this.permitted(thread) || landedVideos.has(video.id)) return
+      if (landedVideos.size >= 256) landedVideos.delete(landedVideos.values().next().value!)
+      landedVideos.add(video.id)
+      deliveries.push({ video })
     },
     owner: current,
     async setAccess(base: string, thread: string | undefined, allowed: boolean) {

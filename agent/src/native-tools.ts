@@ -9,7 +9,7 @@ import { storeGalleryRecords } from '../../src/gallery-store.js'
 import { credentials } from './preferences.js'
 import { accountStatus } from './accounts.js'
 import { load } from './channels.js'
-import { home, optionalText, reference, controlledDir, saveImage } from './files.js'
+import { home, optionalText, controlledDir, saveImage } from './files.js'
 import { workbench } from './workbench.js'
 import type { GalleryItem } from '../../src/client/gallery-store.js'
 
@@ -80,7 +80,7 @@ export async function nativeRequest(name: string, data: Record<string, unknown>,
   const refs: unknown[] = []
   let total = 0
   async function attach(value: string) {
-    const image = await reference(root, value)
+    const image = await host.inputImage(value)
     total += image.data.length
     if (total > 64 * 1024 * 1024) throw new Error('参考图合计不得超过 64 MiB。')
     const ref = await host.attachments.saveImage(image)
@@ -112,8 +112,21 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
   const host = await workbench(root)
   const { name, args, refs } = request
   const out = await host.execute(name, args, signal, refs) as Record<string, unknown>
-  if (name === 'generate_video') return { ...out, taskId: out.task_id }
-  if (name === 'video_result') return { ...out, ...(out.videos as object[])[0] }
+  if (name === 'generate_video') return { ...out, taskId: out.task_id,
+    message: out.error ? 'Report the error. Do not resubmit.' : 'Check video_result with this taskId. Do not resubmit.' }
+  if (name === 'video_result') {
+    const video = (out.videos as Record<string, unknown>[])[0]
+    if (!video) throw new Error('未找到对应的视频任务，请检查任务编号及工作区。请勿重复提交。')
+    const path = video?.saved_to
+    // The shared DSH tool describes a multi-task API and native chat player.
+    // This adapter accepts a single taskId and some clients only show files.
+    const message = video.resumable ? 'Ask whether to resume tracking with video_result and the same taskId. Do not resubmit.'
+      : video.status === 'completed' ? 'Video ready. Report any warnings.'
+      : video.error || ['timeout', 'failed', 'killed', 'cancelled'].includes(String(video.status)) ? 'Report the error. Do not resubmit.'
+      : 'Still processing. Check video_result later with the same taskId. Do not resubmit.'
+    return { ...out, ...video, taskId: video.task_id, message,
+      ...(typeof path === 'string' ? { path, relativePath: relative(root, path) } : {}) }
+  }
   async function publish(item: Record<string, unknown>) {
     if (!item.attachment) return item
     const attachment = item.attachment as GalleryItem['attachment']
@@ -123,10 +136,10 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
     await storeGalleryRecords([row])
     const path = row.savedTo
     if (path) return { ...item, galleryId: row.id, path, relativePath: relative(root, path), assetId: relative(root, path) }
-    const { data } = await host.attachments.readImage(attachment)
     // No implicit export when the user disabled workspace saving.
     const { value } = await import('./preferences.js').then(m => m.preferences())
-    if (value.saveToWorkspace === false) return { ...item, galleryId: row.id }
+    if (value.saveToWorkspace === false) return { ...item, galleryId: row.id, assetId: 'gallery:' + row.id }
+    const { data } = await host.attachments.readImage(attachment)
     return { ...item, galleryId: row.id, ...await saveImage(root, await controlledDir(root, 'image-gen', 'images'), data) }
   }
   if (name === 'generate_images') return { ...out, images: await Promise.all((out.images as Record<string, unknown>[]).map(publish)) }

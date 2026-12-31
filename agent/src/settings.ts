@@ -239,6 +239,7 @@ export async function openSettings(root: string, terminal = false, noOpen = fals
   return {
     opened,
     message: opened ? '已请求浏览器打开本机' + (tab === 'settings' ? '设置。保存后直接调用 status 检查。' : '工作台。')
-      : '无法自动打开浏览器。请在本机终端执行 dsh-image-gen-agent settings --no-open，勿转发本地设置链接。',
+      : '无法自动打开浏览器。请用户在本机终端用相同的 --workspace 启动 ' +
+        (tab === 'settings' ? 'settings' : 'workbench ' + tab) + ' --no-open，勿转发本地链接。独立启动只支持手动操作。',
   }
 }

@@ -10,6 +10,26 @@ type Ref = { attachmentId: string; mediaType: string }
 const types = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 const hash = (data: Uint8Array) => 'sha256:' + createHash('sha256').update(data).digest('hex')
 
+// Originals stay untouched. A client that cannot render an App gets a bounded
+// user-facing image block, never the full high-resolution batch.
+type Target = { width: number; height: number; maxBytes: number }
+export async function previewImage(image: ImageInput, target: Target) {
+  const { width, height } = imageSize(image.data)
+  if (!width || !height || width * height > 120_000_000) return
+  if (width <= target.width && height <= target.height && image.data.length <= target.maxBytes &&
+    (image.mediaType === 'image/jpeg' || image.mediaType === 'image/png')) return image
+  try {
+    const { default: sharp } = await import('sharp')
+    const pipeline = sharp(image.data, { limitInputPixels: 120_000_000, pages: 1 })
+      .rotate().resize({ width: target.width, height: target.height, fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+    for (const quality of [85, 60, 40]) {
+      const data = await pipeline.clone().jpeg({ quality }).toBuffer()
+      if (data.length <= target.maxBytes) return { data, mediaType: 'image/jpeg' }
+    }
+  } catch { /* Optional codec unavailable. The caller can still use the original. */ }
+}
+
 function describe({ data, mediaType, name }: ImageInput) {
   if (data.length > maxBytes || !types.includes(mediaType) || detectImageMediaType(data) !== mediaType)
     throw new Error('不支持的图片类型或文件过大。')
@@ -44,9 +64,10 @@ export async function attachmentStore(dir: string) {
       return ref
     },
     readImage,
-    async readImageRequest(ref: Ref) {
+    async readImageRequest(ref: Ref, target: Target) {
       const image = await readImage(ref)
-      return { ...image, variantId: image.attachmentId }
+      const variant = await previewImage(image, target) ?? image
+      return { ...variant, variantId: hash(variant.data) }
     },
     async saveFileStream({ data, signal }: { data: AsyncIterable<Uint8Array>; signal: AbortSignal }) {
       const attachmentId = randomUUID()

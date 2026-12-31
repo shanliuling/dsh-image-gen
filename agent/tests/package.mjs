@@ -26,7 +26,7 @@ try {
   })
   const cli = await realpath(join(temp, 'node_modules', 'dsh-image-gen-agent', 'dist', 'cli.mjs'))
   assert.ok(cli.startsWith(temp))
-  execFileSync(process.execPath, ['--test', resolve('tests/runtime.test.mjs')], {
+  execFileSync(process.execPath, ['--test', resolve('tests/runtime.test.mjs'), resolve('tests/app.test.mjs')], {
     cwd: temp, stdio: 'inherit', env: { ...process.env, TEST_PACKED_CLI: cli },
   })
 } finally {

@@ -50,9 +50,9 @@ async function sandbox(t) {
   return { root, home, env, command, invoke, configure }
 }
 
-async function connect(t, root, env, nodeArgs = [], capabilities = {}) {
+async function connect(t, root, env, nodeArgs = [], capabilities = {}, flags = []) {
   const client = new Client({ name: 'test', version: '1.0.0' }, { capabilities })
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [...nodeArgs, cli, 'mcp', '--workspace', root], env }))
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [...nodeArgs, cli, 'mcp', '--workspace', root, ...flags], env }))
   t.closeAgent(() => client.close())
   return {
     client,
@@ -165,6 +165,8 @@ test('workbench protects project data, remembers canvas access and submits image
   let poll
   for (let attempt = 0; attempt < 30; attempt++) {
     poll = await call('video_result', { taskId: submit.taskId })
+    assert.equal(poll.taskId, submit.taskId)
+    assert.doesNotMatch(poll.message, /task_ids|wait_seconds|chat player/)
     if (['failed', 'completed'].includes(poll.status)) break
     await new Promise(resolve => setTimeout(resolve, 250))
   }
@@ -398,6 +400,26 @@ test('MCP discovery, both inspiration sources, detail lookup and cover compositi
 
 const appCapabilities = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } }
 
+test('unsupported App capabilities and explicit browser mode keep the base MCP tools', async t => {
+  const { root, env, configure } = await sandbox(t)
+  const { baseURL } = await relay(t)
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model: 'img', baseURL }, '--apply')
+  for (const capabilities of [{}, { mimeTypes: ['text/html'] }, { mimeTypes: [] }]) {
+    const { client, call } = await connect(t, root, env, [], { extensions: { 'io.modelcontextprotocol/ui': capabilities } })
+    assert.equal((await client.listTools()).tools.length, 16)
+    assert.deepEqual((await client.listResources()).resources, [])
+    assert.equal((await call('status')).workbench.mode, 'browser')
+    await client.close()
+  }
+  const { client, call } = await connect(t, root, env, [], appCapabilities, ['--ui', 'browser', '--no-preview'])
+  assert.equal((await client.listTools()).tools.length, 16)
+  assert.deepEqual((await call('status')).workbench, { mode: 'browser', canvas: 'not_open', preview: 'text' })
+  const saved = await client.callTool({ name: 'generate_image', arguments: { prompt: 'forest' } })
+  assert.equal(saved.content.length, 1)
+  assert.ok(JSON.parse(saved.content[0].text).path)
+  assert.equal(saved.structuredContent, undefined)
+})
+
 test('MCP Apps uses a private one-time handshake, scoped canvas access and read-only result cards', { timeout: 30000 }, async t => {
   const { root, env, home } = await sandbox(t)
   const { requests, baseURL } = await relay(t)
@@ -463,10 +485,14 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   await post(api + 'access', { allowed: true }, 403, 'https://untrusted.example')
   assert.ok((await tool('canvas_state')).isError)
   const activeCanvas = { visible: true, canvas: true }
+  const status = async sessionId => JSON.parse((await tool('status', {}, sessionId)).content[0].text).workbench
+  assert.deepEqual(await status(), { mode: 'mcp-apps', canvas: 'not_open', preview: 'app' })
   await post(api + 'events', activeCanvas, 403, 'https://untrusted.example')
   assert.equal((await local('events', { ...activeCanvas, visible: false })).allowed, false)
   assert.equal((await post(other.base + 'api/local/events', { visible: true, canvas: false })).allowed, false)
   assert.equal((await local('events', activeCanvas)).allowed, true)
+  assert.deepEqual(await status(), { mode: 'mcp-apps', canvas: 'connected', preview: 'app', scope: 'conversation' })
+  assert.equal((await status('thread-B')).canvas, 'other_session')
   assert.equal((await post(other.base + 'api/local/events', activeCanvas)).allowed, false)
   assert.ok(!(await tool('canvas_state')).isError)
   assert.ok((await tool('canvas_state', {}, 'thread-B')).isError)
@@ -518,6 +544,8 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   assert.ok(!submitted.isError, submitted.content[0].text)
   assert.equal((await local('events', activeCanvas)).approval, undefined)
   const { taskId } = JSON.parse(submitted.content[0].text)
+  assert.equal(submitted.structuredContent.taskId, taskId)
+  assert.equal(find('generate_video')._meta.ui.resourceUri, inline)
   let clip
   for (let i=0; i<40; i++) {
     const res = await tool('video_result', { taskId })
@@ -531,7 +559,15 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   assert.equal(stream.status, 206)
   assert.equal((await stream.arrayBuffer()).byteLength, 10)
   assert.equal((await local('events', { canvas: true })).items[0].video.id, taskId)
+  const again = await tool('video_result', { taskId })
+  assert.equal(JSON.parse(again.content[0].text).taskId, taskId)
+  assert.ok(again.structuredContent.view)
+  assert.deepEqual((await local('events', activeCanvas)).items, [])
+  const batch = await tool('generate_images', { prompts: ['lake', 'fail-me', 'dusk'] })
+  assert.ok(!batch.isError, batch.content[0].text)
+  assert.deepEqual((await local('events', activeCanvas)).items.map(row => row.prompt), ['lake', 'dusk'])
   await local('access', { allowed: false })
+  assert.equal((await status()).canvas, 'disabled')
   assert.equal((await local('events', activeCanvas)).allowed, false)
   assert.ok((await tool('canvas_state')).isError)
   await local('access', { allowed: true })
@@ -624,7 +660,7 @@ function mp4() {
     box('mdat', Buffer.from('frames'))])
 }
 
-async function relay(t) {
+async function relay(t, imageFixture = png) {
   const requests = []
   const server = createServer(async (req, res) => {
     const chunks = []
@@ -641,13 +677,56 @@ async function relay(t) {
     if (req.url === '/prompt') return reply({ prompt_id: 'test' })
     if (req.url === '/history/test') return reply({ test: { outputs: { '3': { images: [{ filename: 'test.png', type: 'output' }] } } } })
     if (req.url.startsWith('/view?')) return res.writeHead(200, { 'content-type': 'image/png' }).end(image)
-    if (['/v1/images/generations', '/v1/images/edits'].includes(req.url)) return reply({ data: [{ b64_json: png }] })
+    if (['/v1/images/generations', '/v1/images/edits'].includes(req.url)) return reply({ data: [{ b64_json: imageFixture }] })
     res.writeHead(404).end()
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   return { requests, baseURL: 'http://127.0.0.1:' + server.address().port + '/v1' }
 }
+
+test('gallery-only images remain editable after reconnecting, only in their project', async t => {
+  const { home, root, env } = await sandbox(t)
+  const { requests, baseURL } = await relay(t)
+  const { client, call, browser } = await browserClient(t, root, env)
+  const { post } = await browser()
+  let { revision } = await post('settings', { action: 'read' })
+  const settings = { provider: 'openai-compat', openaiCompatModel: 'mock', openaiCompatBaseURL: baseURL, saveToWorkspace: false }
+  for (const [key, value] of Object.entries(settings))
+    revision = (await post('settings', { revision, action: 'write', key, value })).revision
+  await post('settings', { action: 'set', ref: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', revision, value: secret })
+  const first = await call('generate_image', { prompt: 'sky' })
+  assert.match(first.assetId, /^gallery:/)
+  assert.equal(first.path, undefined)
+  await client.close()
+  const { call: again } = await connect(t, root, env)
+  const edit = { prompt: 'rain', references: [first.assetId] }
+  const next = await again('edit_image', edit)
+  assert.ok(requests[1].body.includes(image))
+  assert.equal(next.path, undefined)
+  assert.notEqual(next.assetId, first.assetId)
+  const other = join(home, 'other project')
+  await mkdir(other)
+  const different = await connect(t, other, env)
+  await assert.rejects(different.call('edit_image', edit), /当前项目中找不到/)
+  assert.equal(requests.length, 2)
+})
+
+test('ordinary MCP clients get a bounded preview and the saved original stays intact', async t => {
+  const sharp = await import('sharp').then(m => m.default).catch(() => null)
+  if (!sharp) return t.skip('Optional preview codec unavailable')
+  const raw = await sharp({ create: { width: 1500, height: 1000, channels: 3, background: 'teal' } }).png().toBuffer()
+  const { root, env, configure } = await sandbox(t)
+  const { baseURL } = await relay(t, raw.toString('base64'))
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model: 'img', baseURL }, '--apply')
+  const { client } = await connect(t, root, env)
+  const { content } = await client.callTool({ name: 'generate_image', arguments: { prompt: 'lake' } })
+  assert.deepEqual(await readFile(JSON.parse(content[0].text).path), raw)
+  const preview = Buffer.from(content[1].data, 'base64')
+  assert.equal(content[1].mimeType, 'image/jpeg')
+  assert.ok(preview.length <= 384 * 1024)
+  assert.equal((await sharp(preview).metadata()).width, 1024)
+})
 
 test('MCP creates, edits by asset ID and reports ordered partial failures without leaking keys', async t => {
   const { home, root, env, configure } = await sandbox(t)
@@ -657,7 +736,12 @@ test('MCP creates, edits by asset ID and reports ordered partial failures withou
   const state = await call('status')
   assert.ok(!json(state).includes(secret))
   assert.ok(state.channels[0].ready)
-  const original = await call('generate_image', { prompt: 'mountains', size: '1024x1024' })
+  const message = await client.callTool({ name: 'generate_image', arguments: { prompt: 'mountains', size: '1024x1024' } })
+  assert.equal(message.content[0].type, 'text')
+  assert.equal(message.content[1].type, 'image')
+  assert.equal(message.content[1].data, png)
+  assert.deepEqual(message.content[1].annotations.audience, ['user'])
+  const original = JSON.parse(message.content[0].text)
   const edit = await call('edit_image', { prompt: 'at sunset', references: [original.assetId] })
   assert.notEqual(original.path, edit.path)
   assert.deepEqual(await readFile(original.path), image)
@@ -731,9 +815,12 @@ test('video submits once, resumes in a fresh process and reuses the verified fil
   await configure(channel, '--apply')
   const saved = await invoke('video_result', { taskId })
   assert.equal(saved.status, 'completed')
+  assert.equal(saved.asset.id, taskId)
   assert.equal(saved.info.seconds, 5)
   assert.deepEqual(await readFile(saved.path), mp4())
-  assert.equal((await invoke('video_result', { taskId })).path, saved.path)
+  const repeat = await invoke('video_result', { taskId })
+  assert.equal(repeat.path, saved.path)
+  assert.equal(repeat.asset.id, taskId)
   assert.deepEqual(requests.map(r => r.method), ['POST', 'GET', 'GET'])
   assert.ok(!existsSync(join(home, '.dsh')))
 })

@@ -5,7 +5,9 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import * as engine from './engine.js'
 import { channelId, cleanError, key, load, select, workflow, type VideoChannel } from './channels.js'
-import { atomicJson, controlledDir, home, optionalText, parseJson, reference } from './files.js'
+import { atomicJson, controlledDir, home, optionalText, parseJson } from './files.js'
+import { workbench } from './workbench.js'
+import { readVideo, storeVideo } from '../../src/video-store.js'
 import { asset, prompt } from './images.js'
 
 export const videoInput = z.strictObject({
@@ -52,7 +54,7 @@ async function videoRequest(c: VideoChannel, input: z.infer<typeof videoInput>, 
   for (const field of ['firstFrame', 'lastFrame', 'reference'] as const) {
     const name = input[field]
     if (!name) continue
-    const { data, mediaType } = await reference(root, name)
+    const { data, mediaType } = await (await workbench(root)).inputImage(name)
     if (!cap?.imageTypes.includes(mediaType)) throw new Error('Unsupported frame type for this model.')
     request[field] = { data: data.toString('base64'), mediaType }
   }
@@ -61,14 +63,31 @@ async function videoRequest(c: VideoChannel, input: z.infer<typeof videoInput>, 
 
 const videoPath = (dir: string, task: Task) => join(dir, task.taskId + '.mp4')
 
-async function finished(task: Task, path: string, warnings: string[] = []) {
+async function finished(task: Task, path: string, warnings: string[] = [], sha256?: string) {
   const stat = await lstat(path)
   if (!stat.isFile()) throw new Error('Expected a saved video file.')
   const info = await engine.videoInfo(path)
+  const notes = [...warnings, ...engine.parameterWarnings(info, task.size, task.seconds)]
+  const { workspace } = await workbench(task.root)
+  // Share the original DSH video history and verified range reader, without
+  // copying a potentially large clip or accepting a caller-supplied path.
+  let asset
+  if (sha256) {
+    const clip = { ...info, id: task.taskId, workspaceId: workspace.workspaceId, model: task.model,
+      prompt: '', bytes: stat.size, createdAt: Date.now(), warnings: notes }
+    try {
+      await storeVideo({ asset: clip, owner: workspace.workspaceId, savedTo: path, sha256, elapsed: 0 })
+      asset = clip
+    } catch { notes.push('视频已保存，预览登记失败，请打开本地文件。') }
+  } else {
+    const record = await readVideo(task.taskId).catch(() => undefined)
+    if (record?.owner === workspace.workspaceId && record.savedTo === path && record.asset.id === task.taskId)
+      asset = record.asset
+  }
   return {
     taskId: task.taskId, status: 'completed', path, relativePath: relative(task.root, path),
     channel: task.channel, model: task.model, mediaType: 'video/mp4', bytes: stat.size, info,
-    warnings: [...warnings, ...engine.parameterWarnings(info, task.size, task.seconds)],
+    warnings: notes, ...(asset ? { asset } : {}),
   }
 }
 
@@ -81,6 +100,7 @@ async function deliver(task: Task, dir: string, api: engine.VideoApi, state: eng
   const path = videoPath(dir, task)
   const partial = path + '.' + randomUUID() + '.part'
   const file = await open(partial, 'wx', 0o600)
+  const digest = createHash('sha256')
   try {
     let total = 0
     try {
@@ -88,13 +108,14 @@ async function deliver(task: Task, dir: string, api: engine.VideoApi, state: eng
         signal.throwIfAborted()
         total += chunk.byteLength
         if (total > engine.MAX_VIDEO_BYTES) throw new Error('Video exceeds the download limit.')
+        digest.update(chunk)
         await file.writeFile(chunk)
       }
     } finally { await file.close() }
     await engine.videoInfo(partial)
     await rename(partial, path)
   } finally { await rm(partial, { force: true }) }
-  return finished(task, path, state.warnings)
+  return finished(task, path, state.warnings, digest.digest('hex'))
 }
 
 export async function submit(input: z.infer<typeof videoInput>, root: string, parent: AbortSignal) {

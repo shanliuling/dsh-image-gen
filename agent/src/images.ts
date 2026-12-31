@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { cleanError, key, load, select, workflow, type ImageChannel } from './channels.js'
 import * as engine from './engine.js'
 import { accounts, isSubscription } from './accounts.js'
-import { controlledDir, maxBytes, reference, referenceDescription, saveImage } from './files.js'
+import { controlledDir, maxBytes, referenceDescription, saveImage } from './files.js'
+import { workbench } from './workbench.js'
 
 export const prompt = z.string().trim().min(1).max(32000)
 export const asset = z.string().min(1).max(4096).describe(referenceDescription)
@@ -28,7 +29,7 @@ async function request(root: string, c: ImageChannel, apiKey: string, input: Req
   const sourceImages = []
   let bytes = 0
   for (const ref of input.references ?? []) {
-    const image = await reference(root, ref)
+    const image = await (await workbench(root)).inputImage(ref)
     bytes += image.data.length
     if (bytes > 64 * 1024 * 1024) throw new Error('References exceed 64 MiB in total.')
     sourceImages.push(image)

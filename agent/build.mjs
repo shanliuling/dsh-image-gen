@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'rolldown'
 import pkg from './package.json' with { type: 'json' }
 
-const runtime = Object.keys(pkg.dependencies)
+const runtime = Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })
 const external = name => isBuiltin(name) || runtime.some(id => name === id || name.startsWith(id + '/'))
 await mkdir('dist', { recursive: true })
 await build({

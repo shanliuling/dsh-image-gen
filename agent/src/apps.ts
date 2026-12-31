@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import type { ClientCapabilities, Tool } from '@modelcontextprotocol/sdk/types.js'
+import type { ClientCapabilities, ImageContent, Tool } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { reference } from './files.js'
+import { previewImage } from './attachments.js'
 import { localSession } from './settings.js'
 import { panelInput, tabs, type Media, type Tab } from './panels.js'
 import type { workbench } from './workbench.js'
@@ -15,10 +15,10 @@ export const resources = [
   { uri: workspace, name: '图像工作台', mimeType },
   { uri: card, name: '生成结果', mimeType },
 ]
-export const outputTools = ['generate_image', 'generate_images', 'edit_image', 'video_result']
+export const outputTools = ['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result']
 export function hasApps(caps?: ClientCapabilities) {
   const ui = caps?.extensions?.['io.modelcontextprotocol/ui'] as { mimeTypes?: unknown } | undefined
-  return !!ui && (ui.mimeTypes === undefined || (Array.isArray(ui.mimeTypes) && ui.mimeTypes.includes(mimeType)))
+  return Array.isArray(ui?.mimeTypes) && ui.mimeTypes.includes(mimeType)
 }
 
 export function appTools(list: Tool[]): Tool[] {
@@ -74,23 +74,40 @@ export function openPanel(host: Host, tab: Tab, thread?: string) {
 
 // Register only attachments produced by this request. No caller-selected path is
 // accepted by the preview routes. A rendering failure never resubmits a paid task.
-export async function publishResult(host: Host, raw: unknown, input: Record<string, unknown>, thread?: string) {
+export async function publishResult(host: Host, raw: unknown, input: Record<string, unknown>,
+  thread: string | undefined, embedded: boolean, previews: boolean) {
   const out = raw as Record<string, unknown>
   const media: Media[] = []
+  const images: ImageContent[] = []
   const rows = Array.isArray(out.images) ? out.images : Array.isArray(out.results) ? out.results : [out]
-  for (const row of rows.slice(0,10)) {
+  const batch = rows.length > 1
+  const target = batch ? { width: 512, height: 512, maxBytes: 128 * 1024 }
+    : { width: 1024, height: 1024, maxBytes: 384 * 1024 }
+  for (const row of rows.slice(0, 10)) {
     if (row?.asset?.id && typeof row.asset.id === 'string' && row.status === 'completed') {
       media.push({ kind: 'video', id: row.asset.id })
-      if (host.permitted(thread)) host.deliveries.push({ video: row.asset })
+      host.deliverVideo(row.asset, thread)
       continue
     }
     if (!row?.attachment && (!row?.assetId || row?.mediaType === 'video/mp4')) continue
-    const attachment = row.attachment ?? await host.attachments.saveImage(await reference(host.root, row.assetId))
-    media.push({ kind: 'image', attachment })
-    if (host.permitted(thread)) host.deliveries.push({ attachment, galleryId: row.galleryId ?? randomUUID(),
-      prompt: typeof input.prompt === 'string' ? input.prompt : '', model: row.model })
+    try {
+      if (!embedded && !host.permitted(thread) && (!previews || images.length >= 4)) continue
+      const original = row.attachment ? undefined : await host.inputImage(row.assetId)
+      if (embedded || host.permitted(thread)) {
+        const attachment = row.attachment ?? await host.attachments.saveImage(original!)
+        media.push({ kind: 'image', attachment })
+        const prompt = row.prompt ?? (Array.isArray(input.prompts) ? input.prompts[row.index] : input.prompt)
+        if (host.permitted(thread)) host.deliveries.push({ attachment, galleryId: row.galleryId ?? randomUUID(),
+          prompt: typeof prompt === 'string' ? prompt : '', model: row.model })
+      }
+      if (!embedded && previews && images.length < 4) {
+        const preview = await previewImage(original ?? await host.attachments.readImage(row.attachment), target)
+        if (preview) images.push({ type: 'image', mimeType: preview.mediaType,
+          data: Buffer.from(preview.data).toString('base64'), annotations: { audience: ['user'] } })
+      }
+    } catch { /* A missing preview must not discard other results or trigger a retry. */ }
   }
   if (host.deliveries.length > 64) host.deliveries.splice(0, host.deliveries.length - 64)
-  if (!media.length) return
-  return { id: host.panels.open({ tab: 'gallery', thread, result: media }) }
+  const view = embedded && media.length ? { id: host.panels.open({ tab: 'gallery', thread, result: media }) } : undefined
+  return { view, images }
 }

@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, ListResourcesRequestSchema, ReadResourceRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { appTools, hasApps, openPanel, outputTools, publishResult, readApp, resources } from './apps.js'
 import { tabs } from './panels.js'
+import { previewImage } from './attachments.js'
 import { z } from 'zod'
 import { cleanError } from './channels.js'
 import { invoke, tools, version } from './tools.js'
@@ -20,7 +21,7 @@ function schema(input: Record<string, unknown>): Record<string, unknown> {
   return rest
 }
 
-export async function serve(root: string) {
+export async function serve(root: string, options: { ui: 'auto' | 'browser'; previews: boolean }) {
   const host = await workbench(root)
   const server = new Server({ name: 'dsh-image-gen-agent', version }, {
     capabilities: { tools: {}, resources: {} },
@@ -39,7 +40,7 @@ export async function serve(root: string) {
       inputSchema: schema({ type: 'object', properties: tool.parameters, additionalProperties: false }) as Tool['inputSchema'],
       annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly, openWorldHint: false } })
   }
-  const apps = () => hasApps(server.getClientCapabilities())
+  const apps = () => options.ui === 'auto' && hasApps(server.getClientCapabilities())
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: apps() ? appTools(list) : list }))
   server.setRequestHandler(ListResourcesRequestSchema, () => ({ resources: apps() ? resources : [] }))
   server.setRequestHandler(ReadResourceRequestSchema, ({ params }) => {
@@ -49,8 +50,9 @@ export async function serve(root: string) {
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     try {
       const context = params._meta?.['com.qoder/turnContext'] as { sessionId?: unknown } | undefined
-      const thread = typeof context?.sessionId === 'string' ? context.sessionId : undefined
-      if (apps()) {
+      const thread = typeof context?.sessionId === 'string' && context.sessionId.length ? context.sessionId : undefined
+      const embedded = apps()
+      if (embedded) {
         if (params.name === 'connect_workbench_view') {
           host.panels.pair(params.arguments, thread)
           return { content: [{ type: 'text', text: '已验证当前页面。' }] }
@@ -78,7 +80,13 @@ export async function serve(root: string) {
           const refs = (value.nodeAttachments ?? []).map(n => n.attachment)
           if (value.attachment) refs.unshift(value.attachment)
           for (const ref of refs) {
-            const image = await host.attachments.readImage(ref)
+            const image = await previewImage(await host.attachments.readImage(ref), {
+              width: 1280, height: 1280, maxBytes: Math.floor(1024 * 1024 / refs.length),
+            })
+            if (!image) {
+              content.push({ type: 'text', text: '预览过大，请缩小选区或分次查看。' })
+              continue
+            }
             content.push({ type: 'image', mimeType: image.mediaType, data: Buffer.from(image.data).toString('base64') })
           }
         }
@@ -86,12 +94,21 @@ export async function serve(root: string) {
       }
       if (params.name === 'workbench_draft' && host.draft?.thread && host.draft.thread !== thread) throw new Error('请在原会话读取草稿。')
       const result = await invoke(params.name, params.arguments ?? {}, root, signal, thread)
-      const view = outputTools.includes(params.name) && (apps() || host.permitted(thread))
-        ? await publishResult(host, result, params.arguments ?? {}, thread).catch(() => undefined) : undefined
+      if (params.name === 'status') {
+        const canvas = host.canvasStatus(thread)
+        const workbench = { mode: embedded ? 'mcp-apps' : 'browser', canvas,
+          scope: canvas === 'connected' ? (host.owner()?.thread ? 'conversation' : 'connection') : undefined,
+          preview: embedded ? 'app' : options.previews ? 'image' : 'text' }
+        return { content: [{ type: 'text', text: JSON.stringify({ ...result as object, workbench }) }] }
+      }
+      const media = outputTools.includes(params.name)
+        ? await publishResult(host, result, params.arguments ?? {}, thread, embedded, options.previews).catch(() => undefined)
+        : undefined
+      const view = media?.view
       const structuredContent = view ? { view }
-        : params.name === 'video_result' ? { videoStatus: videoStatus(result) } : undefined
-      return { content: [{ type: 'text', text: JSON.stringify(result) }],
-        ...(apps() && structuredContent ? { structuredContent } : {}) }
+        : params.name === 'video_result' || params.name === 'generate_video' ? videoStatus(result) : undefined
+      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }, ...(media?.images ?? [])],
+        ...(embedded && structuredContent ? { structuredContent } : {}) }
     } catch (e) {
       return { content: [{ type: 'text', text: cleanError(e) }], isError: true }
     }
@@ -101,8 +118,11 @@ export async function serve(root: string) {
 }
 
 function videoStatus(result: unknown) {
-  const status = (result as { status?: string })?.status
-  if (status === 'completed') return '视频已完成，请从消息中的文件或素材库打开。'
-  if (status === 'failed' || status === 'cancelled') return '任务未完成，请查看工具消息。'
-  return '视频处理中，请使用原任务编号查询进度。'
+  const { status, taskId, progress, resumable } = result as { status?: string; taskId?: string; progress?: number; resumable?: boolean }
+  if (status === 'completed') return { videoStatus: '视频已完成，请从消息中的文件或素材库打开。' }
+  if (resumable) return { videoStatus: '进度跟踪已暂停，可继续查询原任务。', taskId }
+  if (status === 'failed' || status === 'cancelled' || status === 'killed' || status === 'timeout')
+    return { videoStatus: '任务未完成，请查看工具消息。' }
+  const label = status === 'downloading' ? '视频下载中' : status === 'queued' ? '视频排队中' : '视频处理中'
+  return { videoStatus: typeof progress === 'number' ? label + ' ' + progress + '%' : label, taskId }
 }

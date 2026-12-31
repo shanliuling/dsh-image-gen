@@ -24,6 +24,7 @@ async function main() {
     options: {
       workspace: { type: 'string' }, host: { type: 'string' },
       'no-open': { type: 'boolean' }, restore: { type: 'string' },
+      'no-preview': { type: 'boolean' }, ui: { type: 'string' },
       apply: { type: 'boolean' }, remove: { type: 'boolean' }, default: { type: 'boolean' },
       help: { type: 'boolean' }, version: { type: 'boolean' },
     }, allowPositionals: true,
@@ -37,7 +38,7 @@ async function main() {
         'settings | workbench [canvas|inspiration|gallery|favorites|video-studio] [--no-open] [--workspace PATH]',
         'setup --host pi|workbuddy|qoder|generic --workspace PATH [--remove | --restore BACKUP] [--apply]',
         'configure CHANNEL.json [--default] [--apply]',
-        'mcp [--workspace PATH]',
+        'mcp [--workspace PATH] [--ui auto|browser] [--no-preview]',
         'TOOL [JSON or - for stdin] [--workspace PATH]',
         'help TOOL',
       ], tools: Object.keys(tools),
@@ -62,8 +63,9 @@ async function main() {
     return openSettings(root, true, !!values['no-open'], command === 'settings' ? 'settings' : arg ?? 'canvas')
   }
   if (command === 'mcp') {
+    const ui = z.enum(['auto', 'browser']).default('auto').parse(values.ui)
     const { serve } = await import('./mcp.js')
-    await serve(root)
+    await serve(root, { ui, previews: !values['no-preview'] })
     return
   }
   return invoke(command, await input(arg), root, new AbortController().signal)

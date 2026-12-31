@@ -4,7 +4,9 @@ const originUrl = '__LOCAL_ORIGIN__'
 const card = __CARD__
 const state = document.querySelector('#state')
 const main = document.querySelector('main')
-const fallback = document.querySelector('button')
+const fallback = document.querySelector('#fallback')
+const refresh = document.querySelector('#refresh')
+let videoTask, received = false
 const pending = new Map()
 let seq = 0, ready = false, closed = false, frame, view, timer, pinnedOrigin, capabilities
 let pairing = false, verified = false
@@ -28,8 +30,10 @@ function resize(height) {
 }
 function fail() {
   clearTimeout(timer)
+  if (closed) return
   frame?.remove()
   verified = false
+  refresh.hidden = true
   main.hidden = false
   state.textContent = card ? '预览暂不可用，请从原消息打开生成的文件。' : '客户端无法加载内嵌工作台。可让智能体调用 open_workbench_browser。'
   fallback.hidden = card || !capabilities?.serverTools
@@ -38,10 +42,38 @@ function fail() {
 fallback.onclick = async () => {
   fallback.disabled = true
   try {
-    await tool('open_workbench_browser', { tab: view?.tab || 'canvas' })
-    state.textContent = '已请求打开本机浏览器。'
+    const response = await tool('open_workbench_browser', { tab: view?.tab || 'canvas' })
+    const result = JSON.parse(response.content[0].text)
+    state.textContent = result.opened ? '已请求打开本机浏览器。' : '未能启动浏览器，请检查本机浏览器设置。'
   } catch { state.textContent = '请让智能体调用 open_workbench_browser。' }
   finally { fallback.disabled = false }
+}
+// Refresh only the job returned by the server. This path can never submit a video.
+refresh.onclick = async () => {
+  if (!videoTask || closed || refresh.disabled || view) return
+  refresh.disabled = true
+  state.textContent = '正在查询视频进度…'
+  try {
+    const result = await tool('video_result', { taskId: videoTask })
+    if (!closed) renderResult(result.structuredContent)
+  } catch { state.textContent = '暂时无法查询，请用原任务编号查看进度。' }
+  finally { refresh.disabled = false }
+}
+function renderResult(result) {
+  clearTimeout(timer)
+  received = true
+  view = result?.view
+  refresh.hidden = true
+  if (view) {
+    state.textContent = card ? '正在加载生成结果…' : '正在连接本机工作台…'
+    launch()
+  } else if (card) {
+    videoTask = result?.taskId
+    document.querySelector('#title').textContent = result?.videoStatus ? '视频任务' : '生成结果'
+    state.textContent = result?.videoStatus || '请在工具消息中查看结果。'
+    refresh.hidden = !videoTask || !capabilities?.serverTools
+    resize(refresh.hidden ? 128 : 168)
+  } else fail()
 }
 function launch() {
   if (!ready || !view || frame || closed) return
@@ -52,7 +84,7 @@ function launch() {
   frame.src = originUrl + '/panel'
   frame.hidden = true
   document.body.appendChild(frame)
-  timer = setTimeout(fail, 50000)
+  timer = setTimeout(fail, 15000)
 }
 function relay(kind, data) {
   frame?.contentWindow?.postMessage({ kind, ...data }, originUrl)
@@ -99,22 +131,20 @@ window.addEventListener('message', event => {
     if (m.error) task.reject(new Error())
     else task.resolve(m.result)
   }
-  if (m.method === 'ui/notifications/tool-result' && !view) {
-    view = m.params?.structuredContent?.view
-    if (!view) {
-      if (!card) return fail()
-      const status = m.params?.structuredContent?.videoStatus
-      document.querySelector('#title').textContent = status ? '视频任务' : '生成结果'
-      state.textContent = status || '请在工具消息中查看结果。'
-      resize(128)
-      return
-    }
-    launch()
+  if (m.method === 'ui/notifications/tool-result' && !view) renderResult(m.params?.structuredContent)
+  if (m.method === 'ui/notifications/tool-cancelled' && !view) {
+    received = true
+    clearTimeout(timer)
+    refresh.hidden = fallback.hidden = true
+    state.textContent = '操作已取消。'
+    resize(128)
   }
   if (m.method === 'ui/resource-teardown') {
     relay('close', {})
     closed = true
     clearTimeout(timer)
+    for (const task of pending.values()) { clearTimeout(task.timeout); task.reject(new Error()) }
+    pending.clear()
     send({ id: m.id, result: {} })
   }
 })
@@ -127,5 +157,7 @@ else request('ui/initialize', {
   if (!capabilities?.serverTools) return fail()
   ready = true
   send({ method:'ui/notifications/initialized', params:{} })
+  if (!received && !card) timer = setTimeout(fail, 15000)
+  if (videoTask) refresh.hidden = false
   launch()
 }).catch(fail)

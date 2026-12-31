@@ -46,7 +46,7 @@ export const tools = {
       const { openSettings } = await import('./settings.js')
       return openSettings(root, false, false, tab)
     }),
-  status: tool('Check local image/video models, key readiness and workspace. No network.', z.strictObject({}), status, true),
+  status: tool('Check image/video models, key readiness, workspace, available UI and canvas connection. No network.', z.strictObject({}), status, true),
   find_inspiration: tool('Search the local inspiration library. Pass a matched sourceId and caseId together to read a full prompt.', searchInput, search, true),
   compose_cover: tool('Compose a cover prompt locally. Does not generate an image.', coverInput, cover, true),
   generate_image: tool('Generate and save one image. May incur a charge. Keep the assetId for later edits.', imageInput, generate),

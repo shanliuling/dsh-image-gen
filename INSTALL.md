@@ -47,7 +47,7 @@ node agent/dist/cli.mjs setup --host HOST --workspace "PROJECT" --apply
 
 ## 验证与维护
 
-- 在目标客户端检查 `dsh-image-gen-agent` 是否连接。调用 `status` 和 `find_inspiration` 验证工具可用。报告实际客户端、工作区、版本、图片与视频渠道是否就绪。没有渠道时依然可以用灵感库。安装验证不要发起计费生成。
+- 在目标客户端检查 `dsh-image-gen-agent` 是否连接。调用 `status` 和 `find_inspiration` 验证工具可用。报告实际客户端、工作区、版本、图片与视频渠道是否就绪。查看 `workbench.mode` 判断使用内嵌工作台还是浏览器。只有实际打开并看到界面后，才确认客户端展示成功。[查看兼容模式和画布状态](agent/README.md#检查当前客户端)。没有渠道时依然可以用灵感库。安装验证不要发起计费生成。
 - 确认工具列表含 `open_settings` 和 `open_workbench`。内嵌页面加载失败时可用 `open_workbench_browser`。由用户在本机设置页中完成登录或填入密钥。不要让用户把密钥或本地设置链接发到聊天里。保存后用 `status` 检查默认渠道。
 - CLI 与 MCP 共用工具。无 MCP 时，可在宿主允许执行命令的情况下加载 [通用创作 Skill](agent/skills/image-gen/SKILL.md) 并使用 [CLI](agent/README.md)。不要装根目录下的 DSH 专用 Skill。
 - 升级时保留原安装路径。在可信、工作区干净的源码检出中快进到目标版本，重新安装两处依赖并构建，重启 MCP 服务后核对版本。更新前记录旧版本，失败时可在原路径重新构建旧版本。不要移动或清理仍在使用的运行目录。
