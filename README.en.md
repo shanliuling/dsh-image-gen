@@ -25,6 +25,8 @@
   <a href="https://atomgit.com/shanliuling/dsh-image-gen"><img src="https://atomgit.com/shanliuling/dsh-image-gen/star/new_badge.svg" alt="AtomGit" height="40" /></a>
 </p>
 
+<p><sub>⚡ Actively updated—run the command below frequently to stay on the latest release (restart DSH after upgrading)</sub></p>
+
 ```bash
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
@@ -114,27 +116,6 @@ Major official providers, key-free subscriptions, and local ComfyUI work out of 
 | **Any relay & local workflows** | **Any OpenAI-compatible gateway** · **Any custom third-party API (Agent reads public docs, wires protocol & live-tests)** · **Local ComfyUI multi-workflow** |
 
 Per-provider parameters, isolated proxies (HTTP / HTTPS / SOCKS5), and strict SSRF-safe downloads → [Provider reference](docs/providers.en.md)
-
-<details>
-<summary><strong>🛠️ Architecture &amp; 15 native Agent tools</strong></summary>
-
-<br />
-
-| Area | Agent tools | Capabilities &amp; safety guarantees |
-| :-- | :-- | :-- |
-| **Image &amp; assets** | `generate_image` / `generate_images` | Single or up to 10 queued images; bitmaps, animated `gif`, native `svg`, alpha transparency, per-item failure isolation |
-| | `edit_image` | Multi-reference edits, mask inpainting, per-frame GIF redraw; accepts `source_path` so text-only LLMs can drive edits |
-| | `decompose_image_layers` | Seedream 5.0/5.5 layer split exporting `base.png`, transparent layer PNGs, and coordinate `manifest.json` |
-| | `find_inspiration` | Searches the bundled 976-case prompt snapshot library |
-| **Video &amp; lossless remux** | `plan_video` / `generate_video` / `video_result` | Revision-locked film plans with user confirmation; text/first-last-frame/reference video &amp; resumable background polling |
-| | `merge_videos` | Pure-JS in-memory H.264/AAC remuxer powered by `mediabunny` (rewrites keyframe SPS/PPS, optional mute, zero FFmpeg dependency) |
-| **Canvas director** | `canvas_state` / `view_canvas` | Reads DAG state &amp; `stale` flags or renders selection screenshots + up to 4 originals for visual review (read-only, zero billing) |
-| | `layout_canvas_storyboard` / `canvas_mutate` | Declarative storyboard compiler (≤ 12 shots / ≤ 8 character cards) &amp; targeted `review_note` rewrites (**strictly draft-only, zero auto-billing**) |
-| **Self-adapting channels** | `propose_custom_channel` / `propose_channel_update` | Parses public API docs into live-tested custom protocols, or emits key-free reviewable parameter diff cards |
-
-- **Under the hood**: SHA-256 content-addressed original vault (preserves lossless PNG/GIF bytes) · streaming server-side ZIP export · workspace-scoped canvas persistence · 2 bundled skills (`install-dsh-image-gen`, `configure-custom-provider`) · UI in English / 中文 / Français / Русский.
-
-</details>
 
 ## 💬 Community
 

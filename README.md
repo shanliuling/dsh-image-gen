@@ -25,6 +25,8 @@
   <a href="https://atomgit.com/shanliuling/dsh-image-gen"><img src="https://atomgit.com/shanliuling/dsh-image-gen/star/new_badge.svg" alt="AtomGit" height="40" /></a>
 </p>
 
+<p><sub>⚡ 项目正在高强度更新中，建议经常运行下方命令升级到最新版（升级后重启 DSH 生效）</sub></p>
+
 ```bash
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
@@ -114,27 +116,6 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 | **任意中转 & 本地工作流** | **任意 OpenAI 兼容网关** · **任意第三方协议中转（Agent 读公开文档自动适配并实测连通）** · **本地 ComfyUI 多工作流** |
 
 详细参数、独立代理（HTTP / HTTPS / SOCKS5）与防 SSRF 严格下载 → [Provider 配置参考](docs/providers.md)
-
-<details>
-<summary><strong>🛠️ 架构细节与 15 个原生 Agent 工具清单</strong></summary>
-
-<br />
-
-| 分类 | Agent 工具 | 能力与安全边界 |
-| :-- | :-- | :-- |
-| **图像与资产** | `generate_image` / `generate_images` | 单图或最多 10 张队列生图；支持位图、`gif`、原生 `svg` 与透明背景，单张失败隔离 |
-| | `edit_image` | 多参考图编辑、遮罩重绘、GIF 逐帧拼图重绘；支持 `source_path` 供纯文本 LLM 驱动改图 |
-| | `decompose_image_layers` | Seedream 5.0/5.5 拆图层，导出 `base.png` + 独立透明 PNG + 含坐标的 `manifest.json` |
-| | `find_inspiration` | 检索内置 976 条图文案例快照库 |
-| **视频与无损合成** | `plan_video` / `generate_video` / `video_result` | 带 `revision` 锁的分镜确认卡片；文生 / 首尾帧 / 参考图生视频与后台断点续查 |
-| | `merge_videos` | 基于 `mediabunny` 的纯 JS 内存级 H.264/AAC 无损重封装（自动重写关键帧 SPS/PPS，零 FFmpeg 依赖） |
-| **无限画布导演** | `canvas_state` / `view_canvas` | 读取画布 DAG 与 `stale` 标记，或截取选区 + 最多 4 张原图供 Agent 视觉审片（只读零扣费） |
-| | `layout_canvas_storyboard` / `canvas_mutate` | 声明式分镜编译器（≤ 12 镜 / ≤ 8 角色卡）与增量审片批注（`review_note`），**Strictly Draft-Only 零自动扣费** |
-| **自适应供应商** | `propose_custom_channel` / `propose_channel_update` | 读公开 API 文档生成自定义图/视频协议并实测，或输出不触碰密钥的可勾选 Diff 确认卡 |
-
-- **底层机制**：SHA-256 内容寻址原图保险库（防宿主附件有损转码）· 服务端流式 ZIP 打包 · 工作区独立画布持久化 · 随包内置 2 个 Skill（`install-dsh-image-gen` / `configure-custom-provider`）· 中 / 英 / 法 / 俄 4 语界面。
-
-</details>
 
 ## 💬 社区与交流
 
