@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true,
+    "types": [
+      "node", "react", "react-dom"
+    ]
+  },
+  "include": [
+    "src/**/*.ts",
+    "browser/**/*", "../src/**/*.d.ts"
+  ]
+}

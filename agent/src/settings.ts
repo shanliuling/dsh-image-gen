@@ -1,0 +1,244 @@
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage } from 'node:http'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { cleanError } from './channels.js'
+import { parseJson, controlledDir, saveImage } from './files.js'
+import { sessionActions } from './settings-data.js'
+import { workbench } from './workbench.js'
+import { settingsAction } from './preferences.js'
+import { VIDEO_ROUTE } from '../../src/shared.js'
+
+const pages = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/settings.css', ['settings.css', 'text/css']],
+  ['/settings.js', ['settings.js', 'text/javascript']],
+])
+const api = /^\/api\/(state|save|remove|probe|login|logout)$/
+const idleMs = 30 * 60_000
+async function body(req: IncomingMessage, max = 96 * 1024) {
+  const parts = []
+  let size = 0
+  for await (const part of req) {
+    size += part.length
+    if (size > max) throw new Error('请求内容过大。')
+    parts.push(part)
+  }
+  return parseJson(Buffer.concat(parts).toString())
+}
+
+async function start(root: string) {
+  const hostApp = await workbench(root)
+  const actions = sessionActions()
+  const tokens = new Set<string>()
+  const base = '/w/' + randomBytes(16).toString('hex') + '/'
+  const cookie = 'ig=' + randomBytes(32).toString('base64url')
+  let host = ''
+  let timer: NodeJS.Timeout
+  const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    if (req.headers.host !== host || req.socket.remoteAddress !== '127.0.0.1') return void res.writeHead(403).end()
+    try {
+      const url = new URL(req.url ?? '/', 'http://' + host)
+      const path = url.pathname
+      const page = pages.get(path)
+      const sameOrigin = req.headers.origin === 'http://' + host
+      if (path === '/panel' && req.method === 'GET') {
+        // Public, inert bootstrap. A new view must complete the app-only challenge before it can fetch anything.
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'; frame-src 'self' blob:")
+        return void res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>图像工作台</title><body><div id="app"></div><script type="module" src="/panel.js"></script></body></html>')
+      }
+      if (path === '/panel.js' && req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8')
+        return void res.end(await readFile(new URL('./ui/panel.js', import.meta.url)))
+      }
+      if (path === '/api/panel/start' || path === '/api/panel/claim') {
+        if (!sameOrigin || req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return void res.writeHead(403).end()
+        const input = await body(req, 512)
+        return void res.end(JSON.stringify(path.endsWith('/start') ? hostApp.panels.start() : hostApp.panels.claim(input)))
+      }
+      const panel = hostApp.panels.get(path)
+      if (panel || path.startsWith(base)) {
+        const owner = panel?.base ?? 'browser'
+        if ((!panel && !req.headers.cookie?.split(/;\s*/).includes(cookie)) ||
+          (req.headers.origin && !sameOrigin) || (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin) ||
+          ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'] as string)) return void res.writeHead(403).end()
+        const routePath = path.slice((panel?.base ?? base).length - 1)
+        timer.refresh()
+        if (panel && routePath === '/') return void res.writeHead(403).end()
+        if (panel?.view.result) {
+          const items = panel.view.result
+          if (!['GET', 'HEAD'].includes(req.method ?? '')) return void res.writeHead(403).end()
+          if (routePath === '/result') return void res.end(JSON.stringify(items.map(item => item.kind)))
+          const index = /^\/media\/(\d+)$/.exec(routePath)
+          const item = index && items[Number(index[1])]
+          if (!item) return void res.writeHead(404).end()
+          if (item.kind === 'video') {
+            const route = hostApp.routes.find(r => r.path === VIDEO_ROUTE)
+            if (!route) return void res.writeHead(404).end()
+            req.url = VIDEO_ROUTE + '?id=' + encodeURIComponent(item.id)
+            return void await route.handler(req, res)
+          }
+          const image = await hostApp.attachments.readImage(item.attachment)
+          res.setHeader('Content-Type', image.mediaType)
+          return void res.end(image.data)
+        }
+        if (req.method === 'GET' && ['/', '/workbench.js', '/settings.css'].includes(routePath)) {
+          const file = routePath === '/' ? 'workbench.html' : routePath.slice(1)
+          const data = await readFile(new URL('./ui/' + file, import.meta.url))
+          const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html'
+          res.setHeader('Content-Type', type + '; charset=utf-8')
+          res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self' blob:")
+          return void res.end(data)
+        }
+        if (routePath.startsWith('/api/local/')) {
+          if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return void res.writeHead(403).end()
+          const name = routePath.slice('/api/local/'.length)
+          const payload = z.record(z.string(), z.unknown()).parse(await body(req, name === 'canvas' ? 16 * 1024 * 1024 : 4 * 1024 * 1024))
+          if (name === 'settings') return void res.end(JSON.stringify(await settingsAction(payload)))
+          if (name === 'workspace') return void res.end(JSON.stringify(hostApp.workspace))
+          if (name === 'access') {
+            const allowed = typeof payload.allowed === 'boolean'
+              ? await hostApp.setAccess(owner, panel?.view.thread, payload.allowed)
+              : hostApp.access(owner, panel?.view.thread)
+            return void res.end(JSON.stringify({ allowed }))
+          }
+          if (name === 'events') {
+            // Acquire only for a loaded, visible canvas. Settings and media never opt in.
+            // A panel without a conversation id must give up control in the background.
+            const hidden = panel && !panel.view.thread && payload.visible === false
+            const active = hidden || payload.canvas === false ? false
+              : payload.visible === true && payload.canvas === true ? true : undefined
+            const allowed = hostApp.access(owner, panel?.view.thread, active)
+            const items = allowed && payload.canvas === true ? hostApp.deliveries.splice(0) : []
+            return void res.end(JSON.stringify({ allowed, items }))
+          }
+          if (name === 'release') {
+            hostApp.access(owner, panel?.view.thread, false)
+            if (panel) {
+              hostApp.panels.release(owner)
+              if (hostApp.draft?.owner === owner) hostApp.draft = undefined
+            }
+            return void res.end('{}')
+          }
+          if (name === 'handoff') {
+            const { prompt, images } = z.strictObject({ prompt: z.string().max(64000), images: z.array(
+              z.object({ attachmentId: z.string(), mediaType: z.string() })).max(10) }).parse(payload)
+            const references = []
+            for (const ref of images) {
+              const image = await hostApp.attachments.readImage(ref)
+              const dir = await controlledDir(root, 'image-gen', 'references')
+              references.push((await saveImage(root, dir, image.data)).relativePath)
+            }
+            hostApp.draft = { prompt, references, thread: panel?.view.thread, owner }
+            return void res.end('{}')
+          }
+          if (name === 'canvas' || name === 'favorites') return void res.end(JSON.stringify(await hostApp.document(name, payload)))
+          return void res.writeHead(404).end()
+        }
+        // Only the authorized canvas may supply state or consume AI mutations.
+        const active = hostApp.owner()
+        if (active && active.base !== owner && /\/canvas-(state|mutations)$/.test(routePath)) return void res.writeHead(403).end()
+        const route = hostApp.routes.find(r => r.path === routePath || (r.kind === 'prefix' && routePath.startsWith(r.path + '/')))
+        if (!route) return void res.writeHead(404).end()
+        await hostApp.refresh()
+        req.url = routePath + url.search
+        await route.handler(req, res)
+        return
+      }
+      if (page && req.method === 'GET') {
+        const bytes = await readFile(new URL('./ui/' + page[0], import.meta.url))
+        res.setHeader('Content-Type', page[1] + '; charset=utf-8')
+        return void res.end(bytes)
+      }
+      const action = path === '/api/session' ? 'session' : api.exec(path)?.[1]
+      if (!action || req.method !== 'POST') return void res.writeHead(404).end()
+      const token = req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1]
+      if (req.headers.origin !== 'http://' + host || !token || !tokens.has(token) ||
+          req.headers['content-type'] !== 'application/json') return void res.writeHead(403).end()
+      timer.refresh()
+      if (action === 'session') {
+        tokens.delete(token)
+        res.setHeader('Set-Cookie', cookie + '; HttpOnly; SameSite=Strict; Path=' + base)
+        return void res.end(JSON.stringify({ base }))
+      }
+      const result = await actions.run(action, await body(req))
+      res.end(JSON.stringify(result))
+    } catch (e) {
+      if (res.headersSent) { res.destroy(); return }
+      const error = e instanceof z.ZodError ? '请检查渠道、模型和必填项。' : cleanError(e)
+      res.writeHead(400).end(JSON.stringify({ error }))
+    }
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw new Error('无法启动本机设置。')
+  host = '127.0.0.1:' + addr.port
+  timer = setTimeout(closeSettings, idleMs)
+  return {
+    link() {
+      const token = randomBytes(32).toString('base64url')
+      if (tokens.size >= 8) tokens.delete(tokens.values().next().value!)
+      tokens.add(token)
+      return 'http://' + host + '/#' + token
+    },
+    origin: 'http://' + host,
+    touch: () => timer.refresh(),
+    close() {
+      hostApp.panels.clear()
+      hostApp.revoke()
+      hostApp.draft = undefined
+      clearTimeout(timer)
+      server.close()
+      server.closeAllConnections()
+      return actions.close()
+    },
+  }
+}
+
+let session: ReturnType<typeof start> | undefined
+export async function closeSettings() {
+  const current = session
+  session = undefined
+  if (current) await (await current).close()
+}
+
+async function launch(url: string) {
+  const [cmd, args]: [string, string[]] = process.platform === 'win32'
+    ? [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', url]]
+    : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]]
+  return new Promise<boolean>(resolve => {
+    execFile(cmd, args, { windowsHide: true, timeout: 10000 }, error => resolve(!error))
+  })
+}
+
+export async function localSession(root: string) {
+  session ??= start(root).catch(error => { session = undefined; throw error })
+  const current = await session
+  current.touch()
+  return current
+}
+
+export async function openSettings(root: string, terminal = false, noOpen = false, tab = 'settings') {
+  const current = await localSession(root)
+  const link = current.link()
+  const url = tab === 'settings' ? link : link.replace('/#', '/?page=' + encodeURIComponent(tab) + '#')
+  const opened = !noOpen && await launch(url)
+  // MCP never receives the browser's bearer capability. A user may open the URL in their own terminal.
+  if (terminal && !opened) return { opened, url, idleMinutes: 30 }
+  return {
+    opened,
+    message: opened ? '已请求浏览器打开本机' + (tab === 'settings' ? '设置。保存后直接调用 status 检查。' : '工作台。')
+      : '无法自动打开浏览器。请在本机终端执行 dsh-image-gen-agent settings --no-open，勿转发本地设置链接。',
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "dsh-image-gen-agent",
+  "version": "0.4.2",
+  "description": "Local image, video and inspiration tools for MCP clients and the command line",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shanliuling/dsh-image-gen.git",
+    "directory": "agent"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "bin": {
+    "dsh-image-gen-agent": "dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "打开设置.cmd",
+    "打开工作台.cmd",
+    "skills/image-gen/SKILL.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:package": "npm run build && node tests/package.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@napi-rs/keyring": "2.1.3",
+    "image-size": "2.4.0",
+    "undici": "8.13.1",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "rolldown": "1.2.4",
+    "typescript": "6.0.3"
+  }
+}

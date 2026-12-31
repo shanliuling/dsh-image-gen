@@ -31,6 +31,12 @@
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
+**[通用智能体版](INSTALL.md)** · 在 WorkBuddy、Qoder、Pi 等智能体里发送下面这句话
+
+```text
+帮我安装 https://github.com/shanliuling/dsh-image-gen 的通用智能体版
+```
+
 </div>
 
 ## 💛 赞助商与合作伙伴

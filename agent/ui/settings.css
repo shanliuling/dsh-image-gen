@@ -1,0 +1,23 @@
+*{box-sizing:border-box}html,body,#app{height:100%;margin:0}
+:root{color-scheme:light;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;color:#20232a;background:#fafafa;--background:#fff;--foreground:#20232a;--muted:#f4f5f7;--muted-foreground:#696e79;--card:#fff;--card-foreground:#20232a;--border:#dedfe3;--accent:#eef1f5;--accent-foreground:#222;--primary:#20232a;--primary-foreground:white;--input:#dedfe3;--popover:#fff;--popover-foreground:#20232a;--radius:10px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}button:disabled{cursor:default}
+#app{display:flex;flex-direction:column;overflow:hidden}
+.ig-hostbar{display:flex;align-items:center;gap:14px;padding:0 20px;height:52px;flex-shrink:0;border-bottom:1px solid var(--border);background:white}
+.ig-hostbar strong{white-space:nowrap;letter-spacing:-.4px}
+.ig-hostbar small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#71747e;white-space:nowrap}
+.ig-hostbar button{border:1px solid #dedfe3;background:white;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;padding:6px 13px;font-size:13px;font-weight:500}
+.ig-hostbar button:hover{background:#f4f5f7}
+.ig-hostmain{flex:1;min-height:0;overflow:hidden;position:relative;display:flex;flex-direction:column;background:#fff}
+.ig-hostmain>.dsh-ig-gallery-page{width:100%;height:100%;min-height:0}
+.ig-hostsettings{position:absolute;inset:0;z-index:100;background:#f8f9fb;overflow:auto;padding:24px clamp(12px,4vw,52px) 48px}
+.ig-hostsettings>ul{max-width:1160px;margin:0 auto;list-style:none;padding:0;background:#fff;border:1px solid var(--border);border-radius:16px}
+.ig-hostsettings h1{font-size:22px;max-width:1160px;margin:0 auto 16px}
+.ig-hostalert{padding:12px 20px;color:#933321;background:#fff2ef;font-size:13px;overflow-wrap:anywhere;z-index:120}
+.ig-hostsettings>ul{padding:clamp(8px,2vw,24px)}
+.ig-hostsettings .dsh-ig-section:has(+ .dsh-ig-providers [data-advanced-disclosure]){display:none}
+.ig-hostbar label{font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer}
+.ig-draft{background:#e9f6ef;color:#265f42;padding:10px 20px}
+.ig-draft button{border:1px solid var(--border);background:white;border-radius:8px;padding:8px 18px;margin-right:10px}
+@media(max-width:590px){.ig-hostbar{padding:0 12px;gap:8px}.ig-hostsettings{padding:12px 6px}.ig-hostbar strong{display:none}}
+@media(max-width:380px){.ig-hostbar{flex-wrap:wrap;gap:2px;height:auto;padding:6px 12px}.ig-hostbar small{min-width:100%}.ig-hostbar label{flex:1}}

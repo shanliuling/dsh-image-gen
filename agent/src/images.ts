@@ -1,0 +1,112 @@
+import { z } from 'zod'
+import { cleanError, key, load, select, workflow, type ImageChannel } from './channels.js'
+import * as engine from './engine.js'
+import { accounts, isSubscription } from './accounts.js'
+import { controlledDir, maxBytes, reference, referenceDescription, saveImage } from './files.js'
+
+export const prompt = z.string().trim().min(1).max(32000)
+export const asset = z.string().min(1).max(4096).describe(referenceDescription)
+const options = {
+  channel: z.string().min(1).max(180).optional(),
+  size: z.string().min(1).max(32).optional().describe('Pixel size such as 1024x1024, or 1K, 2K, 4K for Google.'),
+  aspectRatio: z.enum(['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'])
+    .optional().describe('Google, ComfyUI and subscription channels.'),
+  quality: z.string().min(1).max(64).optional().describe('Compatible image APIs only.'),
+}
+export const imageInput = z.strictObject({ ...options, prompt })
+export const editInput = imageInput.extend({
+  references: z.array(asset).min(1).max(10).optional(),
+  source: z.literal('canvas_selection').optional(),
+}).refine(v => !!v.references !== !!v.source, 'Choose either references or canvas_selection.')
+export const batchInput = z.strictObject({ ...options, prompts: z.array(prompt).min(1).max(10) })
+type Request = z.infer<typeof imageInput> & { references?: string[] | undefined }
+
+async function request(root: string, c: ImageChannel, apiKey: string, input: Request, signal: AbortSignal) {
+  const { size, quality, aspectRatio, prompt } = input
+  const { baseURL, model, provider } = c
+  const base = { apiKey, model, prompt, maxBytes, strictImageDownloads: true, signal }
+  const sourceImages = []
+  let bytes = 0
+  for (const ref of input.references ?? []) {
+    const image = await reference(root, ref)
+    bytes += image.data.length
+    if (bytes > 64 * 1024 * 1024) throw new Error('References exceed 64 MiB in total.')
+    sourceImages.push(image)
+  }
+  if (isSubscription(provider)) {
+    if (quality) throw new Error('For subscriptions use size or aspectRatio.')
+    const tier = size && ['1K', '2K', '4K'].includes(size)
+    const params = engine.subscriptionToolParameters(provider, {
+      ...(size ? (tier ? { imageSize: size } : { size }) : {}), ...(aspectRatio ? { aspectRatio } : {}),
+    })
+    return engine.generateSubscriptionImage({ manager: accounts, provider, prompt, ...params, sourceImages, signal, maxBytes })
+  }
+  if (quality && provider !== 'openai-compat') throw new Error('Only compatible channels accept quality.')
+  if (aspectRatio && provider !== 'google' && provider !== 'comfyui') throw new Error('Use size for this channel.')
+  switch (provider) {
+    case 'google': {
+      const imageSize = z.enum(['1K', '2K', '4K']).parse(size ?? '1K')
+      const args = { ...base, endpoint: baseURL, imageSize, aspectRatio: aspectRatio ?? '1:1', native: c.native === true }
+      return sourceImages.length ? engine.editGoogleImage({ ...args, sourceImages }) : engine.generateGoogleImage(args)
+    }
+    case 'comfyui': {
+      if (size && aspectRatio) throw new Error('Use either size or aspectRatio with ComfyUI.')
+      const dimensions = engine.comfyUIRequestedSize(size, aspectRatio)
+      const args = { baseURL, workflowJson: await workflow(c), prompt, maxBytes, signal, timeoutMs: 600_000,
+        ...(dimensions ? { size: dimensions } : {}) }
+      return sourceImages.length ? engine.editComfyUIImage({ ...args, sourceImages }) : engine.generateComfyUIImage(args)
+    }
+    case 'dashscope': {
+      const args = { ...base, endpoint: baseURL, ...(size ? { size } : {}) }
+      return sourceImages.length ? engine.editDashScopeImage({ ...args, sourceImages }) : engine.generateDashScopeImage(args)
+    }
+    case 'openai-compat':
+    case 'seedream': {
+      const customProtocol = engine.validateCustomImageProtocol(c.protocol)
+      const args = { ...base, baseURL, ...(size ? { size } : {}), ...(quality ? { quality } : {}),
+        ...(customProtocol ? { customProtocol } : {}) }
+      if (!sourceImages.length) {
+        if (customProtocol && !customProtocol.generateBody && !customProtocol.generatePath) {
+          throw new Error('Configure a generation path or template before using this custom channel.')
+        }
+        return engine.generateOpenAICompatibleImage({ ...args, provider, asyncImages: c.editFormat === 'modelscopeAsync' })
+      }
+      if (provider === 'seedream') return engine.editSeedreamImage({ ...args, sourceImages })
+      if (customProtocol && !engine.customImageProtocolSupportsEditing(customProtocol)) throw new Error('Missing custom editBody.')
+      return engine.editOpenAICompatibleImage({ ...args, sourceImages, editFormat: c.editFormat ?? 'multipart',
+        editSizeMode: size ? 'selected' : 'auto', editResponseFormat: 'url' })
+    }
+  }
+}
+
+async function renderer(root: string, id: string | undefined, parent: AbortSignal) {
+  const c = select(await load(), 'image', id)
+  const apiKey = await key(c)
+  const dir = await controlledDir(root, 'image-gen', 'images')
+  return async (input: Request) => {
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(600_000)])
+    signal.throwIfAborted()
+    try {
+      const result = await request(root, c, apiKey, input, signal)
+      const { data } = engine.rasterOnly(result)
+      return { channel: c.id, model: c.model, ...await saveImage(root, dir, data) }
+    } catch (e) {
+      throw new Error(cleanError(e, apiKey))
+    }
+  }
+}
+
+export async function generate(input: Request, root: string, signal: AbortSignal) {
+  return (await renderer(root, input.channel, signal))(input)
+}
+
+export async function batch({ prompts, ...params }: z.infer<typeof batchInput>, root: string, signal: AbortSignal) {
+  const render = await renderer(root, params.channel, signal)
+  const results = []
+  for (const [index, prompt] of prompts.entries()) {
+    if (signal.aborted) break
+    try { results.push({ index, ok: true, ...await render({ ...params, prompt }) }) }
+    catch (e) { results.push({ index, ok: false, error: cleanError(e) }) }
+  }
+  return { results, skipped: prompts.length - results.length }
+}
