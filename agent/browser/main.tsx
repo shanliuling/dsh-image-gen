@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { Settings2, ArrowLeft } from 'lucide-react'
 import { ImageGenerationSettingsCard } from '../../src/client/index.js'
+import { DICT, type DictKey } from '../../src/client/plugin-i18n.js'
 import { GalleryViewTab, type TabKey } from '../../src/client/gallery-view.js'
 import { PLUGIN_STYLE } from '../../src/client/plugin-style.js'
 import { GIF_STYLE } from '../../src/client/gif-style.js'
@@ -20,10 +21,23 @@ import { CHAT_MEDIA_STYLE } from '../../src/client/chat-media-style.js'
 import { IMPORT_ROUTE } from '../../src/shared.js'
 import { local, notifyError } from './api.js'
 import { StorageLocation } from './storage.js'
-import { hydrateFavorites } from './favorites.js'
+import { hydrateFavorites, refreshVideoHistory } from './favorites.js'
+import { regeneration, syncGallery, workspaceDeletion } from './gallery.js'
 import { hasTlLandingConsumer, subscribeTlLandingAvailability, pushTlLandingsLive, sendTlVideoLanding, type TlLandingItem, type TlVideoLandingItem } from '../../src/client/tl/tl-canvas-bridge.js'
 
 const embedded = window.parent !== window && location.pathname === '/panel'
+// Only this standalone bundle has a local vault and independent export paths.
+Object.assign(DICT.zh, {
+  apiKeyHint: '密钥在本机加密保存，页面不回显。',
+  saveToWorkspace: '自动保存图片到文件夹',
+  saveVideoToWorkspace: '自动保存视频到文件夹',
+  saveToWorkspaceHint: '关闭后，图片仍保留在本机素材库。',
+  saveVideoToWorkspaceHint: '关闭后，视频仍保留在本机素材库。',
+  subProxyHint: '需要代理时，请在登录前开启代理软件的 TUN（虚拟网卡）模式。普通系统代理可能无法覆盖本机工作台请求。',
+  endpointHintComfyUI: '正在运行且本机工作台可以访问的 ComfyUI 地址，默认使用本机 8188 端口。',
+  hostUnreachable: '无法连接到工作台。请确认本机服务正在运行，重新连接后再试。',
+  providerUnreachable: '工作台无法连接到服务商，请检查接口地址、网络和代理设置。',
+} satisfies Partial<Record<DictKey, string>>)
 function relay(kind: string, data: object = {}) {
   if (embedded) parent.postMessage({ kind, ...data }, '*')
 }
@@ -79,7 +93,8 @@ const settings = {
 
 const tab = new URLSearchParams(location.search).get('page') ?? 'canvas'
 const initialTab = (['canvas', 'inspiration', 'gallery', 'favorites', 'video-studio'].includes(tab) ? tab : 'canvas') as TabKey
-type Workspace = { title: string; path: string; workspaceId: string; sessionIds: string[] }
+declare const __BUILD_ID__: string
+type Workspace = { title: string; path: string; workspaceId: string; sessionIds: string[]; version?: string; buildId?: string }
 let workspace: Workspace
 async function handoff(_id: string, files: File[], prompt: string) {
   let images: unknown[] = []
@@ -97,6 +112,7 @@ async function handoff(_id: string, files: File[], prompt: string) {
   relay('draft')
 }
 const bridge: Partial<ComponentProps<typeof GalleryViewTab>> = {
+  regeneration, syncGallery,
   useWorkspaces: select => select({ items: [workspace] }),
   useSessions: select => select({ current: workspace.workspaceId, byId: { [workspace.workspaceId]: { title: '当前智能体' } } }),
   useInput: select => select({ draft: '', phase: 'plain' }),
@@ -111,7 +127,7 @@ function Shell({ title }: { title: string }) {
   const [mounted, setMounted] = useState(!show)
   const [error, setError] = useState('')
   const [draft, setDraft] = useState(false)
-  const [allowed, setAllowed] = useState<boolean>()
+  const [canvasAccess, setCanvasAccess] = useState<'connected' | 'disabled' | 'busy'>()
   const [savingAccess, setSavingAccess] = useState(false)
   const [reopen, setReopen] = useState(false)
   const accessVersion = useRef(0)
@@ -123,6 +139,9 @@ function Shell({ title }: { title: string }) {
     let polling = false
     let queued = false
     let visibleCanvas = false
+    let galleryRevision: string | undefined
+    let videoRevision: string | undefined
+    let loadingGallery = false
     let connected = false
     let interacting = false
     const poll = async () => {
@@ -134,16 +153,26 @@ function Shell({ title }: { title: string }) {
       try {
         const visible = !document.hidden
         const canvas = hasTlLandingConsumer()
-        const foreground = embedded && visible && canvas && (!visibleCanvas || interacting)
+        const interaction = embedded && visible && canvas && interacting
+        const foreground = embedded && visible && canvas && (!visibleCanvas || interaction)
         interacting = false
-        const result = await local<{ allowed: boolean; reopen?: boolean; items: (TlLandingItem | TlVideoLandingItem)[] }>(
-          'events', { visible, canvas, foreground })
-        if (disposed) return
+        const result = await local<{ allowed: boolean; busy?: boolean; reopen?: boolean; galleryRevision?: string; videoRevision?: string; items: (TlLandingItem | TlVideoLandingItem)[] }>(
+          'events', { visible, canvas, foreground, interaction, gallery: visible, connection: true })
+        if (disposed || version !== accessVersion.current) return
+        if (result.videoRevision && result.videoRevision !== videoRevision) {
+          if (videoRevision !== undefined) refreshVideoHistory()
+          videoRevision = result.videoRevision
+        }
+        if (!loadingGallery && result.galleryRevision && result.galleryRevision !== galleryRevision) {
+          const revision = result.galleryRevision
+          loadingGallery = true
+          void syncGallery().then(() => { galleryRevision = revision }, () => {}).finally(() => { loadingGallery = false })
+        }
         setReopen(!!result.reopen)
         visibleCanvas = visible && canvas
         if (result.allowed && !connected) window.dispatchEvent(new Event('focus'))
         connected = result.allowed
-        if (version === accessVersion.current) setAllowed(result.allowed)
+        setCanvasAccess(!canvas || !visible ? undefined : result.allowed ? 'connected' : result.busy ? 'busy' : 'disabled')
         const images = result.items.filter((item): item is TlLandingItem => 'attachment' in item)
         if (images.length) pushTlLandingsLive(images.map(item => ({ ...item, fromConversation: true, focus: true })))
         for (const item of result.items) if ('video' in item) sendTlVideoLanding({ ...item, onlyWhileCanvasOpen: true, focus: true })
@@ -156,7 +185,7 @@ function Shell({ title }: { title: string }) {
           }
         }
       } catch (error) {
-        if (!disposed) { setAllowed(false); notifyError(error) }
+        if (!disposed && version === accessVersion.current) { setCanvasAccess(undefined); notifyError(error) }
       } finally {
         polling = false
         if (!disposed) timer = window.setTimeout(poll, queued ? 0 : 1200)
@@ -198,13 +227,15 @@ function Shell({ title }: { title: string }) {
     }
   }, [mounted])
   const access = async (next: boolean) => {
+    if (next && (document.hidden || !hasTlLandingConsumer())) return
     setSavingAccess(true)
     accessVersion.current++
     try {
       const state = await local<{ allowed: boolean }>('access', { allowed: next })
-      setAllowed(state.allowed)
+      setCanvasAccess(state.allowed ? 'connected' : 'disabled')
+      if (state.allowed) window.dispatchEvent(new Event('focus'))
       setError('')
-    } catch (e) { setAllowed(false); notifyError(e) }
+    } catch (e) { setCanvasAccess(undefined); notifyError(e) }
     finally { accessVersion.current++; setSavingAccess(false) }
   }
   useEffect(() => {
@@ -222,11 +253,13 @@ function Shell({ title }: { title: string }) {
   }
   return <>
     <header className="ig-hostbar">
-      <strong>dsh-image-gen</strong>
+      <strong title={document.title}>dsh-image-gen</strong>
       <small title={workspace.path}>{title}</small>
-      {mounted && !show && !reopen && allowed !== undefined && <label title="画布打开时默认允许 AI 读取选中素材和编辑画布。手动关闭后本项目会记住选择。客户端未提供会话标识时，同一连接的对话共享权限。">
-        <input type="checkbox" checked={allowed} disabled={savingAccess} onChange={e => void access(e.target.checked)}/>允许 AI 操作画布
-      </label>}
+      {mounted && !show && !reopen && canvasAccess && (canvasAccess === 'busy'
+        ? <span title="点一下当前画布以接手联动。若浏览器中也打开了画布，请先关闭占用中的页面。">另一页已连接画布</span>
+        : <label title="画布打开时默认允许 AI 读取选中素材和编辑画布。手动关闭后本项目会记住选择。客户端未提供会话标识时，同一连接的对话共享权限。">
+          <input type="checkbox" checked={canvasAccess === 'connected'} disabled={savingAccess} onChange={e => void access(e.target.checked)}/>允许 AI 操作画布
+        </label>)}
       <button onClick={() => { if (show) { setShow(false); setMounted(true) } else void open() }}>
         {show ? <><ArrowLeft size={15}/>工作台</> : <><Settings2 size={15}/>设置</>}
       </button>
@@ -236,7 +269,7 @@ function Shell({ title }: { title: string }) {
     {draft && <div className="ig-draft" role="status">草稿已准备好，请回到打开本页的智能体说「读取工作台草稿」。<button onClick={() => setDraft(false)}>知道了</button></div>}
     <div className="ig-hostmain">
       {mounted && <GalleryViewTab {...bridge} sessionId={workspace.workspaceId} locale={locale} credentialEvents={credentialEvents} defaultTab={initialTab} onOpenSettings={() => void open()}/>}
-      {show && <div className="ig-hostsettings"><h1>设置</h1><ul><ImageGenerationSettingsCard {...settings}
+      {show && <div className="ig-hostsettings"><h1>设置 <small>通用版 {workspace.version} · 构建 {__BUILD_ID__}</small></h1><ul><ImageGenerationSettingsCard {...settings}
         renderStorageLocation={(images, videos) => <StorageLocation images={images} videos={videos}/>}/></ul></div>}
     </div>
   </>
@@ -245,11 +278,17 @@ function Shell({ title }: { title: string }) {
 const element = document.getElementById('app')!
 async function init() {
   ;[workspace, snapshot] = await Promise.all([local<Workspace>('workspace'), read()])
+  if (workspace.buildId !== __BUILD_ID__) {
+    element.textContent = '工作台与本机服务的构建不一致。请在智能体中重新连接 dsh-image-gen-agent，再打开工作台。'
+    // Display the same recovery guidance inside a verified embedded frame.
+    relay('loaded')
+    return
+  }
   await hydrateFavorites(workspace.workspaceId)
-  localStorage.setItem('dsh-ig-vault-profile-v1', workspace.workspaceId)
+  bridge.workspaceDeletion = workspaceDeletion(workspace.path)
   localStorage.setItem('dsh-ig-active-tab-main', initialTab)
   localStorage.setItem('dsh-ig-infinite-canvas-hint-dismissed', 'true')
-  document.title = workspace.title + ' · 图像工作台'
+  document.title = workspace.title + ' · 图像工作台 ' + workspace.version + ' · ' + __BUILD_ID__
   createRoot(element).render(<Shell title={workspace.title}/>)
   relay('loaded')
 }

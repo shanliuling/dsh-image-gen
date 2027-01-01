@@ -25,14 +25,16 @@ export const editInput = imageInput.extend({
 export const batchInput = z.strictObject({ ...options, prompts: z.array(prompt).min(1).max(10) })
 type Request = z.infer<typeof imageInput> & { references?: string[] | undefined }
 
-async function request(root: string, c: ImageChannel, apiKey: string, input: Request, signal: AbortSignal) {
+async function request(root: string, c: ImageChannel, apiKey: string, input: Request, signal: AbortSignal, sources: string[]) {
   const { size, quality, aspectRatio, prompt } = input
   const { baseURL, model, provider } = c
   const base = { apiKey, model, prompt, maxBytes, strictImageDownloads: true, signal }
   const sourceImages = []
   let bytes = 0
   for (const ref of input.references ?? []) {
-    const image = await (await workbench(root)).inputImage(ref)
+    const host = await workbench(root)
+    const image = await host.inputImage(ref)
+    sources.push((await host.attachments.validateImage(image)).attachmentId)
     bytes += image.data.length
     if (bytes > 64 * 1024 * 1024) throw new Error('References exceed 64 MiB in total.')
     sourceImages.push(image)
@@ -92,10 +94,13 @@ async function renderer(root: string, id: string | undefined, parent: AbortSigna
     const signal = AbortSignal.any([parent, AbortSignal.timeout(600_000)])
     signal.throwIfAborted()
     try {
-      const result = await request(root, c, apiKey, input, signal)
+      const sources: string[] = []
+      const result = await request(root, c, apiKey, input, signal, sources)
       const { data } = engine.rasterOnly(result)
-      const file = dir ? await saveImage(root, dir, data) : undefined
+      const file = dir ? await saveImage(root, dir, data).catch(() => undefined) : undefined
       const saved = { channel: c.id, provider: c.provider, model: c.model,
+        ...(dir && !file ? { warning: '导出失败，请从素材库保存原图。请勿重复生成。' } : {}),
+        ...(sources.length ? { sourceAttachmentIds: sources } : {}),
         path: file?.path, relativePath: file && relativeOutput(root, file.path).relativePath,
         mediaType: file?.mediaType, bytes: data.length }
       // Legacy channels also need a project-scoped gallery record for restoring
@@ -103,7 +108,10 @@ async function renderer(root: string, id: string | undefined, parent: AbortSigna
       try {
         const host = await workbench(root)
         const attachment = await host.attachments.saveImage({ data, mediaType: engine.detectImageMediaType(data)! })
-        const galleryId = await host.registerImage({ attachment, prompt: input.prompt,
+        const galleryId = await host.registerImage({ attachment, prompt: input.prompt, channel: 'legacy:' + c.id,
+          output: [input.aspectRatio, input.size, input.quality && 'quality=' + input.quality].filter(Boolean).join(', '),
+          aspectRatio: input.aspectRatio, imageSize: input.size, generationQuality: input.quality,
+          sourceAttachmentIds: saved.sourceAttachmentIds,
           model: c.model, provider: c.provider, savedTo: saved.path })
         const assetId = file && saved.relativePath === join('image-gen', 'images', file.assetId)
           ? file.assetId : saved.relativePath ?? 'gallery:' + galleryId

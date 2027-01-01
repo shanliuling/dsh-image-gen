@@ -79,7 +79,8 @@ export function openPanel(host: Host, tab: Tab, thread?: string) {
 // Register only attachments produced by this request. No caller-selected path is
 // accepted by the preview routes. A rendering failure never resubmits a paid task.
 export async function publishResult(host: Host, raw: unknown, input: Record<string, unknown>,
-  thread: string | undefined, embedded: boolean, previews: boolean) {
+  thread: string | undefined, embedded: boolean, previews: boolean, recipient: ReturnType<Host['owner']>) {
+  const canDeliver = () => !!recipient && host.owner() === recipient
   const out = raw as Record<string, unknown>
   const media: Media[] = []
   const images: ImageContent[] = []
@@ -90,19 +91,20 @@ export async function publishResult(host: Host, raw: unknown, input: Record<stri
   for (const row of rows.slice(0, 10)) {
     if (row?.asset?.id && typeof row.asset.id === 'string' && row.status === 'completed') {
       media.push({ kind: 'video', id: row.asset.id })
-      host.deliverVideo(row.asset, thread)
+      if (canDeliver()) host.deliverVideo(row.asset, thread)
       continue
     }
     if (!row?.attachment && (!row?.assetId || row?.mediaType === 'video/mp4')) continue
     try {
-      if (!embedded && !host.permitted(thread) && (!previews || images.length >= 4)) continue
+      if (!embedded && !canDeliver() && (!previews || images.length >= 4)) continue
       const original = row.attachment ? undefined : await host.inputImage(row.assetId)
-      if (embedded || host.permitted(thread)) {
+      if (embedded || canDeliver()) {
         const attachment = row.attachment ?? await host.attachments.saveImage(original!)
         media.push({ kind: 'image', attachment })
         const prompt = row.prompt ?? (Array.isArray(input.prompts) ? input.prompts[row.index] : input.prompt)
-        if (host.permitted(thread)) host.deliveries.push({ attachment, galleryId: row.galleryId ?? randomUUID(),
-          prompt: typeof prompt === 'string' ? prompt : '', model: row.model, provider: row.provider })
+        if (canDeliver()) host.deliveries.push({ attachment, galleryId: row.galleryId ?? randomUUID(),
+          prompt: typeof prompt === 'string' ? prompt : '', model: row.model, provider: row.provider,
+          sourceAttachmentIds: row.sourceAttachmentIds })
       }
       if (!embedded && previews && images.length < 4) {
         const preview = await previewImage(original ?? await host.attachments.readImage(row.attachment), target)

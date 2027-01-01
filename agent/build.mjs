@@ -1,16 +1,21 @@
 import { mkdir, copyFile, chmod, cp } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { isBuiltin } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'rolldown'
 import pkg from './package.json' with { type: 'json' }
 
 const runtime = Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })
+// A long-running MCP process and the UI it reads from disk can be different
+// builds of the same package version. Stamp both halves in a single build.
+const buildId = randomBytes(6).toString('hex')
+const define = { __VERSION__: JSON.stringify(pkg.version), __BUILD_ID__: JSON.stringify(buildId) }
 const external = name => isBuiltin(name) || runtime.some(id => name === id || name.startsWith(id + '/'))
 await mkdir('dist', { recursive: true })
 await build({
   input: './src/cli.ts',
   external,
-  transform: { target: 'es2022', define: { __VERSION__: JSON.stringify(pkg.version) } },
+  transform: { target: 'es2022', define },
   // Allow only the declared runtime imports, even on a machine with DSH installed.
   plugins: [{
     name: 'standalone',
@@ -36,20 +41,9 @@ await build({
   input: './browser/main.tsx',
   platform: 'browser',
   tsconfig: '../tsconfig.json',
-  transform: { target: 'es2022', define: { 'process.env.NODE_ENV': '"production"' } },
+  transform: { target: 'es2022', define: { ...define, 'process.env.NODE_ENV': '"production"' } },
   plugins: [{
     name: 'standalone-storage',
-    transform(code, id) {
-      if (id.endsWith('plugin-i18n.ts')) return code
-        .replace('密钥保存在 DSH，页面不回显。', '密钥在本机加密保存，页面不回显。')
-        .replace('图片保存到工作区', '自动保存图片到文件夹')
-        .replace('视频保存到工作区', '自动保存视频到文件夹')
-        .replace('每次生成后，把图片文件保存到当前会话工作区。', '关闭后，图片仍保留在本机素材库。')
-        .replace('建议开启，方便在工作区查找视频。关闭后默认保存到 DSH 内部，仍可在对话和素材库播放。', '关闭后，视频仍保留在本机素材库。')
-        .replaceAll('DSH 后端', '本机工作台').replaceAll('DSH Host', '本机工作台')
-        .replace('无法连接到 DSH。请确认 DSH 正在运行', '无法连接到工作台。请确认本机服务正在运行')
-        .replace('DSH 无法连接到服务商', '工作台无法连接到服务商')
-    },
     resolveId(id) {
       if (id === './canvas-storage.js') return fileURLToPath(new URL('./browser/canvas.ts', import.meta.url))
       if (id.startsWith('@deepseek-ai/')) throw new Error('Unexpected host dependency: ' + id)
@@ -57,3 +51,4 @@ await build({
   }],
   output: { dir: 'dist/ui', format: 'esm', minify: true, codeSplitting: false, entryFileNames: 'workbench.js' },
 })
+console.log(`dsh-image-gen-agent ${pkg.version} · build ${buildId}`)

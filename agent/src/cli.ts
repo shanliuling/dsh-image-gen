@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { mkdir, readFile, realpath } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { detectedDirectory } from './storage.js'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { cleanError, configure } from './channels.js'
@@ -58,7 +59,8 @@ async function main() {
   }
   const workspace = values.workspace ?? join(homedir(), 'dsh-image-gen-agent')
   if (!values.workspace) await mkdir(workspace, { recursive: true, mode: 0o700 })
-  const root = await realpath(workspace)
+  const root = workspace && await detectedDirectory(resolve(workspace))
+  if (!root) throw new Error('Select a dedicated local project directory.')
   configureWorkspace(root, !!values.workspace)
   if (command === 'settings' || command === 'workbench') {
     if (arg && !['canvas', 'inspiration', 'gallery', 'favorites', 'video-studio'].includes(arg))

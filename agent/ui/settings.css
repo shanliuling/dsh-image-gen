@@ -5,6 +5,7 @@ button{cursor:pointer}button:disabled{cursor:default}
 #app{display:flex;flex-direction:column;overflow:hidden}
 .ig-hostbar{display:flex;align-items:center;gap:14px;padding:0 20px;height:52px;flex-shrink:0;border-bottom:1px solid var(--border);background:white}
 .ig-hostbar strong{white-space:nowrap;letter-spacing:-.4px}
+.dsh-ig-regenerate-target{width:100%;margin:0 0 10px;padding:8px;border:1px solid var(--border);border-radius:8px;background:white;color:inherit;font:inherit}
 .ig-hostbar small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#71747e;white-space:nowrap}
 .ig-hostbar button{border:1px solid #dedfe3;background:white;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;padding:6px 13px;font-size:13px;font-weight:500}
 .ig-hostbar button:hover{background:#f4f5f7}
@@ -13,6 +14,7 @@ button{cursor:pointer}button:disabled{cursor:default}
 .ig-hostsettings{position:absolute;inset:0;z-index:100;background:#f8f9fb;overflow:auto;padding:24px clamp(12px,4vw,52px) 48px}
 .ig-hostsettings>ul{max-width:1160px;margin:0 auto;list-style:none;padding:0;background:#fff;border:1px solid var(--border);border-radius:16px}
 .ig-hostsettings h1{font-size:22px;max-width:1160px;margin:0 auto 16px}
+.ig-hostsettings h1 small{display:inline-block;font-size:12px;font-weight:400;color:#656975}
 .ig-hostalert{padding:12px 20px;color:#933321;background:#fff2ef;font-size:13px;overflow-wrap:anywhere;z-index:120}
 .ig-hostsettings>ul{padding:clamp(8px,2vw,24px)}
 .ig-hostsettings .dsh-ig-section:has(+ .dsh-ig-providers [data-advanced-disclosure]){display:none}

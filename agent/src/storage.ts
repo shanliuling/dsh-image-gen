@@ -91,7 +91,8 @@ export function storageView(binding: Workspace, pref: Storage, config: Config) {
 // after the user has changed settings, changed projects or closed the panel.
 export async function withOutput<T>(binding: Workspace, kind: 'images' | 'videos' | undefined,
   fn: () => Promise<T>, options: { videoStudio?: boolean; pref?: Storage; thread?: string | undefined } = {}) {
-  const config = migrateOpenAICompatConfig((await preferences()).value)
+  const { value, revision } = await preferences()
+  const config = migrateOpenAICompatConfig(value)
   const view = storageView(binding, options.pref ?? await storagePreferences(), config)
   const enabled = kind === 'images' ? view.saveImages : view.saveVideos
   let output = view.effective
@@ -101,7 +102,7 @@ export async function withOutput<T>(binding: Workspace, kind: 'images' | 'videos
   }
   const storage = { mode: view.mode, source: view.source, fallback: view.fallback,
     images: view.saveImages ? view.images : null, videos: view.saveVideos ? view.videos : null }
-  return projectScope.run({ root: binding.root, config: { ...config, workspaceFolder: '' }, output,
+  return projectScope.run({ root: binding.root, config: { ...config, workspaceFolder: '' }, configRevision: revision, output,
     videoStudio: !!options.videoStudio, thread: options.thread, storage }, fn)
 }
 

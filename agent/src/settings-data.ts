@@ -17,9 +17,9 @@ const defaults = {
 async function snapshot() {
   const config = await load()
   const channels = await Promise.all(config.channels.map(async c => {
-    const { ready } = await describe(c)
-    const env = usesKey(c) && !!process.env[keyEnv(c)]?.trim()
-    return { ...c, ready, env }
+    const { ready, problem, keyEnv: variable } = await describe(c)
+    const env = !!variable && !!process.env[variable]?.trim()
+    return { ...c, ready, problem, env }
   }))
   const subscriptions = Object.fromEntries(await Promise.all(engine.SUBSCRIPTION_PROVIDERS.map(async p => [p, await accountStatus(p)])))
   return { channels, subscriptions, defaults: config.defaults, presets: defaults, revision: revision(config) }

@@ -17,8 +17,12 @@ export function saveImageToWorkspace(options: Parameters<typeof save>[0]) {
 export async function deleteImageFromWorkspace(filePath: string, _roots?: Iterable<string>) {
   const root = projectScope.getStore()?.root
   if (!root || !isAbsolute(filePath)) return false
-  const path = await realpath(filePath).catch(() => undefined)
-  if (!path) return false
+  const path = await realpath(filePath).catch(e => {
+    // The shared remover treats an already deleted export as a successful
+    // no-op. Still check that the requested name belongs to this project.
+    if (e.code === 'ENOENT') return filePath
+    throw e
+  })
   const rel = relative(root, path)
   if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) return false
   return remove(filePath, [root])

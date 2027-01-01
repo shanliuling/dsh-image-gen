@@ -37,7 +37,7 @@ export async function setup(host: string | undefined, workspace: string | undefi
     throw new Error('Use an absolute project path or omit --workspace for the default workspace.')
   const root = await realpath(desktop ? homedir() : workspace!)
   if (!(await lstat(root)).isDirectory()) throw new Error('Expected a project directory.')
-  const project = desktop ? await detectedDirectory(workspace) : root
+  const project = workspace ? await detectedDirectory(resolve(workspace)) : undefined
   if (workspace && !project) throw new Error('Select a dedicated local project directory.')
   const entry = {
     command: process.execPath, args: [await realpath(process.argv[1]!), 'mcp', ...(project ? ['--workspace', project] : [])],

@@ -25,6 +25,7 @@ function pathFor(ref: string) {
 }
 
 export const credentials = {
+  withSubscriptionRefresh: accounts.withSubscriptionRefresh,
   async resolve(ref: string) {
     if (oauth.test(ref)) return accounts.resolve(ref)
     const value = await readSecret(pathFor(ref))

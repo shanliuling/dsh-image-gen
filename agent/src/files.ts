@@ -27,8 +27,10 @@ export async function atomicJson(path: string, value: unknown) {
 export async function atomicText(path: string, value: string) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const temp = path + '.' + randomUUID() + '.tmp'
-  await writeFile(temp, value, { flag: 'wx', mode: 0o600 })
-  try { await rename(temp, path) }
+  try {
+    await writeFile(temp, value, { flag: 'wx', mode: 0o600 })
+    await rename(temp, path)
+  }
   finally { await rm(temp, { force: true }) }
 }
 

@@ -7,6 +7,7 @@ import { accountStatus, isSubscription, origins } from './accounts.js'
 import { readSecret } from './vault.js'
 
 export const file = join(home, 'config.json')
+const reserved = 'Channel ID "vault" is reserved. Create a new channel with a different ID and key.'
 export const channelId = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
 const common = {
   id: channelId,
@@ -75,6 +76,7 @@ export function select<K extends Channel['kind']>(config: Awaited<ReturnType<typ
   const target = id ?? config.defaults[kind]
   const c = config.channels.find((item): item is Extract<Channel, { kind: K }> => item.kind === kind && item.id === target)
   if (!c) throw new Error('No matching ' + kind + ' channel. Run status, then use open_settings to add a channel.')
+  if (c.id === 'vault') throw new Error(reserved)
   return c
 }
 
@@ -82,6 +84,7 @@ export function usesKey(c: Channel) {
   return c.provider !== 'comfyui' && !isSubscription(c.provider)
 }
 export function keyEnv(c: Channel) {
+  if (c.id === 'vault') throw new Error(reserved)
   return 'IMGGEN_' + c.id.toUpperCase() + '_KEY'
 }
 export function keyPath(c: Channel) {
@@ -108,7 +111,8 @@ export async function workflow(c: Channel) {
 export async function describe(c: Channel) {
   let problem: string | undefined
   try {
-    if (isSubscription(c.provider)) {
+    if (c.id === 'vault') problem = reserved
+    else if (isSubscription(c.provider)) {
       if ((await accountStatus(c.provider)).state !== 'logged-in') problem = 'Sign in from open_settings'
     } else if (c.provider === 'comfyui') await workflow(c)
     else await key(c)
@@ -119,12 +123,13 @@ export async function describe(c: Channel) {
   return {
     id: c.id, label: c.label, kind: c.kind, model: c.model, provider: c.provider, origin: new URL(c.baseURL).origin,
     ready: !problem, problem, capability,
-    ...(usesKey(c) ? { keyEnv: keyEnv(c), keyFile: keyPath(c) } : {}),
+    ...(usesKey(c) && c.id !== 'vault' ? { keyEnv: keyEnv(c), keyFile: keyPath(c) } : {}),
   }
 }
 
 export async function configure(input: unknown, makeDefault: boolean, apply: boolean) {
   const next = checkChannel(input)
+  if (next.id === 'vault') throw new Error(reserved)
   const config = await load()
   const index = config.channels.findIndex(c => c.id === next.id)
   const previous = config.channels[index]

@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { cleanError } from './channels.js'
 import { invoke, tools, version } from './tools.js'
 import { closeWorkbench, draftTools, workbench } from './workbench.js'
-import { refreshRoots, resolveWorkspace } from './workspaces.js'
+import { refreshRoots, requestedWorkspace, resolveWorkspace } from './workspaces.js'
 import { storagePreferences, withOutput } from './storage.js'
 
 const placeInput = z.strictObject({ assetId: z.string().min(1).max(4096) })
@@ -71,7 +71,11 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
       const thread = typeof context?.sessionId === 'string' && context.sessionId.length ? context.sessionId : undefined
       const embedded = apps()
       if (embedded && params.name === 'connect_workbench_view') {
-        host.panels.pair(params.arguments, thread)
+        const pref = await storagePreferences()
+        const known = thread && params._meta?.['com.qoder/chatResourceScope']
+          ? await resolveWorkspace(server, base, thread, params._meta, signal, pref, true)
+          : requestedWorkspace(base, thread, pref.mode)
+        host.panels.pair(params.arguments, thread, thread ? known.root : undefined)
         return { content: [{ type: 'text', text: '已验证当前页面。' }] }
       }
       const pref = await storagePreferences()
@@ -124,11 +128,14 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
           }
           return { content }
         }
-        if (params.name === 'workbench_draft' && host.draft?.thread && host.draft.thread !== thread) throw new Error('请在原会话读取草稿。')
+        // Reopening the same conversation can create a different editor. Never
+        // forward an in-flight result to a page that did not start the request.
+        const producesMedia = outputTools.includes(params.name)
+        const recipient = producesMedia && host.permitted(thread) ? host.owner() : undefined
         // Opt-in MCP progress. Report elapsed time, never guess provider percentages
         // or expose prompts. Notifications are not required to complete the request.
         const progressToken = params._meta?.progressToken
-        if (progressToken !== undefined && outputTools.includes(params.name)) {
+        if (progressToken !== undefined && producesMedia) {
           const start = Date.now()
           const report = () => {
             if (signal.aborted) return
@@ -142,21 +149,25 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
           ticker.unref()
         }
         const result = await invoke(params.name, params.arguments ?? {}, root, signal, thread)
+        if (params.name === 'generate_video' && recipient && host.owner() === recipient)
+          host.trackVideo((result as { taskId?: unknown }).taskId, recipient.base)
         if (params.name === 'status') {
           const canvas = host.canvasStatus(thread)
           const workbench = { mode: embedded ? 'mcp-apps' : 'browser', canvas,
+            ...(canvas === 'other_session' ? { reason: thread ? 'different_conversation' : 'missing_conversation',
+              hint: '当前画布属于其他对话或无法确认本次会话。请在本对话重新打开画布，不要尝试跨会话操作。' } : {}),
             scope: canvas === 'connected' ? (host.owner()?.thread ? 'conversation' : 'connection') : undefined,
             preview: embedded ? 'app' : options.previews ? 'image' : 'text' }
           return { content: [{ type: 'text', text: JSON.stringify({ ...result as object, workbench }) }] }
         }
-        const media = outputTools.includes(params.name)
-          ? await publishResult(host, result, params.arguments ?? {}, thread, embedded, options.previews).catch(() => undefined)
+        const media = producesMedia
+          ? await publishResult(host, result, params.arguments ?? {}, thread, embedded, options.previews, recipient).catch(() => undefined)
           : undefined
         const view = media?.view
         // Some clients pass only structuredContent on to their model. Keep the
         // reusable asset/task ID alongside the transient renderer handle.
         const video = params.name === 'video_result' || params.name === 'generate_video'
-        const structuredContent = embedded && outputTools.includes(params.name) ? {
+        const structuredContent = embedded && producesMedia ? {
           ...result as object,
           ...(view ? { view } : video ? videoStatus(result) : {}),
           canvas: host.canvasStatus(thread),

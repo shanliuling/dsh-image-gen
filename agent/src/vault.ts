@@ -9,6 +9,26 @@ import { atomicText, home, optionalText } from './files.js'
 const prefix = 'image-gen:v1:'
 let wrapping: Promise<Buffer> | undefined
 
+// The desktop client may kill the MCP process without running finally.
+// Never evict a live owner on a timer: a refresh can wait on network I/O.
+async function recoverAbandonedLock(lock: string) {
+  const owner = await optionalText(lock)
+  if (!owner || !/^[1-9]\d{0,9}-[a-f0-9]{16}$/.test(owner)) return
+  try { process.kill(Number(owner.split('-')[0]), 0); return }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') return }
+  // Serialize competing cleaners of this particular dead owner. A newer
+  // holder has a different nonce and must never be removed.
+  const guard = lock + '.' + owner + '.recover'
+  const handle = await open(guard, 'wx', 0o600).catch(e => {
+    if (e.code !== 'EEXIST') throw e
+    return undefined
+  })
+  if (!handle) return
+  try {
+    if (await optionalText(lock) === owner) await rm(lock, { force: true })
+  } finally { await handle.close(); await rm(guard, { force: true }) }
+}
+
 export async function exclusive<T>(name: string, fn: () => Promise<T>): Promise<T> {
   await mkdir(home, { recursive: true, mode: 0o700 })
   const lock = join(home, name + '.lock')
@@ -18,9 +38,13 @@ export async function exclusive<T>(name: string, fn: () => Promise<T>): Promise<
       return undefined
     })
     if (handle) {
-      try { return await fn() }
+      try {
+        await handle.writeFile(process.pid + '-' + randomBytes(8).toString('hex'))
+        return await fn()
+      }
       finally { await handle.close(); await rm(lock, { force: true }) }
     }
+    if (i % 10 === 0) await recoverAbandonedLock(lock)
     await delay(50)
   }
   throw new Error('另一个本地窗口正在保存。请稍后重试。')

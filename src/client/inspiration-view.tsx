@@ -5,6 +5,7 @@ import { copyStudioText, StudioNoticePortal } from './studio-dialog.js'
 import { StudioViewer } from './studio-viewer.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FC } from 'react'
 import { readBrowse, saveBrowse } from './inspiration-browse.js'
+import { galleryStorageKey, saveFavoriteList } from './gallery-host.js'
 import { AlertTriangle, Check, Clipboard, ExternalLink, Frame, LoaderCircle, Maximize2, Search, Shuffle, Sparkles, Star, Trash2, X } from 'lucide-react'
 import { INSPIRATION_ROUTE } from '../shared.js'
 import { type InspirationCase, type InspirationCatalog } from '../inspiration.js'
@@ -37,7 +38,7 @@ const FAVORITES_STORAGE_KEY = 'dsh-ig-inspiration-favorites'
 function loadInspirationFavorites(): Set<string> {
   if (typeof localStorage === 'undefined') return new Set()
   try {
-    const raw = localStorage.getItem(FAVORITES_STORAGE_KEY)
+    const raw = localStorage.getItem(galleryStorageKey(FAVORITES_STORAGE_KEY))
     if (raw) {
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed)) return new Set(parsed)
@@ -49,7 +50,7 @@ function loadInspirationFavorites(): Set<string> {
 function saveInspirationFavorites(favorites: Set<string>): void {
   if (typeof localStorage === 'undefined') return
   try {
-    localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(Array.from(favorites)))
+    saveFavoriteList(FAVORITES_STORAGE_KEY, favorites)
   } catch { /* best effort */ }
 }
 

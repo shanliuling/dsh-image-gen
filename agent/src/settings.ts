@@ -10,7 +10,8 @@ import { parseJson, controlledDir, saveImage } from './files.js'
 import { sessionActions } from './settings-data.js'
 import { workbench } from './workbench.js'
 import { settingsAction } from './preferences.js'
-import { SAVE_WORKSPACE_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE } from '../../src/shared.js'
+import { SAVE_WORKSPACE_ROUTE, STUDIO_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE } from '../../src/shared.js'
+import { nativeStatus } from './native-tools.js'
 import { pageBinding, requestedWorkspace } from './workspaces.js'
 import { storageAction, storagePreferences, withOutput, type Storage } from './storage.js'
 import { projectScope } from './project.js'
@@ -22,6 +23,8 @@ const pages = new Map([
 ])
 const api = /^\/api\/(state|save|remove|probe|login|logout)$/
 const idleMs = 30 * 60_000
+declare const __VERSION__: string
+declare const __BUILD_ID__: string
 async function body(req: IncomingMessage, max = 96 * 1024) {
   const parts = []
   let size = 0
@@ -37,8 +40,7 @@ async function start(root: string, key: string, browserThread?: string) {
   const primary = await workbench(root)
   const actions = sessionActions()
   const tokens = new Set<string>()
-  const base = '/w/' + randomBytes(16).toString('hex') + '/'
-  const cookie = 'ig=' + randomBytes(32).toString('base64url')
+  const pagesByBase = new Map<string, string>()
   let host = ''
   let timer: NodeJS.Timeout
   const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
@@ -75,12 +77,17 @@ async function start(root: string, key: string, browserThread?: string) {
         return void res.end(JSON.stringify(path.endsWith('/start') ? primary.panels.start() : primary.panels.claim(input)))
       }
       const panel = primary.panels.get(path)
-      if (panel || path.startsWith(base)) {
-        const owner = panel?.base ?? 'browser'
-        if ((!panel && !req.headers.cookie?.split(/;\s*/).includes(cookie)) ||
+      const owner = panel?.base ?? path.match(/^\/w\/[a-f0-9]{32}\//)?.[0]
+      if (owner) {
+        const cookie = pagesByBase.get(owner)
+        if ((!panel && (!cookie || !req.headers.cookie?.split(/;\s*/).includes(cookie))) ||
           (req.headers.origin && !sameOrigin) || (req.method !== 'GET' && req.method !== 'HEAD' && !(panel ? panelOrigin : sameOrigin)) ||
           ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'] as string)) return void res.writeHead(403).end()
-        const routePath = path.slice((panel?.base ?? base).length - 1)
+        if (cookie) {
+          pagesByBase.delete(owner)
+          pagesByBase.set(owner, cookie)
+        }
+        const routePath = path.slice(owner.length - 1)
         const thread = panel ? panel.view.thread : browserThread
         const binding = pageBinding(panel?.view.root ?? root, thread)
         const bindingFor = (mode: Storage['mode']) => requestedWorkspace(root, thread, mode)
@@ -119,7 +126,11 @@ async function start(root: string, key: string, browserThread?: string) {
           const payload = z.record(z.string(), z.unknown()).parse(await body(req, name === 'canvas' ? 16 * 1024 * 1024 : 4 * 1024 * 1024))
           if (name === 'settings') return void res.end(JSON.stringify(await settingsAction(payload)))
           if (name === 'storage') return void res.end(JSON.stringify(await storageAction(bindingFor, payload)))
-          if (name === 'workspace') return void res.end(JSON.stringify(hostApp.workspace))
+          if (name === 'workspace') return void res.end(JSON.stringify({ ...hostApp.workspace, version: __VERSION__, buildId: __BUILD_ID__ }))
+          if (name === 'image-targets') {
+            const { channels } = await nativeStatus(project)
+            return void res.end(JSON.stringify(channels.filter(c => c.kind === 'image' && c.ready && c.channelRevision)))
+          }
           if (['access', 'events', 'handoff'].includes(name) && bindingFor((await storagePreferences()).mode).root !== project) {
             hostApp.access(owner, thread, false)
             if (name !== 'events') throw new Error('当前项目已切换，请在原对话重新打开工作台。')
@@ -127,7 +138,7 @@ async function start(root: string, key: string, browserThread?: string) {
           }
           if (name === 'access') {
             const allowed = typeof payload.allowed === 'boolean'
-              ? await hostApp.setAccess(owner, thread, payload.allowed)
+              ? await hostApp.setAccess(owner, thread, payload.allowed, panel?.view.order)
               : hostApp.access(owner, thread)
             return void res.end(JSON.stringify({ allowed }))
           }
@@ -137,16 +148,18 @@ async function start(root: string, key: string, browserThread?: string) {
             const active = hidden || payload.canvas === false ? false
               : payload.visible === true && payload.canvas === true ? true : undefined
             const foreground = !!panel && payload.foreground === true && active === true
-            const allowed = hostApp.access(owner, thread, active, foreground)
+            const revisions = payload.gallery === true ? await hostApp.galleryRevisions() : undefined
+            // A page can close while the request is awaiting disk I/O.
+            if (panel && !primary.panels.get(path)) return void res.writeHead(403).end()
+            const allowed = hostApp.access(owner, thread, active, foreground, panel?.view.order, payload.interaction === true)
+            const busy = payload.connection === true && !allowed && active === true && !!hostApp.owner()
             const items = allowed && payload.canvas === true ? hostApp.takeDeliveries() : []
-            return void res.end(JSON.stringify({ allowed, items }))
+            return void res.end(JSON.stringify({ allowed, items, ...revisions, busy: busy || undefined }))
           }
           if (name === 'release') {
             hostApp.access(owner, thread, false)
-            if (panel) {
-              hostApp.panels.release(owner)
-              if (hostApp.draft?.owner === owner) hostApp.draft = undefined
-            }
+            if (panel) hostApp.panels.release(owner)
+            hostApp.clearDraft(thread, owner)
             return void res.end('{}')
           }
           if (name === 'handoff') {
@@ -158,7 +171,8 @@ async function start(root: string, key: string, browserThread?: string) {
               const dir = await controlledDir(project, 'image-gen', 'references')
               references.push((await saveImage(project, dir, image.data)).relativePath)
             }
-            hostApp.draft = { prompt, references, thread, owner }
+            if (panel && !primary.panels.get(path)) return void res.writeHead(403).end()
+            hostApp.saveDraft(thread, { prompt, references, owner })
             return void res.end('{}')
           }
           if (name === 'canvas' || name === 'favorites') return void res.end(JSON.stringify(await hostApp.document(name, payload)))
@@ -166,10 +180,11 @@ async function start(root: string, key: string, browserThread?: string) {
         }
         // Only the authorized canvas may supply state or consume AI mutations.
         const active = hostApp.owner()
-        if (active && active.base !== owner && /\/canvas-(state|mutations)$/.test(routePath)) return void res.writeHead(403).end()
+        const canvasRoute = /\/canvas-(state|mutations)$/.test(routePath)
+        if (canvasRoute && active?.base !== owner) return void res.writeHead(403).end()
         const isState = routePath.endsWith('/canvas-state')
         const awaitingState = isState && active?.awaitingState
-        if (isState && req.method === 'GET' && hostApp.mirrorBase !== owner)
+        if (isState && req.method === 'GET' && hostApp.mirrorOwner !== active)
           return void res.end(JSON.stringify({ known: false }))
         const route = hostApp.routes.find(r => r.path === routePath || (r.kind === 'prefix' && routePath.startsWith(r.path + '/')))
         if (!route) return void res.writeHead(404).end()
@@ -177,10 +192,20 @@ async function start(root: string, key: string, browserThread?: string) {
         const video = routePath === VIDEO_STUDIO_ROUTE || routePath.startsWith(VIDEO_STUDIO_ROUTE + '/')
         const kind = routePath === SAVE_WORKSPACE_ROUTE ? 'images' : video && req.method === 'POST' ? 'videos' : undefined
         const pref = await storagePreferences()
-        if (kind && bindingFor(pref.mode).root !== project) throw new Error('当前项目已切换，请在原对话重新打开工作台。')
-        await withOutput(binding, kind, async () => route.handler(req, res), { videoStudio: video, pref, thread })
+        const studio = routePath === STUDIO_ROUTE && req.method === 'POST'
+        if ((kind || studio) && bindingFor(pref.mode).root !== project) throw new Error('当前项目已切换，请在原对话重新打开工作台。')
+        await withOutput(binding, kind, async () => {
+          if (canvasRoute && hostApp.owner() !== active) return void res.writeHead(403).end()
+          const revision = req.headers['x-image-target']
+          if (studio && revision !== undefined) {
+            const { channels } = await nativeStatus(project)
+            if (!channels.some(c => c.ready && c.channelRevision === revision))
+              throw new Error('原渠道已改变或不可用。本次未提交，请重新选择。')
+          }
+          return route.handler(req, res)
+        }, { videoStudio: video, pref, thread })
         if (isState && req.method === 'POST' && res.statusCode === 200) {
-          hostApp.mirrorBase = owner
+          hostApp.mirrorOwner = active
           if (active && active.awaitingState === awaitingState) delete active.awaitingState
         }
         return
@@ -198,6 +223,10 @@ async function start(root: string, key: string, browserThread?: string) {
       timer.refresh()
       if (action === 'session') {
         tokens.delete(token)
+        const base = '/w/' + randomBytes(16).toString('hex') + '/'
+        const cookie = 'ig=' + randomBytes(32).toString('base64url')
+        if (pagesByBase.size >= 32) pagesByBase.delete(pagesByBase.keys().next().value!)
+        pagesByBase.set(base, cookie)
         res.setHeader('Set-Cookie', cookie + '; HttpOnly; SameSite=Strict; Path=' + base)
         return void res.end(JSON.stringify({ base }))
       }
@@ -239,8 +268,10 @@ async function start(root: string, key: string, browserThread?: string) {
     origin: 'http://' + host,
     touch: () => timer.refresh(),
     close() {
-      primary.revoke()
-      primary.draft = undefined
+      const owner = primary.owner()
+      if (owner && pagesByBase.has(owner.base)) primary.revoke()
+      for (const page of pagesByBase.keys()) primary.clearDraft(browserThread, page)
+      pagesByBase.clear()
       clearTimeout(timer)
       server.close()
       server.closeAllConnections()
@@ -270,7 +301,9 @@ export async function localSession(root: string) {
   const key = JSON.stringify([root, thread])
   let session = sessions.get(key)
   if (!session) {
-    session = start(root, key, thread).catch(error => { sessions.delete(key); throw error })
+    // HTTP callbacks must not inherit the configuration snapshot of the tool
+    // call that opened the browser. Each request reads its own current state.
+    session = projectScope.exit(() => start(root, key, thread)).catch(error => { sessions.delete(key); throw error })
     sessions.set(key, session)
   }
   const current = await session

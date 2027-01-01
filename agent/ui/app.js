@@ -126,13 +126,14 @@ async function receive(data) {
   if (!frame?.isConnected) return
   if (data.kind === 'failed') return fail()
   if (data.kind === 'pair' && !pairing && typeof data.challenge === 'string') {
+    const pairingView = view
     pairing = true
     try {
-      await tool('connect_workbench_view', { challenge: data.challenge, view: view.id })
-      if (closed || !frame.isConnected) return
+      await tool('connect_workbench_view', { challenge: data.challenge, view: pairingView.id })
+      if (closed || pairingView !== view || !frame?.isConnected) return
       verified = true
       relay('paired', { challenge: data.challenge })
-    } catch { fail() }
+    } catch { if (pairingView === view) fail() }
   } else if (!verified) return
   else if (data.kind === 'loaded') {
     clearTimeout(timer)
@@ -164,7 +165,21 @@ window.addEventListener('message', event => {
     if (m.error) task.reject(new Error())
     else task.resolve(m.result)
   }
-  if (m.method === 'ui/notifications/tool-result' && !view) renderResult(m.params?.structuredContent)
+  if (m.method === 'ui/notifications/tool-result') {
+    const next = m.params?.structuredContent
+    if (!view) renderResult(next)
+    else if (!card && typeof next?.view?.id === 'string' && next.view.id && next.view.id !== view.id) {
+      // Hosts can reuse the same panel for a later open_workbench call.
+      // A new view must pair again, even if it displays the same tab.
+      relay('close', {})
+      frame?.remove()
+      frame = undefined
+      pairing = verified = false
+      fallback.hidden = true
+      main.hidden = false
+      renderResult(next)
+    }
+  }
   if (m.method === 'ui/notifications/tool-cancelled' && !view) {
     received = true
     clearTimeout(timer)

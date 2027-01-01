@@ -32,14 +32,14 @@
 
 仓库中的[智能体兼容性表](../docs/agent-compatibility.md)分别记录了各客户端如何提供项目目录、能否内嵌画布、哪些操作已经实测，以及新增功能时的跨客户端检查项。
 
-让智能体调用 `status`，查看 `workbench`。同一个安装包会根据连接能力选择界面。
+让智能体调用 `status`，查看 `workbench`。同一个安装包会根据连接能力选择界面。排查升级后仍加载旧版的问题时，核对返回的 `version`、`buildId` 与工作台「设置」页标题旁的版本和构建号。每次重新构建会生成新编号，更新后请重新连接 MCP 并打开新页面。
 
 | 返回值 | 用法 |
 | --- | --- |
 | `mode: browser` | 对话中可直接生图、改图、提交或查询视频、搜索灵感。打开工作台时使用本机浏览器。 |
 | `mode: mcp-apps` | 客户端声明支持工作台，可以尝试在对话内打开。是否显示侧栏、卡片或播放器由客户端决定。 |
 | `canvas: connected` | 画布已连接。`scope: conversation` 只允许当前会话，`connection` 则是整个 MCP 连接。 |
-| `canvas: not_open / disabled / other_session` | 分别表示尚未打开、已手动关闭联动、另一会话正在使用。不要重复开窗或替用户开启权限。 |
+| `canvas: not_open / disabled / other_session` | 分别表示尚未打开、已手动关闭联动、无法确认属于当前会话。`reason` 为 `missing_conversation` 时客户端未传会话标识，为 `different_conversation` 时标识不同。 |
 
 普通 MCP 模式会随生图结果返回图片预览，单张最长边 1024 像素，批量最多返回 4 张缩略图。预览标为供用户查看，客户端仍可能将图片传给模型。缺少可选的图片处理组件或预览超限时仍返回文字结果。关闭「保存到工作区」后，使用返回的 `gallery:` 素材编号在同一项目继续改图。
 
@@ -85,9 +85,13 @@ Windows 可双击 `打开工作台.cmd`，或将创作文件夹拖到它上面�
 
 0.2 的 `configure` 配置仍可供旧脚本和 MCP 使用。旧版密钥及订阅文件成功读取时加密升级。旧版渠道不会自动写进新版工作台，可在新设置页重新配置。旧环境变量 `IMGGEN_<ID>_KEY` 仍优先于旧密钥文件。不要将密钥写入项目、渠道 JSON 或命令行参数。
 
+旧渠道名 `vault` 已保留给本机凭证库。如果旧配置中有这个名称，请新建不同 ID 的渠道并单独配置服务商密钥。旧渠道和工作台渠道同名时，按 `status` 列出的完整 ID 选择，例如 `legacy:google` 或 `native:google`。旧 `config.json` 损坏时可以继续检查工作台设置，修复前必须明确指定工作台渠道。
+
+素材库中的「重新生成」会显示将要使用的渠道并保留旧图。旧记录缺少渠道信息、来自旧版 CLI 或原渠道已变化时，需要先选择同类工作台渠道。自动保存开启时会尝试导出新图，关闭时保留素材库记录。遇到导出失败，先从素材库手动下载，避免重复生成。重启 MCP 后，如历史面板已失效，请在原对话重新打开工作台，或使用页面上的浏览器入口。遇到 `other_session` 时请先检查是否还有其他对话的画布活动，不能通过关闭再开启权限让一段对话接管另一段。
+
 ## 开发验证
 
-在仓库根目录执行，Node 版本使用 22.19+ 的 22.x 或 24+。
+参阅[代码结构和调用流程](../docs/agent-architecture.md)与[通用版交测清单](../docs/agent-test-handoff.md)。在仓库根目录执行以下命令，Node 版本使用 22.19+ 的 22.x 或 24+。
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -95,6 +99,8 @@ npm ci --prefix agent --ignore-scripts
 npm run --prefix agent typecheck
 npm run --prefix agent test:package
 ```
+
+如本机已有 Playwright 和 Chromium，可在构建后设置环境变量 `IMGGEN_TEST_BROWSER=1`，运行 `node --test --test-name-pattern="browser:" agent/tests/runtime.test.mjs`。浏览器不在 Playwright 默认位置时，用 `IMGGEN_CHROMIUM` 指定可执行文件路径。这组用例会挂载工作台，检查同源项目收藏、图库刷新、原渠道重生、导出及渠道失效后的拦截。
 
 测试会在临时目录安装真实 tarball，使用隔离项目和本机模拟服务验证 MCP、CLI、浏览器授权、内嵌面板握手、结果访问范围和文件存储，无需真实账号。通用版入口在 `agent/src/workbench.ts`，浏览器和内嵌面板共用 `agent/browser/main.tsx` 载入原版页面。`agent/src/apps.ts` 负责 MCP Apps 能力判断和资源声明。新增渠道或工作台功能应优先修改共享的 `src/`，仅在通用版补充宿主接口及工具参数映射。
 

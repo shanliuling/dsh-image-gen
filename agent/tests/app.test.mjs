@@ -47,6 +47,26 @@ async function app(card, hostCapabilities = { serverTools: {} }, hostContext = {
     polls, document, restore: elements['#restore'], refresh: elements['#refresh'], fallback: elements['#fallback'] }
 }
 
+test('a reused workbench pairs the new view and ignores a delayed previous handshake', async () => {
+  const { result, panel, sent, relayed, host, reply, frame } = await app(false)
+  result({ view: { id: 'prior', tab: 'canvas' } })
+  panel({ kind: 'pair', challenge: 'early' })
+  const previous = sent.at(-1).id
+  result({ view: { id: 'current', tab: 'canvas' } })
+  panel({ kind: 'pair', challenge: 'latest' })
+  assert.equal(sent.at(-1).params.arguments.view, 'current')
+  host({ id: previous, result: { content: [] } })
+  await tick()
+  assert.equal(relayed.some(message => message.kind === 'paired'), false)
+  reply({ content: [] })
+  await tick()
+  assert.equal(relayed.at(-1).challenge, 'latest')
+  panel({ kind: 'loaded' })
+  assert.equal(frame.hidden, false)
+  result({ view: { id: 'current', tab: 'canvas' } })
+  assert.equal(frame.hidden, false)
+})
+
 test('selection hints do not accumulate in the WorkBuddy composer or affect other hosts', async () => {
   for (const context of [{ workbuddy: { sessionId: 'A' } }, {}]) {
     const { sent, panel, result, reply } = await app(false, { serverTools: {}, updateModelContext: { text: {} } }, context)

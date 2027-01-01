@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { galleryHost } from './gallery-host.js'
 import { VIDEO_RATIOS, VIDEO_STUDIO_ROUTE, type VideoAsset, type VideoHistoryAsset, type VideoStudioInput, type VideoStudioState, type VideoStudioTask } from '../shared.js'
 import { type GalleryVideo, galleryVideos, isVideo, subscribeGallery, syncGalleryVideos } from './gallery-store.js'
 import { galleryRows, getItemRatio, videoGroupId } from './gallery-format.js'
@@ -138,6 +139,10 @@ export function useStudioVideos(zh: boolean, enabled = true) {
   const [defaultSource, setDefaultSource] = useState<string>()
   const [error, setError] = useState('')
   const [revision, refresh] = useState(0)
+
+  useEffect(() => {
+    if (enabled) return galleryHost?.subscribeVideoHistory?.(() => refresh(n => n + 1))
+  }, [enabled])
 
   useEffect(() => {
     if (!enabled) return

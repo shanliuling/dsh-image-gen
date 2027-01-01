@@ -7,6 +7,7 @@ import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attach
 import { clearGalleryThumbs, deleteGalleryThumbs } from './gallery-thumbs.js'
 import type { ImageProvider, StudioWatermark, VideoAsset, VideoHistoryAsset } from '../shared.js'
 import { pushGalleryMirror } from './gallery-sync.js'
+import { galleryHost, galleryStorageKey } from './gallery-host.js'
 
 export {
   GALLERY_THUMB_MAX_AGE_MS,
@@ -123,7 +124,7 @@ function getDB(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB is not supported in this environment.'))
       return
     }
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const request = indexedDB.open(galleryStorageKey(DB_NAME), DB_VERSION)
 
     request.onupgradeneeded = (event) => {
       const db = (event.target as IDBOpenDBRequest).result
@@ -270,13 +271,16 @@ export async function syncGalleryVideos(assets: readonly GalleryVideo[], remove 
           const existing = videos.get(asset.id)
           existing.onsuccess = () => {
             const previous = existing.result as GalleryVideo | undefined
-            videos.put({ ...previous, ...asset, isFavorite: previous?.isFavorite ?? false })
+            videos.put({ ...previous, ...asset, isFavorite: galleryHost?.videoFavorite(asset.id) ?? previous?.isFavorite ?? false })
           }
         }
       }
     }
   })
-  if (remove) mirrorGallery([], assets.map(asset => asset.id))
+  if (remove) {
+    galleryHost?.setVideoFavorites(assets.map(asset => asset.id), false)
+    mirrorGallery([], assets.map(asset => asset.id))
+  }
   notifyListeners()
 }
 
@@ -292,6 +296,7 @@ function notifyListeners(): void {
 
 function mirrorGallery(records: readonly GalleryItem[] = [], deletedIds: readonly string[] = []): void {
   void pushGalleryMirror(records, deletedIds).catch(error => {
+    galleryHost?.syncError(error)
     console.warn('[dsh-image-gen] Failed to mirror gallery metadata:', error)
   })
 }
@@ -486,6 +491,7 @@ export async function toggleFavoriteGalleryItem(id: string, video = false): Prom
     if (!updated) return
     notifyListeners()
     if (!video) mirrorGallery([updated])
+    else galleryHost?.setVideoFavorites([id], !!updated.isFavorite)
     return updated.isFavorite
   } catch (err) {
     console.warn('[dsh-image-gen] Failed to toggle favorite item in IndexedDB:', err)
@@ -580,6 +586,7 @@ export async function bulkDeleteGalleryItems(ids: string[], videoIds: readonly s
   })
   void deleteGalleryThumbs([...ids, ...attachmentIds])
   mirrorGallery([], [...ids, ...videoIds])
+  galleryHost?.setVideoFavorites(videoIds, false)
   notifyListeners()
 }
 
@@ -610,6 +617,7 @@ export async function bulkSetFavoriteGalleryItems(ids: string[], isFavorite: boo
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
   })
   if (updated.length > 0) mirrorGallery(updated)
+  galleryHost?.setVideoFavorites(videoIds, isFavorite)
   notifyListeners()
 }
 

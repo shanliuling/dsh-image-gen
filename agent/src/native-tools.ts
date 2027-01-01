@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { cloudCredentialRef, CLOUD_IMAGE_PROVIDERS, SUBSCRIPTION_PROVIDERS, DEFAULT_SUBSCRIPTION_MODELS,
-  resolveOpenAICompatChannels, resolveOpenAICompatChannel } from '../../src/shared.js'
+  resolveOpenAICompatChannels, resolveOpenAICompatChannel, resolveCompatModelSelection, resolveOfficialModelSelection } from '../../src/shared.js'
 import { resolveProvider, withOpenAICompatChannel, type Config } from '../../src/config.js'
+import { openAICompatTable } from '../../src/studio.js'
 import { videoSources } from '../../src/video-sources.js'
 import { credentials } from './preferences.js'
 import { accountStatus } from './accounts.js'
@@ -10,24 +12,46 @@ import { load } from './channels.js'
 import { home, optionalText } from './files.js'
 import { relativeOutput } from './storage.js'
 import { workbench } from './workbench.js'
+import { projectScope } from './project.js'
 import type { GalleryItem } from '../../src/client/gallery-store.js'
 
 type Choice = { kind: 'image' | 'video'; id: string; provider: string; model: string; ready: boolean;
+  problem?: string | undefined
+  channelRevision?: string | undefined
   channel?: string | undefined; label?: string | undefined; origin?: string | undefined }
+
+// Listing one broken slot must not disable unrelated channels. Only report
+// readiness to the client, never the underlying keyring exception.
+async function keyState(ref: string) {
+  try { return await credentials.resolve(ref) ? 'ready' : 'missing' }
+  catch { return 'unreadable' }
+}
+const unreadable = '无法读取此渠道的密钥，请检查系统凭证库或原来的加密密钥。'
+
 export async function nativeStatus(root: string) {
   const host = await workbench(root)
   const config = await host.refresh()
-  const legacy = await load()
+  const legacy = await load().catch(() => undefined)
   const channels: Choice[] = []
   const defaults: { image?: string; video?: string } = {}
   async function image(provider: typeof CLOUD_IMAGE_PROVIDERS[number], ref: string, channel?: string, label?: string) {
-    if (!await credentials.resolve(ref)) return
+    const state = await keyState(ref)
+    if (state === 'missing') return
     const cfg: Config = { ...config, provider }
-    const active = resolveProvider(channel ? withOpenAICompatChannel(cfg, channel) : cfg)
+    const scoped = channel ? withOpenAICompatChannel(cfg, channel) : cfg
+    const active = resolveProvider(scoped)
     const url = 'endpoint' in active ? active.endpoint : 'baseURL' in active ? active.baseURL : undefined
     const id = channel ? provider + ':' + channel : provider
-    const model = 'model' in active ? active.model : provider
-    channels.push({ id, kind: 'image', provider, channel, label, ready: !!url && !!model, model,
+    const model = provider === 'openai-compat'
+      ? resolveCompatModelSelection(scoped.openaiCompatModel, scoped.openaiCompatModels, scoped.openaiCompatExcludedModels).model
+      : resolveOfficialModelSelection(scoped, provider).model
+    const identity: unknown[] = [id, url, model, ref]
+    if (provider === 'openai-compat' && Object.keys(scoped.openaiCompatSizes ?? {}).length)
+      identity.push(openAICompatTable(scoped))
+    channels.push({ id, kind: 'image', provider, channel, label, model,
+      ready: state === 'ready' && !!url && (!!model || provider === 'openai-compat'),
+      problem: state === 'unreadable' ? unreadable : undefined,
+      channelRevision: createHash('sha256').update(JSON.stringify(identity)).digest('hex'),
       origin: url ? new URL(url).origin : undefined })
   }
   for (const provider of CLOUD_IMAGE_PROVIDERS) {
@@ -37,7 +61,8 @@ export async function nativeStatus(root: string) {
     if (entry.baseURL) await image('openai-compat', entry.keyRef, entry.id, entry.label)
   for (const provider of SUBSCRIPTION_PROVIDERS) {
     if ((await accountStatus(provider)).state === 'logged-in') {
-      channels.push({ id: provider, provider, model: DEFAULT_SUBSCRIPTION_MODELS[provider], kind: 'image', ready: true })
+      channels.push({ id: provider, provider, model: DEFAULT_SUBSCRIPTION_MODELS[provider], kind: 'image', ready: true,
+        channelRevision: createHash('sha256').update(provider).digest('hex') })
     }
   }
   if (config.comfyuiWorkflowJson || config.comfyuiWorkflows?.length) {
@@ -45,18 +70,39 @@ export async function nativeStatus(root: string) {
   }
   const selected = config.provider === 'openai-compat' ? 'openai-compat:' + resolveOpenAICompatChannel(config).id : config.provider ?? 'google'
   if (channels.some(c => c.id === selected) || config.provider) defaults.image = selected
-  else if (!legacy.defaults.image && channels.filter(c => c.ready).length === 1) defaults.image = channels.find(c => c.ready)!.id
+  else if (legacy && !legacy.defaults.image && channels.filter(c => c.ready).length === 1) defaults.image = channels.find(c => c.ready)!.id
   for (const row of videoSources(config)) {
-    const ready = row.ready && (!row.keyRef || !!await credentials.resolve(row.keyRef))
+    const state = row.keyRef && row.ready ? await keyState(row.keyRef) : 'ready'
+    const ready = row.ready && state === 'ready'
     channels.push({ id: 'video:' + row.id, provider: row.provider, label: row.label, channel: row.channel,
-      kind: 'video', model: row.model, ready, origin: new URL(row.baseURL).origin })
+      kind: 'video', model: row.model, ready, origin: new URL(row.baseURL).origin,
+      problem: state === 'unreadable' ? unreadable : row.blocked })
   }
   if (config.videoSource) defaults.video = 'video:' + config.videoSource
   else {
     const video = channels.filter(c => c.kind === 'video' && c.ready)
-    if (!legacy.defaults.video && video.length === 1) defaults.video = video[0]!.id
+    if (legacy && !legacy.defaults.video && video.length === 1) defaults.video = video[0]!.id
   }
-  return { channels, defaults }
+  const conflicts = new Set(legacy?.channels.filter(old => channels.some(c => c.id === old.id)).map(c => c.id))
+  function qualify(source: 'legacy' | 'native', id: string) {
+    return conflicts.has(id) ? source + ':' + id : id
+  }
+  const legacyWarning = legacy ? undefined : 'Cannot read config.json. Repair it or explicitly select a native channel.'
+  const resolved: typeof defaults = {}
+  const ambiguous: typeof defaults = {}
+  if (legacy) for (const kind of ['image', 'video'] as const) {
+    const current = defaults[kind]
+    const old = legacy.defaults[kind]
+    const preferred = current ?? old
+    if (preferred && conflicts.has(preferred)) {
+      ambiguous[kind] = preferred
+      continue
+    }
+    if (current) resolved[kind] = channels.some(c => c.id === current && c.kind === kind)
+      ? qualify('native', current) : 'native:' + current
+    else if (old) resolved[kind] = qualify('legacy', old)
+  }
+  return { channels, defaults: resolved, legacy, conflicts, ambiguous, qualify, legacyWarning }
 }
 
 export async function nativeRequest(name: string, data: Record<string, unknown>, root: string) {
@@ -67,13 +113,18 @@ export async function nativeRequest(name: string, data: Record<string, unknown>,
   }
   const kind = name === 'generate_video' ? 'video' : 'image'
   const status = await nativeStatus(root)
-  const channel = data.channel ?? status.defaults[kind]
+  const target = String(data.channel ?? status.ambiguous[kind] ?? status.defaults[kind] ?? '')
+  if (status.legacyWarning && !target.startsWith('native:')) throw new Error(status.legacyWarning)
+  if (status.conflicts.has(target)) throw new Error('同名渠道，请明确选择 legacy:' + target + ' 或 native:' + target)
+  if (target.startsWith('legacy:')) return
+  const channel = target.replace(/^native:/, '')
   const choice = status.channels.find(item => item.kind === kind && item.id === channel)
   if (!choice) {
-    if (!data.channel && status.defaults[kind]) throw new Error('请打开设置，检查默认渠道的密钥和模型。')
+    if (target.startsWith('native:') || (!data.channel && target && !status.legacy?.channels.some(c => c.id === target && c.kind === kind)))
+      throw new Error('请打开设置，检查默认渠道的密钥和模型。')
     return
   }
-  if (!choice.ready) throw new Error('渠道不可用，请先在设置中检查。')
+  if (!choice.ready) throw new Error(choice.problem ?? '渠道不可用，请先在设置中检查。')
   const host = await workbench(root)
   const args: Record<string, unknown> = { ...data, provider: choice.provider, channel: choice.channel }
   const refs: unknown[] = []
@@ -94,9 +145,16 @@ export async function nativeRequest(name: string, data: Record<string, unknown>,
       if (typeof value === 'string') args[target] = await attach(value)
     }
   } else {
+    if (data.quality && !['openai', 'openai-compat'].includes(choice.provider))
+      throw new Error('该渠道不支持 quality 参数，请移除后再提交。')
+    if (data.aspectRatio && ['seedream', 'openai'].includes(choice.provider))
+      throw new Error('该渠道需要使用 size 指定尺寸。')
     if (data.aspectRatio) args.aspect_ratio = data.aspectRatio
     delete args.aspectRatio
-    if (typeof data.size === 'string' && /^[124]K$/.test(data.size)) { args.image_size = data.size; delete args.size }
+    if (typeof data.size === 'string' && ['google', 'google-sub', 'grok-sub', 'xai'].includes(choice.provider)) {
+      if (/^[124]K$/.test(data.size)) { args.image_size = data.size; delete args.size }
+      else if (choice.provider === 'google') throw new Error('Google size 仅支持 1K、2K、4K。')
+    }
     if (Array.isArray(data.references)) {
       const ids: string[] = []
       for (const path of data.references) ids.push((await attach(path)).attachmentId)
@@ -109,8 +167,13 @@ export async function nativeRequest(name: string, data: Record<string, unknown>,
 
 export async function executeNative(request: NonNullable<Awaited<ReturnType<typeof nativeRequest>>>, root: string, signal: AbortSignal) {
   const host = await workbench(root)
-  const { name, args, refs } = request
-  const out = await host.execute(name, args, signal, refs) as Record<string, unknown>
+  const { name, refs } = request
+  const args: Record<string, unknown> = request.args
+  const sources = Array.isArray(args.source_attachment_ids) ? args.source_attachment_ids as string[] : []
+  const execute = () => host.execute(name, args, signal, refs)
+  const out = await (args.source === 'canvas_selection'
+    ? projectScope.run({ root, ...projectScope.getStore(), selectionSources: sources }, execute)
+    : execute()) as Record<string, unknown>
   if (name === 'generate_video') return { ...out, taskId: out.task_id,
     message: out.error ? 'Report the error. Do not resubmit.' : 'Check video_result with this taskId. Do not resubmit.' }
   if (name === 'video_result') {
@@ -126,15 +189,34 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
     return { ...out, ...video, taskId: video.task_id, message,
       ...(typeof path === 'string' ? { path, ...relativeOutput(root, path) } : {}) }
   }
+  // Resolve pixels against the very same channel table used by Studio.
+  // An aspect ratio alone cannot distinguish e.g. 1K and 2K square images.
+  const config = projectScope.getStore()?.config
+  const sizes = request.choice?.provider === 'openai-compat' && config
+    ? openAICompatTable(withOpenAICompatChannel(config, request.choice.channel)) : []
   async function publish(item: Record<string, unknown>) {
     if (!item.attachment) return item
     const attachment = item.attachment as GalleryItem['attachment']
     const path = item.savedTo as string | undefined
     const saved = path ? { path, ...relativeOutput(root, path) } : undefined
-    const galleryId = await host.registerImage({ attachment, savedTo: path,
+    const lineage = sources.length ? { sourceAttachmentIds: sources } : {}
+    const [pixels, quality] = String(item.output ?? '').split(',').map(part => part.trim())
+    const group = sizes.find(group => group.tiers.some(row => row.size === pixels))
+    const resolution = group?.tiers.find(row => row.size === pixels)?.tier
+    const galleryId = await host.registerImage({ attachment, savedTo: path, ...lineage,
+      channel: request.choice?.channel ?? item.channel as string | undefined,
+      channelRevision: request.choice?.channelRevision,
+      output: item.output as string | undefined, seed: item.seed as number | undefined,
+      original: item.original as GalleryItem['original'],
+      ...(group && resolution ? { aspectRatio: group.ratio, resolution, imageSize: 'standard',
+        generationQuality: quality?.startsWith('quality=') ? quality.slice(8) : undefined } : {}),
+      ...(args.aspect_ratio && args.image_size ? { aspectRatio: String(args.aspect_ratio), imageSize: String(args.image_size) } : {}),
       prompt: String(item.prompt ?? ('prompt' in args ? args.prompt : '') ?? ''),
-      model: String(item.model), provider: item.provider as GalleryItem['provider'] })
-    return { ...item, galleryId, ...saved, assetId: saved?.relativePath ?? 'gallery:' + galleryId }
+      model: String(item.model), provider: item.provider as GalleryItem['provider'] }).catch(() => undefined)
+    if (!galleryId) return { ...item, ...lineage, ...saved, assetId: saved?.relativePath,
+      warning: '图片已生成，素材库登记失败。请保留当前图片或导出文件，勿重复生成。' }
+    // Two distinct versions may share one content-addressed export file.
+    return { ...item, ...lineage, galleryId, ...saved, assetId: 'gallery:' + galleryId }
   }
   if (name === 'generate_images') return { ...out, images: await Promise.all((out.images as Record<string, unknown>[]).map(publish)) }
   return publish(out)

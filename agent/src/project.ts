@@ -13,9 +13,11 @@ export const projectScope = new AsyncLocalStorage<{
   root: string
   thread?: string | undefined
   config?: Config
+  configRevision?: string
   output?: string
   storage?: { mode: 'custom' | 'follow'; source: string; fallback: boolean; images: string | null; videos: string | null }
   videoStudio?: boolean
+  selectionSources?: string[]
 }>()
 
 // Universal build only. Do not change process.env.DSH_HOME when projects switch.

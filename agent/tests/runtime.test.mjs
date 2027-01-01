@@ -89,8 +89,10 @@ async function browserClient(t, root, env) {
     }
     syncBuiltinESMExports()`)
   const mcp = await connect(t, root, env, ['--import', pathToFileURL(mock).href])
-  return { ...mcp, async browser() {
-    assert.equal((await mcp.call('open_workbench')).opened, true)
+  return { ...mcp, async browser(sessionId) {
+    const open = await mcp.client.callTool({ name: 'open_workbench', arguments: {},
+      ...(sessionId && { _meta: { 'com.qoder/turnContext': { sessionId } } }) })
+    assert.ok(!open.isError, open.content[0].text)
     const { base, headers } = await read(launch)
     const post = async (path, data = {}, status = 200, extra = {}) => {
       const res = await fetch(base + 'api/local/' + path, { method: 'POST', headers: { ...headers, ...extra }, body: json(data) })
@@ -101,6 +103,299 @@ async function browserClient(t, root, env) {
     return { post, base, headers }
   } }
 }
+
+async function panelEnv(t, setup) {
+  const s = await sandbox(t)
+  const nodeArgs = await setup?.(s) ?? []
+  const { client, call } = await connect(t, s.root, s.env, nodeArgs, appCapabilities)
+  const resource = (await client.readResource({ uri: 'ui://dsh-image-gen/workbench.html' })).contents[0]
+  const [origin] = resource._meta.ui.csp.frameDomains
+  const tool = (name, args = {}, sessionId = 'A') => client.callTool({
+    name, arguments: args, _meta: { 'com.qoder/turnContext': { sessionId } },
+  })
+  const post = async (path, value = {}, status = 200) => {
+    const r = await fetch(origin + path, {
+      method: 'POST', headers: { origin, 'Content-Type': 'application/json' }, body: json(value),
+    })
+    assert.equal(r.status, status, path.split('/').at(-1))
+    return r.json()
+  }
+  async function attach(res, thread = 'A') {
+    assert.ok(!res.isError, res.content[0].text)
+    const pair = await post('/api/panel/start')
+    const linked = await tool('connect_workbench_view', { view: res.structuredContent.view.id, challenge: pair.challenge }, thread)
+    assert.ok(!linked.isError)
+    return (await post('/api/panel/claim', pair)).base
+  }
+  const work = await attach(await tool('open_workbench'))
+  const local = (op, payload) => post(work + 'api/local/' + op, payload)
+  const cfg = async (settings, refs = []) => {
+    let { revision } = await local('settings', { action: 'read' })
+    for (const [key, value] of Object.entries(settings)) {
+      const result = await local('settings', { action: 'write', revision, key, value })
+      assert.ok(result.revision, key)
+      revision = result.revision
+    }
+    for (const ref of refs) assert.ok((await local('settings', { action: 'set', ref, revision, value: secret })).ok)
+  }
+  return { ...s, client, call, tool, attach, post, local, cfg, origin, work }
+}
+const canvas = { visible: true, canvas: true }
+
+if (process.env.IMGGEN_TEST_BROWSER === '1') {
+  const { registerBrowserTests } = await import('./workbench.browser.mjs')
+  registerBrowserTests({ panelEnv, relay })
+}
+
+test('reserved channel IDs, broken legacy config and explicit workspace validation', async t => {
+  const { home, root, command, configure, invoke } = await sandbox(t)
+  const file = join(home, '.dsh-image-gen-agent', 'config.json')
+  const channel = { id: 'vault', kind: 'image', provider: 'openai-compat', model: 'stub', baseURL: 'https://example.org' }
+  await assert.rejects(configure(channel, '--apply'), /reserved/)
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, json({ defaults: { image: 'vault' }, channels: [channel] }))
+  const blocked = (await invoke('status')).channels.find(c => c.id === 'vault')
+  assert.equal(blocked.ready, false)
+  assert.equal(blocked.keyEnv, undefined)
+  await assert.rejects(invoke('generate_image', { prompt: 'blocked' }), /reserved/)
+  await writeFile(file, '{')
+  assert.ok((await invoke('status')).legacyWarning)
+  await assert.rejects(invoke('generate_image', { prompt: 'blocked' }), /config.json/)
+  for (const host of ['generic', 'qoder', 'workbuddy-desktop'])
+    await assert.rejects(command('setup', '--host', host, '--workspace', home))
+  await assert.rejects(command('status', '--workspace', file))
+  assert.equal((await command('status', '--workspace', '.')).workspace, root)
+})
+
+test('ambiguous names require explicit channel selection', async t => {
+  const { cfg, call, configure } = await panelEnv(t)
+  const old = await relay(t), cur = await relay(t)
+  await configure({ id: 'google', kind: 'image', provider: 'openai-compat', model: 'legacy', baseURL: old.baseURL }, '--apply')
+  await cfg({ provider: 'google', googleNative: true, googleEndpoint: cur.baseURL, googleModel: 'gemini-2.5-flash-image' }, ['GEMINI_API_KEY'])
+  const status = await call('status')
+  assert.equal(status.defaults.image, undefined)
+  assert.equal(status.ambiguousDefaults.image, 'google')
+  const ids = status.channels.map(c => c.id)
+  assert.ok(ids.includes('legacy:google') && ids.includes('native:google'))
+  await assert.rejects(call('generate_image', { prompt: 'local' }), /legacy:google/)
+  await assert.rejects(call('generate_image', { prompt: 'local', channel: 'google' }), /legacy:google/)
+  await call('generate_image', { prompt: 'local', channel: 'legacy:google' })
+  await call('generate_image', { prompt: 'local', channel: 'native:google' })
+  assert.deepEqual([old.requests.length, cur.requests.length], [1, 1])
+})
+
+test('one damaged credential does not prevent a relay from using its server default model', async t => {
+  const { cfg, call, home } = await panelEnv(t)
+  const { baseURL, requests } = await relay(t)
+  await cfg({ provider: 'openai-compat', openaiCompatBaseURL: baseURL, openaiCompatModel: '' }, ['DSH_IMAGE_GEN_OPENAI_COMPAT_KEY'])
+  const bad = join(home, '.dsh-image-gen-agent', 'vault', 'GEMINI_API_KEY.enc')
+  await writeFile(bad, 'invalid-fixture')
+  const status = await call('status')
+  const google = status.channels.find(c => c.id === 'google')
+  assert.equal(google.ready, false)
+  assert.ok(google.problem)
+  assert.ok(!json(status).includes('invalid-fixture'))
+  await assert.rejects(call('generate_image', { channel: 'google', prompt: 'blocked' }), /密钥/)
+  const a = await call('generate_image', { prompt: 'first' })
+  const b = await call('generate_image', { prompt: 'second' })
+  assert.equal(requests.length, 2)
+  assert.equal(JSON.parse(requests[0].body).model, undefined)
+  assert.equal(a.assetId, 'gallery:' + a.galleryId)
+  assert.notEqual(a.assetId, b.assetId)
+  assert.equal(await readFile(bad, 'utf8'), 'invalid-fixture')
+})
+
+test('a delayed result is saved but never forwarded to a replacement editor in the same conversation', { timeout: 20000 }, async t => {
+  const { local, attach, tool, configure, post } = await panelEnv(t)
+  const buildId = JSON.parse((await tool('status')).content[0].text).buildId
+  assert.match(buildId, /^[a-f0-9]{12}$/)
+  assert.equal((await local('workspace')).buildId, buildId)
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  const { baseURL } = await relay(t, png, () => { started.resolve(); return release.promise })
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model: 'img', baseURL }, '--apply')
+  assert.ok((await local('events', canvas)).allowed)
+  const pending = tool('generate_image', { prompt: 'keep in gallery' })
+  let replacement
+  const poll = () => post(replacement + 'api/local/events', { ...canvas, foreground: true })
+  try {
+    await Promise.race([started.promise, pending.then(() => assert.fail('request did not reach the provider'))])
+    replacement = await attach(await tool('open_workbench'))
+    assert.ok((await poll()).allowed)
+    assert.ok((await local('events', { ...canvas, connection: true })).busy)
+  } finally { release.resolve() }
+  const result = await pending
+  assert.ok(!result.isError, result.content[0].text)
+  assert.ok(result.structuredContent.view.id)
+  assert.ok(result.structuredContent.assetId)
+  assert.deepEqual((await poll()).items, [])
+  await tool('add_image_to_canvas', { assetId: result.structuredContent.assetId })
+  assert.equal((await poll()).items.length, 1)
+})
+
+test('re-enabling a canvas requires a current selection before an edit can be sent', async t => {
+  const { local, tool, work, origin, post, cfg } = await panelEnv(t)
+  const { baseURL, requests } = await relay(t)
+  await cfg({ provider: 'openai-compat', openaiCompatModel: 'mock', openaiCompatBaseURL: baseURL }, ['DSH_IMAGE_GEN_OPENAI_COMPAT_KEY'])
+  const { workspaceId } = await local('workspace')
+  const state = work + 'plugins/dsh-image-gen/canvas-state'
+  const snapshot = { workspaceId, clientInstance: 'reauth', connected: true, updatedAt: Date.now(), nodeCount: 1 }
+  assert.ok((await local('events', canvas)).allowed)
+  await post(state, { ...snapshot, selection: { count: 1, kinds: ['image'] }, selectionStatus: 'ready',
+    selectionImage: 'data:image/png;base64,' + png })
+  await local('access', { allowed: false })
+  await local('access', { allowed: true })
+  assert.equal((await (await fetch(origin + state + '?clientInstance=reauth')).json()).known, false)
+  assert.ok((await tool('canvas_state')).isError)
+  assert.ok((await tool('edit_image', { source: 'canvas_selection', prompt: 'avoid stale selection' })).isError)
+  assert.equal(requests.length, 0)
+  await post(state, { ...snapshot, updatedAt: Date.now(), selection: { count: 0, kinds: [] } })
+  assert.equal(JSON.parse((await tool('canvas_state')).content[0].text).selectionCount, 0)
+})
+
+test('a completed video stays in history when its original canvas has been replaced', { timeout: 20000 }, async t => {
+  const { local, tool, cfg, attach, post } = await panelEnv(t)
+  const { baseURL } = await relay(t)
+  const keyRef = 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY'
+  await cfg({ videoChannels: { 'openai-compat:default': { label: 'clip', model: 'vid', baseURL, keyRef } } }, [keyRef])
+  const before = await local('events', { ...canvas, gallery: true })
+  const submitted = await tool('generate_video', { prompt: 'clouds' })
+  assert.ok(!submitted.isError, submitted.content[0].text)
+  const next = await attach(await tool('open_workbench'))
+  const events = () => post(next + 'api/local/events', { ...canvas, foreground: true, gallery: true })
+  assert.ok((await events()).allowed)
+  for (let i = 0; i < 40; i++) {
+    const clip = await tool('video_result', { taskId: submitted.structuredContent.taskId })
+    if (clip.structuredContent?.view) {
+      const now = await events()
+      assert.notEqual(now.videoRevision, before.videoRevision)
+      assert.deepEqual(now.items, [])
+      return
+    }
+    await new Promise(resolve => setTimeout(resolve, 130))
+  }
+  assert.fail('Expected a playable clip')
+})
+
+test('a stopped MCP process cannot permanently block saving a project', async t => {
+  const { home, local } = await panelEnv(t)
+  const { workspaceId } = await local('workspace')
+  const lock = join(home, '.dsh-image-gen-agent', workspaceId + '-favorites.lock')
+  const { stdout } = await run(process.execPath, ['-p', 'process.pid'])
+  await writeFile(lock, stdout.trim() + '-0123456789abcdef')
+  assert.deepEqual(await local('favorites'), { revision: 0, value: null })
+  assert.equal((await local('favorites', { revision: 0, value: { videos: [] } })).revision, 1)
+  assert.equal(existsSync(lock), false)
+})
+
+test('64 previews cannot evict the active workbench or its authorization', async t => {
+  const { local, origin, attach, tool, configure } = await panelEnv(t)
+  const { baseURL } = await relay(t)
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model: 'img', baseURL }, '--apply')
+  assert.ok((await local('events', canvas)).allowed)
+  const first = await tool('generate_image', { prompt: 'preview' })
+  for (let i = 0; i < 64; i++) {
+    const path = await attach(first)
+    assert.equal((await fetch(origin + path + 'result')).status, 200)
+    assert.ok((await local('events', canvas)).allowed)
+  }
+  assert.ok((await local('canvas', { revision: 0, value: { nodes: [] } })).revision)
+  await tool('generate_image', { prompt: 'after previews' })
+  assert.equal((await local('events', canvas)).items[0].prompt, 'after previews')
+  assert.equal((await local('access', { allowed: false })).allowed, false)
+})
+
+test('gallery keeps targets, long prompts, edit lineage and provider-specific sizes', async t => {
+  const { local, origin, post, work, tool, cfg } = await panelEnv(t)
+  const a = await relay(t), b = await relay(t)
+  await cfg({
+    provider: 'openai-compat', openaiCompatBaseURL: a.baseURL, openaiCompatModel: 'mock',
+    openaiCompatChannels: [{ id: 'b', label: 'B', keyRef: 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY_B', baseURL: b.baseURL, model: 'mock' }],
+    seedreamBaseURL: a.baseURL, saveToWorkspace: false,
+  }, ['DSH_IMAGE_GEN_OPENAI_COMPAT_KEY', 'DSH_IMAGE_GEN_OPENAI_COMPAT_KEY_B', 'ARK_API_KEY'])
+  const gallery = work + 'plugins/dsh-image-gen/gallery'
+  const readGallery = async () => (await (await fetch(origin + gallery)).json()).records
+  const events = () => local('events', { ...canvas, gallery: true })
+  const initial = await events()
+  const prompt = 'a'.repeat(8001)
+  const first = await tool('generate_image', { channel: 'openai-compat:b', prompt, size: '1536x1024' })
+  assert.ok(!first.isError, first.content[0].text.slice(0, 160))
+  assert.notEqual((await events()).galleryRevision, initial.galleryRevision)
+  const [record] = await readGallery()
+  assert.equal(record.channel, 'b')
+  assert.equal(record.prompt, prompt)
+  assert.match(record.output, /1536x1024/)
+  assert.equal(record.savedTo, undefined)
+  assert.equal(record.channelRevision, (await local('image-targets')).find(c => c.channel === 'b').channelRevision)
+  assert.ok((await post(gallery, { records: [{ ...record, isFavorite: true }] })).ok)
+  assert.deepEqual((await readGallery())[0], { ...record, isFavorite: true })
+  assert.equal(a.requests.length, 0)
+  assert.equal(b.requests.length, 1)
+  const edit = await tool('edit_image', { channel: 'seedream', size: '4K', prompt: 'edit', references: ['gallery:' + record.id] })
+  assert.ok(!edit.isError, edit.content[0].text)
+  const ids = [record.attachment.attachmentId]
+  assert.deepEqual((await events()).items[0].sourceAttachmentIds, ids)
+  assert.deepEqual((await readGallery()).find(item => item.id === edit.structuredContent.galleryId).sourceAttachmentIds, ids)
+  await tool('generate_image', { channel: 'seedream', size: '4K', prompt: 'still' })
+  await tool('generate_images', { channel: 'seedream', size: '4K', prompts: ['one', 'two'] })
+  assert.deepEqual(a.requests.map(request => JSON.parse(request.body).size), ['4K', '4K', '4K', '4K'])
+})
+
+test('browser deliveries are private to the owning page and conversation', async t => {
+  const { root, env, configure } = await sandbox(t)
+  const { baseURL } = await relay(t)
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model: 'img', baseURL }, '--apply')
+  const { client, browser } = await browserClient(t, root, env)
+  const a = await browser('A'), b = await browser('B'), c = await browser('A')
+  assert.notEqual(a.base, c.base)
+  assert.ok((await a.post('events', canvas)).allowed)
+  const res = await client.callTool({ name: 'generate_image', arguments: { prompt: 'A' }, _meta: { 'com.qoder/turnContext': { sessionId: 'A' } } })
+  assert.ok(!res.isError, res.content[0].text)
+  for (const other of [b, c]) {
+    assert.deepEqual(await other.post('events', canvas), { allowed: false, items: [] })
+    await other.post('release')
+  }
+  assert.equal((await a.post('events', canvas)).items.length, 1)
+  const peer = await (await browserClient(t, root, env)).browser()
+  assert.ok((await peer.post('events', canvas)).allowed)
+  await a.post('access', { allowed: false })
+  assert.equal((await peer.post('events', canvas)).allowed, false)
+})
+
+test('logout during a subscription refresh invalidates the pending commit', async t => {
+  const { home, call, tool, work, post } = await panelEnv(t, async ({ home }) => {
+    const mock = join(home, 'sub-fixture.mjs')
+    const dir = join(home, '.dsh-image-gen-agent', 'subscriptions')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'CODEX_OAUTH_1.json'), json({
+      accessToken: 'expired-test', refreshToken: 'test-only', expiresAt: 1, accountId: 'test-only',
+    }))
+    await writeFile(mock, `
+      import { writeFileSync, existsSync } from 'node:fs'
+      globalThis.fetch = async url => {
+        if (String(url).endsWith('/oauth/token')) {
+          writeFileSync(${json(join(home, 'mock-start'))}, 'fixture')
+          for (let i = 0; i < 300 && !existsSync(${json(join(home, 'mock-finish'))}); i++)
+            await new Promise(r => setTimeout(r, 30))
+          return Response.json({ access_token: 'fixture-next', refresh_token: 'fixture-next', expires_in: 3600 })
+        }
+        throw Error('unexpected generation after logout')
+      }
+    `)
+    return ['--import', pathToFileURL(mock).href]
+  })
+  const profile = join(home, '.dsh-image-gen-agent', 'subscriptions', 'CODEX_OAUTH_1.json')
+  const ready = async () => (await call('status')).channels.some(ch => ch.id === 'chatgpt-sub' && ch.ready)
+  assert.ok(await ready())
+  const running = tool('generate_image', { prompt: 'QA mock request', channel: 'chatgpt-sub' })
+  const marker = join(home, 'mock-start')
+  for (let k = 0; k < 120 && !existsSync(marker); k++) await new Promise(r => setTimeout(r, 30))
+  assert.ok(existsSync(marker))
+  const response = await post(work + 'plugins/dsh-image-gen/subscription-login', { provider: 'chatgpt-sub', action: 'logout' })
+  assert.ok(response.ok && !existsSync(profile) && !await ready())
+  await writeFile(join(home, 'mock-finish'), 'ok')
+  const end = await running
+  assert.ok(end.isError && !existsSync(profile) && !await ready())
+})
 
 test('workbench protects project data, remembers canvas access and submits images and video directly', { timeout: 30000 }, async t => {
   const { home, root, env } = await sandbox(t)
@@ -671,6 +966,8 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   await post(other.base + 'api/local/access', { allowed: true }, 400)
   await local('handoff', { prompt: 'Only in A', images: [] })
   assert.ok((await tool('workbench_draft', {}, 'thread-B')).isError)
+  await post(other.base + 'api/local/handoff', { prompt: 'Only in B', images: [] })
+  assert.equal(JSON.parse((await tool('workbench_draft', {}, 'thread-B')).content[0].text).prompt, 'Only in B')
   const draft = await tool('workbench_draft')
   assert.deepEqual(JSON.parse(draft.content[0].text), { prompt: 'Only in A', references: [] })
   let { revision } = await local('settings', { action: 'read' })
@@ -779,6 +1076,8 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   assert.equal(switched.allowed, true)
   assert.deepEqual(switched.items, [])
   assert.equal((await local('events', activeCanvas)).allowed, false)
+  // A delayed visibility event from an older retained page cannot reclaim it.
+  assert.equal((await local('events', foreground)).allowed, false)
   assert.equal((await status()).canvas, 'other_session')
   assert.equal((await status('thread-B')).canvas, 'connected')
   assert.ok((await tool('canvas_state')).isError)
@@ -826,6 +1125,8 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   assert.deepEqual(scopedProjects.map(r => r.workspace), [alpha, beta])
   assert.equal((await scoped('thread-A', undefined)).workspace, alpha)
   assert.equal((await post(locationPage + 'events', activeCanvas)).reopen, true)
+  const lateBinding = await attach(await client.callTool({ name: 'workbench_panel', arguments: {} }), 'thread-B')
+  assert.equal((await post(lateBinding.base + 'api/local/workspace')).path, beta)
   const pageA = await attach(await tool('open_workbench'))
   const pageB = await attach(await tool('open_workbench', {}, 'thread-B'), 'thread-B')
   const apiA = pageA.base + 'api/local/', apiB = pageB.base + 'api/local/'
@@ -972,13 +1273,14 @@ function mp4() {
     box('mdat', Buffer.from('frames'))])
 }
 
-async function relay(t, imageFixture = png) {
+async function relay(t, imageFixture = png, beforeReply) {
   const requests = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
     const body = Buffer.concat(chunks)
     requests.push({ url: req.url, method: req.method, body, headers: req.headers })
+    if (beforeReply) await beforeReply()
     const reply = value => res.writeHead(200, { 'content-type': 'application/json' }).end(json(value))
     if (req.url === '/v1/videos' || req.url === '/v1/contents/generations/tasks') return reply({ id: 'task-1', status: 'queued' })
     if (req.url === '/v1/videos/task-1') return reply({ status: 'completed' })
