@@ -53,6 +53,12 @@ async function start(root: string, key: string, browserThread?: string) {
       const path = url.pathname
       const page = pages.get(path)
       const sameOrigin = req.headers.origin === 'http://' + host
+      // Some embedded clients omit Origin on a same-origin fetch. Only the
+      // panel protocol can use Fetch Metadata in its place. Never accept an
+      // explicit foreign/null Origin or conflicting site information.
+      const site = req.headers['sec-fetch-site']
+      const panelOrigin = req.headers.origin === undefined
+        ? site === 'same-origin' : sameOrigin && (site === undefined || site === 'same-origin')
       if (path === '/panel' && req.method === 'GET') {
         // Public, inert bootstrap. A new view must complete the app-only challenge before it can fetch anything.
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -64,7 +70,7 @@ async function start(root: string, key: string, browserThread?: string) {
         return void res.end(await readFile(new URL('./ui/panel.js', import.meta.url)))
       }
       if (path === '/api/panel/start' || path === '/api/panel/claim') {
-        if (!sameOrigin || req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return void res.writeHead(403).end()
+        if (!panelOrigin || req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return void res.writeHead(403).end()
         const input = await body(req, 512)
         return void res.end(JSON.stringify(path.endsWith('/start') ? primary.panels.start() : primary.panels.claim(input)))
       }
@@ -72,7 +78,7 @@ async function start(root: string, key: string, browserThread?: string) {
       if (panel || path.startsWith(base)) {
         const owner = panel?.base ?? 'browser'
         if ((!panel && !req.headers.cookie?.split(/;\s*/).includes(cookie)) ||
-          (req.headers.origin && !sameOrigin) || (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin) ||
+          (req.headers.origin && !sameOrigin) || (req.method !== 'GET' && req.method !== 'HEAD' && !(panel ? panelOrigin : sameOrigin)) ||
           ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'] as string)) return void res.writeHead(403).end()
         const routePath = path.slice((panel?.base ?? base).length - 1)
         const thread = panel ? panel.view.thread : browserThread
@@ -162,6 +168,7 @@ async function start(root: string, key: string, browserThread?: string) {
         const active = hostApp.owner()
         if (active && active.base !== owner && /\/canvas-(state|mutations)$/.test(routePath)) return void res.writeHead(403).end()
         const isState = routePath.endsWith('/canvas-state')
+        const awaitingState = isState && active?.awaitingState
         if (isState && req.method === 'GET' && hostApp.mirrorBase !== owner)
           return void res.end(JSON.stringify({ known: false }))
         const route = hostApp.routes.find(r => r.path === routePath || (r.kind === 'prefix' && routePath.startsWith(r.path + '/')))
@@ -172,7 +179,10 @@ async function start(root: string, key: string, browserThread?: string) {
         const pref = await storagePreferences()
         if (kind && bindingFor(pref.mode).root !== project) throw new Error('当前项目已切换，请在原对话重新打开工作台。')
         await withOutput(binding, kind, async () => route.handler(req, res), { videoStudio: video, pref, thread })
-        if (isState && req.method === 'POST' && res.statusCode === 200) hostApp.mirrorBase = owner
+        if (isState && req.method === 'POST' && res.statusCode === 200) {
+          hostApp.mirrorBase = owner
+          if (active && active.awaitingState === awaitingState) delete active.awaitingState
+        }
         return
       }
       if (page && req.method === 'GET') {

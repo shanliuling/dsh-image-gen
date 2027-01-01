@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { apply } from '../../src/index.js'
 import { readGalleryRecords, storeGalleryRecords } from '../../src/gallery-store.js'
@@ -118,7 +119,7 @@ async function mount(root: string) {
   // Only the user's explicit checkbox choice persists. The live editor never does.
   const accessPath = join(project, 'canvas-access.json')
   let enabled = ((await optionalText(accessPath))?.trim() ?? 'true') === 'true'
-  let editor: { base: string; thread?: string | undefined; lastSeen: number } | undefined
+  let editor: { base: string; thread?: string | undefined; lastSeen: number; awaitingState?: symbol } | undefined
   const deliveries: ({ video: VideoAsset } | { galleryId: string; attachment: unknown; prompt: string; model: string; provider?: string })[] = []
   const landedVideos = new Set<string>()
   function current() {
@@ -136,6 +137,18 @@ async function mount(root: string) {
       return row.id
     },
     mirrorBase: undefined as string | undefined,
+    // A tool result can arrive before the editor polls for its media and
+    // publishes the updated graph. Wait only on reads, never resubmit a job.
+    async waitForMedia(signal: AbortSignal) {
+      const owner = current()
+      if (!owner) throw new Error('画布未连接。')
+      const deadline = Date.now() + 4000
+      while (deliveries.length || owner.awaitingState) {
+        if (Date.now() >= deadline) throw new Error('画布仍在同步，请稍后再查询，不要重新生成。')
+        await delay(50, undefined, { signal })
+        if (current() !== owner) throw new Error('画布连接已改变，请重新检查。')
+      }
+    },
     checkMirror() {
       if (this.mirrorBase && this.mirrorBase !== current()?.base)
         throw new Error('当前画布正在同步，请稍后再读取选区。')
@@ -169,6 +182,7 @@ async function mount(root: string) {
       // Switching conversations drops unclaimed deliveries. The original task
       // can still be queried to recover a clip that never reached the canvas.
       const items = deliveries.splice(0)
+      if (editor && items.length) editor.awaitingState = Symbol()
       for (const item of items) if ('video' in item) {
         if (landedVideos.size >= 256) landedVideos.delete(landedVideos.values().next().value!)
         landedVideos.add(item.video.id)

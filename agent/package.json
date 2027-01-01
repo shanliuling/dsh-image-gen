@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-gen-agent",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Local image, video and inspiration tools for MCP clients and the command line",
   "license": "Apache-2.0",
   "type": "module",

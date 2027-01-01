@@ -11,7 +11,7 @@ const origin = 'http://127.0.0.1:32123'
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 // Simulate the host and the private frame separately. No network or paid calls.
-async function app(card, hostCapabilities = { serverTools: {} }) {
+async function app(card, hostCapabilities = { serverTools: {} }, hostContext = {}) {
   const sent = [], relayed = [], handlers = {}
   const elements = { main: {}, '#state': {}, '#title': {}, '#fallback': { hidden: true }, '#refresh': { hidden: true }, '#restore': { hidden: true } }
   const polls = new Map()
@@ -41,11 +41,26 @@ async function app(card, hostCapabilities = { serverTools: {} }) {
     },
   })
   assert.equal(sent[0].method, 'ui/initialize')
-  reply({ hostCapabilities })
+  reply({ hostCapabilities, hostContext })
   await tick()
   return { sent, relayed, frame, host, panel, result, reply, state: elements['#state'],
     polls, document, restore: elements['#restore'], refresh: elements['#refresh'], fallback: elements['#fallback'] }
 }
+
+test('selection hints do not accumulate in the WorkBuddy composer or affect other hosts', async () => {
+  for (const context of [{ workbuddy: { sessionId: 'A' } }, {}]) {
+    const { sent, panel, result, reply } = await app(false, { serverTools: {}, updateModelContext: { text: {} } }, context)
+    result({ view: { id: 'work', tab: 'canvas' } })
+    panel({ kind: 'pair', challenge: 'local' })
+    reply({ content: [] })
+    await tick()
+    panel({ kind: 'loaded' })
+    for (const ids of [['img-1'], ['img-2'], ['vid-3'], []]) panel({ kind: 'selection', ids })
+    const updates = sent.filter(m => m.method === 'ui/update-model-context')
+    assert.equal(updates.length, context.workbuddy ? 0 : 4)
+    if (updates.length) assert.equal(updates.at(-1).params.content.length, 0)
+  }
+})
 
 test('video card only checks the existing task and waits for the verified frame', async () => {
   const { sent, relayed, frame, panel, host, result, reply, refresh } = await app(true)

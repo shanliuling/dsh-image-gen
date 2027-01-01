@@ -11,7 +11,7 @@ let savedImage, pollTimer
 let videoTask, received = false
 const pending = new Map()
 let seq = 0, ready = false, closed = false, frame, view, timer, pinnedOrigin, capabilities
-let pairing = false, verified = false
+let pairing = false, verified = false, selectionHints = false
 const send = envelope => parent.postMessage({ jsonrpc: '2.0', ...envelope }, pinnedOrigin && pinnedOrigin !== 'null' ? pinnedOrigin : '*')
 function request(method, params) {
   if (closed || pending.size > 8) return Promise.reject(new Error())
@@ -139,7 +139,7 @@ async function receive(data) {
     main.hidden = true
     frame.hidden = false
     resize(card ? 294 : 720)
-  } else if (!card && data.kind === 'selection' && capabilities.updateModelContext?.text) {
+  } else if (!card && data.kind === 'selection' && selectionHints) {
     const ids = Array.isArray(data.ids) ? data.ids.filter(id => typeof id === 'string' && /^[a-zA-Z0-9_:-]{1,100}$/.test(id)).slice(0,16) : []
     const content = ids.length ? [{ type: 'text', text: 'dsh-image-gen 画布选区 ID ' + JSON.stringify(ids) + '。使用 canvas_state 核实当前选区。' }] : []
     await request('ui/update-model-context', { content }).catch(() => {})
@@ -191,6 +191,9 @@ else request('ui/initialize', {
 }).then(res => {
   capabilities = res.hostCapabilities
   if (!capabilities?.serverTools) return fail()
+  // WorkBuddy appends each context update to the draft instead of replacing
+  // the previous one. canvas_state still reports the live selection.
+  selectionHints = !!capabilities.updateModelContext?.text && !res.hostContext?.workbuddy
   ready = true
   send({ method:'ui/notifications/initialized', params:{} })
   if (!received && !card) timer = setTimeout(fail, 15000)

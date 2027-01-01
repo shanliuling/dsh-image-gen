@@ -11,6 +11,10 @@ type Host = Awaited<ReturnType<typeof workbench>>
 const mimeType = 'text/html;profile=mcp-app'
 const workspace = 'ui://dsh-image-gen/workbench.html'
 const card = 'ui://dsh-image-gen/media.html'
+// Keep the editor mounted when an inline message scrolls out of view.
+// Hosts that ignore this hint still use the same MCP Apps resource.
+const panelHint = { ui: { launchSurface: 'panel' } }
+const inlineHint = { ui: { launchSurface: 'inline' } }
 export const resources = [
   { uri: workspace, name: '图像工作台', mimeType },
   { uri: card, name: '生成结果', mimeType },
@@ -28,7 +32,7 @@ export function appTools(list: Tool[]): Tool[] {
     const resourceUri = isOpen ? workspace : card
     return { ...tool, ...(isOpen ? { description: tool.name === 'open_settings' ? '在当前对话打开图像和视频设置' :
       '在当前会话打开图像工作台、画布、灵感库、素材库或视频工作台。已经打开时直接使用画布工具，不要重复打开。' } : {}),
-      _meta: { ui: { resourceUri }, 'ui/resourceUri': resourceUri } }
+      _meta: { ui: { resourceUri }, 'ui/resourceUri': resourceUri, workbuddy: isOpen ? panelHint : inlineHint } }
   })
   return [...enhanced, {
     name: 'open_workbench_browser', description: '仅在内嵌界面不可用或用户指定浏览器时，打开本机浏览器工作台。',
@@ -38,7 +42,7 @@ export function appTools(list: Tool[]): Tool[] {
     name: 'workbench_panel', title: '图像工作台', description: '在本次对话旁打开图像工作台',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
-    _meta: { ui: { visibility: ['app'], resourceUri: workspace },
+    _meta: { ui: { visibility: ['app'], resourceUri: workspace }, workbuddy: panelHint,
       'qoder/ui': { entrypoints: [{ type: 'thread' }] }, 'openai/ui': { entrypoints: [{ type: 'thread' }] } },
   }, {
     name: 'connect_workbench_view', description: '仅供工作台验证一次性页面请求，不生成作品。',

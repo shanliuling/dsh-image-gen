@@ -66,8 +66,12 @@ export async function invoke(name: string, input: unknown, root: string, signal:
     const request = await nativeRequest(name, data, root)
     if (name !== 'video_result' && (await preferences()).revision !== revision)
       throw new Error('设置已改变，本次未提交，请检查渠道。')
-    if (data.source && (!request || !(await workbench(root)).permitted(thread))) throw new Error('请在当前工作台授权 AI 操作画布并设置生图渠道。')
-    if (data.source) (await workbench(root)).checkMirror()
+    if (data.source) {
+      const host = await workbench(root)
+      if (!host.permitted(thread)) throw new Error('请在当前对话打开画布并授权 AI 操作。')
+      if (!request) throw new Error('选区改图需要在工作台「设置」中配置的生图渠道。命令行配置的渠道请用 references 传入已有图片的 assetId。')
+      host.checkMirror()
+    }
     signal.throwIfAborted()
     if (request) return executeNative(request, root, signal)
   }

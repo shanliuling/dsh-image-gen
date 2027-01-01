@@ -38,12 +38,17 @@ node agent/dist/cli.mjs setup --host HOST --workspace "PROJECT" --apply
 
 | 客户端 | HOST | 配置位置和连接检查 |
 | --- | --- | --- |
-| [WorkBuddy](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) | `workbuddy` | 项目的 `.workbuddy/mcp.json`。在「插件 → MCP 服务器」查看连接状态。 |
+| WorkBuddy AI 桌面端 5.13.4（Windows） | `generic` | 只执行预览命令，按下文导入「自定义连接器」。在「我的 MCP」中检查启用状态。 |
+| [支持项目配置的 WorkBuddy 版本](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) | `workbuddy` | 仅当客户端支持项目级 `.workbuddy/mcp.json` 时使用。请在当前项目验证工具可用。 |
 | [Qoder CLI](https://docs.qoder.com/zh/cli/mcp-servers) | `qoder` | 项目的 `.qoder/settings.local.json`。用 `qoder mcp list` 核对，已有会话可执行 `/mcp reload`。 |
 | [Pi coding agent](https://docs.earendil.com/pi/latest/mcp) | `pi` | 项目的 `.pi/mcp.json`。用户须在 Pi 里信任该项目后，运行 `pi mcp list` 检查。请勿替用户批准项目信任。 |
 | [Qoder 桌面端](https://docs.qoder.com/zh/qoder/connectors)、[QoderWork](https://docs.qoder.com/zh/qoderwork/connectors) 及其他支持本地 stdio 的客户端 | `generic` | 只执行第一条命令，使用输出的 JSON 导入，或填入其中的 command 和 args。不要覆盖其他服务。 |
 
-安装器只修改选定项目的一个 MCP 条目。原配置加密备份到 `~/.dsh-image-gen-agent/backups/`。需要恢复时对同一项目和宿主加 `--restore "备份文件绝对路径"` 预览，确认后再加 `--apply`。配置含机器绝对路径，请勿提交到版本库。如宿主限制写入、需要用户点击导入或重开会话，明确说明还差哪一步。
+**WorkBuddy AI 桌面端**　打开「专家·技能·连接器 → 连接器 → 自定义连接器 → 添加 MCP」。查看编辑器标出的配置路径，Windows 5.13.4 实测为 `~/.workbuddy-ai/mcp.json`，该文件是用户级配置。把预览结果中的 `dsh-image-gen-agent` 合并到现有 `mcpServers`，保留其他服务。点「保存」，返回「我的 MCP」。如提示首次信任，由用户本人核对本机命令和路径后决定是否信任并启用。新对话调用 `status` 确认当前工作区。仅在编辑器看到 JSON 或看到服务名称，仍可能未启用。
+
+默认保留预览里的项目绝对路径。若用户要按本地项目切换，且 WorkBuddy 在项目目录启动服务，可把 `args` 中 `--workspace` 后的值改成 `.`，在「设置 → 文件存储」选「跟随智能体工作区」。在「开发」模式选好本地项目，新建任务后先用 `status` 核对 `workspace`、`storage.images` 和 `storage.videos`。如果指向应用安装目录或其他项目，先恢复项目绝对路径。没有本地项目时请勿采用这个写法。
+
+项目级安装器只修改选定项目的一个 MCP 条目。原配置加密备份到 `~/.dsh-image-gen-agent/backups/`。需要恢复时对同一项目和宿主加 `--restore "备份文件绝对路径"` 预览，确认后再加 `--apply`。配置含机器绝对路径，请勿提交到版本库。如宿主限制写入、需要用户点击导入或重开会话，明确说明还差哪一步。
 
 ## 验证与维护
 

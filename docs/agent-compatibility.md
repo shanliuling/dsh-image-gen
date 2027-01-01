@@ -1,6 +1,6 @@
 # 通用版在各智能体中的保存目录与画布联动
 
-客户端实测基于 2027-01-01 的通用版 0.4.4。**当前只有 Qoder 桌面端通过本项目的对话与侧边画布联动实测。** Codex CLI、Pi、Qwen Code 和 Gemini CLI 做了双项目隔离测试，验证范围见下表。其余行记录官方文档或客户端源码提供的能力。「待验证」表示公开依据不足或实际行为有待确认。0.5.0 新增的工作区切换另用隔离的 MCP 客户端和模拟渠道验证。
+**Qoder 桌面端和 WorkBuddy AI 桌面端均已实测左侧对话、右侧画布。** 2027-01-01 的本机测试分别使用通用版 0.4.4 和 0.5.1。Codex CLI、Pi、Qwen Code 和 Gemini CLI 做了双项目隔离测试，验证范围见下表。其余行记录官方文档或客户端源码提供的能力。「待验证」表示公开依据不足或实际行为有待确认。
 
 ## 用户切换项目时会发生什么
 
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | [Qoder 桌面端](https://docs.qoder.com/zh/developers/app-plugins/protocol-and-host) | 本地可用。聊天 SDK 的工具调用可带 `cwd` 和工作区范围，直接从应用页面调用时可能缺失。插件目前[只读取会话 ID](../agent/src/mcp.ts)。 | 0.6.13 本机验证侧栏、选区改图、结果入画布和视频回看。视频采用本地测试渲染。自动换项目未验证。 |
 | [Qoder CLI](https://docs.qoder.com/zh/cli/mcp-reference) | 支持。可用项目内 `.qoder/settings.local.json` 和启动参数，`cwd` 指子进程工作目录。 | 终端内嵌待验证。 |
-| [WorkBuddy 办公桌面端](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) | 支持本地命令。项目级 `.workbuddy/mcp.json` 可分别绑定目录。每次调用是否传目录待验证。 | [更新日志](https://www.workbuddy.cn/docs/workbuddy/Changelog)提到 MCP App WebView。普通用户导入的本地应用能否常驻侧栏待验证。 |
+| [WorkBuddy AI 桌面端](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) | Windows 5.13.4 自定义连接器使用 `~/.workbuddy-ai/mcp.json`，详见[安装指南](../INSTALL.md#接入当前项目)。 | 在「开发」模式的本地项目验证右侧画布、选区改图、结果回填和消息内图片、视频播放。使用本机模拟渠道。[实测细节](#workbuddy-ai-桌面端实测) |
 | [WorkBuddy Code IDE 5.0+](https://www.workbuddy.cn/docs/ide/User-guide/MCP) | 支持。启动时 `args` 可用 `${workspaceFolder}`。有工作区且未设 `cwd` 时默认用工作区根目录。 | 本地 MCP App 侧栏待验证。 |
 | [CodeBuddy Code](https://www.workbuddy.cn/docs/cli/mcp) | 支持。可在项目的 `.mcp.json` 显式传目录。 | [Web UI](https://www.workbuddy.cn/docs/cli/mcp-apps)有第三方 MCP Apps 交互组件，常驻侧栏待验证。 |
 | [千问个人版](https://www.qianwen.com/) | 未确认个人版提供用户自定义本机 stdio 入口或当前目录。 | 待验证。 |
@@ -50,7 +50,17 @@
 
 探针指临时的本地 stdio 转发脚本。在客户端握手后，脚本可额外发起工具列表或状态查询，核对插件选择了哪种模式。Qwen Code 和 Gemini CLI 在 `mcp list` 时使用专门的连接检查客户端。实际对话的能力声明可能不同。以上结果只覆盖分项目启动，不能推断已打开的工作台会自动跟随目录变化。
 
-## 0.5.0 的工作区选择规则
+## WorkBuddy AI 桌面端实测
+
+在 Delta 项目中只配置 `.workbuddy/mcp.json` 时，新任务未找到插件。通过「自定义连接器」保存后，用户确认首次信任并启用，「我的 MCP」显示 20 个工具。开发模式下用 `--workspace .` 启动，聊天中的 `status` 返回 Delta。切换固定目录和跟随工作区都能保存。新任务在该项目中重新打开后可以看到原来的分镜。
+
+通用版 0.5.1 为工作台和设置声明 `_meta.workbuddy.ui.launchSurface = "panel"`，为生成结果声明 `"inline"`。它们共用 MCP Apps 资源。5.13.4 的行内页面发送同源请求时可能省略 Origin，插件仅在面板协议中允许浏览器明确标记为 `Sec-Fetch-Site: same-origin` 的此类请求，仍需一次性配对。该客户端会把每次选区提示追加到输入框，故直接通过 `canvas_state` 读取选区。
+
+实测包含分镜草稿、图片生成、按素材编号和手动选区改图、视频提交与查询、消息内播放 5 秒 MP4，以及新素材进入右侧画布。使用预制测试图和短片验证链路，未验证云端模型质量和计费。首次打开时，画布可能在本轮回复结束后才加载。服务重连后旧标签可能失效或重复，建议关掉旧标签，在同一项目新建任务再打开。办公模式、不同桌面项目间自动切换仍待验证。
+
+WorkBuddy AI 5.13.4（Windows）内置的 CLI 2.185.0 读取了隔离的用户级配置。`mcp list` 报告 Connected，客户端请求 17 个工具，未声明 Roots 或 MCP Apps。使用 `--workspace .` 分别从 Alpha 和 Gamma 启动，探针调用 `status` 得到两个项目各自的目录。传固定的 Alpha 绝对路径，从 Gamma 启动仍绑定 Alpha。通过探针调用生图、改图和视频任务，模拟渠道的测试文件分别写入对应项目。此项验证连接和文件路径，不代表桌面聊天中的操作或视频播放效果。
+
+## 0.5.0 起的工作区选择规则
 
 0.5.0 在本机 Codex CLI 0.180.0-alpha.5.1 的独立 app-server 上又测了一次。将安装参数固定在第三个目录 Fixed，开启跟随模式，分别从 Alpha 和 Beta 两个临时项目通过 `mcpServer/tool/call` 调用 `status`。两边都返回了各自的图片和视频路径，来源为客户端启动目录。此项没有调用模型或验证桌面侧栏。
 

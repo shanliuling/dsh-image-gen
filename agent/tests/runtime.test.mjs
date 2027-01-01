@@ -546,6 +546,47 @@ test('unsupported App capabilities and explicit browser mode keep the base MCP t
   assert.equal(saved.structuredContent, undefined)
 })
 
+test('MCP Apps accepts WorkBuddy same-origin fetch without Origin only inside a verified panel', async t => {
+  const { root, env } = await sandbox(t)
+  const { client } = await connect(t, root, env, [], appCapabilities)
+  const uri = (await client.listTools()).tools.find(t => t.name === 'open_workbench')._meta.ui.resourceUri
+  const [origin] = (await client.readResource({ uri })).contents[0]._meta.ui.csp.frameDomains
+  const same = { 'sec-fetch-site': 'same-origin' }
+  const post = async (path, body, headers = same, code = 200) => {
+    const res = await fetch(origin + path, { method: 'POST', body: json(body),
+      headers: { 'content-type': 'application/json', ...headers } })
+    assert.equal(res.status, code, path.split('/').at(-1))
+    if (code === 200) return res.json()
+  }
+  const rejected = [{}, { 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'cross-site' },
+    { ...same, origin: 'null' }, { ...same, origin: 'https://untrusted.example' },
+    { origin, 'sec-fetch-site': 'cross-site' }]
+  const start = '/api/panel/start'
+  const claim = '/api/panel/claim'
+  const opened = await client.callTool({ name: 'open_workbench', arguments: { tab: 'canvas' } })
+  const pair = await post(start, {})
+  await post(claim, pair, same, 400)
+  const linked = await client.callTool({ name: 'connect_workbench_view',
+    arguments: { view: opened.structuredContent.view.id, challenge: pair.challenge } })
+  assert.ok(!linked.isError)
+  for (const headers of rejected) {
+    await post(start, {}, headers, 403)
+    await post(claim, pair, headers, 403)
+  }
+  await post(claim, { ...pair, proof: 'x'.repeat(43) }, same, 400)
+  const { base } = await post(claim, pair)
+  await post(claim, pair, same, 400)
+  const events = base + 'api/local/events'
+  for (const headers of rejected) await post(events, {}, headers, 403)
+  assert.ok((await post(events, { visible: true, canvas: true })).allowed)
+  assert.ok(!(await client.callTool({ name: 'canvas_state', arguments: {} })).isError)
+  const unsupported = await client.callTool({ name: 'edit_image', arguments: {
+    channel: 'legacy', prompt: 'mist', source: 'canvas_selection',
+  } })
+  assert.ok(unsupported.isError)
+  assert.match(unsupported.content[0].text, /references.*assetId/)
+})
+
 test('MCP Apps uses a private one-time handshake, scoped canvas access and read-only result cards', { timeout: 30000 }, async t => {
   const { root, env, home } = await sandbox(t)
   const { requests, baseURL } = await relay(t)
@@ -562,6 +603,10 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   const { tools } = await client.listTools()
   const find = name => tools.find(t => t.name === name)
   assert.deepEqual(find('workbench_panel')._meta['qoder/ui'].entrypoints, [{ type: 'thread' }])
+  for (const name of ['open_workbench', 'open_settings', 'workbench_panel'])
+    assert.equal(find(name)._meta.workbuddy?.ui.launchSurface, 'panel', name)
+  for (const name of ['generate_image', 'edit_image', 'generate_images', 'generate_video', 'video_result'])
+    assert.equal(find(name)._meta.workbuddy?.ui.launchSurface, 'inline', name)
   assert.deepEqual(find('connect_workbench_view')._meta.ui.visibility, ['app'])
   assert.ok(find('open_workbench_browser'))
   const ui = find('open_workbench')._meta.ui.resourceUri
@@ -650,16 +695,26 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   assert.deepEqual(await (await fetch(origin + media.base + 'result')).json(), ['image'])
   assert.deepEqual(Buffer.from(await (await fetch(origin + media.base + 'media/0')).arrayBuffer()), image)
   await post(media.base + 'api/local/settings', { action: 'read' }, 403)
+  // A fast client asks for the canvas before the panel's events poll and
+  // before the debounced canvas-state POST. It must not see the old mirror.
+  const { workspaceId } = await local('workspace')
+  const latest = tool('canvas_state')
+  await new Promise(resolve => setTimeout(resolve, 90))
   const delivered = await local('events', { canvas: true })
   assert.equal(delivered.items.length, 1)
   assert.equal(delivered.items[0].prompt, 'sky')
+  await new Promise(resolve => setTimeout(resolve, 90))
+  await post(work.base + 'plugins/dsh-image-gen/canvas-state', {
+    workspaceId, clientInstance: 'poster-test', connected: true, updatedAt: Date.now(),
+    nodeCount: 1, selection: { count: 0, kinds: [] },
+  })
+  assert.equal(JSON.parse((await latest).content[0].text).nodeCount, 1)
   assert.equal((await local('events', { canvas: true })).items.length, 0)
   assert.ok((await tool('add_image_to_canvas', { assetId }, 'thread-B')).isError)
   assert.ok((await tool('add_image_to_canvas', { assetId: '../outside.png' })).isError)
   assert.ok(!(await tool('add_image_to_canvas', { assetId })).isError)
   assert.equal((await local('events', activeCanvas)).items[0].galleryId, galleryId)
   assert.equal(requests.length, 1)
-  const { workspaceId } = await local('workspace')
   await post(work.base + 'plugins/dsh-image-gen/canvas-state', {
     workspaceId, clientInstance: 'poster-test', connected: true, updatedAt: Date.now(),
     nodeCount: 1, selection: { count: 1, kinds: ['image'] }, selectionStatus: 'ready',
@@ -717,7 +772,10 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   const foreground = { ...activeCanvas, foreground: true }
   const nextEvents = next.base + 'api/local/events'
   assert.ok(!(await tool('add_image_to_canvas', { assetId: 'gallery:' + galleryId })).isError)
+  const beforeSwitch = tool('canvas_state')
+  await new Promise(resolve => setTimeout(resolve, 90))
   const switched = await post(nextEvents, foreground)
+  assert.ok((await beforeSwitch).isError)
   assert.equal(switched.allowed, true)
   assert.deepEqual(switched.items, [])
   assert.equal((await local('events', activeCanvas)).allowed, false)

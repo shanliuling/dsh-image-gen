@@ -99,6 +99,7 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
         }
         if (draftTools.includes(params.name)) {
           if (!host.permitted(thread)) throw new Error('请在当前对话打开画布，检查「允许 AI 操作画布」以及是否有其他面板正在使用画布。')
+          if (params.name === 'canvas_state' || params.name === 'view_canvas') await host.waitForMedia(signal)
           host.checkMirror()
           const input = params.arguments ?? {}
           if (input.allow_delete_media || (Array.isArray(input.operations) && input.operations.some(op => op?.allow_delete_media)))
