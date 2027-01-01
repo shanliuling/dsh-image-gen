@@ -10,7 +10,10 @@ import { parseJson, controlledDir, saveImage } from './files.js'
 import { sessionActions } from './settings-data.js'
 import { workbench } from './workbench.js'
 import { settingsAction } from './preferences.js'
-import { VIDEO_ROUTE } from '../../src/shared.js'
+import { SAVE_WORKSPACE_ROUTE, VIDEO_ROUTE, VIDEO_STUDIO_ROUTE } from '../../src/shared.js'
+import { pageBinding, requestedWorkspace } from './workspaces.js'
+import { storageAction, storagePreferences, withOutput, type Storage } from './storage.js'
+import { projectScope } from './project.js'
 
 const pages = new Map([
   ['/', ['index.html', 'text/html']],
@@ -30,8 +33,8 @@ async function body(req: IncomingMessage, max = 96 * 1024) {
   return parseJson(Buffer.concat(parts).toString())
 }
 
-async function start(root: string) {
-  const hostApp = await workbench(root)
+async function start(root: string, key: string, browserThread?: string) {
+  const primary = await workbench(root)
   const actions = sessionActions()
   const tokens = new Set<string>()
   const base = '/w/' + randomBytes(16).toString('hex') + '/'
@@ -63,15 +66,20 @@ async function start(root: string) {
       if (path === '/api/panel/start' || path === '/api/panel/claim') {
         if (!sameOrigin || req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return void res.writeHead(403).end()
         const input = await body(req, 512)
-        return void res.end(JSON.stringify(path.endsWith('/start') ? hostApp.panels.start() : hostApp.panels.claim(input)))
+        return void res.end(JSON.stringify(path.endsWith('/start') ? primary.panels.start() : primary.panels.claim(input)))
       }
-      const panel = hostApp.panels.get(path)
+      const panel = primary.panels.get(path)
       if (panel || path.startsWith(base)) {
         const owner = panel?.base ?? 'browser'
         if ((!panel && !req.headers.cookie?.split(/;\s*/).includes(cookie)) ||
           (req.headers.origin && !sameOrigin) || (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin) ||
           ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'] as string)) return void res.writeHead(403).end()
         const routePath = path.slice((panel?.base ?? base).length - 1)
+        const thread = panel ? panel.view.thread : browserThread
+        const binding = pageBinding(panel?.view.root ?? root, thread)
+        const bindingFor = (mode: Storage['mode']) => requestedWorkspace(root, thread, mode)
+        const hostApp = await workbench(binding.root)
+        const project = hostApp.root
         timer.refresh()
         if (panel && routePath === '/') return void res.writeHead(403).end()
         if (panel?.view.result) {
@@ -85,7 +93,7 @@ async function start(root: string) {
             const route = hostApp.routes.find(r => r.path === VIDEO_ROUTE)
             if (!route) return void res.writeHead(404).end()
             req.url = VIDEO_ROUTE + '?id=' + encodeURIComponent(item.id)
-            return void await route.handler(req, res)
+            return void await projectScope.run({ root: project }, () => route.handler(req, res))
           }
           const image = await hostApp.attachments.readImage(item.attachment)
           res.setHeader('Content-Type', image.mediaType)
@@ -104,11 +112,17 @@ async function start(root: string) {
           const name = routePath.slice('/api/local/'.length)
           const payload = z.record(z.string(), z.unknown()).parse(await body(req, name === 'canvas' ? 16 * 1024 * 1024 : 4 * 1024 * 1024))
           if (name === 'settings') return void res.end(JSON.stringify(await settingsAction(payload)))
+          if (name === 'storage') return void res.end(JSON.stringify(await storageAction(bindingFor, payload)))
           if (name === 'workspace') return void res.end(JSON.stringify(hostApp.workspace))
+          if (['access', 'events', 'handoff'].includes(name) && bindingFor((await storagePreferences()).mode).root !== project) {
+            hostApp.access(owner, thread, false)
+            if (name !== 'events') throw new Error('当前项目已切换，请在原对话重新打开工作台。')
+            return void res.end(JSON.stringify({ allowed: false, items: [], reopen: true }))
+          }
           if (name === 'access') {
             const allowed = typeof payload.allowed === 'boolean'
-              ? await hostApp.setAccess(owner, panel?.view.thread, payload.allowed)
-              : hostApp.access(owner, panel?.view.thread)
+              ? await hostApp.setAccess(owner, thread, payload.allowed)
+              : hostApp.access(owner, thread)
             return void res.end(JSON.stringify({ allowed }))
           }
           if (name === 'events') {
@@ -117,12 +131,12 @@ async function start(root: string) {
             const active = hidden || payload.canvas === false ? false
               : payload.visible === true && payload.canvas === true ? true : undefined
             const foreground = !!panel && payload.foreground === true && active === true
-            const allowed = hostApp.access(owner, panel?.view.thread, active, foreground)
+            const allowed = hostApp.access(owner, thread, active, foreground)
             const items = allowed && payload.canvas === true ? hostApp.takeDeliveries() : []
             return void res.end(JSON.stringify({ allowed, items }))
           }
           if (name === 'release') {
-            hostApp.access(owner, panel?.view.thread, false)
+            hostApp.access(owner, thread, false)
             if (panel) {
               hostApp.panels.release(owner)
               if (hostApp.draft?.owner === owner) hostApp.draft = undefined
@@ -135,10 +149,10 @@ async function start(root: string) {
             const references = []
             for (const ref of images) {
               const image = await hostApp.attachments.readImage(ref)
-              const dir = await controlledDir(root, 'image-gen', 'references')
-              references.push((await saveImage(root, dir, image.data)).relativePath)
+              const dir = await controlledDir(project, 'image-gen', 'references')
+              references.push((await saveImage(project, dir, image.data)).relativePath)
             }
-            hostApp.draft = { prompt, references, thread: panel?.view.thread, owner }
+            hostApp.draft = { prompt, references, thread, owner }
             return void res.end('{}')
           }
           if (name === 'canvas' || name === 'favorites') return void res.end(JSON.stringify(await hostApp.document(name, payload)))
@@ -152,9 +166,12 @@ async function start(root: string) {
           return void res.end(JSON.stringify({ known: false }))
         const route = hostApp.routes.find(r => r.path === routePath || (r.kind === 'prefix' && routePath.startsWith(r.path + '/')))
         if (!route) return void res.writeHead(404).end()
-        await hostApp.refresh()
         req.url = routePath + url.search
-        await route.handler(req, res)
+        const video = routePath === VIDEO_STUDIO_ROUTE || routePath.startsWith(VIDEO_STUDIO_ROUTE + '/')
+        const kind = routePath === SAVE_WORKSPACE_ROUTE ? 'images' : video && req.method === 'POST' ? 'videos' : undefined
+        const pref = await storagePreferences()
+        if (kind && bindingFor(pref.mode).root !== project) throw new Error('当前项目已切换，请在原对话重新打开工作台。')
+        await withOutput(binding, kind, async () => route.handler(req, res), { videoStudio: video, pref, thread })
         if (isState && req.method === 'POST' && res.statusCode === 200) hostApp.mirrorBase = owner
         return
       }
@@ -197,7 +214,11 @@ async function start(root: string) {
   const addr = server.address()
   if (!addr || typeof addr === 'string') throw new Error('无法启动本机设置。')
   host = '127.0.0.1:' + addr.port
-  timer = setTimeout(closeSettings, idleMs)
+  timer = setTimeout(() => {
+    const session = sessions.get(key)
+    sessions.delete(key)
+    void session?.then(current => current.close()).catch(() => {})
+  }, idleMs)
   return {
     link() {
       const token = randomBytes(32).toString('base64url')
@@ -208,9 +229,8 @@ async function start(root: string) {
     origin: 'http://' + host,
     touch: () => timer.refresh(),
     close() {
-      hostApp.panels.clear()
-      hostApp.revoke()
-      hostApp.draft = undefined
+      primary.revoke()
+      primary.draft = undefined
       clearTimeout(timer)
       server.close()
       server.closeAllConnections()
@@ -219,11 +239,11 @@ async function start(root: string) {
   }
 }
 
-let session: ReturnType<typeof start> | undefined
+const sessions = new Map<string, ReturnType<typeof start>>()
 export async function closeSettings() {
-  const current = session
-  session = undefined
-  if (current) await (await current).close()
+  const current = [...sessions.values()]
+  sessions.clear()
+  await Promise.all(current.map(async session => (await session).close()))
 }
 
 async function launch(url: string) {
@@ -236,7 +256,13 @@ async function launch(url: string) {
 }
 
 export async function localSession(root: string) {
-  session ??= start(root).catch(error => { session = undefined; throw error })
+  const thread = projectScope.getStore()?.thread
+  const key = JSON.stringify([root, thread])
+  let session = sessions.get(key)
+  if (!session) {
+    session = start(root, key, thread).catch(error => { sessions.delete(key); throw error })
+    sessions.set(key, session)
+  }
   const current = await session
   current.touch()
   return current

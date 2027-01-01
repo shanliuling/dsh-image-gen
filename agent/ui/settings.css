@@ -21,3 +21,20 @@ button{cursor:pointer}button:disabled{cursor:default}
 .ig-draft button{border:1px solid var(--border);background:white;border-radius:8px;padding:8px 18px;margin-right:10px}
 @media(max-width:590px){.ig-hostbar{padding:0 12px;gap:8px}.ig-hostsettings{padding:12px 6px}.ig-hostbar strong{display:none}}
 @media(max-width:380px){.ig-hostbar{flex-wrap:wrap;gap:2px;height:auto;padding:6px 12px}.ig-hostbar small{min-width:100%}.ig-hostbar label{flex:1}}
+.ig-storage{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.ig-storage-row,.ig-storage-modes{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.ig-storage-row label{display:grid;gap:6px;min-width:0;flex:1 1 224px}
+.ig-storage-row input{width:100%;min-width:0}
+.ig-storage button{display:inline-flex;gap:5px;align-items:center;justify-content:center;border:1px solid var(--border);background:#fff;border-radius:8px;padding:6px 11px;min-height:34px;font-size:13px}
+.ig-storage button:hover:enabled{background:#f4f5f7}
+.ig-storage button:disabled{opacity:.5}
+.ig-storage-modes{background:var(--muted);border-radius:10px;padding:3px;width:fit-content;max-width:100%;gap:2px}
+.ig-storage-modes button{border-color:transparent;background:transparent;color:var(--muted-foreground);min-height:30px;padding:4px 10px}
+.ig-storage-modes [aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #20232a1a;color:var(--foreground);font-weight:600}
+.ig-storage-paths{display:grid;gap:6px;background:var(--muted);padding:12px;border-radius:9px;font-size:12px}
+.ig-storage-paths>div{display:flex;gap:12px;align-items:baseline}
+.ig-storage-paths b{font-weight:500;color:var(--muted-foreground);flex:none}
+.ig-storage-paths>span,.ig-storage-row [role=status]{color:#27664b;font-size:12px;align-self:center}
+.ig-storage-paths .ig-storage-warning{color:#8d5510}
+.ig-storage button.ig-storage-save{background:#20232a;color:white;border-color:#20232a}
+.ig-storage button.ig-storage-save:hover:enabled{background:#393d46}

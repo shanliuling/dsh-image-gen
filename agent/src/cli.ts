@@ -7,6 +7,8 @@ import { z } from 'zod'
 import { cleanError, configure } from './channels.js'
 import { parseJson } from './files.js'
 import { invoke, tools, version } from './tools.js'
+import { configureWorkspace } from './workspaces.js'
+import { withOutput } from './storage.js'
 
 async function input(raw: string | undefined) {
   if (raw !== '-') return parseJson(raw ?? '{}')
@@ -56,6 +58,7 @@ async function main() {
   const workspace = values.workspace ?? join(homedir(), 'dsh-image-gen-agent')
   if (!values.workspace) await mkdir(workspace, { recursive: true, mode: 0o700 })
   const root = await realpath(workspace)
+  configureWorkspace(root, !!values.workspace)
   if (command === 'settings' || command === 'workbench') {
     if (arg && !['canvas', 'inspiration', 'gallery', 'favorites', 'video-studio'].includes(arg))
       throw new Error('Unknown page. See help for available tabs.')
@@ -68,7 +71,10 @@ async function main() {
     await serve(root, { ui, previews: !values['no-preview'] })
     return
   }
-  return invoke(command, await input(arg), root, new AbortController().signal)
+  const args = await input(arg)
+  const kind = command === 'generate_video' ? 'videos' : ['generate_image','generate_images','edit_image'].includes(command) ? 'images' : undefined
+  return withOutput({ root, source: '启动时绑定的项目', fallback: !values.workspace }, kind,
+    () => invoke(command, args, root, new AbortController().signal))
 }
 
 try {

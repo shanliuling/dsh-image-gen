@@ -15,6 +15,9 @@ await build({
   plugins: [{
     name: 'standalone',
     resolveId(id, importer) {
+      if (id === './dsh-home.js') return fileURLToPath(new URL('./src/project.ts', import.meta.url))
+      if (id === './workspace-save.js' && importer?.replaceAll('\\', '/').endsWith('/src/index.ts'))
+        return fileURLToPath(new URL('./src/workspace-output.ts', import.meta.url))
       if (id === '@deepseek-ai/dsh-credentials' || id === '@deepseek-ai/dsh-tools')
         return fileURLToPath(new URL('./src/standalone.ts', import.meta.url))
       if (['@deepseek-ai/schemastery', '@deepseek-ai/cosmokit', 'mediabunny'].includes(id)) return
@@ -39,7 +42,10 @@ await build({
     transform(code, id) {
       if (id.endsWith('plugin-i18n.ts')) return code
         .replace('密钥保存在 DSH，页面不回显。', '密钥在本机加密保存，页面不回显。')
-        .replace('关闭后默认保存到 DSH 内部，仍可在对话和素材库播放。', '关闭后保存在本机，仍可在素材库播放。')
+        .replace('图片保存到工作区', '自动保存图片到文件夹')
+        .replace('视频保存到工作区', '自动保存视频到文件夹')
+        .replace('每次生成后，把图片文件保存到当前会话工作区。', '关闭后，图片仍保留在本机素材库。')
+        .replace('建议开启，方便在工作区查找视频。关闭后默认保存到 DSH 内部，仍可在对话和素材库播放。', '关闭后，视频仍保留在本机素材库。')
         .replaceAll('DSH 后端', '本机工作台').replaceAll('DSH Host', '本机工作台')
         .replace('无法连接到 DSH。请确认 DSH 正在运行', '无法连接到工作台。请确认本机服务正在运行')
         .replace('DSH 无法连接到服务商', '工作台无法连接到服务商')

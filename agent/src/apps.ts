@@ -65,7 +65,7 @@ export async function readApp(root: string, uri: string, version: string) {
 }
 
 export function openPanel(host: Host, tab: Tab, thread?: string) {
-  const id = host.panels.open({ tab, thread })
+  const id = host.panels.open({ tab, thread, root: host.root })
   return {
     content: [{ type: 'text' as const, text: '已提供内嵌工作台。若页面未显示，可调用 open_workbench_browser。' }],
     structuredContent: { view: { id, tab } },
@@ -108,6 +108,6 @@ export async function publishResult(host: Host, raw: unknown, input: Record<stri
     } catch { /* A missing preview must not discard other results or trigger a retry. */ }
   }
   if (host.deliveries.length > 64) host.deliveries.splice(0, host.deliveries.length - 64)
-  const view = embedded && media.length ? { id: host.panels.open({ tab: 'gallery', thread, result: media }) } : undefined
+  const view = embedded && media.length ? { id: host.panels.open({ tab: 'gallery', root: host.root, thread, result: media }) } : undefined
   return { view, images }
 }

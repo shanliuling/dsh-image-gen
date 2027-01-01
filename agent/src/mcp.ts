@@ -1,7 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema,
-  ReadResourceRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
+  ReadResourceRequestSchema, RootsListChangedNotificationSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { appTools, hasApps, openPanel, outputTools, publishResult, readApp, resources } from './apps.js'
 import { tabs } from './panels.js'
 import { previewImage } from './attachments.js'
@@ -9,6 +9,8 @@ import { z } from 'zod'
 import { cleanError } from './channels.js'
 import { invoke, tools, version } from './tools.js'
 import { closeWorkbench, draftTools, workbench } from './workbench.js'
+import { refreshRoots, resolveWorkspace } from './workspaces.js'
+import { storagePreferences, withOutput } from './storage.js'
 
 const placeInput = z.strictObject({ assetId: z.string().min(1).max(4096) })
 
@@ -57,97 +59,111 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
     if (!apps()) throw new Error('MCP Apps not enabled')
     return readApp(root, params.uri, version)
   })
+  const base = root
+  server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+    if (server.getClientCapabilities()?.roots && (await storagePreferences()).mode === 'follow')
+      await refreshRoots(server, base, AbortSignal.timeout(3000))
+  })
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal, sendNotification }) => {
     let ticker: NodeJS.Timeout | undefined
     try {
       const context = params._meta?.['com.qoder/turnContext'] as { sessionId?: unknown } | undefined
       const thread = typeof context?.sessionId === 'string' && context.sessionId.length ? context.sessionId : undefined
       const embedded = apps()
-      if (embedded) {
-        if (params.name === 'connect_workbench_view') {
-          host.panels.pair(params.arguments, thread)
-          return { content: [{ type: 'text', text: '已验证当前页面。' }] }
-        }
-        if (params.name === 'open_workbench_browser') {
-          const tab = z.enum(tabs).default('canvas').parse(params.arguments?.tab)
-          const result = await import('./settings.js').then(m => m.openSettings(root, false, false, tab))
-          return { content: [{ type: 'text', text: JSON.stringify(result) }] }
-        }
-        if (params.name === 'workbench_panel' || params.name === 'open_workbench' || params.name === 'open_settings') {
-          const tab = params.name === 'open_settings' ? 'settings' : tools.open_workbench.schema.parse(params.arguments ?? {}).tab
-          return openPanel(host, tab, thread)
-        }
+      if (embedded && params.name === 'connect_workbench_view') {
+        host.panels.pair(params.arguments, thread)
+        return { content: [{ type: 'text', text: '已验证当前页面。' }] }
       }
-      if (params.name === 'add_image_to_canvas') {
-        const placed = await host.placeImage(placeInput.parse(params.arguments).assetId, thread)
-        return { content: [{ type: 'text', text: JSON.stringify(placed) }] }
-      }
-      if (draftTools.includes(params.name)) {
-        if (!host.permitted(thread)) throw new Error('请在当前对话打开画布，检查「允许 AI 操作画布」以及是否有其他面板正在使用画布。')
-        host.checkMirror()
-        const input = params.arguments ?? {}
-        if (input.allow_delete_media || (Array.isArray(input.operations) && input.operations.some(op => op?.allow_delete_media)))
-          throw new Error('请在画布中手动删除已生成的素材。')
-        type Ref = { attachmentId: string; mediaType: string }
-        const value = await host.execute(params.name, input, signal) as { attachment?: Ref; nodeAttachments?: { attachment: Ref }[] }
-        const content: ({ type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string })[] =
-          [{ type: 'text', text: JSON.stringify(value) }]
-        if (params.name === 'view_canvas') {
-          const refs = (value.nodeAttachments ?? []).map(n => n.attachment)
-          if (value.attachment) refs.unshift(value.attachment)
-          for (const ref of refs) {
-            const image = await previewImage(await host.attachments.readImage(ref), {
-              width: 1280, height: 1280, maxBytes: Math.floor(1024 * 1024 / refs.length),
-            })
-            if (!image) {
-              content.push({ type: 'text', text: '预览过大，请缩小选区或分次查看。' })
-              continue
-            }
-            content.push({ type: 'image', mimeType: image.mediaType, data: Buffer.from(image.data).toString('base64') })
+      const pref = await storagePreferences()
+      const opening = ['open_settings', 'open_workbench', 'workbench_panel', 'open_workbench_browser'].includes(params.name)
+      const binding = await resolveWorkspace(server, base, thread, params._meta, signal, pref, opening)
+      const kind = params.name === 'generate_video' ? 'videos' :
+        ['generate_image','generate_images','edit_image'].includes(params.name) ? 'images' : undefined
+      return await withOutput(binding, kind, async () => {
+        const root = binding.root
+        const host = await workbench(root)
+        if (embedded) {
+          if (params.name === 'open_workbench_browser') {
+            const tab = z.enum(tabs).default('canvas').parse(params.arguments?.tab)
+            const result = await import('./settings.js').then(m => m.openSettings(root, false, false, tab))
+            return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+          }
+          if (params.name === 'workbench_panel' || params.name === 'open_workbench' || params.name === 'open_settings') {
+            const tab = params.name === 'open_settings' ? 'settings' : tools.open_workbench.schema.parse(params.arguments ?? {}).tab
+            return openPanel(host, tab, thread)
           }
         }
-        return { content }
-      }
-      if (params.name === 'workbench_draft' && host.draft?.thread && host.draft.thread !== thread) throw new Error('请在原会话读取草稿。')
-      // Opt-in MCP progress. Report elapsed time, never guess provider percentages
-      // or expose prompts. Notifications are not required to complete the request.
-      const progressToken = params._meta?.progressToken
-      if (progressToken !== undefined && outputTools.includes(params.name)) {
-        const start = Date.now()
-        const report = () => {
-          if (signal.aborted) return
-          const progress = Math.floor((Date.now() - start) / 1000)
-          void sendNotification({ method: 'notifications/progress', params: {
-            progressToken, progress, message: '处理请求中，已等待 ' + progress + ' 秒。请勿重复提交。',
-          } }).catch(() => {})
+        if (params.name === 'add_image_to_canvas') {
+          const placed = await host.placeImage(placeInput.parse(params.arguments).assetId, thread)
+          return { content: [{ type: 'text', text: JSON.stringify(placed) }] }
         }
-        report()
-        ticker = setInterval(report, 15_000)
-        ticker.unref()
-      }
-      const result = await invoke(params.name, params.arguments ?? {}, root, signal, thread)
-      if (params.name === 'status') {
-        const canvas = host.canvasStatus(thread)
-        const workbench = { mode: embedded ? 'mcp-apps' : 'browser', canvas,
-          scope: canvas === 'connected' ? (host.owner()?.thread ? 'conversation' : 'connection') : undefined,
-          preview: embedded ? 'app' : options.previews ? 'image' : 'text' }
-        return { content: [{ type: 'text', text: JSON.stringify({ ...result as object, workbench }) }] }
-      }
-      const media = outputTools.includes(params.name)
-        ? await publishResult(host, result, params.arguments ?? {}, thread, embedded, options.previews).catch(() => undefined)
-        : undefined
-      const view = media?.view
-      // Some clients pass only structuredContent on to their model. Keep the
-      // reusable asset/task ID alongside the transient renderer handle.
-      const video = params.name === 'video_result' || params.name === 'generate_video'
-      const structuredContent = embedded && outputTools.includes(params.name) ? {
-        ...result as object,
-        ...(view ? { view } : video ? videoStatus(result) : {}),
-        canvas: host.canvasStatus(thread),
-        ...(view ? { note: 'view.id 仅用于临时显示，不要转述。改图请用 assetId，查询视频请用 taskId。' } : {}),
-      } : undefined
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }, ...(media?.images ?? [])],
-        ...(embedded && structuredContent ? { structuredContent } : {}) }
+        if (draftTools.includes(params.name)) {
+          if (!host.permitted(thread)) throw new Error('请在当前对话打开画布，检查「允许 AI 操作画布」以及是否有其他面板正在使用画布。')
+          host.checkMirror()
+          const input = params.arguments ?? {}
+          if (input.allow_delete_media || (Array.isArray(input.operations) && input.operations.some(op => op?.allow_delete_media)))
+            throw new Error('请在画布中手动删除已生成的素材。')
+          type Ref = { attachmentId: string; mediaType: string }
+          const value = await host.execute(params.name, input, signal) as { attachment?: Ref; nodeAttachments?: { attachment: Ref }[] }
+          const content: ({ type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string })[] =
+            [{ type: 'text', text: JSON.stringify(value) }]
+          if (params.name === 'view_canvas') {
+            const refs = (value.nodeAttachments ?? []).map(n => n.attachment)
+            if (value.attachment) refs.unshift(value.attachment)
+            for (const ref of refs) {
+              const image = await previewImage(await host.attachments.readImage(ref), {
+                width: 1280, height: 1280, maxBytes: Math.floor(1024 * 1024 / refs.length),
+              })
+              if (!image) {
+                content.push({ type: 'text', text: '预览过大，请缩小选区或分次查看。' })
+                continue
+              }
+              content.push({ type: 'image', mimeType: image.mediaType, data: Buffer.from(image.data).toString('base64') })
+            }
+          }
+          return { content }
+        }
+        if (params.name === 'workbench_draft' && host.draft?.thread && host.draft.thread !== thread) throw new Error('请在原会话读取草稿。')
+        // Opt-in MCP progress. Report elapsed time, never guess provider percentages
+        // or expose prompts. Notifications are not required to complete the request.
+        const progressToken = params._meta?.progressToken
+        if (progressToken !== undefined && outputTools.includes(params.name)) {
+          const start = Date.now()
+          const report = () => {
+            if (signal.aborted) return
+            const progress = Math.floor((Date.now() - start) / 1000)
+            void sendNotification({ method: 'notifications/progress', params: {
+              progressToken, progress, message: '处理请求中，已等待 ' + progress + ' 秒。请勿重复提交。',
+            } }).catch(() => {})
+          }
+          report()
+          ticker = setInterval(report, 15_000)
+          ticker.unref()
+        }
+        const result = await invoke(params.name, params.arguments ?? {}, root, signal, thread)
+        if (params.name === 'status') {
+          const canvas = host.canvasStatus(thread)
+          const workbench = { mode: embedded ? 'mcp-apps' : 'browser', canvas,
+            scope: canvas === 'connected' ? (host.owner()?.thread ? 'conversation' : 'connection') : undefined,
+            preview: embedded ? 'app' : options.previews ? 'image' : 'text' }
+          return { content: [{ type: 'text', text: JSON.stringify({ ...result as object, workbench }) }] }
+        }
+        const media = outputTools.includes(params.name)
+          ? await publishResult(host, result, params.arguments ?? {}, thread, embedded, options.previews).catch(() => undefined)
+          : undefined
+        const view = media?.view
+        // Some clients pass only structuredContent on to their model. Keep the
+        // reusable asset/task ID alongside the transient renderer handle.
+        const video = params.name === 'video_result' || params.name === 'generate_video'
+        const structuredContent = embedded && outputTools.includes(params.name) ? {
+          ...result as object,
+          ...(view ? { view } : video ? videoStatus(result) : {}),
+          canvas: host.canvasStatus(thread),
+          ...(view ? { note: 'view.id 仅用于临时显示，不要转述。改图请用 assetId，查询视频请用 taskId。' } : {}),
+        } : undefined
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }, ...(media?.images ?? [])],
+          ...(embedded && structuredContent ? { structuredContent } : {}) }
+      }, { pref, thread })
     } catch (e) {
       return { content: [{ type: 'text', text: cleanError(e) }], isError: true }
     } finally { clearInterval(ticker) }

@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { join } from 'node:path'
+import { projectScope } from './project.js'
+import { relativeOutput } from './storage.js'
 import { cleanError, key, load, select, workflow, type ImageChannel } from './channels.js'
 import * as engine from './engine.js'
 import { accounts, isSubscription } from './accounts.js'
@@ -83,23 +86,32 @@ async function request(root: string, c: ImageChannel, apiKey: string, input: Req
 async function renderer(root: string, id: string | undefined, parent: AbortSignal) {
   const c = select(await load(), 'image', id)
   const apiKey = await key(c)
-  const dir = await controlledDir(root, 'image-gen', 'images')
+  const scope = projectScope.getStore()
+  const dir = scope?.config?.saveToWorkspace === false ? undefined : await controlledDir(scope?.output ?? root, 'images')
   return async (input: Request) => {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(600_000)])
     signal.throwIfAborted()
     try {
       const result = await request(root, c, apiKey, input, signal)
       const { data } = engine.rasterOnly(result)
-      const saved = { channel: c.id, provider: c.provider, model: c.model, ...await saveImage(root, dir, data) }
+      const file = dir ? await saveImage(root, dir, data) : undefined
+      const saved = { channel: c.id, provider: c.provider, model: c.model,
+        path: file?.path, relativePath: file && relativeOutput(root, file.path).relativePath,
+        mediaType: file?.mediaType, bytes: data.length }
       // Legacy channels also need a project-scoped gallery record for restoring
       // a result created when no canvas was open.
       try {
         const host = await workbench(root)
-        const attachment = await host.attachments.saveImage({ data, mediaType: saved.mediaType })
+        const attachment = await host.attachments.saveImage({ data, mediaType: engine.detectImageMediaType(data)! })
         const galleryId = await host.registerImage({ attachment, prompt: input.prompt,
           model: c.model, provider: c.provider, savedTo: saved.path })
-        return { ...saved, attachment, galleryId }
-      } catch { return { ...saved, warning: '图片已保存，素材库登记失败，请使用文件。' } }
+        const assetId = file && saved.relativePath === join('image-gen', 'images', file.assetId)
+          ? file.assetId : saved.relativePath ?? 'gallery:' + galleryId
+        return { ...saved, attachment, galleryId, assetId }
+      } catch (error) {
+        if (!file) throw error
+        return { ...saved, assetId: saved.relativePath, warning: '图片已保存，素材库登记失败，请使用文件。' }
+      }
     } catch (e) {
       throw new Error(cleanError(e, apiKey))
     }

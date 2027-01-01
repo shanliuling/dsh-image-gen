@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, open, rename, rm } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
+import { projectScope, projectHome } from './project.js'
+import { relativeOutput } from './storage.js'
 import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import * as engine from './engine.js'
@@ -20,6 +22,7 @@ const taskSchema = z.strictObject({
   taskId: z.uuid(), root: z.string(), channel: channelId, model: z.string(),
   binding: z.string(), remote: z.string().optional(), ephemeral: z.boolean().optional(),
   size: z.string().optional(), seconds: z.string().optional(), prompt: prompt.optional(),
+  output: z.string().optional(), internal: z.boolean().optional(),
 })
 type Task = z.infer<typeof taskSchema>
 const taskFile = (id: string) => join(home, 'tasks', id + '.json')
@@ -85,7 +88,7 @@ async function finished(task: Task, path: string, warnings: string[] = [], sha25
       asset = record.asset
   }
   return {
-    taskId: task.taskId, status: 'completed', path, relativePath: relative(task.root, path),
+    taskId: task.taskId, status: 'completed', ...(task.internal ? {} : { path, ...relativeOutput(task.root, path) }),
     channel: task.channel, model: task.model, mediaType: 'video/mp4', bytes: stat.size, info,
     warnings: notes, ...(asset ? { asset } : {}),
   }
@@ -124,8 +127,11 @@ export async function submit(input: z.infer<typeof videoInput>, root: string, pa
   const secret = await key(c)
   const request = await videoRequest(c, input, root)
   const api = await adapter(c, secret, signal)
-  const dir = await controlledDir(root, 'image-gen', 'videos')
-  const task: Task = { taskId: randomUUID(), root, channel: c.id, model: c.model,
+  const scope = projectScope.getStore()
+  const internal = scope?.config?.saveVideoToWorkspace === false
+  const output = internal ? projectHome(root) : scope?.output ?? join(root, 'image-gen')
+  const dir = await controlledDir(output, 'videos')
+  const task: Task = { taskId: randomUUID(), root, output, internal, channel: c.id, model: c.model,
     size: request.size, seconds: request.seconds, prompt: input.prompt, binding: binding(c) }
   // Persist the intent before the only paid call. Never turn an unknown outcome into a retry.
   await atomicJson(taskFile(task.taskId), task)
@@ -152,7 +158,7 @@ export async function result({ taskId }: z.infer<typeof resultInput>, root: stri
   if (!raw) throw new Error('Unknown task.')
   const task = taskSchema.parse(parseJson(raw))
   if (task.taskId !== taskId || task.root !== root) throw new Error('Task belongs to another workspace.')
-  const dir = await controlledDir(root, 'image-gen', 'videos')
+  const dir = task.output ? await controlledDir(task.output, 'videos') : await controlledDir(root, 'image-gen', 'videos')
   try { return await finished(task, videoPath(dir, task)) }
   catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
   if (!task.remote || task.ephemeral) throw new Error('Cannot resume this task. Check the provider before any new submission.')

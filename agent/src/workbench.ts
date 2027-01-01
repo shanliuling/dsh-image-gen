@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -12,6 +12,7 @@ import { credentials, preferences } from './preferences.js'
 import { assetPath, atomicJson, controlledDir, home, optionalText, parseJson, reference } from './files.js'
 import { exclusive } from './vault.js'
 import { createPanels } from './panels.js'
+import { projectId, projectScope } from './project.js'
 
 type Route = { kind: string; path: string; handler(req: IncomingMessage, res: ServerResponse): unknown }
 type Tool = {
@@ -22,14 +23,12 @@ type Hooks = { setSource(source: () => Config): void }
 type Job = { run(job: { updateProgress(line: string): void }): { cancel(): void; done: Promise<unknown> } }
 export const draftTools = ['canvas_state', 'view_canvas', 'layout_canvas_storyboard', 'canvas_mutate']
 
-// Exactly one project per stdio process. Shared plugin paths and workspace fallbacks
-// resolve inside this project even if the client launched Node from elsewhere.
+const panels = createPanels()
+// Each project gets its own canvas mirror, attachment store, permissions and jobs.
 async function mount(root: string) {
-  const id = createHash('sha256').update(root).digest('hex')
+  const id = projectId(root)
   await mkdir(home, { recursive: true, mode: 0o700 })
   const project = await controlledDir(home, 'projects', id)
-  process.env.DSH_HOME = project
-  process.chdir(root)
   const workspace = { workspaceId: id, title: basename(root), path: root, sessionIds: [id] }
   const attachments = await attachmentStore(project)
   // A gallery id is scoped to the current project. It never grants access to
@@ -63,10 +62,13 @@ async function mount(root: string) {
   const services = {
     settings: {
       installSection(_ctx: unknown, _namespace: string, _schema: unknown, _config: unknown, hooks: Hooks) {
-        hooks.setSource(() => config)
+        hooks.setSource(() => projectScope.getStore()?.config ?? config)
       },
     },
-    workspaceRegistry: { list: () => [{ ...workspace, id }] },
+    workspaceRegistry: { list: () => {
+      const scope = projectScope.getStore()
+      return [{ ...workspace, id, path: scope?.videoStudio && scope.output ? scope.output : root }]
+    } },
     credentials, attachments, jobs,
     webServer: { register(route: Route) { routes.push(route); return () => {} } },
     tools: { register(tool: Tool) { tools.set(tool.name, tool); return () => {} } },
@@ -86,6 +88,8 @@ async function mount(root: string) {
   apply(context as unknown as Parameters<typeof apply>[0], config)
 
   async function refresh() {
+    const snapshot = projectScope.getStore()?.config
+    if (snapshot) return snapshot
     config = migrateOpenAICompatConfig((await preferences()).value)
     return config
   }
@@ -106,12 +110,11 @@ async function mount(root: string) {
     await refresh()
     const callId = randomUUID()
     const agent = { id, session: {
-      header: { id, cwd: root },
+      header: { id, cwd: name === 'generate_video' ? projectScope.getStore()?.output ?? root : root },
       deriveMessages: () => [{ role: 'user', content: refs.map(attachment => ({ type: 'image', attachment })) }],
     } }
     return tool.execute(args, { callId, rootCallId: callId, agent, signal })
   }
-  const panels = createPanels()
   // Only the user's explicit checkbox choice persists. The live editor never does.
   const accessPath = join(project, 'canvas-access.json')
   let enabled = ((await optionalText(accessPath))?.trim() ?? 'true') === 'true'
@@ -207,15 +210,18 @@ async function mount(root: string) {
     async close() { for (const fn of cleanup.reverse()) await fn() },
   }
 }
-let active: ReturnType<typeof mount> | undefined
+const active = new Map<string, ReturnType<typeof mount>>()
 export async function workbench(root: string) {
-  active ??= mount(root).catch(e => { active = undefined; throw e })
-  const host = await active
-  if (host.root !== root) throw new Error('当前服务已绑定其他项目。')
-  return host
+  let current = active.get(root)
+  if (!current) {
+    current = projectScope.run({ root }, () => mount(root)).catch(e => { active.delete(root); throw e })
+    active.set(root, current)
+  }
+  return current
 }
 export async function closeWorkbench() {
-  const current = active
-  active = undefined
-  if (current) await (await current).close()
+  panels.clear()
+  const entries = [...active.values()]
+  active.clear()
+  await Promise.all(entries.map(async item => (await item).close()))
 }

@@ -6,7 +6,7 @@ export const tabs = ['canvas', 'inspiration', 'gallery', 'favorites', 'video-stu
 export type Tab = typeof tabs[number]
 export type Media = { kind: 'image'; attachment: { attachmentId: string; mediaType: string } }
   | { kind: 'video'; id: string }
-type View = { tab: Tab; thread?: string | undefined; result?: Media[] | undefined }
+type View = { tab: Tab; root: string; thread?: string | undefined; result?: Media[] | undefined }
 type Pair = { proof: string; expires: number; view?: View }
 type Lease = { view: View; expires: number; base: string }
 const random = () => randomBytes(32).toString('base64url')

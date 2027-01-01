@@ -19,6 +19,7 @@ import { STUDIO_CHROME } from '../../src/client/studio-chrome.js'
 import { CHAT_MEDIA_STYLE } from '../../src/client/chat-media-style.js'
 import { IMPORT_ROUTE } from '../../src/shared.js'
 import { local, notifyError } from './api.js'
+import { StorageLocation } from './storage.js'
 import { hydrateFavorites } from './favorites.js'
 import { hasTlLandingConsumer, subscribeTlLandingAvailability, pushTlLandingsLive, sendTlVideoLanding, type TlLandingItem, type TlVideoLandingItem } from '../../src/client/tl/tl-canvas-bridge.js'
 
@@ -112,6 +113,7 @@ function Shell({ title }: { title: string }) {
   const [draft, setDraft] = useState(false)
   const [allowed, setAllowed] = useState<boolean>()
   const [savingAccess, setSavingAccess] = useState(false)
+  const [reopen, setReopen] = useState(false)
   const accessVersion = useRef(0)
   useEffect(() => {
     if (!mounted && !embedded) return
@@ -134,9 +136,10 @@ function Shell({ title }: { title: string }) {
         const canvas = hasTlLandingConsumer()
         const foreground = embedded && visible && canvas && (!visibleCanvas || interacting)
         interacting = false
-        const result = await local<{ allowed: boolean; items: (TlLandingItem | TlVideoLandingItem)[] }>(
+        const result = await local<{ allowed: boolean; reopen?: boolean; items: (TlLandingItem | TlVideoLandingItem)[] }>(
           'events', { visible, canvas, foreground })
         if (disposed) return
+        setReopen(!!result.reopen)
         visibleCanvas = visible && canvas
         if (result.allowed && !connected) window.dispatchEvent(new Event('focus'))
         connected = result.allowed
@@ -221,18 +224,20 @@ function Shell({ title }: { title: string }) {
     <header className="ig-hostbar">
       <strong>dsh-image-gen</strong>
       <small title={workspace.path}>{title}</small>
-      {mounted && !show && allowed !== undefined && <label title="画布打开时默认允许 AI 读取选中素材和编辑画布。手动关闭后本项目会记住选择。客户端未提供会话标识时，同一连接的对话共享权限。">
+      {mounted && !show && !reopen && allowed !== undefined && <label title="画布打开时默认允许 AI 读取选中素材和编辑画布。手动关闭后本项目会记住选择。客户端未提供会话标识时，同一连接的对话共享权限。">
         <input type="checkbox" checked={allowed} disabled={savingAccess} onChange={e => void access(e.target.checked)}/>允许 AI 操作画布
       </label>}
       <button onClick={() => { if (show) { setShow(false); setMounted(true) } else void open() }}>
         {show ? <><ArrowLeft size={15}/>工作台</> : <><Settings2 size={15}/>设置</>}
       </button>
     </header>
+    {reopen && <div className="ig-hostalert" role="status">智能体的项目已切换，此页仍保留原画布。请在对应对话说「打开 dsh-image-gen 工作台」以连接新项目。</div>}
     {error && <div className="ig-hostalert" role="alert">{error}</div>}
     {draft && <div className="ig-draft" role="status">草稿已准备好，请回到打开本页的智能体说「读取工作台草稿」。<button onClick={() => setDraft(false)}>知道了</button></div>}
     <div className="ig-hostmain">
       {mounted && <GalleryViewTab {...bridge} sessionId={workspace.workspaceId} locale={locale} credentialEvents={credentialEvents} defaultTab={initialTab} onOpenSettings={() => void open()}/>}
-      {show && <div className="ig-hostsettings"><h1>设置</h1><ul><ImageGenerationSettingsCard {...settings}/></ul></div>}
+      {show && <div className="ig-hostsettings"><h1>设置</h1><ul><ImageGenerationSettingsCard {...settings}
+        renderStorageLocation={(images, videos) => <StorageLocation images={images} videos={videos}/>}/></ul></div>}
     </div>
   </>
 }

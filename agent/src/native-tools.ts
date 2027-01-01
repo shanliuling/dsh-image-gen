@@ -1,4 +1,4 @@
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { cloudCredentialRef, CLOUD_IMAGE_PROVIDERS, SUBSCRIPTION_PROVIDERS, DEFAULT_SUBSCRIPTION_MODELS,
   resolveOpenAICompatChannels, resolveOpenAICompatChannel } from '../../src/shared.js'
@@ -7,7 +7,8 @@ import { videoSources } from '../../src/video-sources.js'
 import { credentials } from './preferences.js'
 import { accountStatus } from './accounts.js'
 import { load } from './channels.js'
-import { home, optionalText, controlledDir, saveImage } from './files.js'
+import { home, optionalText } from './files.js'
+import { relativeOutput } from './storage.js'
 import { workbench } from './workbench.js'
 import type { GalleryItem } from '../../src/client/gallery-store.js'
 
@@ -123,26 +124,17 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
       : video.error || ['timeout', 'failed', 'killed', 'cancelled'].includes(String(video.status)) ? 'Report the error. Do not resubmit.'
       : 'Still processing. Check video_result later with the same taskId. Do not resubmit.'
     return { ...out, ...video, taskId: video.task_id, message,
-      ...(typeof path === 'string' ? { path, relativePath: relative(root, path) } : {}) }
+      ...(typeof path === 'string' ? { path, ...relativeOutput(root, path) } : {}) }
   }
   async function publish(item: Record<string, unknown>) {
     if (!item.attachment) return item
     const attachment = item.attachment as GalleryItem['attachment']
     const path = item.savedTo as string | undefined
-    let saved
-    if (path) saved = { path, relativePath: relative(root, path), assetId: relative(root, path) }
-    else {
-      // No implicit export when the user disabled workspace saving.
-      const { value } = await import('./preferences.js').then(m => m.preferences())
-      if (value.saveToWorkspace !== false) {
-        const { data } = await host.attachments.readImage(attachment)
-        saved = await saveImage(root, await controlledDir(root, 'image-gen', 'images'), data)
-      }
-    }
-    const galleryId = await host.registerImage({ attachment, savedTo: saved?.path,
+    const saved = path ? { path, ...relativeOutput(root, path) } : undefined
+    const galleryId = await host.registerImage({ attachment, savedTo: path,
       prompt: String(item.prompt ?? ('prompt' in args ? args.prompt : '') ?? ''),
       model: String(item.model), provider: item.provider as GalleryItem['provider'] })
-    return { ...item, galleryId, ...(saved ?? { assetId: 'gallery:' + galleryId }) }
+    return { ...item, galleryId, ...saved, assetId: saved?.relativePath ?? 'gallery:' + galleryId }
   }
   if (name === 'generate_images') return { ...out, images: await Promise.all((out.images as Record<string, unknown>[]).map(publish)) }
   return publish(out)

@@ -3,6 +3,7 @@ import { describe, load, proposalInput, propose } from './channels.js'
 import { nativeRequest, nativeStatus, executeNative } from './native-tools.js'
 import { workbench } from './workbench.js'
 import { preferences } from './preferences.js'
+import { projectScope } from './project.js'
 import { cover, coverInput, search, searchInput } from './inspiration.js'
 import { batch, batchInput, editInput, generate, imageInput } from './images.js'
 import { result, resultInput, submit, videoInput } from './videos.js'
@@ -14,7 +15,7 @@ async function status(_input: unknown, workspace: string) {
   const { channels, defaults } = await load()
   const native = await nativeStatus(workspace)
   return {
-    version, workspace, inspiration: true, defaults: { ...defaults, ...native.defaults },
+    version, workspace, storage: projectScope.getStore()?.storage, inspiration: true, defaults: { ...defaults, ...native.defaults },
     channels: [...await Promise.all(channels.map(describe)), ...native.channels],
     note: 'Local configuration only. No request sent. Use open_settings to manage images and videos.',
   }
@@ -46,7 +47,7 @@ export const tools = {
       const { openSettings } = await import('./settings.js')
       return openSettings(root, false, false, tab)
     }),
-  status: tool('Check image/video models, key readiness, workspace, available UI and canvas connection. No network.', z.strictObject({}), status, true),
+  status: tool('Check image/video models, key readiness, workspace, save directories, workspace fallback, available UI and canvas connection. No provider calls.', z.strictObject({}), status, true),
   find_inspiration: tool('Search the local inspiration library. Pass a matched sourceId and caseId together to read a full prompt.', searchInput, search, true),
   compose_cover: tool('Compose a cover prompt locally. Does not generate an image.', coverInput, cover, true),
   generate_image: tool('Generate and save one image. May incur a charge. Keep the assetId for later edits.', imageInput, generate),

@@ -231,7 +231,9 @@ interface SettingsFace {
   locale?: LocaleService | undefined
   credentialEvents?: CredentialEvents | undefined
 }
-type SettingsCardProps = PropsRuntime<'settings.plugins.tab'> & InjectFace<SettingsFace>
+type SettingsCardProps = PropsRuntime<'settings.plugins.tab'> & InjectFace<SettingsFace> & {
+  renderStorageLocation?: (saveImages: boolean, saveVideos: boolean) => ReactNode
+}
 type SlotInject = (key: string, factory: () => () => void) => void
 
 interface ModernUiConversation {
@@ -3830,7 +3832,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               </label>
               <span className="dsh-ig-hint">{t('saveVideoToWorkspaceHint')}</span>
             </div>
-            {saveToWorkspace || saveVideoToWorkspace ? (
+            {props.renderStorageLocation?.(saveToWorkspace, saveVideoToWorkspace) ?? (saveToWorkspace || saveVideoToWorkspace ? (
               <label className="dsh-ig-field">
                 <span className="dsh-ig-label">{t('folder')}</span>
                 <input
@@ -3844,7 +3846,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
                 />
                 <span className="dsh-ig-hint">{t('folderHint')}</span>
               </label>
-            ) : null}
+            ) : null)}
             {workspaceMessage.length > 0 ? <p className={`dsh-ig-status${workspaceMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{workspaceMessage}</p> : null}
           </div>
           {settingsTab === 'image' ? <>

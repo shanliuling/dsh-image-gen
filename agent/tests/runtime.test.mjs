@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 
 const cli = process.env.TEST_PACKED_CLI ?? fileURLToPath(new URL('../dist/cli.mjs', import.meta.url))
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
@@ -50,8 +51,8 @@ async function sandbox(t) {
   return { root, home, env, command, invoke, configure }
 }
 
-async function connect(t, root, env, nodeArgs = [], capabilities = {}, flags = []) {
-  const client = new Client({ name: 'test', version: '1.0.0' }, { capabilities })
+async function connect(t, root, env, nodeArgs = [], capabilities = {}, flags = [], name = 'test') {
+  const client = new Client({ name, version: '1.0.0' }, { capabilities })
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [...nodeArgs, cli, 'mcp', '--workspace', root, ...flags], env }))
   t.closeAgent(() => client.close())
   return {
@@ -146,12 +147,26 @@ test('workbench protects project data, remembers canvas access and submits image
   assert.equal(requests.length, 0)
   const original = await call('generate_image', { prompt: 'sky' })
   assert.deepEqual(await readFile(original.path), image)
+  assert.equal(dirname(original.path), join(root, 'image-gen', 'images'))
   assert.equal(requests[0].headers.authorization, 'Bearer ' + secret)
   const edit = await call('edit_image', { prompt: 'mist', references: [original.assetId] })
   assert.ok(requests[1].body.includes(image))
   assert.ok(edit.path.startsWith(root))
+  const storage = await post('storage', { action: 'read' })
+  const directory = join(home, '我的成品 1')
+  const updated = await post('storage', { action: 'write', revision: storage.revision, value: { mode: 'custom', directory } })
   const batch = await call('generate_images', { prompts: ['bright', 'fail-me'] })
   assert.equal(batch.images.length, 1)
+  assert.equal(dirname(batch.images[0].path), join(directory, 'images'))
+  assert.match(batch.images[0].assetId, /^gallery:/)
+  assert.equal(batch.images[0].relativePath, undefined)
+  const edited = await call('edit_image', { prompt: 'sun', references: [batch.images[0].assetId] })
+  assert.equal(dirname(edited.path), join(directory, 'images'))
+  const canvasSave = await fetch(base + 'plugins/dsh-image-gen/save-workspace', { method: 'POST', headers,
+    body: json({ attachment: edited.attachment, workspaceRoot: root }) })
+  assert.equal(canvasSave.status, 200)
+  assert.equal(dirname((await canvasSave.json()).savedTo), join(directory, 'images'))
+  assert.deepEqual(await readFile(original.path), image)
   assert.equal(batch.failures.length, 1)
   assert.ok(!json(batch).includes(secret))
   const videoRef = 'DSH_VIDEO_GEN_OPENAI_COMPAT_KEY'
@@ -162,6 +177,7 @@ test('workbench protects project data, remembers canvas access and submits image
   assert.equal(requests.filter(r => r.url === '/v1/videos').length, 0)
   const submit = await call('generate_video', { prompt: 'clouds' })
   assert.ok(submit.taskId)
+  await post('storage', { action: 'write', revision: updated.revision, value: { mode: 'custom', directory: '' } })
   let poll
   for (let attempt = 0; attempt < 30; attempt++) {
     poll = await call('video_result', { taskId: submit.taskId })
@@ -171,9 +187,32 @@ test('workbench protects project data, remembers canvas access and submits image
     await new Promise(resolve => setTimeout(resolve, 250))
   }
   assert.equal(poll.status, 'completed', poll.error ?? poll.message)
+  assert.ok(poll.path, json(poll))
+  assert.equal(dirname(poll.path), join(directory, 'videos'))
+  assert.deepEqual(await readFile(poll.path), mp4())
   const videos = requests.filter(r => r.url === '/v1/videos')
   assert.equal(videos.length, 1)
   assert.equal(videos[0].headers.authorization, 'Bearer video-' + secret)
+  const studioURL = base + 'plugins/dsh-image-gen/video-studio'
+  const studioOutput = join(home, 'studio')
+  await post('storage', { action: 'write', revision: storage.revision, value: { mode: 'custom', directory: studioOutput } })
+  const workspace = await post('workspace')
+  const studio = await fetch(studioURL, { method: 'POST', headers, body: json({
+    requestId: randomUUID(), prompt: 'water', provider: 'openai-compat', channel: 'default',
+    size: '16:9', workspaceId: workspace.workspaceId,
+  }) })
+  const job = await studio.json()
+  assert.equal(studio.status, 202, json(job))
+  let rendered
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const { tasks } = await (await fetch(studioURL + '?poll', { headers })).json()
+    rendered = tasks.find(item => item.task_id === job.task_id)
+    if (rendered && ['failed', 'completed'].includes(rendered.status)) break
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  assert.equal(rendered?.status, 'completed', json(rendered))
+  assert.equal(dirname(rendered.saved_to), join(studioOutput, 'videos'))
+  assert.deepEqual(await readFile(rendered.saved_to), mp4())
   const upload = new FormData()
   upload.set('images', new Blob([image], { type: 'image/png' }), 'example.png')
   const imported = await fetch(base + 'plugins/dsh-image-gen/import', { method: 'POST',
@@ -195,6 +234,83 @@ test('workbench protects project data, remembers canvas access and submits image
   const otherProject = await second.browser()
   assert.equal((await otherProject.post('canvas')).value, null)
   assert.equal((await otherProject.post('events', openCanvas)).allowed, true)
+  assert.ok(!existsSync(join(home, '.dsh')))
+})
+
+test('storage is private, preview is inert and writing a directory does not grant read access', async t => {
+  const { home, root, env, configure, invoke } = await sandbox(t)
+  const { baseURL } = await relay(t)
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model: 'img', baseURL }, '--apply')
+  const { call, browser } = await browserClient(t, root, env)
+  const { post } = await browser()
+  await post('storage', { action: 'read' }, 403, { cookie: '' })
+  await post('storage', { action: 'choose' }, 403, { origin: 'https://example.org' })
+  const { revision, images } = await post('storage', { action: 'read' })
+  assert.equal(images, join(root, 'image-gen', 'images'))
+  const directory = join(home, '测试 成品')
+  const link = join(home, 'alias')
+  await symlink(root, link, 'junction')
+  for (const path of ['../abc', home, join(home, '.ssh', 'x'), join(link, 'bad')])
+    await post('storage', { action: 'write', revision, value: { mode: 'custom', directory: path } }, 400)
+  const value = { mode: 'custom', directory }
+  const preview = await post('storage', { action: 'preview', value })
+  assert.equal(preview.images, join(directory, 'images'))
+  assert.ok(!existsSync(directory))
+  await post('storage', { action: 'write', revision, value })
+  await post('storage', { action: 'write', revision, value: { mode: 'custom', directory: '' } }, 400)
+  assert.equal((await invoke('status')).storage.images, preview.images)
+  const saved = await call('generate_image', { prompt: 'hi' })
+  assert.equal(dirname(saved.path), preview.images)
+  assert.equal(saved.assetId, 'gallery:' + saved.galleryId)
+  await assert.rejects(call('edit_image', { prompt: 'rain', references: [saved.path] }), /inside the selected workspace/)
+  const edit = await call('edit_image', { prompt: 'rain', references: [saved.assetId] })
+  assert.deepEqual(await readFile(edit.path), image)
+  const before = await post('settings', { action: 'read' })
+  await post('settings', { action: 'write', key: 'saveToWorkspace', value: false, revision: before.revision })
+  const hidden = await call('generate_image', { prompt: 'hi' })
+  assert.equal(hidden.path, undefined)
+  assert.match(hidden.assetId, /^gallery:/)
+  assert.equal((await call('status')).storage.images, null)
+  assert.equal((await call('status')).storage.videos, preview.videos)
+})
+
+test('workspace following refreshes standard MCP roots, avoids guessing and respects explicit startup projects', async t => {
+  const { home, root, env, configure, invoke } = await sandbox(t)
+  const { baseURL } = await relay(t)
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model: 'img', baseURL }, '--apply')
+  const { post } = await (await browserClient(t, root, env)).browser()
+  const { revision } = await post('storage', { action: 'read' })
+  const directory = join(home, 'fallback')
+  await post('storage', { action: 'write', revision, value: { mode: 'follow', directory } })
+  const a = join(home, 'project A'), b = join(home, '项目 B')
+  await Promise.all([mkdir(a), mkdir(b)])
+  const { client, call } = await connect(t, root, env, [], { roots: { listChanged: true } })
+  const file = path => ({ uri: pathToFileURL(path).href })
+  let roots = [file(a)]
+  client.setRequestHandler(ListRootsRequestSchema, () => ({ roots }))
+  const first = await call('generate_image', { prompt: 'a' })
+  assert.equal(dirname(first.path), join(a, 'image-gen', 'images'))
+  roots = [file(b)]
+  await client.sendRootsListChanged()
+  assert.equal((await call('status')).workspace, b)
+  const second = await call('generate_image', { prompt: 'b' })
+  assert.equal(dirname(second.path), join(b, 'image-gen', 'images'))
+  await assert.rejects(call('edit_image', { prompt: 'rain', references: ['gallery:' + first.galleryId] }), /当前项目中找不到/)
+  for (const ambiguous of [[file(a), file(b)], [], [file(join(home, 'missing'))], [file(home)]]) {
+    roots = ambiguous
+    const status = await call('status')
+    assert.equal(status.workspace, root)
+    assert.equal(status.storage.fallback, true)
+    assert.equal(status.storage.images, join(directory, 'images'))
+  }
+  assert.equal(dirname((await call('generate_image', { prompt: 'fallback' })).path), join(directory, 'images'))
+  assert.equal((await invoke('status')).storage.images, join(root, 'image-gen', 'images'))
+  assert.equal((await (await connect(t, b, env)).call('status')).workspace, b)
+  const claudeEnv = { ...env, CLAUDE_PROJECT_DIR: a }
+  const claude = await connect(t, root, claudeEnv, [], {}, [], 'claude-code')
+  assert.equal((await claude.call('status')).workspace, a)
+  const generic = await connect(t, root, claudeEnv)
+  assert.equal((await generic.call('status')).workspace, root)
   assert.ok(!existsSync(join(home, '.dsh')))
 })
 
@@ -636,6 +752,42 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   assert.equal((await post(menuEvents, activeCanvas)).allowed, true)
   await post(menu.base + 'api/local/access', { allowed: false })
   assert.equal((await post(menuEvents, activeCanvas)).allowed, false)
+  const scoped = (sessionId, cwd, kind = 'workspace') => client.callTool({ name: 'status', arguments: {},
+    _meta: { 'com.qoder/turnContext': { sessionId }, 'com.qoder/chatResourceScope': { kind, workspaceId: sessionId },
+      'com.qoder/request-context-v1': { cwd, additionalDirectories: [home] } } })
+    .then(result => JSON.parse(result.content[0].text))
+  const alpha = join(home, 'A'), beta = join(home, 'B')
+  await Promise.all([mkdir(alpha), mkdir(beta)])
+  assert.equal((await scoped('thread-A', alpha)).workspace, root)
+  const locationPage = (await attach(await tool('open_settings'))).base + 'api/local/'
+  const before = await post(locationPage + 'storage', { action: 'read' })
+  const value = { mode: 'follow', directory: join(home, 'fallback') }
+  assert.equal((await post(locationPage + 'storage', { action: 'preview', value })).workspace, alpha)
+  await post(locationPage + 'storage', { action: 'write', revision: before.revision, value })
+  const scopedProjects = await Promise.all([scoped('thread-A', alpha), scoped('thread-B', beta)])
+  assert.deepEqual(scopedProjects.map(r => r.workspace), [alpha, beta])
+  assert.equal((await scoped('thread-A', undefined)).workspace, alpha)
+  assert.equal((await post(locationPage + 'events', activeCanvas)).reopen, true)
+  const pageA = await attach(await tool('open_workbench'))
+  const pageB = await attach(await tool('open_workbench', {}, 'thread-B'), 'thread-B')
+  const apiA = pageA.base + 'api/local/', apiB = pageB.base + 'api/local/'
+  assert.equal((await post(apiA + 'workspace')).path, alpha)
+  assert.equal((await post(apiB + 'workspace')).path, beta)
+  await post(apiA + 'canvas', { revision: 0, value: { nodes: ['a'] } })
+  assert.equal((await post(apiB + 'canvas')).value, null)
+  assert.equal((await post(apiA + 'events', activeCanvas)).allowed, true)
+  assert.equal((await post(apiB + 'events', activeCanvas)).allowed, true)
+  const results = await Promise.all(['thread-A', 'thread-B'].map(id => tool('generate_image', { prompt: 'blue' }, id)))
+  assert.deepEqual(results.map(r => dirname(JSON.parse(r.content[0].text).path)),
+    [join(alpha, 'image-gen', 'images'), join(beta, 'image-gen', 'images')])
+  for (const [i, page] of [apiA, apiB].entries()) {
+    const deliveries = (await post(page + 'events', activeCanvas)).items
+    assert.deepEqual(deliveries.map(item => item.galleryId), [results[i].structuredContent.galleryId])
+  }
+  assert.equal((await scoped('thread-A', beta, 'user')).storage.images, join(value.directory, 'images'))
+  assert.equal((await post(apiA + 'events', activeCanvas)).reopen, true)
+  assert.equal((await post(apiA + 'canvas')).value.nodes[0], 'a')
+  assert.equal((await post(apiB + 'events', activeCanvas)).allowed, true)
   assert.ok(!existsSync(attempted))
 })
 
@@ -866,13 +1018,18 @@ test('Seedance checks duration and frame order before sending a paid request', a
 })
 
 test('video submits once, resumes in a fresh process and reuses the verified file', async t => {
-  const { home, configure, invoke } = await sandbox(t)
+  const { home, root, env, configure, invoke } = await sandbox(t)
   const { requests, baseURL } = await relay(t)
   const channel = { id: 'film', kind: 'video', provider: 'openai-compat', baseURL, model: 'vid' }
   await configure(channel, '--apply')
   await assert.rejects(invoke('generate_video', { prompt: 'ocean', firstFrame: 'example.jpg' }), /does not support/)
   assert.equal(requests.length, 0)
+  const { post } = await (await browserClient(t, root, env)).browser()
+  const { revision } = await post('storage', { action: 'read' })
+  const directory = join(home, 'rivers')
+  const changed = await post('storage', { action: 'write', revision, value: { mode: 'custom', directory } })
   const { taskId, status } = await invoke('generate_video', { prompt: 'ocean', seconds: 5 })
+  await post('storage', { action: 'write', revision: changed.revision, value: { mode: 'custom', directory: '' } })
   assert.equal(status, 'queued')
   await configure({ ...channel, model: 'changed' }, '--apply')
   await assert.rejects(invoke('video_result', { taskId }), /Restore/)
@@ -881,6 +1038,7 @@ test('video submits once, resumes in a fresh process and reuses the verified fil
   assert.equal(saved.status, 'completed')
   assert.equal(saved.asset.id, taskId)
   assert.equal(saved.asset.prompt, 'ocean')
+  assert.equal(dirname(saved.path), join(directory, 'videos'))
   assert.equal(saved.info.seconds, 5)
   assert.deepEqual(await readFile(saved.path), mp4())
   const repeat = await invoke('video_result', { taskId })
