@@ -1639,6 +1639,16 @@ describe('settings card video sources', () => {
     expect(form.stored().comfyuiWorkflows).toEqual(images)
   })
 
+  it('toggles the composer launcher button independently and persists it', async () => {
+    const form = formHarness()
+    const label = '在对话输入栏显示「创作图片或视频」按钮'
+    expect(form.settingInput(label).props.checked).toBe(true)
+    form.settingInput(label).props.onChange({ target: { checked: false } })
+    await vi.waitFor(() => expect(form.stored().showChatLauncher).toBe(false))
+    const reopened = formHarness('zh', { showChatLauncher: false })
+    expect(reopened.settingInput(label).props.checked).toBe(false)
+  })
+
   it('rejects invalid or unsupported video workflows and duplicate names before saving', async () => {
     const form = formHarness()
     form.videoTab()

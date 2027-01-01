@@ -12,6 +12,17 @@ import { usePluginLanguage } from './plugin-i18n.js'
 export const ChatContext = createContext<ChatBindings>({})
 export interface Picture { attachment: ImageAttachmentRef; position: number }
 
+/** Minimal settings-scope shape the launcher gate reads; structural by design. */
+interface LauncherScope {
+  getSnapshot(): { value?: { showChatLauncher?: boolean } | undefined }
+  subscribe(listener: () => void): () => void
+}
+
+/** Whether the composer launcher button is visible; hidden only when off. */
+export function launcherVisible(value: { showChatLauncher?: boolean } | undefined): boolean {
+  return value?.showChatLauncher !== false
+}
+
 function file(blob: Blob, name: string) {
   return new File([blob], name + '.' + extensionFor(blob.type), { type: blob.type })
 }
@@ -77,10 +88,17 @@ export function PictureActions({ zh, current, blob, pictures }: {
 }
 
 /** A native dialog stays above the host's clipped chat and sidebar scrollers. */
-export function ChatLauncher(props: ChatBindings & { locale?: LocaleService }) {
+export function ChatLauncher(props: ChatBindings & { locale?: LocaleService; scope?: LauncherScope }) {
   const [open, show] = useState(false)
   const zh = usePluginLanguage(props.locale) === 'zh'
-  if (!canStage(props)) return null
+  const [hidden, setHidden] = useState(() => !launcherVisible(props.scope?.getSnapshot().value))
+  useEffect(() => {
+    if (props.scope === undefined) return
+    const sync = (): void => setHidden(!launcherVisible(props.scope!.getSnapshot().value))
+    sync()
+    return props.scope.subscribe(sync)
+  }, [props.scope])
+  if (hidden || !canStage(props)) return null
   const label = zh ? '创作图片或视频' : 'Create an image or video'
   return <ChatContext.Provider value={props}>
     <button className="ig-chat-launch" type="button" aria-label={label} title={label} aria-haspopup="dialog"

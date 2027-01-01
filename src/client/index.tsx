@@ -199,6 +199,7 @@ interface ImageSettings {
   saveVideoToWorkspace?: boolean
   workspaceFolder?: string
   showProviderPill?: boolean
+  showChatLauncher?: boolean
 }
 interface CredentialInfo { configured?: boolean; source?: string; writable?: boolean }
 interface CredentialResult { ok: boolean; value?: Readonly<Record<string, CredentialInfo>> }
@@ -331,6 +332,7 @@ export function apply(ctx: Context): void {
     locale,
     draftOwner: ctx.get('conversation') as CharacterConversationFace | undefined,
     openSettings: openPluginSettings,
+    scope,
   })
   const selection = createCanvasSessionSelection()
   const assistant = createChannelAssistant(name => ctx.get(name), selection, () => {
@@ -1236,6 +1238,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [saveVideoToWorkspace, setSaveVideoToWorkspace] = useState(() => props.scope.getSnapshot().value?.saveVideoToWorkspace ?? true)
   const [workspaceFolder, setWorkspaceFolder] = useState(() => props.scope.getSnapshot().value?.workspaceFolder ?? 'dsh-image-gen')
   const [showPill, setShowPill] = useState(() => props.scope.getSnapshot().value?.showProviderPill === true)
+  const [showLauncher, setShowLauncher] = useState(() => props.scope.getSnapshot().value?.showChatLauncher !== false)
   const [uiMessage, setUiMessage] = useState('')
   const [uiMessageIsError, setUiMessageIsError] = useState(false)
   const [workspaceMessage, setWorkspaceMessage] = useState('')
@@ -1472,6 +1475,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     setSaveVideoToWorkspace(value?.saveVideoToWorkspace ?? true)
     setWorkspaceFolder(value?.workspaceFolder ?? 'dsh-image-gen')
     setShowPill(value?.showProviderPill === true)
+    setShowLauncher(value?.showChatLauncher !== false)
     // Re-adopt persisted row fields only while the draft still mirrors the last
     // derivation; in-progress edits survive unrelated snapshot changes, while
     // untouched fields keep tracking the host. Runtime row state (status,
@@ -2816,6 +2820,17 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     })
   }
 
+  /** The launcher toggle saves immediately, like the pill toggle. */
+  const toggleShowLauncher = (next: boolean): void => {
+    setShowLauncher(next)
+    setUiMessage(''); setUiMessageIsError(false)
+    void saveSetting('showChatLauncher', next).catch((cause: unknown) => {
+      setShowLauncher(snapshot.value?.showChatLauncher !== false)
+      setUiMessage(cause instanceof Error ? cause.message : String(cause))
+      setUiMessageIsError(true)
+    })
+  }
+
   const renderCloudBody = (provider: CloudImageProvider, channel?: OpenAICompatChannel, builtIn = false) => {
     const target = channel === undefined ? provider : compatChannelRowKey(channel.id)
     const allowCompatPresets = provider === 'openai-compat' && !builtIn
@@ -3862,6 +3877,18 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               </label>
               <span className="dsh-ig-hint">{t('showPillHint')}</span>
               {uiMessage.length > 0 ? <p className={`dsh-ig-status${uiMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{uiMessage}</p> : null}
+            </div>
+            <div className="dsh-ig-field">
+              <label className="dsh-ig-check-row">
+                <input
+                  type="checkbox"
+                  checked={showLauncher}
+                  onChange={event => { toggleShowLauncher(event.target.checked) }}
+                  disabled={!settingsWritable}
+                />
+                <span className="dsh-ig-label">{t('showLauncher')}</span>
+              </label>
+              <span className="dsh-ig-hint">{t('showLauncherHint')}</span>
             </div>
           </div>
           <div className="dsh-ig-providers">
