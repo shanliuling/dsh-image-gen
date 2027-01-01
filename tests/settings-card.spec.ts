@@ -1645,7 +1645,7 @@ describe('settings card video sources', () => {
     expect(form.settingInput(label).props.checked).toBe(true)
     form.settingInput(label).props.onChange({ target: { checked: false } })
     await vi.waitFor(() => expect(form.stored().showChatLauncher).toBe(false))
-    const reopened = formHarness('zh', { showChatLauncher: false })
+    const reopened = reopenFormHarness('zh', form.stored())
     expect(reopened.settingInput(label).props.checked).toBe(false)
   })
 
