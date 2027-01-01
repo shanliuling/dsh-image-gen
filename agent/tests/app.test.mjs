@@ -13,7 +13,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 // Simulate the host and the private frame separately. No network or paid calls.
 async function app(card, hostCapabilities = { serverTools: {} }) {
   const sent = [], relayed = [], handlers = {}
-  const elements = { main: {}, '#state': {}, '#title': {}, '#fallback': { hidden: true }, '#refresh': { hidden: true } }
+  const elements = { main: {}, '#state': {}, '#title': {}, '#fallback': { hidden: true }, '#refresh': { hidden: true }, '#restore': { hidden: true } }
+  const polls = new Map()
   const frame = {
     contentWindow: { postMessage(message, target) { assert.equal(target, origin); relayed.push(message) } },
     remove() { this.isConnected = false },
@@ -30,13 +31,20 @@ async function app(card, hostCapabilities = { serverTools: {} }) {
   const result = structuredContent => host({ method: 'ui/notifications/tool-result', params: { structuredContent } })
   const reply = result => host({ id: sent.at(-1).id, result })
   runInNewContext(script.replace('__CARD__', String(card)).replace('__LOCAL_ORIGIN__', origin), {
-    window, document, parent, clearTimeout, setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
+    window, document, parent,
+    clearTimeout: id => { if (!polls.delete(id)) clearTimeout(id) },
+    setTimeout(fn, ms) {
+      if (ms !== 5000 && ms !== 10000) return setTimeout(fn, ms).unref()
+      const id = {}
+      polls.set(id, fn)
+      return id
+    },
   })
   assert.equal(sent[0].method, 'ui/initialize')
   reply({ hostCapabilities })
   await tick()
   return { sent, relayed, frame, host, panel, result, reply, state: elements['#state'],
-    refresh: elements['#refresh'], fallback: elements['#fallback'] }
+    polls, document, restore: elements['#restore'], refresh: elements['#refresh'], fallback: elements['#fallback'] }
 }
 
 test('video card only checks the existing task and waits for the verified frame', async () => {
@@ -64,6 +72,52 @@ test('video card only checks the existing task and waits for the verified frame'
   host({ method: 'ui/resource-teardown', id: 10 })
   assert.equal(relayed.at(-1).kind, 'close')
   assert.deepEqual(sent.filter(x => x.method === 'tools/call').map(x => x.params.name), ['video_result', 'connect_workbench_view'])
+})
+
+test('one click tracks only the original video, with a pause and a terminal state', async () => {
+  const { sent, result, reply, refresh, polls, document } = await app(true)
+  const running = { taskId: 'same', videoStatus: '视频处理中', canRefresh: true }
+  result(running)
+  assert.equal(polls.size, 0)
+  async function check() {
+    const task = refresh.onclick()
+    reply({ structuredContent: running })
+    await task
+    assert.equal(polls.size, 1)
+    assert.equal(refresh.textContent, '暂停跟踪')
+  }
+  await check()
+  refresh.onclick()
+  assert.equal(polls.size, 0)
+  await check()
+  document.hidden = true
+  await [...polls.values()][0]()
+  assert.equal(polls.size, 0)
+  document.hidden = false
+  await check()
+  const next = [...polls.values()][0]()
+  reply({ structuredContent: { taskId: 'same', videoStatus: '任务失败', canRefresh: false } })
+  await next
+  assert.equal(polls.size, 0)
+  assert.equal(refresh.hidden, true)
+  assert.deepEqual(sent.filter(x => x.method === 'tools/call').map(x => [x.params.name, x.params.arguments.taskId]),
+    Array(4).fill(['video_result', 'same']))
+})
+
+test('failed image cards restore only on user action and keep the gallery ID', async () => {
+  const { sent, result, panel, reply, restore } = await app(true)
+  result({ view: { id: 'temporary' }, galleryId: 'original' })
+  panel({ kind: 'failed' })
+  assert.equal(restore.hidden, false)
+  assert.ok(!sent.some(x => x.method === 'tools/call'))
+  const task = restore.onclick()
+  await restore.onclick()
+  assert.equal(sent.at(-1).params.name, 'add_image_to_canvas')
+  assert.equal(sent.at(-1).params.arguments.assetId, 'gallery:original')
+  reply({ content: [] })
+  await task
+  assert.equal(restore.hidden, true)
+  assert.equal(sent.filter(x => x.method === 'tools/call').length, 1)
 })
 
 test('failed embeds offer an explicit browser fallback for the requested tab', async () => {

@@ -19,7 +19,7 @@ export const resultInput = z.strictObject({ taskId: z.uuid() })
 const taskSchema = z.strictObject({
   taskId: z.uuid(), root: z.string(), channel: channelId, model: z.string(),
   binding: z.string(), remote: z.string().optional(), ephemeral: z.boolean().optional(),
-  size: z.string().optional(), seconds: z.string().optional(),
+  size: z.string().optional(), seconds: z.string().optional(), prompt: prompt.optional(),
 })
 type Task = z.infer<typeof taskSchema>
 const taskFile = (id: string) => join(home, 'tasks', id + '.json')
@@ -74,7 +74,7 @@ async function finished(task: Task, path: string, warnings: string[] = [], sha25
   let asset
   if (sha256) {
     const clip = { ...info, id: task.taskId, workspaceId: workspace.workspaceId, model: task.model,
-      prompt: '', bytes: stat.size, createdAt: Date.now(), warnings: notes }
+      prompt: task.prompt ?? '', bytes: stat.size, createdAt: Date.now(), warnings: notes }
     try {
       await storeVideo({ asset: clip, owner: workspace.workspaceId, savedTo: path, sha256, elapsed: 0 })
       asset = clip
@@ -126,7 +126,7 @@ export async function submit(input: z.infer<typeof videoInput>, root: string, pa
   const api = await adapter(c, secret, signal)
   const dir = await controlledDir(root, 'image-gen', 'videos')
   const task: Task = { taskId: randomUUID(), root, channel: c.id, model: c.model,
-    size: request.size, seconds: request.seconds, binding: binding(c) }
+    size: request.size, seconds: request.seconds, prompt: input.prompt, binding: binding(c) }
   // Persist the intent before the only paid call. Never turn an unknown outcome into a retry.
   await atomicJson(taskFile(task.taskId), task)
   try {

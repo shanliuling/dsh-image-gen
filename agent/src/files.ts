@@ -52,10 +52,13 @@ function inside(root: string, path: string) {
 }
 
 const assetPattern = /^image-[a-f0-9-]{36}\.(png|jpeg|webp|gif)$/
+export function assetPath(root: string, ref: string) {
+  return assetPattern.test(ref) ? join(root, 'image-gen', 'images', ref) : resolve(root, ref)
+}
 export const referenceDescription = 'An assetId returned by this workspace (including gallery: ids), or an authorized image file inside it.'
 
 export async function reference(root: string, ref: string) {
-  const file = assetPattern.test(ref) ? join(root, 'image-gen', 'images', ref) : resolve(root, ref)
+  const file = assetPath(root, ref)
   inside(root, file)
   const path = await realpath(file)
   inside(root, path)

@@ -90,7 +90,16 @@ async function renderer(root: string, id: string | undefined, parent: AbortSigna
     try {
       const result = await request(root, c, apiKey, input, signal)
       const { data } = engine.rasterOnly(result)
-      return { channel: c.id, model: c.model, ...await saveImage(root, dir, data) }
+      const saved = { channel: c.id, provider: c.provider, model: c.model, ...await saveImage(root, dir, data) }
+      // Legacy channels also need a project-scoped gallery record for restoring
+      // a result created when no canvas was open.
+      try {
+        const host = await workbench(root)
+        const attachment = await host.attachments.saveImage({ data, mediaType: saved.mediaType })
+        const galleryId = await host.registerImage({ attachment, prompt: input.prompt,
+          model: c.model, provider: c.provider, savedTo: saved.path })
+        return { ...saved, attachment, galleryId }
+      } catch { return { ...saved, warning: '图片已保存，素材库登记失败，请使用文件。' } }
     } catch (e) {
       throw new Error(cleanError(e, apiKey))
     }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { imageSize } from 'image-size'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { controlledDir, maxBytes, reference } from './files.js'
 import { detectImageMediaType } from './engine.js'
 
@@ -61,7 +62,7 @@ export async function attachmentStore(dir: string) {
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
         await readImage(ref)
       }
-      return ref
+      return ref as ImageAttachmentRef
     },
     readImage,
     async readImageRequest(ref: Ref, target: Target) {

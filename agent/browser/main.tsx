@@ -120,6 +120,9 @@ function Shell({ title }: { title: string }) {
     let selection = ''
     let polling = false
     let queued = false
+    let visibleCanvas = false
+    let connected = false
+    let interacting = false
     const poll = async () => {
       if (disposed) return
       if (polling) { queued = true; return }
@@ -127,9 +130,16 @@ function Shell({ title }: { title: string }) {
       polling = true
       const version = accessVersion.current
       try {
+        const visible = !document.hidden
+        const canvas = hasTlLandingConsumer()
+        const foreground = embedded && visible && canvas && (!visibleCanvas || interacting)
+        interacting = false
         const result = await local<{ allowed: boolean; items: (TlLandingItem | TlVideoLandingItem)[] }>(
-          'events', { visible: !document.hidden, canvas: hasTlLandingConsumer() })
+          'events', { visible, canvas, foreground })
         if (disposed) return
+        visibleCanvas = visible && canvas
+        if (result.allowed && !connected) window.dispatchEvent(new Event('focus'))
+        connected = result.allowed
         if (version === accessVersion.current) setAllowed(result.allowed)
         const images = result.items.filter((item): item is TlLandingItem => 'attachment' in item)
         if (images.length) pushTlLandingsLive(images.map(item => ({ ...item, fromConversation: true, focus: true })))
@@ -162,9 +172,16 @@ function Shell({ title }: { title: string }) {
       if (e.data?.kind === 'close') close()
       if (e.data?.kind === 'draft-filled') setDraft(false)
     }
+    const activate = (e: PointerEvent) => {
+      if (!e.isTrusted || !embedded || connected || document.hidden || !hasTlLandingConsumer()) return
+      if (!(e.target instanceof Element) || !e.target.closest('.react-flow')) return
+      interacting = true
+      void poll()
+    }
     void poll()
     const unsubscribe = subscribeTlLandingAvailability(poll)
     document.addEventListener('visibilitychange', poll)
+    document.addEventListener('pointerdown', activate, true)
     window.addEventListener('message', receive)
     window.addEventListener('pagehide', close)
     return () => {
@@ -172,6 +189,7 @@ function Shell({ title }: { title: string }) {
       window.clearTimeout(timer)
       unsubscribe()
       document.removeEventListener('visibilitychange', poll)
+      document.removeEventListener('pointerdown', activate, true)
       window.removeEventListener('pagehide', close)
       window.removeEventListener('message', receive)
     }

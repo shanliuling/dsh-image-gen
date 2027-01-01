@@ -113,12 +113,12 @@ async function start(root: string) {
           }
           if (name === 'events') {
             // Acquire only for a loaded, visible canvas. Settings and media never opt in.
-            // A panel without a conversation id must give up control in the background.
-            const hidden = panel && !panel.view.thread && payload.visible === false
+            const hidden = panel && payload.visible === false
             const active = hidden || payload.canvas === false ? false
               : payload.visible === true && payload.canvas === true ? true : undefined
-            const allowed = hostApp.access(owner, panel?.view.thread, active)
-            const items = allowed && payload.canvas === true ? hostApp.deliveries.splice(0) : []
+            const foreground = !!panel && payload.foreground === true && active === true
+            const allowed = hostApp.access(owner, panel?.view.thread, active, foreground)
+            const items = allowed && payload.canvas === true ? hostApp.takeDeliveries() : []
             return void res.end(JSON.stringify({ allowed, items }))
           }
           if (name === 'release') {
@@ -147,11 +147,15 @@ async function start(root: string) {
         // Only the authorized canvas may supply state or consume AI mutations.
         const active = hostApp.owner()
         if (active && active.base !== owner && /\/canvas-(state|mutations)$/.test(routePath)) return void res.writeHead(403).end()
+        const isState = routePath.endsWith('/canvas-state')
+        if (isState && req.method === 'GET' && hostApp.mirrorBase !== owner)
+          return void res.end(JSON.stringify({ known: false }))
         const route = hostApp.routes.find(r => r.path === routePath || (r.kind === 'prefix' && routePath.startsWith(r.path + '/')))
         if (!route) return void res.writeHead(404).end()
         await hostApp.refresh()
         req.url = routePath + url.search
         await route.handler(req, res)
+        if (isState && req.method === 'POST' && res.statusCode === 200) hostApp.mirrorBase = owner
         return
       }
       if (page && req.method === 'GET') {

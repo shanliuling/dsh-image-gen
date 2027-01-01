@@ -98,7 +98,7 @@ export async function publishResult(host: Host, raw: unknown, input: Record<stri
         media.push({ kind: 'image', attachment })
         const prompt = row.prompt ?? (Array.isArray(input.prompts) ? input.prompts[row.index] : input.prompt)
         if (host.permitted(thread)) host.deliveries.push({ attachment, galleryId: row.galleryId ?? randomUUID(),
-          prompt: typeof prompt === 'string' ? prompt : '', model: row.model })
+          prompt: typeof prompt === 'string' ? prompt : '', model: row.model, provider: row.provider })
       }
       if (!embedded && previews && images.length < 4) {
         const preview = await previewImage(original ?? await host.attachments.readImage(row.attachment), target)

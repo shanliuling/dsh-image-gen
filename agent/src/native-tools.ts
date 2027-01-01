@@ -1,11 +1,9 @@
 import { join, relative } from 'node:path'
-import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { cloudCredentialRef, CLOUD_IMAGE_PROVIDERS, SUBSCRIPTION_PROVIDERS, DEFAULT_SUBSCRIPTION_MODELS,
   resolveOpenAICompatChannels, resolveOpenAICompatChannel } from '../../src/shared.js'
 import { resolveProvider, withOpenAICompatChannel, type Config } from '../../src/config.js'
 import { videoSources } from '../../src/video-sources.js'
-import { storeGalleryRecords } from '../../src/gallery-store.js'
 import { credentials } from './preferences.js'
 import { accountStatus } from './accounts.js'
 import { load } from './channels.js'
@@ -130,17 +128,21 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
   async function publish(item: Record<string, unknown>) {
     if (!item.attachment) return item
     const attachment = item.attachment as GalleryItem['attachment']
-    const row: GalleryItem = { id: randomUUID(), createdAt: Date.now(), attachment,
-      prompt: String(item.prompt ?? ('prompt' in args ? args.prompt : '') ?? ''), model: String(item.model), provider: item.provider as GalleryItem['provider'],
-      workspacePath: root, workspaceId: host.workspace.workspaceId, savedTo: item.savedTo as string | undefined }
-    await storeGalleryRecords([row])
-    const path = row.savedTo
-    if (path) return { ...item, galleryId: row.id, path, relativePath: relative(root, path), assetId: relative(root, path) }
-    // No implicit export when the user disabled workspace saving.
-    const { value } = await import('./preferences.js').then(m => m.preferences())
-    if (value.saveToWorkspace === false) return { ...item, galleryId: row.id, assetId: 'gallery:' + row.id }
-    const { data } = await host.attachments.readImage(attachment)
-    return { ...item, galleryId: row.id, ...await saveImage(root, await controlledDir(root, 'image-gen', 'images'), data) }
+    const path = item.savedTo as string | undefined
+    let saved
+    if (path) saved = { path, relativePath: relative(root, path), assetId: relative(root, path) }
+    else {
+      // No implicit export when the user disabled workspace saving.
+      const { value } = await import('./preferences.js').then(m => m.preferences())
+      if (value.saveToWorkspace !== false) {
+        const { data } = await host.attachments.readImage(attachment)
+        saved = await saveImage(root, await controlledDir(root, 'image-gen', 'images'), data)
+      }
+    }
+    const galleryId = await host.registerImage({ attachment, savedTo: saved?.path,
+      prompt: String(item.prompt ?? ('prompt' in args ? args.prompt : '') ?? ''),
+      model: String(item.model), provider: item.provider as GalleryItem['provider'] })
+    return { ...item, galleryId, ...(saved ?? { assetId: 'gallery:' + galleryId }) }
   }
   if (name === 'generate_images') return { ...out, images: await Promise.all((out.images as Record<string, unknown>[]).map(publish)) }
   return publish(out)

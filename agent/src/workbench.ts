@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { apply } from '../../src/index.js'
-import { readGalleryRecords } from '../../src/gallery-store.js'
+import { readGalleryRecords, storeGalleryRecords } from '../../src/gallery-store.js'
+import type { GalleryItem } from '../../src/client/gallery-store.js'
 import type { VideoAsset } from '../../src/shared.js'
 import { migrateOpenAICompatConfig, type Config } from '../../src/config.js'
 import { attachmentStore } from './attachments.js'
 import { credentials, preferences } from './preferences.js'
-import { atomicJson, controlledDir, home, optionalText, parseJson, reference } from './files.js'
+import { assetPath, atomicJson, controlledDir, home, optionalText, parseJson, reference } from './files.js'
 import { exclusive } from './vault.js'
 import { createPanels } from './panels.js'
 
@@ -33,12 +34,16 @@ async function mount(root: string) {
   const attachments = await attachmentStore(project)
   // A gallery id is scoped to the current project. It never grants access to
   // arbitrary attachment paths or exports a private original into the workspace.
+  async function galleryImage(value: string) {
+    const path = assetPath(root, value)
+    const record = (await readGalleryRecords()).find(row => row.workspaceId === id &&
+      (value.startsWith('gallery:') ? row.id === value.slice(8) : row.savedTo && path === resolve(root, row.savedTo)))
+    if (!record) throw new Error('当前项目中找不到这张素材，请检查是否已删除或切换了工作区。')
+    return record
+  }
   async function inputImage(value: string) {
     if (!value.startsWith('gallery:')) return reference(root, value)
-    const galleryId = value.slice(8)
-    const record = (await readGalleryRecords()).find(row => row.id === galleryId && row.workspaceId === id)
-    if (!record) throw new Error('当前项目中找不到这张素材，请检查是否已删除或切换了工作区。')
-    return attachments.readImage(record.attachment)
+    return attachments.readImage((await galleryImage(value)).attachment)
   }
   const tools = new Map<string, Tool>()
   const routes: Route[] = []
@@ -111,7 +116,7 @@ async function mount(root: string) {
   const accessPath = join(project, 'canvas-access.json')
   let enabled = ((await optionalText(accessPath))?.trim() ?? 'true') === 'true'
   let editor: { base: string; thread?: string | undefined; lastSeen: number } | undefined
-  const deliveries: object[] = []
+  const deliveries: ({ video: VideoAsset } | { galleryId: string; attachment: unknown; prompt: string; model: string; provider?: string })[] = []
   const landedVideos = new Set<string>()
   function current() {
     if (editor && editor.lastSeen < Date.now() - (editor.base === 'browser' ? 90_000 : 12_000)) {
@@ -122,6 +127,16 @@ async function mount(root: string) {
   }
   return {
     root, workspace, attachments, inputImage, routes, tools, refresh, document, execute, panels, deliveries,
+    async registerImage(image: Pick<GalleryItem, 'attachment' | 'prompt' | 'provider' | 'model' | 'savedTo'>) {
+      const row = { ...image, id: randomUUID(), createdAt: Date.now(), workspaceId: id, workspacePath: root }
+      await storeGalleryRecords([row])
+      return row.id
+    },
+    mirrorBase: undefined as string | undefined,
+    checkMirror() {
+      if (this.mirrorBase && this.mirrorBase !== current()?.base)
+        throw new Error('当前画布正在同步，请稍后再读取选区。')
+    },
     canvasStatus(thread?: string) {
       const owner = current()
       if (!enabled) return 'disabled'
@@ -132,11 +147,30 @@ async function mount(root: string) {
     permitted(thread?: string) {
       return this.canvasStatus(thread) === 'connected'
     },
+    async placeImage(assetId: string, thread?: string) {
+      const owner = current()
+      if (!owner || !this.permitted(thread)) throw new Error('请在当前对话打开并连接画布。')
+      const row = await galleryImage(assetId)
+      await attachments.readImage(row.attachment)
+      if (current() !== owner || !this.permitted(thread)) throw new Error('画布连接已改变，请重新检查。')
+      if (deliveries.length >= 64) throw new Error('画布正忙，请稍后再试。')
+      deliveries.push({ attachment: row.attachment, galleryId: row.id, prompt: row.prompt, model: row.model, provider: row.provider })
+      return { queued: true, assetId: 'gallery:' + row.id, message: '已发送到当前画布，请用 canvas_state 核对。' }
+    },
     deliverVideo(video: VideoAsset, thread?: string) {
-      if (!this.permitted(thread) || landedVideos.has(video.id)) return
-      if (landedVideos.size >= 256) landedVideos.delete(landedVideos.values().next().value!)
-      landedVideos.add(video.id)
+      if (!this.permitted(thread) || landedVideos.has(video.id) ||
+        deliveries.some(item => 'video' in item && item.video.id === video.id)) return
       deliveries.push({ video })
+    },
+    takeDeliveries() {
+      // Switching conversations drops unclaimed deliveries. The original task
+      // can still be queried to recover a clip that never reached the canvas.
+      const items = deliveries.splice(0)
+      for (const item of items) if ('video' in item) {
+        if (landedVideos.size >= 256) landedVideos.delete(landedVideos.values().next().value!)
+        landedVideos.add(item.video.id)
+      }
+      return items
     },
     owner: current,
     async setAccess(base: string, thread: string | undefined, allowed: boolean) {
@@ -152,9 +186,15 @@ async function mount(root: string) {
       }
       return result
     },
-    access(base: string, thread?: string, active?: boolean) {
+    access(base: string, thread?: string, active?: boolean, foreground = false) {
       const owner = current()
-      if (active && enabled && !owner) editor = { base, thread, lastSeen: Date.now() }
+      // A host may keep old conversation webviews alive indefinitely. A newly
+      // visible embedded canvas can take over, but a periodic poll cannot.
+      const switching = foreground && owner && owner.base !== base && owner.base !== 'browser' && base !== 'browser'
+      if (active && enabled && (!owner || switching)) {
+        if (switching) this.revoke()
+        editor = { base, thread, lastSeen: Date.now() }
+      }
       if (active === false && owner?.base === base) {
         editor = undefined
         deliveries.length = 0

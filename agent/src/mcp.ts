@@ -10,6 +10,8 @@ import { cleanError } from './channels.js'
 import { invoke, tools, version } from './tools.js'
 import { closeWorkbench, draftTools, workbench } from './workbench.js'
 
+const placeInput = z.strictObject({ assetId: z.string().min(1).max(4096) })
+
 // DSH puts a boolean "required" on each field. MCP expects an array on its parent.
 function schema(input: Record<string, unknown>): Record<string, unknown> {
   const { properties, items, required, ...rest } = input
@@ -26,13 +28,19 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
   const host = await workbench(root)
   const server = new Server({ name: 'dsh-image-gen-agent', version }, {
     capabilities: { tools: {}, resources: {} },
-    instructions: 'For 打开设置 use open_settings. For 打开画布、灵感库、工作台 use open_workbench once. For 读取工作台草稿 use workbench_draft. Inspect canvas_state before editing the selection. Canvas access defaults on when a canvas opens. Respect the user turning it off. Use layout_canvas_storyboard or canvas_mutate for drafts. Image and video requests submit directly and may incur charges. Generate only when explicitly asked. Never ask for keys or retry uncertain submissions.',
+    instructions: 'For 打开设置 use open_settings. For 打开画布、灵感库、工作台 use open_workbench once. For 读取工作台草稿 use workbench_draft. Inspect canvas_state before editing the selection. Canvas access defaults on when a canvas opens. Respect the user turning it off. Use layout_canvas_storyboard or canvas_mutate for drafts. Restore missing images with add_image_to_canvas and the original assetId. Use attachment.width and attachment.height for pixel dimensions. Never report a transient view.id. Image and video requests submit directly and may incur charges. Generate only when explicitly asked. Never ask for keys or retry uncertain submissions.',
   })
   const list = Object.entries(tools).map(([name, tool]): Tool => ({
     name, description: tool.description,
     inputSchema: z.toJSONSchema(tool.schema, { target: 'draft-7', io: 'input' }) as Tool['inputSchema'],
     annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, openWorldHint: !tool.readOnly },
   }))
+  list.push({
+    name: 'add_image_to_canvas',
+    description: '把本项目素材库的已有图片放回当前画布，不重新生成。传入生图返回的 assetId（含 gallery: 前缀或工作区文件路径），不要用 view.id。',
+    inputSchema: z.toJSONSchema(placeInput, { target: 'draft-7' }) as Tool['inputSchema'],
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  })
   for (const name of draftTools) {
     const tool = host.tools.get(name)
     if (!tool) continue
@@ -70,8 +78,13 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
           return openPanel(host, tab, thread)
         }
       }
+      if (params.name === 'add_image_to_canvas') {
+        const placed = await host.placeImage(placeInput.parse(params.arguments).assetId, thread)
+        return { content: [{ type: 'text', text: JSON.stringify(placed) }] }
+      }
       if (draftTools.includes(params.name)) {
         if (!host.permitted(thread)) throw new Error('请在当前对话打开画布，检查「允许 AI 操作画布」以及是否有其他面板正在使用画布。')
+        host.checkMirror()
         const input = params.arguments ?? {}
         if (input.allow_delete_media || (Array.isArray(input.operations) && input.operations.some(op => op?.allow_delete_media)))
           throw new Error('请在画布中手动删除已生成的素材。')
@@ -124,8 +137,15 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
         ? await publishResult(host, result, params.arguments ?? {}, thread, embedded, options.previews).catch(() => undefined)
         : undefined
       const view = media?.view
-      const structuredContent = view ? { view }
-        : params.name === 'video_result' || params.name === 'generate_video' ? videoStatus(result) : undefined
+      // Some clients pass only structuredContent on to their model. Keep the
+      // reusable asset/task ID alongside the transient renderer handle.
+      const video = params.name === 'video_result' || params.name === 'generate_video'
+      const structuredContent = embedded && outputTools.includes(params.name) ? {
+        ...result as object,
+        ...(view ? { view } : video ? videoStatus(result) : {}),
+        canvas: host.canvasStatus(thread),
+        ...(view ? { note: 'view.id 仅用于临时显示，不要转述。改图请用 assetId，查询视频请用 taskId。' } : {}),
+      } : undefined
       return { content: [{ type: 'text' as const, text: JSON.stringify(result) }, ...(media?.images ?? [])],
         ...(embedded && structuredContent ? { structuredContent } : {}) }
     } catch (e) {
@@ -138,10 +158,10 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
 
 function videoStatus(result: unknown) {
   const { status, taskId, progress, resumable } = result as { status?: string; taskId?: string; progress?: number; resumable?: boolean }
-  if (status === 'completed') return { videoStatus: '视频已完成，请从消息中的文件或素材库打开。' }
-  if (resumable) return { videoStatus: '进度跟踪已暂停，可继续查询原任务。', taskId }
+  if (status === 'completed') return { videoStatus: '视频已完成，请从消息中的文件或素材库打开。', canRefresh: false }
+  if (resumable) return { videoStatus: '进度跟踪已暂停，可继续查询原任务。', canRefresh: true }
   if (status === 'failed' || status === 'cancelled' || status === 'killed' || status === 'timeout')
-    return { videoStatus: '任务未完成，请查看工具消息。' }
+    return { videoStatus: '任务未完成，请查看工具消息。', canRefresh: false }
   const label = status === 'downloading' ? '视频下载中' : status === 'queued' ? '视频排队中' : '视频处理中'
-  return { videoStatus: typeof progress === 'number' ? label + ' ' + progress + '%' : label, taskId }
+  return { videoStatus: typeof progress === 'number' ? label + ' ' + progress + '%' : label, canRefresh: !!taskId }
 }
