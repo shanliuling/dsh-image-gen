@@ -1,13 +1,16 @@
 import { lstat, realpath } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { atomicJson, atomicText, controlledDir, home, optionalText, parseJson } from './files.js'
 import { readSecret, saveSecret } from './vault.js'
+import { detectedDirectory } from './storage.js'
 
 const locations = {
   pi: ['.pi', 'mcp.json'],
   workbuddy: ['.workbuddy', 'mcp.json'],
+  'workbuddy-desktop': ['.workbuddy-ai', 'mcp.json'],
   qoder: ['.qoder', 'settings.local.json'],
 } as const
 const name = 'dsh-image-gen-agent'
@@ -25,12 +28,19 @@ async function rejectLink(path: string) {
 
 export async function setup(host: string | undefined, workspace: string | undefined, apply: boolean, remove: boolean, restore?: string) {
   if (host === 'dsh') throw new Error('DSH uses the original dsh-image-gen npm package. No MCP configuration changed.')
-  if (!host || (!Object.hasOwn(locations, host) && host !== 'generic')) throw new Error('Specify --host pi, workbuddy, qoder or generic.')
-  if (!workspace) throw new Error('Select an existing project using --workspace <path>.')
-  const root = await realpath(workspace)
+  if (!host || (!Object.hasOwn(locations, host) && host !== 'generic')) throw new Error('Specify --host pi, workbuddy, workbuddy-desktop, qoder or generic.')
+  // A desktop connector belongs to the user. Do not persist the cwd of
+  // the chat running setup (which may be an installer or a scratch folder).
+  const desktop = host === 'workbuddy-desktop'
+  if (!desktop && !workspace) throw new Error('Select an existing project using --workspace <path>.')
+  if (desktop && workspace !== undefined && !isAbsolute(workspace))
+    throw new Error('Use an absolute project path or omit --workspace for the default workspace.')
+  const root = await realpath(desktop ? homedir() : workspace!)
   if (!(await lstat(root)).isDirectory()) throw new Error('Expected a project directory.')
+  const project = desktop ? await detectedDirectory(workspace) : root
+  if (workspace && !project) throw new Error('Select a dedicated local project directory.')
   const entry = {
-    command: process.execPath, args: [await realpath(process.argv[1]!), 'mcp', '--workspace', root],
+    command: process.execPath, args: [await realpath(process.argv[1]!), 'mcp', ...(project ? ['--workspace', project] : [])],
     ...(host === 'pi' ? { timeout: 960 } : {}),
   }
   if (host === 'generic') {
@@ -61,11 +71,18 @@ export async function setup(host: string | undefined, workspace: string | undefi
   const config = object(raw === undefined ? {} : parseJson(raw))
   const servers = object(config.mcpServers === undefined ? {} : config.mcpServers)
   const current = servers[name]
-  if (current !== undefined && !isDeepStrictEqual(current, entry)) {
+  // WorkBuddy writes this flag itself. Preserve a user's disabled state.
+  const flag = desktop && current && typeof current === 'object' ? (current as Record<string, unknown>).disabled : undefined
+  const expected = typeof flag === 'boolean' ? { ...entry, disabled: flag } : entry
+  if (current !== undefined && !isDeepStrictEqual(current, expected)) {
     throw new Error('A different MCP entry already uses this name. Check it manually. No configuration changed.')
   }
   const change = remove ? (current ? 'remove' : 'none') : (current ? 'none' : 'add')
-  const plan = { host, path, change, name, entry }
+  const plan = { host, path, change, name, entry, ...(desktop ? {
+    scope: 'user', disabled: flag === true,
+    ...(!remove && { next: !apply && change === 'add' ? '仅预览，尚未注册。确认目标后用 --apply 写入。'
+      : '请在 WorkBuddy 的「我的 MCP」核对服务，按提示信任并启用。新建任务后通过该连接器调用 status 验证。' }),
+  } : {}) }
   if (!apply || change === 'none') return { ...plan, changed: false }
   if (remove) delete servers[name]
   else servers[name] = entry

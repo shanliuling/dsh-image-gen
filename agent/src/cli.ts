@@ -39,6 +39,7 @@ async function main() {
       usage: [
         'settings | workbench [canvas|inspiration|gallery|favorites|video-studio] [--no-open] [--workspace PATH]',
         'setup --host pi|workbuddy|qoder|generic --workspace PATH [--remove | --restore BACKUP] [--apply]',
+        'setup --host workbuddy-desktop [--workspace ABSOLUTE_PATH] [--remove | --restore BACKUP] [--apply]',
         'configure CHANNEL.json [--default] [--apply]',
         'mcp [--workspace PATH] [--ui auto|browser] [--no-preview]',
         'TOOL [JSON or - for stdin] [--workspace PATH]',

@@ -849,6 +849,54 @@ test('MCP Apps uses a private one-time handshake, scoped canvas access and read-
   assert.ok(!existsSync(attempted))
 })
 
+test('WorkBuddy desktop registers in the user profile without binding the installer cwd', async t => {
+  const { root, home, env, command } = await sandbox(t)
+  const setup = (...args) => command('setup', '--host', 'workbuddy-desktop', ...args)
+  const path = join(home, '.workbuddy-ai', 'mcp.json')
+  const plan = await setup()
+  assert.equal(plan.path, path)
+  assert.equal(plan.scope, 'user')
+  assert.equal(plan.changed, false)
+  assert.deepEqual(plan.entry.args.slice(1), ['mcp'])
+  assert.equal(existsSync(dirname(path)), false)
+  assert.equal(existsSync(join(home, 'dsh-image-gen-agent')), false)
+  await assert.rejects(setup('--workspace', '.', '--apply'), /absolute/)
+  await assert.rejects(setup('--workspace', home, '--apply'), /project/)
+  env.DSH_SESSION_ID = 'sample-session'
+  await assert.rejects(setup('--apply'), /DSH terminal/)
+  delete env.DSH_SESSION_ID
+  assert.equal(existsSync(path), false)
+  const registered = await setup('--apply')
+  assert.equal(registered.changed, true)
+  assert.match(registered.next, /信任/)
+  assert.equal(existsSync(join(root, '.workbuddy-ai')), false)
+  assert.equal(existsSync(join(root, '.workbuddy')), false)
+  const entry = (await read(path)).mcpServers['dsh-image-gen-agent']
+  assert.deepEqual(entry, plan.entry)
+  assert.equal((await setup('--apply')).changed, false)
+  const client = new Client({ name: 'test-desktop', version: '1' }, { capabilities: appCapabilities })
+  await client.connect(new StdioClientTransport({ ...entry, env, cwd: root }))
+  t.closeAgent(() => client.close())
+  const status = JSON.parse((await client.callTool({ name: 'status', arguments: {} })).content[0].text)
+  assert.equal(status.workspace, join(home, 'dsh-image-gen-agent'))
+  assert.equal(status.workbench.mode, 'mcp-apps')
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'open_workbench'))
+  await writeFile(path, json({ mcpServers: { 'dsh-image-gen-agent': { ...entry, disabled: true } } }))
+  const disabled = await setup('--apply')
+  assert.equal(disabled.changed, false)
+  assert.equal(disabled.disabled, true)
+  assert.equal((await read(path)).mcpServers['dsh-image-gen-agent'].disabled, true)
+  await setup('--remove', '--apply')
+  assert.deepEqual((await read(path)).mcpServers, {})
+})
+
+test('WorkBuddy desktop refuses to write through a linked profile directory', async t => {
+  const { home, root, command } = await sandbox(t)
+  await symlink(root, join(home, '.workbuddy-ai'), 'junction')
+  await assert.rejects(command('setup', '--host', 'workbuddy-desktop', '--apply'), /linked configuration/)
+  assert.equal(existsSync(join(root, 'mcp.json')), false)
+})
+
 test('setup previews, confines, backs up and preserves unrelated MCP servers', async t => {
   const { root, home, env, command } = await sandbox(t)
   const setup = (host, ...args) => command('setup', '--workspace', root, '--host', host, ...args)
@@ -859,8 +907,8 @@ test('setup previews, confines, backs up and preserves unrelated MCP servers', a
   delete env.DSH_SESSION_ID
   const generic = await setup('generic')
   assert.deepEqual(generic.mcpServers['dsh-image-gen-agent'].args.slice(1), ['mcp', '--workspace', root])
-  for (const [host, subpath] of [['pi', '.pi/mcp.json'], ['workbuddy', '.workbuddy/mcp.json'], ['qoder', '.qoder/settings.local.json']]) {
-    const path = join(root, subpath)
+  for (const [host, subpath] of [['pi', '.pi/mcp.json'], ['workbuddy', '.workbuddy/mcp.json'], ['qoder', '.qoder/settings.local.json'], ['workbuddy-desktop', '.workbuddy-ai/mcp.json']]) {
+    const path = join(host === 'workbuddy-desktop' ? home : root, subpath)
     assert.equal((await setup(host)).path, path)
     assert.ok(!existsSync(path))
     await mkdir(dirname(path))
@@ -868,6 +916,7 @@ test('setup previews, confines, backs up and preserves unrelated MCP servers', a
     await writeFile(path, json(initial))
     const installed = await setup(host, '--apply')
     assert.equal(installed.changed, true)
+    assert.deepEqual(installed.entry.args.slice(1), ['mcp', '--workspace', root])
     assert.match(await readFile(installed.backup, 'utf8'), /^image-gen:v1:/)
     assert.equal((await read(path)).mcpServers.other.command, 'keep')
     assert.equal((await setup(host, '--apply')).changed, false)

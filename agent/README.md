@@ -2,6 +2,10 @@
 
 在 Qoder、WorkBuddy、Pi 等支持本机 MCP 的智能体中使用图像工作台。通用版从同一仓库的 `src/` 构建，运行时无需安装 DSH。DSH 用户继续用原来的 npm 插件。详见[安装指南](../INSTALL.md)。
 
+## WorkBuddy AI 桌面端安装
+
+用户要求安装时，在本包根目录运行 `node dist/cli.mjs setup --host workbuddy-desktop` 预览。确认目标是本机用户的 `~/.workbuddy-ai/mcp.json`，有权限时继续运行 `node dist/cli.mjs setup --host workbuddy-desktop --apply`。再次预览应显示 `change` 为 `none`。保留配置，由用户在「我的 MCP」按提示信任并启用。新任务通过连接器调用 `status` 验证。只有用户明确指定项目时才加 `--workspace` 和该项目的绝对路径。默认项目为 `~/dsh-image-gen-agent`，不会绑定执行安装时的聊天目录。
+
 ## 试用工作台
 
 连接 MCP 后对智能体说 **「打开 dsh-image-gen 工作台」**。Qoder 桌面端 0.6.13 可直接点 **「打开侧边栏 → 更多工具 → 图像工作台」**。若侧栏已有标签页，点 **「＋ → 应用 → 图像工作台」**。同一套界面包含无限画布、灵感库、角色参考、素材库、收藏和视频工作台。进入「设置」可切换图片和视频配置。试用灵感库、画布和分镜草稿无需密钥。
