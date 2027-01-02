@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { readGifInfo, retimeGif, type GifInfo } from '../gif-info.js'
 import { vaultUrlFor } from '../shared.js'
-import { downloadBlobUrl } from './browser-image-utils.js'
+import { copyImageBlob, downloadBlobUrl } from './browser-image-utils.js'
 import { GifPlayerBar } from './gif-controls.js'
 import { gifT, type GifT } from './gif-i18n.js'
 import type { UiLanguage } from './locale-language.js'
 import { GifDownloadMenu, GifSpeedControl, type GifDownloadKind } from './gif-menus.js'
 import { GifStage, gifKeyboardAction, speedSuffix, useGifPlayer, useGifSpeed, useGifStatus, type GifPlayer } from './gif-player.js'
-import { copyImageBlob } from './gallery-view.js'
 
 export interface GifCardInput {
   lang: UiLanguage

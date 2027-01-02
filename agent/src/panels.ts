@@ -1,15 +1,19 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import type { VideoAsset } from '../../src/shared.js'
+import type { BatchFailure, ImageResultPresentation } from '../../src/client/image-result-node.js'
 
 export const panelInput = z.strictObject({ view: z.uuid(), challenge: z.uuid() })
 export const tabs = ['canvas', 'inspiration', 'gallery', 'favorites', 'video-studio', 'settings'] as const
 export type Tab = typeof tabs[number]
-export type Media = { kind: 'image'; attachment: { attachmentId: string; mediaType: string } }
-  | { kind: 'video'; id: string }
-type View = { tab: Tab; root: string; thread?: string | undefined; result?: Media[] | undefined }
+export type Picture = ImageResultPresentation & {
+  kind: 'image'; id: string; options: Record<string, string>; versions?: Picture[]
+}
+export type Media = Picture | { kind: 'video'; asset: VideoAsset; film?: boolean }
+export type View = { tab: Tab; root: string; thread?: string | undefined; result?: Media[] | undefined; failures?: BatchFailure[] }
 type OpenedView = View & { order: number }
-type Pair = { proof: string; expires: number; view?: OpenedView }
-type Lease = { view: OpenedView; expires: number; base: string }
+type Pair = { proof: string; expires: number; view?: OpenedView; id?: string }
+type Lease = { view: OpenedView; expires: number; base: string; action?: string }
 const random = () => randomBytes(32).toString('base64url')
 function remember<T>(map: Map<string, T>, id: string, value: T, limit: number) {
   if (map.size >= limit) map.delete(map.keys().next().value!)
@@ -44,6 +48,7 @@ export function createPanels() {
       if (page.thread && thread && page.thread !== thread) throw new Error('请在原对话中打开工作台。')
       // A menu may supply the conversation only at handshake time. Rebind
       // only a new editor. An existing result always belongs to its source.
+      entry.id = view
       entry.view = page.thread || !thread ? page : {
         ...page, thread, root: page.result ? page.root : boundRoot ?? page.root,
       }
@@ -53,11 +58,20 @@ export function createPanels() {
       const entry = pending.get(challenge)
       if (!entry?.view || entry.proof !== proof || entry.expires < Date.now()) throw new Error('面板验证失败。')
       pending.delete(challenge)
+      // Pin a late binding only after the frame proves possession. If two
+      // handshakes raced, a stale challenge cannot replace the winner.
+      const original = entry.id && views.get(entry.id)
+      if (!original || (original.thread && original.thread !== entry.view.thread))
+        throw new Error('面板归属已更改，请在原对话中重新打开。')
+      if (entry.id && !original.thread && entry.view.thread) views.set(entry.id, entry.view)
       const base = '/p/' + random() + '/'
       const pool = entry.view.result ? previews : active
       for (const [id, lease] of pool) if (lease.expires < Date.now()) pool.delete(id)
-      remember(pool, base, { base, view: entry.view, expires: Date.now() + 1_800_000 }, 32)
-      return { base, tab: entry.view.tab, media: !!entry.view.result }
+      // A media URL alone never authorizes an action. The second secret stays
+      // in the verified local frame, never in URLs, tool results or messages.
+      const grant = entry.view.result ? { action: random() } : {}
+      remember(pool, base, { base, view: entry.view, expires: Date.now() + 1_800_000, ...grant }, 32)
+      return { base, tab: entry.view.tab, media: !!entry.view.result, ...grant }
     },
     get(path: string) {
       const base = path.match(/^\/p\/[\w-]{43}\//)?.[0]

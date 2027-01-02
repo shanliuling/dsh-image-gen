@@ -61,6 +61,8 @@ export const galleryFr: Partial<Record<GalleryDictKey, string>> = {
   copiedImage: 'Image copiée',
   copyFailed: 'Échec de la copie',
   favoriteAdded: 'Ajouté aux favoris',
+  addFavorite: 'Ajouter aux favoris',
+  removeFavorite: 'Retirer des favoris',
   favoriteRemoved: 'Retiré des favoris',
   preview: 'Aperçu plein écran',
   download: 'Télécharger',

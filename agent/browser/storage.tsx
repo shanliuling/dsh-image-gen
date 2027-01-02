@@ -63,7 +63,7 @@ export function StorageLocation({ images, videos }: { images: boolean; videos: b
   }
   if (!saved) return <span className="dsh-ig-hint" role="status">{error || '正在读取保存位置…'}</span>
   return <div className="ig-storage">
-    <span className="dsh-ig-label">保存位置</span>
+    <span className="dsh-ig-label">保存位置（同一用户的所有客户端共用）</span>
     <div className="ig-storage-modes" role="group" aria-label="保存方式">
       <button type="button" disabled={busy} aria-pressed={!follow} onClick={() => change({ mode: 'custom' })}>固定目录</button>
       <button type="button" disabled={busy} aria-pressed={follow} onClick={() => change({ mode: 'follow' })}>跟随智能体工作区</button>

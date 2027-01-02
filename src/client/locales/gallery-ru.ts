@@ -42,6 +42,8 @@ export const galleryRu: Partial<Record<GalleryDictKey, string>> = {
   copiedImage: "Изображение скопировано",
   copyFailed: "Копирование не удалось",
   favoriteAdded: "Добавлено в избранное",
+  addFavorite: "Добавить в избранное",
+  removeFavorite: "Удалить из избранного",
   favoriteRemoved: "Удалено из избранного",
   preview: "Открыть крупно",
   download: "Скачать",

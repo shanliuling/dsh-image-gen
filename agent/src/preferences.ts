@@ -90,11 +90,15 @@ function destinations(config: Config) {
 
 export async function preferences() {
   const raw = parseJson(await optionalText(file) ?? '{}') as Record<string, unknown>
-  for (const k of Object.keys(raw)) {
-    if (hidden.has(k) || !Object.hasOwn(Config.dict ?? {}, k)) throw new Error('不支持的设置项。')
-  }
-  checkFields(raw)
-  const value = { workspaceFolder: 'image-gen', ...raw, strictImageDownloads: true } as Config
+  if (!raw || Array.isArray(raw) || typeof raw !== 'object') throw new Error('工作台设置文件格式无效。')
+  // Future settings stay on disk and participate in revision checks, but are
+  // never exposed to an older client or passed into the DSH runtime.
+  const known = Object.fromEntries(Object.entries(raw).filter(([k]) => {
+    if (hidden.has(k) || ['__proto__', 'prototype', 'constructor'].includes(k)) throw new Error('不支持的设置项。')
+    return Object.hasOwn(Config.dict ?? {}, k)
+  }))
+  checkFields(known)
+  const value = { workspaceFolder: 'image-gen', ...known, strictImageDownloads: true } as Config
   return { value, revision: digest(raw) }
 }
 

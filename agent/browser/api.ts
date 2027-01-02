@@ -2,8 +2,8 @@ export async function local<T>(path: string, data: object = {}): Promise<T> {
   const response = await fetch('./api/local/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data), keepalive: ['access', 'canvas', 'favorites', 'release'].includes(path) && JSON.stringify(data).length < 16000,
-  }).catch(() => { throw new Error('本机服务已关闭，请重新打开工作台。') })
-  if (response.status === 403) throw new Error('会话已失效，请重新打开工作台。')
+  }).catch(() => { throw new Error('本机服务连接中断。请重新连接 MCP，在原项目重开工作台，从素材库找回已保存结果，勿重复生成。') })
+  if (response.status === 403) throw new Error('页面已失效。请在原对话重新打开工作台，从素材库找回已保存结果，勿重复生成。')
   const result = await response.json()
   if (!response.ok) throw new Error(result.error ?? '操作失败，请重新连接。')
   return result

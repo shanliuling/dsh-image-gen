@@ -19,25 +19,15 @@ async function start() {
     window.addEventListener('message', receive)
     parent.postMessage({ kind: 'pair', challenge: pair.challenge }, '*')
   })
-  const { base, tab, media } = await post('claim', pair)
+  const { base, tab, media, action } = await post('claim', pair)
   // Keep the private path out of the document address and history.
   const scope = document.createElement('base')
   scope.href = base
   document.head.appendChild(scope)
   history.replaceState(null, '', '/panel?page=' + encodeURIComponent(tab))
   if (media) {
-    const list = await (await fetch('./result')).json()
-    document.body.style.cssText = 'margin:0;display:flex;gap:6px;overflow:auto;align-items:center;justify-content:safe center;background:transparent'
-    document.getElementById('app').remove()
-    for (const [i, type] of list.entries()) {
-      const el = document.createElement(type === 'video' ? 'video' : 'img')
-      el.controls = true
-      el.preload = 'metadata'
-      el.src = './media/' + i
-      el.style.cssText = 'max-width:100%;height:286px;object-fit:contain;border-radius:10px'
-      document.body.appendChild(el)
-    }
-    parent.postMessage({kind:'loaded'}, '*')
+    const card = await import(new URL('./card.js', document.baseURI).href)
+    await card.mount(base, action)
     return
   }
   const style = document.createElement('link')

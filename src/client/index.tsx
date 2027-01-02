@@ -232,6 +232,7 @@ interface SettingsFace {
   credentialEvents?: CredentialEvents | undefined
 }
 type SettingsCardProps = PropsRuntime<'settings.plugins.tab'> & InjectFace<SettingsFace> & {
+  initialSettingsTab?: 'image' | 'video'
   renderStorageLocation?: (saveImages: boolean, saveVideos: boolean) => ReactNode
 }
 type SlotInject = (key: string, factory: () => () => void) => void
@@ -1218,7 +1219,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
   const [videoMessage, setVideoMessage] = useState('')
   const [videoMessageIsError, setVideoMessageIsError] = useState(false)
   const [advancedExpanded, setAdvancedExpanded] = useState(false)
-  const [settingsTab, setSettingsTab] = useState<'image' | 'video'>('image')
+  const [settingsTab, setSettingsTab] = useState<'image' | 'video'>(props.initialSettingsTab ?? 'image')
   const [chosenImageFilter, setImageChannelFilter] = useState<SettingsChannelFilter>()
   const [chosenVideoFilter, setVideoChannelFilter] = useState<SettingsChannelFilter>()
   const [proxyFilter, setProxyFilter] = useState<ProviderProxyFilter>('configured')

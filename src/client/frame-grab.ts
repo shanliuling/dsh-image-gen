@@ -38,6 +38,12 @@ function settle(video: HTMLVideoElement, event: string, code: FrameGrabCode, ms:
   })
 }
 
+/** An unplayed or unmounted player starts at zero. Only an explicit tail request seeks to the end. */
+export function frameTime(mode: 'current' | 'tail', currentTime?: number): number | undefined {
+  if (mode === 'tail') return undefined
+  return currentTime !== undefined && Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0
+}
+
 /** Decode one frame of a same-origin video. Without `at`, the last decodable frame is taken. */
 export async function grabVideoFrame(url: string, at?: number): Promise<GrabbedFrame> {
   const target = new URL(url, location.href)

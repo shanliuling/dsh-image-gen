@@ -13,6 +13,7 @@ import {
   workspaceImageDir,
   workspaceImageName,
 } from '../src/workspace-save.js'
+import { gifBytes } from './gif-fixture.js'
 
 const isWin = process.platform === 'win32'
 const root = isWin ? 'H:\\ws' : '/ws'
@@ -92,6 +93,24 @@ describe('saveImageToWorkspace', () => {
       const second = await saveImageToWorkspace({ workspaceRoot: base, folder: undefined, attachmentId: 'sha256:aaaa1111', mediaType: 'image/webp', data: bytes, signal: new AbortController().signal })
       expect(second).toBe(first)
       expect(new Uint8Array(await readFile(first))).toEqual(bytes)
+    } finally { await rm(base, { recursive: true, force: true }) }
+  })
+
+  it('keeps distinct GIF originals sharing a first-frame attachment and reuses an identical export', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'dsh-image-gen-'))
+    try {
+      const save = (data: Uint8Array) => saveImageToWorkspace({
+        workspaceRoot: base, attachmentId: 'sha256:aaaa1111', mediaType: 'image/gif', data,
+      })
+      const short = gifBytes(2)
+      const long = gifBytes(3)
+      const first = await save(short)
+      const second = await save(long)
+      expect(second).not.toBe(first)
+      expect(await save(short.slice())).toBe(first)
+      expect(await readdir(base)).toHaveLength(2)
+      expect(new Uint8Array(await readFile(first))).toEqual(short)
+      expect(new Uint8Array(await readFile(second))).toEqual(long)
     } finally { await rm(base, { recursive: true, force: true }) }
   })
 

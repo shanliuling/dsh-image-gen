@@ -168,6 +168,8 @@ export interface GalleryViewTabProps {
   inSidebar?: boolean
   /** Sub-tab opened first; the sidebar variant starts on the canvas tab. */
   defaultTab?: TabKey
+  /** Optional one-time navigation to an entry in this workspace. */
+  initialPreviewId?: string | undefined
   /**
    * Sidebar tab visibility reader injected by DSH's `sidebar.right.pane.tab`
    * seat (absent on hosts that mount this view elsewhere, e.g. the main-area
@@ -880,6 +882,17 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     prefetchPreviewNeighbors(item)
   }
 
+  const initialPreview = useRef(props.initialPreviewId)
+  useEffect(() => {
+    if (!initialPreview.current || activeTab !== 'gallery') return
+    if (preview) { initialPreview.current = undefined; return }
+    const target = library.find(item => item.id === initialPreview.current && (isVideo(item)
+      ? videoInWorkspace(item, videoWorkspace) : isItemInWorkspace(item, activeWorkspace)))
+    if (!target) return
+    initialPreview.current = undefined
+    openPreviewItem(target)
+  }, [library, activeTab, activeWorkspace, videoWorkspace, preview])
+
   // Close preview and revoke object URL
   const handleClosePreview = () => {
     previewRequestRef.current += 1
@@ -1294,7 +1307,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         }
         const blob = await fetchGalleryItemBlob(single)
         const objectUrl = URL.createObjectURL(blob)
-        downloadBlobUrl(objectUrl, galleryDownloadName(single, blob))
+        downloadBlobUrl(objectUrl, galleryDownloadName(single, blob), single.id)
         URL.revokeObjectURL(objectUrl)
         showToast(t('batchDownloadSingleToast'))
         return
@@ -2303,7 +2316,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                               ? await fetchOriginalBlob(preview)
                               : (previewBlob ?? (await fetchAttachmentBlob(preview.attachment)))
                           const objectUrl = URL.createObjectURL(blob)
-                          downloadBlobUrl(objectUrl, galleryDownloadName(preview, blob))
+                          downloadBlobUrl(objectUrl, galleryDownloadName(preview, blob), preview.id)
                           URL.revokeObjectURL(objectUrl)
                         } catch {
                           showToast(t('batchDownloadFailed'))

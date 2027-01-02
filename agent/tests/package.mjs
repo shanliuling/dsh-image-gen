@@ -17,7 +17,7 @@ try {
   assert.ok(entries.includes('skills/image-gen/SKILL.md'))
   assert.ok(entries.includes('打开工作台.cmd'))
   assert.ok(entries.includes('dist/ui/workbench.js'))
-  for (const name of ['app.html', 'app.js', 'panel.js']) assert.ok(entries.includes('dist/ui/' + name))
+  for (const name of ['app.html', 'app.js', 'panel.js', 'card.js']) assert.ok(entries.includes('dist/ui/' + name))
   assert.ok(entries.some(name => name.startsWith('dist/character-reference/data/')))
   assert.ok(!entries.some(name => name.startsWith('src/') || name.includes('node_modules')))
   await writeFile(join(temp, 'package.json'), '{"private":true}')

@@ -1,10 +1,10 @@
 # 通用版在各智能体中的保存目录与画布联动
 
-**Qoder 桌面端和 WorkBuddy AI 桌面端均已实测左侧对话、右侧画布。** 2027-01-01 的本机测试分别使用通用版 0.4.4 和 0.5.1。Codex CLI、Pi、Qwen Code 和 Gemini CLI 做了双项目隔离测试，验证范围见下表。其余行记录官方文档或客户端源码提供的能力。「待验证」表示公开依据不足或实际行为有待确认。
+**Qoder 桌面端和 WorkBuddy AI 桌面端均已实测左侧对话、右侧画布。** 2027-01-01 的本机测试分别使用通用版 0.4.4 和 0.5.1。Codex CLI、Pi、Qwen Code 和 Gemini CLI 做了双项目隔离测试，验证范围见下表。其余行记录官方文档或客户端源码提供的能力。「待验证」表示公开依据不足或实际行为有待确认。对话图片上的重生、重绘等按钮另见[可行性复查](agent-result-card-review.md)。
 
 ## 用户切换项目时会发生什么
 
-- [安装器](../agent/src/setup.ts)把选定的绝对路径写进 `--workspace`。默认继续使用该项目。0.5.0 起可在[文件存储](../agent/README.md#保存位置)里选择固定导出目录或跟随工作区。[工作区识别](../agent/src/workspaces.ts)按会话或连接选择项目，[工作台](../agent/src/workbench.ts)按项目隔离存档。已打开的画布保留在原项目。
+- [安装器](../agent/src/setup.ts)把选定的绝对路径写进 `--workspace`。0.5.2 起，WorkBuddy AI 桌面端安装时可省略此参数，使用默认项目 `~/dsh-image-gen-agent`。0.5.0 起可在[文件存储](../agent/README.md#保存位置)里选择固定导出目录或跟随工作区。[工作区识别](../agent/src/workspaces.ts)按会话或连接选择项目，[工作台](../agent/src/workbench.ts)按项目隔离存档。已打开的画布保留在原项目。
 - 表中的**启动时**表示启动服务时能传入项目路径。**每次调用**表示宿主可能随本次请求给出路径。**目录列表**可能有多个条目，无法直接判断当前对话选中了哪个。MCP 从 2026-07-28 起[弃用 Roots](https://modelcontextprotocol.io/specification/2026-07-28/client/roots)，新功能不宜依赖它。
 - [内嵌模式](../agent/src/apps.ts)需要客户端声明 MCP Apps，允许加载本机页面并能回调工具。仅有交互卡片的证据时，侧栏常驻和选区回传仍需验证。普通本机 MCP 客户端可尝试对话工具和浏览器工作台。远程运行的服务所见路径可能在另一台机器上。
 
@@ -12,7 +12,7 @@
 
 | 产品及官方依据 | 本地 stdio 与项目目录 | 同窗画布 |
 | --- | --- | --- |
-| [Qoder 桌面端](https://docs.qoder.com/zh/developers/app-plugins/protocol-and-host) | 本地可用。聊天 SDK 的工具调用可带 `cwd` 和工作区范围，直接从应用页面调用时可能缺失。插件目前[只读取会话 ID](../agent/src/mcp.ts)。 | 0.6.13 本机验证侧栏、选区改图、结果入画布和视频回看。视频采用本地测试渲染。自动换项目未验证。 |
+| [Qoder 桌面端](https://docs.qoder.com/zh/developers/app-plugins/protocol-and-host) | 本地可用。插件会读取[会话 ID](../agent/src/mcp.ts)，跟随模式下结合[工作区范围和执行目录](../agent/src/workspaces.ts)识别项目。页面直接调用工具时可能缺少这些信息。 | 0.6.13 本机验证侧栏、选区改图、结果入画布和视频回看。视频采用本地测试渲染。自动换项目未验证。 |
 | [Qoder CLI](https://docs.qoder.com/zh/cli/mcp-reference) | 支持。可用项目内 `.qoder/settings.local.json` 和启动参数，`cwd` 指子进程工作目录。 | 终端内嵌待验证。 |
 | [WorkBuddy AI 桌面端](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) | Windows 5.13.4 自定义连接器使用 `~/.workbuddy-ai/mcp.json`，详见[安装指南](../INSTALL.md#接入当前项目)。 | 在「开发」模式的本地项目验证右侧画布、选区改图、结果回填和消息内图片、视频播放。使用本机模拟渠道。[实测细节](#workbuddy-ai-桌面端实测) |
 | [WorkBuddy Code IDE 5.0+](https://www.workbuddy.cn/docs/ide/User-guide/MCP) | 支持。启动时 `args` 可用 `${workspaceFolder}`。有工作区且未设 `cwd` 时默认用工作区根目录。 | 本地 MCP App 侧栏待验证。 |
@@ -39,7 +39,7 @@
 
 ## 本机隔离测试
 
-在 Windows 上用临时配置给同一份通用版传 `--workspace .`。点号在服务启动时解析为进程当前目录。默认安装器仍写入固定绝对路径。下列检查未调用模型或生成服务，未改个人客户端配置。
+在 Windows 上用临时配置给同一份通用版传 `--workspace .`。点号在服务启动时解析为进程当前目录。以下仅验证这种启动方式，未调用模型或生成服务，未改个人客户端配置。
 
 | 客户端与入口 | 两个项目 alpha、beta 的实测结果 | 尚未验证 |
 | --- | --- | --- |

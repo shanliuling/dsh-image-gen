@@ -23,6 +23,7 @@ import { local, notifyError } from './api.js'
 import { StorageLocation } from './storage.js'
 import { hydrateFavorites, refreshVideoHistory } from './favorites.js'
 import { regeneration, syncGallery, workspaceDeletion } from './gallery.js'
+import { embeddedDownloads } from './downloads.js'
 import { hasTlLandingConsumer, subscribeTlLandingAvailability, pushTlLandingsLive, sendTlVideoLanding, type TlLandingItem, type TlVideoLandingItem } from '../../src/client/tl/tl-canvas-bridge.js'
 
 const embedded = window.parent !== window && location.pathname === '/panel'
@@ -92,11 +93,31 @@ const settings = {
 } as Settings
 
 const tab = new URLSearchParams(location.search).get('page') ?? 'canvas'
+const preview = !embedded && tab === 'gallery' ? new URLSearchParams(location.hash.slice(1)).get('preview') : null
+if (preview) history.replaceState(null, '', location.pathname + location.search)
 const initialTab = (['canvas', 'inspiration', 'gallery', 'favorites', 'video-studio'].includes(tab) ? tab : 'canvas') as TabKey
 declare const __BUILD_ID__: string
-type Workspace = { title: string; path: string; workspaceId: string; sessionIds: string[]; version?: string; buildId?: string }
+type Workspace = { sharedConnection: boolean; title: string; path: string; workspaceId: string; sessionIds: string[]; version?: string; buildId?: string }
 let workspace: Workspace
+function confirmDraft() {
+  const dialog = document.createElement('dialog')
+  const question = document.createElement('p')
+  question.textContent = '客户端没有提供会话标识。同一连接内其他任务也可能读取本次草稿和参考图路径。确认交给当前连接吗？'
+  dialog.append(question)
+  for (const label of ['取消', '交给当前连接']) {
+    const button = document.createElement('button')
+    button.textContent = label
+    button.onclick = () => dialog.close(label)
+    dialog.append(button)
+  }
+  document.body.append(dialog)
+  return new Promise<boolean>(resolve => {
+    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === '交给当前连接') }
+    dialog.showModal()
+  })
+}
 async function handoff(_id: string, files: File[], prompt: string) {
+  if (workspace.sharedConnection && !await confirmDraft()) return
   let images: unknown[] = []
   if (files.length) {
     const form = new FormData()
@@ -107,7 +128,7 @@ async function handoff(_id: string, files: File[], prompt: string) {
     images = result.images.map((row: { attachment: unknown }) => row.attachment)
     if (images.length !== files.length) throw new Error('部分参考图导入失败。')
   }
-  await local('handoff', { prompt, images })
+  await local('handoff', { prompt, images, shareWithConnection: workspace.sharedConnection })
   window.dispatchEvent(new Event('workbench-draft'))
   relay('draft')
 }
@@ -123,13 +144,15 @@ const bridge: Partial<ComponentProps<typeof GalleryViewTab>> = {
   onUseCharacterRecipeToSession: handoff,
 }
 function Shell({ title }: { title: string }) {
-  const [show, setShow] = useState(tab === 'settings')
+  const [show, setShow] = useState(tab === 'settings' || tab === 'video-settings')
   const [mounted, setMounted] = useState(!show)
   const [error, setError] = useState('')
   const [draft, setDraft] = useState(false)
   const [canvasAccess, setCanvasAccess] = useState<'connected' | 'disabled' | 'busy'>()
   const [savingAccess, setSavingAccess] = useState(false)
   const [reopen, setReopen] = useState(false)
+  const [connectionError, setConnectionError] = useState('')
+  const [interrupted, setInterrupted] = useState(false)
   const accessVersion = useRef(0)
   useEffect(() => {
     if (!mounted && !embedded) return
@@ -156,7 +179,7 @@ function Shell({ title }: { title: string }) {
         const interaction = embedded && visible && canvas && interacting
         const foreground = embedded && visible && canvas && (!visibleCanvas || interaction)
         interacting = false
-        const result = await local<{ allowed: boolean; busy?: boolean; reopen?: boolean; galleryRevision?: string; videoRevision?: string; items: (TlLandingItem | TlVideoLandingItem)[] }>(
+        const result = await local<{ allowed: boolean; busy?: boolean; reopen?: boolean; interrupted?: boolean; galleryRevision?: string; videoRevision?: string; items: (TlLandingItem | TlVideoLandingItem)[] }>(
           'events', { visible, canvas, foreground, interaction, gallery: visible, connection: true })
         if (disposed || version !== accessVersion.current) return
         if (result.videoRevision && result.videoRevision !== videoRevision) {
@@ -169,12 +192,14 @@ function Shell({ title }: { title: string }) {
           void syncGallery().then(() => { galleryRevision = revision }, () => {}).finally(() => { loadingGallery = false })
         }
         setReopen(!!result.reopen)
+        setConnectionError('')
+        if (result.interrupted) setInterrupted(true)
         visibleCanvas = visible && canvas
         if (result.allowed && !connected) window.dispatchEvent(new Event('focus'))
         connected = result.allowed
         setCanvasAccess(!canvas || !visible ? undefined : result.allowed ? 'connected' : result.busy ? 'busy' : 'disabled')
         const images = result.items.filter((item): item is TlLandingItem => 'attachment' in item)
-        if (images.length) pushTlLandingsLive(images.map(item => ({ ...item, fromConversation: true, focus: true })))
+        if (images.length) pushTlLandingsLive(images.map(item => ({ ...item, fromConversation: true, focus: true, requiresStateAck: true })))
         for (const item of result.items) if ('video' in item) sendTlVideoLanding({ ...item, onlyWhileCanvasOpen: true, focus: true })
         if (embedded) {
           // Hint only. The server mirror is authoritative for rendered pixels, geometry and edits.
@@ -185,7 +210,11 @@ function Shell({ title }: { title: string }) {
           }
         }
       } catch (error) {
-        if (!disposed && version === accessVersion.current) { setCanvasAccess(undefined); notifyError(error) }
+        if (!disposed && version === accessVersion.current) {
+          connected = false
+          setCanvasAccess(undefined)
+          setConnectionError(error instanceof Error ? error.message : '画布连接异常，正在重试。')
+        }
       } finally {
         polling = false
         if (!disposed) timer = window.setTimeout(poll, queued ? 0 : 1200)
@@ -256,20 +285,28 @@ function Shell({ title }: { title: string }) {
       <strong title={document.title}>dsh-image-gen</strong>
       <small title={workspace.path}>{title}</small>
       {mounted && !show && !reopen && canvasAccess && (canvasAccess === 'busy'
-        ? <span title="点一下当前画布以接手联动。若浏览器中也打开了画布，请先关闭占用中的页面。">另一页已连接画布</span>
-        : <label title="画布打开时默认允许 AI 读取选中素材和编辑画布。手动关闭后本项目会记住选择。客户端未提供会话标识时，同一连接的对话共享权限。">
-          <input type="checkbox" checked={canvasAccess === 'connected'} disabled={savingAccess} onChange={e => void access(e.target.checked)}/>允许 AI 操作画布
+        ? <span title={workspace.sharedConnection ? '请先关闭已连接的画布，然后在当前页授权。' : '点一下当前画布以接手联动。若浏览器中也打开了画布，请先关闭占用中的页面。'}>另一页已连接画布</span>
+        : <label title={workspace.sharedConnection ? '客户端没有提供会话标识。开启后同一连接的任务均可读取选中素材和编辑此画布。关闭页面后需重新授权。' : '允许当前对话读取选中素材和编辑画布。关闭后本项目会记住选择。'}>
+          <input type="checkbox" checked={canvasAccess === 'connected'} disabled={savingAccess} onChange={e => void access(e.target.checked)}/>{workspace.sharedConnection ? '允许同一连接的 AI 共享画布' : '允许 AI 操作画布'}
         </label>)}
       <button onClick={() => { if (show) { setShow(false); setMounted(true) } else void open() }}>
         {show ? <><ArrowLeft size={15}/>工作台</> : <><Settings2 size={15}/>设置</>}
       </button>
     </header>
     {reopen && <div className="ig-hostalert" role="status">智能体的项目已切换，此页仍保留原画布。请在对应对话说「打开 dsh-image-gen 工作台」以连接新项目。</div>}
+    {connectionError && <div className="ig-hostalert" role="alert">{connectionError}</div>}
+    {interrupted && !connectionError && <div className="ig-hostalert" role="status">
+      画布连接曾中断，请核对授权。未上画布的成品可从素材库找回，勿重复生成。
+      <button onClick={() => setInterrupted(false)}>知道了</button>
+    </div>}
     {error && <div className="ig-hostalert" role="alert">{error}</div>}
     {draft && <div className="ig-draft" role="status">草稿已准备好，请回到打开本页的智能体说「读取工作台草稿」。<button onClick={() => setDraft(false)}>知道了</button></div>}
     <div className="ig-hostmain">
-      {mounted && <GalleryViewTab {...bridge} sessionId={workspace.workspaceId} locale={locale} credentialEvents={credentialEvents} defaultTab={initialTab} onOpenSettings={() => void open()}/>}
-      {show && <div className="ig-hostsettings"><h1>设置 <small>通用版 {workspace.version} · 构建 {__BUILD_ID__}</small></h1><ul><ImageGenerationSettingsCard {...settings}
+      {mounted && <GalleryViewTab {...bridge} sessionId={workspace.workspaceId} locale={locale} credentialEvents={credentialEvents} defaultTab={initialTab}
+        initialPreviewId={preview ?? undefined} onOpenSettings={() => void open()}/>}
+      {show && <div className="ig-hostsettings"><h1>设置 <small>通用版 {workspace.version} · 构建 {__BUILD_ID__}</small></h1>
+        <p className="dsh-ig-hint">使用渠道代理时，请优先选择直接返回图片数据的接口。严格下载不支持通过代理读取外部图片链接。命令行旧渠道不继承这里的代理。</p>
+        <ul><ImageGenerationSettingsCard {...settings} initialSettingsTab={tab === 'video-settings' ? 'video' : 'image'}
         renderStorageLocation={(images, videos) => <StorageLocation images={images} videos={videos}/>}/></ul></div>}
     </div>
   </>
@@ -285,6 +322,7 @@ async function init() {
     return
   }
   await hydrateFavorites(workspace.workspaceId)
+  if (embedded) embeddedDownloads(preview => local('open-gallery', { kind: 'gallery', preview }))
   bridge.workspaceDeletion = workspaceDeletion(workspace.path)
   localStorage.setItem('dsh-ig-active-tab-main', initialTab)
   localStorage.setItem('dsh-ig-infinite-canvas-hint-dismissed', 'true')

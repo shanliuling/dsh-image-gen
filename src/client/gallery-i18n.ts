@@ -54,6 +54,8 @@ const GALLERY_BASE = {
     copiedImage: '已复制图片',
     copyFailed: '复制失败',
     favoriteAdded: '已添加到收藏',
+    addFavorite: '添加到收藏',
+    removeFavorite: '取消收藏',
     favoriteRemoved: '已取消收藏',
 
     // 卡片与弹窗操作
@@ -190,6 +192,8 @@ const GALLERY_BASE = {
     copiedImage: 'Image copied',
     copyFailed: 'Copy failed',
     favoriteAdded: 'Added to favorites',
+    addFavorite: 'Add to favorites',
+    removeFavorite: 'Remove from favorites',
     favoriteRemoved: 'Removed from favorites',
 
     // Card & Lightbox Actions

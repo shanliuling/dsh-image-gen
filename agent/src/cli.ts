@@ -7,10 +7,12 @@ import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { cleanError, configure } from './channels.js'
 import { parseJson } from './files.js'
+import { allFailed } from './image-tasks.js'
 import { invoke, tools, version } from './tools.js'
 import { configureWorkspace } from './workspaces.js'
 import { withOutput } from './storage.js'
 
+declare const __BUILD_ID__: string
 async function input(raw: string | undefined) {
   if (raw !== '-') return parseJson(raw ?? '{}')
   let data = ''
@@ -28,19 +30,19 @@ async function main() {
       workspace: { type: 'string' }, host: { type: 'string' },
       'no-open': { type: 'boolean' }, restore: { type: 'string' },
       'no-preview': { type: 'boolean' }, ui: { type: 'string' },
-      apply: { type: 'boolean' }, remove: { type: 'boolean' }, default: { type: 'boolean' },
+      upgrade: { type: 'boolean' }, apply: { type: 'boolean' }, remove: { type: 'boolean' }, default: { type: 'boolean' },
       help: { type: 'boolean' }, version: { type: 'boolean' },
     }, allowPositionals: true,
   })
-  if (values.version) return { version }
+  if (values.version) return { version, buildId: __BUILD_ID__ }
   if (!command || values.help || command === 'help') {
     if (arg && Object.hasOwn(tools, arg)) return z.toJSONSchema(tools[arg as keyof typeof tools].schema, { io: 'input' })
     return {
       version,
       usage: [
         'settings | workbench [canvas|inspiration|gallery|favorites|video-studio] [--no-open] [--workspace PATH]',
-        'setup --host pi|workbuddy|qoder|generic --workspace PATH [--remove | --restore BACKUP] [--apply]',
-        'setup --host workbuddy-desktop [--workspace ABSOLUTE_PATH] [--remove | --restore BACKUP] [--apply]',
+        'setup --host pi|workbuddy|qoder|generic --workspace PATH [--upgrade] [--remove | --restore BACKUP] [--apply]',
+        'setup --host workbuddy-desktop [--workspace ABSOLUTE_PATH] [--upgrade] [--remove | --restore BACKUP] [--apply]',
         'configure CHANNEL.json [--default] [--apply]',
         'mcp [--workspace PATH] [--ui auto|browser] [--no-preview]',
         'TOOL [JSON or - for stdin] [--workspace PATH]',
@@ -51,7 +53,7 @@ async function main() {
   if (rest.length || ((command === 'setup' || command === 'mcp') && arg)) throw new Error('Unexpected arguments.')
   if (command === 'setup') {
     const { setup } = await import('./setup.js')
-    return setup(values.host, values.workspace, !!values.apply, !!values.remove, values.restore)
+    return setup(values.host, values.workspace, !!values.apply, !!values.remove, values.restore, !!values.upgrade)
   }
   if (command === 'configure') {
     if (!arg) throw new Error('Pass a channel JSON file without a key.')
@@ -76,8 +78,10 @@ async function main() {
   }
   const args = await input(arg)
   const kind = command === 'generate_video' ? 'videos' : ['generate_image','generate_images','edit_image'].includes(command) ? 'images' : undefined
-  return withOutput({ root, source: '启动时绑定的项目', fallback: !values.workspace }, kind,
+  const result = await withOutput({ root, source: '启动时绑定的项目', fallback: !values.workspace }, kind,
     () => invoke(command, args, root, new AbortController().signal))
+  if (command === 'generate_images' && allFailed(result as Record<string, unknown>)) process.exitCode = 1
+  return result
 }
 
 try {

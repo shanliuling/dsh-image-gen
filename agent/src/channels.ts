@@ -4,7 +4,7 @@ import { z } from 'zod'
 import * as engine from './engine.js'
 import { atomicJson, home, optionalText, parseJson } from './files.js'
 import { accountStatus, isSubscription, origins } from './accounts.js'
-import { readSecret } from './vault.js'
+import { exclusive, readSecret } from './vault.js'
 
 export const file = join(home, 'config.json')
 const reserved = 'Channel ID "vault" is reserved. Create a new channel with a different ID and key.'
@@ -72,10 +72,12 @@ export async function load() {
   return config
 }
 
+export class ChannelUnavailable extends Error {}
+
 export function select<K extends Channel['kind']>(config: Awaited<ReturnType<typeof load>>, kind: K, id?: string) {
   const target = id ?? config.defaults[kind]
   const c = config.channels.find((item): item is Extract<Channel, { kind: K }> => item.kind === kind && item.id === target)
-  if (!c) throw new Error('No matching ' + kind + ' channel. Run status, then use open_settings to add a channel.')
+  if (!c) throw new ChannelUnavailable('未找到可用的' + (kind === 'image' ? '图片' : '视频') + '渠道。请打开设置添加渠道并检查默认模型。')
   if (c.id === 'vault') throw new Error(reserved)
   return c
 }
@@ -130,6 +132,12 @@ export async function describe(c: Channel) {
 export async function configure(input: unknown, makeDefault: boolean, apply: boolean) {
   const next = checkChannel(input)
   if (next.id === 'vault') throw new Error(reserved)
+  const update = () => updateChannel(next, makeDefault, apply)
+  // Serialize the entire read/modify/write across CLI processes. Previews stay read-only.
+  return apply ? exclusive('channels', update) : update()
+}
+
+async function updateChannel(next: Channel, makeDefault: boolean, apply: boolean) {
   const config = await load()
   const index = config.channels.findIndex(c => c.id === next.id)
   const previous = config.channels[index]
@@ -160,7 +168,10 @@ export async function propose({ makeDefault, ...draft }: z.infer<typeof proposal
 }
 
 export function cleanError(error: unknown, secret?: string) {
-  if (error instanceof z.ZodError) return 'Invalid input: ' + error.issues.map(i => i.path.join('.') + ' (' + i.code + ')').join(', ')
+  if (error instanceof z.ZodError) return '输入参数无效，请检查 '  + error.issues.map(i => i.path.join('.') + ' (' + i.code + ')').join(', ')
   const message = error instanceof Error ? error.message : 'Unexpected error'
+  if (message.includes('Strict image downloads cannot use')) return '代理模式无法严格校验外部图片下载。请改用内联图片响应或直连，先核对服务商记录，勿重复生成。'
+  if (message.includes('Reference image must be inside')) return '参考图必须位于当前工作区，请先导入素材或传入本项目的素材编号。'
+  if (message.includes('Unknown video task')) return '未找到视频任务，请核对原项目和任务编号，勿重复提交。'
   return engine.redactSecrets(secret ? message.replaceAll(secret, '[redacted]') : message).slice(0, 900)
 }

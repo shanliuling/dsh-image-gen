@@ -37,8 +37,8 @@ await chmod('dist/cli.mjs', 0o755)
 await copyFile('../LICENSE', 'dist/LICENSE')
 await cp('../src/character-reference/data', 'dist/character-reference/data', { recursive: true })
 await cp('ui', 'dist/ui', { recursive: true })
-await build({
-  input: './browser/main.tsx',
+for (const [entry, file] of [['main', 'workbench'], ['card', 'card']]) await build({
+  input: './browser/' + entry + '.tsx',
   platform: 'browser',
   tsconfig: '../tsconfig.json',
   transform: { target: 'es2022', define: { ...define, 'process.env.NODE_ENV': '"production"' } },
@@ -49,6 +49,6 @@ await build({
       if (id.startsWith('@deepseek-ai/')) throw new Error('Unexpected host dependency: ' + id)
     },
   }],
-  output: { dir: 'dist/ui', format: 'esm', minify: true, codeSplitting: false, entryFileNames: 'workbench.js' },
+  output: { dir: 'dist/ui', format: 'esm', minify: true, codeSplitting: false, entryFileNames: file + '.js' },
 })
 console.log(`dsh-image-gen-agent ${pkg.version} · build ${buildId}`)

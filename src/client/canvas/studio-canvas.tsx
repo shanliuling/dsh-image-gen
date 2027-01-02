@@ -76,7 +76,7 @@ import {
   type VideoStudioState,
 } from '../../shared.js'
 import { blobToDataUrl, copyImageBlob, downloadBlobUrl } from '../browser-image-utils.js'
-import { grabVideoFrame } from '../frame-grab.js'
+import { frameTime, grabVideoFrame } from '../frame-grab.js'
 import { canvasImageResult, imageJobId, imageJobNotice, storeImageReceipt, unverifiedLocalBatch, type UnknownResult } from './canvas-image-job.js'
 import { clearAttachmentCache, fetchAttachmentBlob } from '../image-cache.js'
 import { pickLocaleText, type UiLanguage } from '../locale-language.js'
@@ -578,7 +578,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   const loadedRef = useRef(false)
   const suppressBroadcastRef = useRef(false)
   const broadcastRef = useRef<BroadcastChannel | null>(null)
-  const syncListenersRef = useRef(new Set<() => void>())
+  const syncListenersRef = useRef(new Set<(acknowledgeDelivery?: boolean) => void>())
   const retrySyncRef = useRef<() => void>(() => {})
 
   const historyRef = useRef<{ past: Array<{ nodes: CanvasNode[]; edges: Edge[] }>; future: Array<{ nodes: CanvasNode[]; edges: Edge[] }> }>({ past: [], future: [] })
@@ -635,8 +635,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   }, [canvasLoaded, workspaceReady, reactFlow, fitContent])
   const localImageInputRef = useRef<HTMLInputElement | null>(null)
 
-  const notifySync = useCallback(() => {
-    for (const listener of syncListenersRef.current) listener()
+  const notifySync = useCallback((acknowledgeDelivery = false) => {
+    for (const listener of syncListenersRef.current) listener(acknowledgeDelivery)
   }, [])
 
   const pushHistorySnapshot = useCallback((snapshotNodes: CanvasNode[], snapshotEdges: Edge[] = edgesRef.current) => {
@@ -764,12 +764,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   defaultVideoSourceRef.current = defaultVideoSource
 
   // Notify host sync & debounce persist to IndexedDB on node/edge changes.
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingSaveRef = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null)
   const loadedBucketRef = useRef<string | null>(null)
+  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId)
   const flushSaveForBucket = useCallback((targetWorkspaceId: string | undefined, targetBucket: string) => {
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
+    if (pendingSaveRef.current !== null) {
+      clearTimeout(pendingSaveRef.current.timer)
+      pendingSaveRef.current = null
     }
     if (!loadedRef.current || loadedBucketRef.current !== targetBucket) return
     const doc: CanvasDocumentV1 = {
@@ -785,11 +786,12 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
   useEffect(() => {
     notifySync()
     if (!loadedRef.current || loadedBucketRef.current !== activeBucketRef.current) return
-    const currentWorkspaceId = workspaceIdRef.current
+    const currentWorkspaceId = prevWorkspaceIdRef.current
     const currentBucket = activeBucketRef.current
-    if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null
+    if (pendingSaveRef.current) clearTimeout(pendingSaveRef.current.timer)
+    const save = () => {
+      pendingSaveRef.current = null
+      if (!loadedRef.current || loadedBucketRef.current !== currentBucket) return
       const doc: CanvasDocumentV1 = {
         version: 1,
         nodes: nodesRef.current,
@@ -808,7 +810,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
         try { broadcastRef.current?.postMessage(msg) } catch { /* ignore */ }
       }
       suppressBroadcastRef.current = false
-    }, 350)
+    }
+    pendingSaveRef.current = { timer: setTimeout(save, 350), save }
   }, [edges, nodes, notifySync, reactFlow])
 
   // Listen to BroadcastChannel updates scoped strictly to the active workspace bucket.
@@ -835,7 +838,13 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       }
     }
     return () => {
-      if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current)
+      // Leaving the canvas tab unmounts this editor without switching workspaces.
+      // Finish only the pending write, using the bucket captured when it was scheduled.
+      const pending = pendingSaveRef.current
+      if (pending) {
+        clearTimeout(pending.timer)
+        pending.save()
+      }
       channel?.close()
       broadcastRef.current = null
     }
@@ -843,7 +852,6 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
 
   // Load persisted document per workspace bucket once `workspaceReady` is true.
   // Flush the previous bucket before switching so rapid workspace changes never lose edits.
-  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId)
   useEffect(() => {
     if (!workspaceReady) return
     const previousBucket = activeBucketRef.current
@@ -934,6 +942,8 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const controller: CanvasControllerHandle = {
       bucketKey: () => activeBucketRef.current,
       clear: () => {
+        if (pendingSaveRef.current) clearTimeout(pendingSaveRef.current.timer)
+        pendingSaveRef.current = null
         setLandingError(false)
         setEraseSession(null)
         historyRef.current = { past: [], future: [] }
@@ -1152,6 +1162,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
           })
         }
         if (focusIds.length > 0) {
+          if (!added.length && items.some(item => item.requiresStateAck)) notifySync(true)
           requestAnimationFrame(() => {
             fitContent({
               nodes: focusIds.map(id => ({ id })),
@@ -1163,7 +1174,7 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
       }
       return true
     })
-  }, [canvasLoaded, getViewportCenter, reactFlow, setEdges, setNodes])
+  }, [canvasLoaded, getViewportCenter, notifySync, reactFlow, setEdges, setNodes])
 
   // Register one-shot video landing consumer from Gallery history.
   useEffect(() => {
@@ -2745,14 +2756,9 @@ const StudioCanvasInner: FC<StudioCanvasProps> = memo(({
     const asset = videoNode?.data.asset
     if (videoNode === undefined || asset === undefined) return
     try {
-      let atSeconds: number | undefined
-      if (mode === 'current') {
-        const el = wrapperRef.current?.querySelector<HTMLVideoElement>(`video[data-video-node-id="${nodeId}"]`)
-        if (el !== null && el !== undefined && Number.isFinite(el.currentTime) && el.currentTime > 0.05) {
-          atSeconds = el.currentTime
-        }
-      }
-      const { blob } = await grabVideoFrame(videoUrl(asset.id), atSeconds)
+      const player = mode === 'current'
+        ? wrapperRef.current?.querySelector<HTMLVideoElement>(`video[data-video-node-id="${nodeId}"]`) : undefined
+      const { blob } = await grabVideoFrame(videoUrl(asset.id), frameTime(mode, player?.currentTime))
       const frameFile = new File([blob], `${mode}-${asset.id}.jpg`, { type: blob.type || 'image/jpeg' })
       const attachment = await uploadImageFile(frameFile)
       const src = await blobToDataUrl(blob)

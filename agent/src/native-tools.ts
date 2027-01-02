@@ -8,14 +8,16 @@ import { openAICompatTable } from '../../src/studio.js'
 import { videoSources } from '../../src/video-sources.js'
 import { credentials } from './preferences.js'
 import { accountStatus } from './accounts.js'
-import { load } from './channels.js'
+import { ChannelUnavailable, load, select } from './channels.js'
 import { home, optionalText } from './files.js'
 import { relativeOutput } from './storage.js'
+import { saveVector } from './image-tasks.js'
 import { workbench } from './workbench.js'
 import { projectScope } from './project.js'
 import type { GalleryItem } from '../../src/client/gallery-store.js'
 
 type Choice = { kind: 'image' | 'video'; id: string; provider: string; model: string; ready: boolean;
+  editModel?: string | undefined
   problem?: string | undefined
   channelRevision?: string | undefined
   channel?: string | undefined; label?: string | undefined; origin?: string | undefined }
@@ -45,10 +47,12 @@ export async function nativeStatus(root: string) {
     const model = provider === 'openai-compat'
       ? resolveCompatModelSelection(scoped.openaiCompatModel, scoped.openaiCompatModels, scoped.openaiCompatExcludedModels).model
       : resolveOfficialModelSelection(scoped, provider).model
+    const editModel = provider === 'openai-compat' ? scoped.openaiCompatEditModel?.trim() || undefined : undefined
     const identity: unknown[] = [id, url, model, ref]
+    if (editModel && editModel !== model) identity.push({ editModel })
     if (provider === 'openai-compat' && Object.keys(scoped.openaiCompatSizes ?? {}).length)
       identity.push(openAICompatTable(scoped))
-    channels.push({ id, kind: 'image', provider, channel, label, model,
+    channels.push({ id, kind: 'image', provider, channel, label, model, editModel,
       ready: state === 'ready' && !!url && (!!model || provider === 'openai-compat'),
       problem: state === 'unreadable' ? unreadable : undefined,
       channelRevision: createHash('sha256').update(JSON.stringify(identity)).digest('hex'),
@@ -116,15 +120,22 @@ export async function nativeRequest(name: string, data: Record<string, unknown>,
   const target = String(data.channel ?? status.ambiguous[kind] ?? status.defaults[kind] ?? '')
   if (status.legacyWarning && !target.startsWith('native:')) throw new Error(status.legacyWarning)
   if (status.conflicts.has(target)) throw new Error('同名渠道，请明确选择 legacy:' + target + ' 或 native:' + target)
-  if (target.startsWith('legacy:')) return
+  if (target.startsWith('legacy:')) {
+    if (status.legacy && !data.source) select(status.legacy, kind, target.slice('legacy:'.length))
+    return
+  }
   const channel = target.replace(/^native:/, '')
   const choice = status.channels.find(item => item.kind === kind && item.id === channel)
   if (!choice) {
     if (target.startsWith('native:') || (!data.channel && target && !status.legacy?.channels.some(c => c.id === target && c.kind === kind)))
-      throw new Error('请打开设置，检查默认渠道的密钥和模型。')
+      throw new ChannelUnavailable('请打开设置，检查默认渠道的密钥和模型。')
+    // A missing local channel is not an uncertain upstream submission.
+    // For a canvas selection, invoke() first checks ownership and explains
+    // how to use a gallery reference when the channel is not in Studio.
+    if (status.legacy && !data.source) select(status.legacy, kind, target || undefined)
     return
   }
-  if (!choice.ready) throw new Error(choice.problem ?? '渠道不可用，请先在设置中检查。')
+  if (!choice.ready) throw new ChannelUnavailable(choice.problem ?? '渠道不可用，请先在设置中检查。')
   const host = await workbench(root)
   const args: Record<string, unknown> = { ...data, provider: choice.provider, channel: choice.channel }
   const refs: unknown[] = []
@@ -175,17 +186,17 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
     ? projectScope.run({ root, ...projectScope.getStore(), selectionSources: sources }, execute)
     : execute()) as Record<string, unknown>
   if (name === 'generate_video') return { ...out, taskId: out.task_id,
-    message: out.error ? 'Report the error. Do not resubmit.' : 'Check video_result with this taskId. Do not resubmit.' }
+    message: out.error ? '请检查视频任务错误，勿重复提交。' : '请使用此 taskId 调用 video_result 查询，勿重复提交。' }
   if (name === 'video_result') {
     const video = (out.videos as Record<string, unknown>[])[0]
     if (!video) throw new Error('未找到对应的视频任务，请检查任务编号及工作区。请勿重复提交。')
     const path = video?.saved_to
     // The shared DSH tool describes a multi-task API and native chat player.
     // This adapter accepts a single taskId and some clients only show files.
-    const message = video.resumable ? 'Ask whether to resume tracking with video_result and the same taskId. Do not resubmit.'
-      : video.status === 'completed' ? 'Video ready. Report any warnings.'
-      : video.error || ['timeout', 'failed', 'killed', 'cancelled'].includes(String(video.status)) ? 'Report the error. Do not resubmit.'
-      : 'Still processing. Check video_result later with the same taskId. Do not resubmit.'
+    const message = video.resumable ? '进度跟踪暂停，可用原 taskId 调用 video_result 继续查询，勿重新生成。'
+      : video.status === 'completed' ? '视频已完成，请检查保存位置和提示。'
+      : video.error || ['timeout', 'failed', 'killed', 'cancelled'].includes(String(video.status)) ? '视频任务未完成，请核对服务商记录，勿重复提交。'
+      : '视频处理中，请稍后用原 taskId 调用 video_result 查询，勿重复提交。'
     return { ...out, ...video, taskId: video.task_id, message,
       ...(typeof path === 'string' ? { path, ...relativeOutput(root, path) } : {}) }
   }
@@ -195,10 +206,15 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
   const sizes = request.choice?.provider === 'openai-compat' && config
     ? openAICompatTable(withOpenAICompatChannel(config, request.choice.channel)) : []
   async function publish(item: Record<string, unknown>) {
-    if (!item.attachment) return item
-    const attachment = item.attachment as GalleryItem['attachment']
     const path = item.savedTo as string | undefined
     const saved = path ? { path, ...relativeOutput(root, path) } : undefined
+    if (typeof item.svg === 'string') {
+      const svgId = await saveVector(root, item.svg).catch(() => undefined)
+      return { ...item, ...saved, svgId,
+        ...(!svgId ? { warning: 'SVG 已生成，历史原件保存失败，请从当前回复另存。' } : {}) }
+    }
+    if (!item.attachment) return item
+    const attachment = item.attachment as GalleryItem['attachment']
     const lineage = sources.length ? { sourceAttachmentIds: sources } : {}
     const [pixels, quality] = String(item.output ?? '').split(',').map(part => part.trim())
     const group = sizes.find(group => group.tiers.some(row => row.size === pixels))
@@ -208,9 +224,10 @@ export async function executeNative(request: NonNullable<Awaited<ReturnType<type
       channelRevision: request.choice?.channelRevision,
       output: item.output as string | undefined, seed: item.seed as number | undefined,
       original: item.original as GalleryItem['original'],
+      ...(args.aspect_ratio ? { aspectRatio: String(args.aspect_ratio) } : {}),
+      ...(args.image_size ? { imageSize: String(args.image_size) } : {}),
       ...(group && resolution ? { aspectRatio: group.ratio, resolution, imageSize: 'standard',
         generationQuality: quality?.startsWith('quality=') ? quality.slice(8) : undefined } : {}),
-      ...(args.aspect_ratio && args.image_size ? { aspectRatio: String(args.aspect_ratio), imageSize: String(args.image_size) } : {}),
       prompt: String(item.prompt ?? ('prompt' in args ? args.prompt : '') ?? ''),
       model: String(item.model), provider: item.provider as GalleryItem['provider'] }).catch(() => undefined)
     if (!galleryId) return { ...item, ...lineage, ...saved, assetId: saved?.relativePath,

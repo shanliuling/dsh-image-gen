@@ -50,7 +50,7 @@ export interface CanvasSyncSource {
   getSelectedNodes(): readonly CanvasNode[]
   getEdges?(): readonly Edge[]
   getWorkspaceId?(): string | undefined
-  subscribe(listener: () => void): () => void
+  subscribe(listener: (acknowledgeDelivery?: boolean) => void): () => void
 }
 
 export interface CanvasSyncOptions {
@@ -345,6 +345,7 @@ export function startCanvasSync(
   const clientInstance = `${source.id.slice(0, 36)}-${Math.random().toString(36).slice(2, 10)}`
   let disposed = false
   let stateTimer: ReturnType<typeof setTimeout> | undefined
+  let deliveryPending = false
   let exportTimer: ReturnType<typeof setTimeout> | undefined
   let lastPushKey = ''
   let lastDocKey = ''
@@ -369,8 +370,11 @@ export function startCanvasSync(
     selectionGeometryKeyOf(expandSelectionForSync(source.getNodes(), source.getSelectedNodes())),
   ])
 
-  const stopListening = source.subscribe(() => {
+  const stopListening = source.subscribe(acknowledgeDelivery => {
     if (disposed) return
+    // Refocusing the selected asset leaves the graph unchanged, but the
+    // delivery still needs a fresh state POST. Keep the prepared preview.
+    if (acknowledgeDelivery === true) deliveryPending = true
     const nextSummary = summarize(source)
     const expandedSelected = expandSelectionForSync(source.getNodes(), source.getSelectedNodes())
     const nextSelKey = JSON.stringify([nextSummary.selectionKey, selectionGeometryKeyOf(expandedSelected)])
@@ -384,7 +388,9 @@ export function startCanvasSync(
     if (stateTimer === undefined) {
       stateTimer = setTimeout(() => {
         stateTimer = undefined
-        void pushState()
+        const force = deliveryPending
+        deliveryPending = false
+        void pushState(force)
       }, STATE_DEBOUNCE_MS)
     }
   })

@@ -147,15 +147,10 @@ export const GalleryCard = memo(function GalleryCard({
     try {
       const blob = await ensureOriginal()
       const objectUrl = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = objectUrl
-      a.download = galleryDownloadName(item, blob)
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(objectUrl)
+      try { downloadBlobUrl(objectUrl, galleryDownloadName(item, blob), item.id) }
+      finally { URL.revokeObjectURL(objectUrl) }
     } catch {
-      // Nothing to download when the attachment cannot be fetched.
+      actions.toast(t('batchDownloadFailed'))
     }
   }
 
@@ -307,7 +302,9 @@ function CardMeta({ item, actions, t }: Pick<GalleryCardProps<GalleryMedia>, 'it
         <button
           type="button"
           className={`dsh-ig-card-fav-btn ${item.isFavorite ? 'is-favorited' : ''}`}
-          title={item.isFavorite ? t('favoriteRemoved') : t('favoriteAdded')}
+          title={item.isFavorite ? t('removeFavorite') : t('addFavorite')}
+          aria-label={item.isFavorite ? t('removeFavorite') : t('addFavorite')}
+          aria-pressed={!!item.isFavorite}
           onClick={(e) => {
             void toggleFavorite(e)
           }}

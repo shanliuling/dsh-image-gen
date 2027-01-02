@@ -11,6 +11,7 @@ import { workbench } from './workbench.js'
 export const prompt = z.string().trim().min(1).max(32000)
 export const asset = z.string().min(1).max(4096).describe(referenceDescription)
 const options = {
+  requestId: z.uuid().optional().describe('可选的唯一请求编号。重试时沿用，勿自动换号。收到超时先调用 image_result。'),
   channel: z.string().min(1).max(180).optional(),
   size: z.string().min(1).max(32).optional().describe('Pixel size such as 1024x1024, or 1K, 2K, 4K for Google.'),
   aspectRatio: z.enum(['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'])

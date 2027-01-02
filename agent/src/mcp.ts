@@ -1,3 +1,4 @@
+import { allFailed } from './image-tasks.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema,
@@ -6,13 +7,41 @@ import { appTools, hasApps, openPanel, outputTools, publishResult, readApp, reso
 import { tabs } from './panels.js'
 import { previewImage } from './attachments.js'
 import { z } from 'zod'
-import { cleanError } from './channels.js'
+import { ChannelUnavailable, cleanError } from './channels.js'
 import { invoke, tools, version } from './tools.js'
 import { closeWorkbench, draftTools, workbench } from './workbench.js'
 import { refreshRoots, requestedWorkspace, resolveWorkspace } from './workspaces.js'
-import { storagePreferences, withOutput } from './storage.js'
+import { OutputDirectoryError, storagePreferences, withOutput } from './storage.js'
+import { projectId } from './project.js'
 
 const placeInput = z.strictObject({ assetId: z.string().min(1).max(4096) })
+
+const mediaKind = (name: string) => name === 'video_result' || name === 'generate_video' ? 'video' : 'image'
+// Only static guidance and validated task IDs go into error cards, never an
+// upstream response, user prompt, local URL or credential.
+function cardError(name: string, error: unknown, text: string, requested?: unknown) {
+  const kind = mediaKind(name)
+  if (error instanceof ChannelUnavailable || error instanceof OutputDirectoryError) {
+    const storage = error instanceof OutputDirectoryError
+    return { mediaKind: kind, errorCode: storage ? 'storage' : 'channel', canRefresh: false,
+      message: storage ? '本次未提交，请检查保存目录和写入权限。' : '本次未提交，请在设置中检查可用渠道和默认模型。' }
+  }
+  const id = z.uuid().safeParse(name.endsWith('_result') ? requested :
+    /^(?:图片任务 |Task )([a-f0-9-]{36})(?: 未完成|\.)/i.exec(text)?.[1])
+  const [errorCode, message] =
+    /未找到.{0,8}任务|Unknown task|another workspace|项目或对话已切换/i.test(text)
+      ? ['not_found', '未找到对应任务。请回到原项目和原对话，核对任务编号或查看素材库。']
+    : /\b429\b|限额|限流|rate.limit|quota|usage.limit/i.test(text)
+      ? ['rate_limit', '当前渠道达到使用限额或触发限流。请先核对额度和任务记录，勿重复提交。']
+    : /\b40[13]\b|unauthori[sz]ed|invalid.api.key|鉴权失败/i.test(text)
+      ? ['credentials', '当前渠道认证或权限不足，请在设置里检查登录状态和密钥。']
+    : /未配置|未启用|no .*channel|没有可用|未设置/i.test(text)
+      ? ['channel', '请先在工作台设置中检查对应的生成渠道和模型。']
+    : /输入参数无效/.test(text)
+      ? ['input', '请检查任务编号和输入参数。']
+    : ['unconfirmed', '暂时无法确认任务结果。请先核对素材库和服务商记录，勿重复提交。']
+  return { mediaKind: kind, errorCode, message, canRefresh: false, ...(id.success ? { taskId: id.data } : {}) }
+}
 
 // DSH puts a boolean "required" on each field. MCP expects an array on its parent.
 function schema(input: Record<string, unknown>): Record<string, unknown> {
@@ -30,7 +59,7 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
   const host = await workbench(root)
   const server = new Server({ name: 'dsh-image-gen-agent', version }, {
     capabilities: { tools: {}, resources: {} },
-    instructions: 'For 打开设置 use open_settings. For 打开画布、灵感库、工作台 use open_workbench once. For 读取工作台草稿 use workbench_draft. Inspect canvas_state before editing the selection. Canvas access defaults on when a canvas opens. Respect the user turning it off. Use layout_canvas_storyboard or canvas_mutate for drafts. Restore missing images with add_image_to_canvas and the original assetId. Use attachment.width and attachment.height for pixel dimensions. Never report a transient view.id. Image and video requests submit directly and may incur charges. Generate only when explicitly asked. Never ask for keys or retry uncertain submissions.',
+    instructions: 'For 打开设置 use open_settings. For 打开画布、灵感库、工作台 use open_workbench once. For 读取工作台草稿 use workbench_draft. Inspect canvas_state before editing the selection. Without a conversation ID, ask the user to enable shared canvas access for this page. Respect the user turning it off. Use layout_canvas_storyboard or canvas_mutate for drafts. Restore missing images with add_image_to_canvas and the original assetId. Use attachment.width and attachment.height for pixel dimensions. Never report a transient view.id. Image and video requests submit directly and may incur charges. Generate only when explicitly asked. After timeout check image_result before retrying. Never ask for keys or retry uncertain submissions.',
   })
   const list = Object.entries(tools).map(([name, tool]): Tool => ({
     name, description: tool.description,
@@ -81,6 +110,11 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
       const pref = await storagePreferences()
       const opening = ['open_settings', 'open_workbench', 'workbench_panel', 'open_workbench_browser'].includes(params.name)
       const binding = await resolveWorkspace(server, base, thread, params._meta, signal, pref, opening)
+      // A consistency check for restored messages. Normal workspace resolution
+      // and task ownership checks still apply; the digest grants no access.
+      const recoveryScope = projectId(JSON.stringify([binding.root, thread]))
+      const recovery = params._meta?.['dsh-image-gen/recovery']
+      if (recovery !== undefined && recovery !== recoveryScope) throw new Error('项目或对话已切换，请返回原项目和原对话。')
       const kind = params.name === 'generate_video' ? 'videos' :
         ['generate_image','generate_images','edit_image'].includes(params.name) ? 'images' : undefined
       return await withOutput(binding, kind, async () => {
@@ -102,7 +136,9 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
           return { content: [{ type: 'text', text: JSON.stringify(placed) }] }
         }
         if (draftTools.includes(params.name)) {
-          if (!host.permitted(thread)) throw new Error('请在当前对话打开画布，检查「允许 AI 操作画布」以及是否有其他面板正在使用画布。')
+          if (!host.permitted(thread)) throw new Error(thread
+            ? '请在当前对话打开画布，检查「允许 AI 操作画布」以及是否有其他面板正在使用画布。'
+            : '此连接未提供会话标识。如需授权，请在对应画布勾选「允许同一连接的 AI 共享画布」。')
           if (params.name === 'canvas_state' || params.name === 'view_canvas') await host.waitForMedia(signal)
           host.checkMirror()
           const input = params.arguments ?? {}
@@ -131,7 +167,8 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
         // Reopening the same conversation can create a different editor. Never
         // forward an in-flight result to a page that did not start the request.
         const producesMedia = outputTools.includes(params.name)
-        const recipient = producesMedia && host.permitted(thread) ? host.owner() : undefined
+        const replay = params._meta?.['dsh-image-gen/replay'] === true
+        const recipient = producesMedia && !replay && params.name !== 'image_result' && host.permitted(thread) ? host.owner() : undefined
         // Opt-in MCP progress. Report elapsed time, never guess provider percentages
         // or expose prompts. Notifications are not required to complete the request.
         const progressToken = params._meta?.progressToken
@@ -145,7 +182,7 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
             } }).catch(() => {})
           }
           report()
-          ticker = setInterval(report, 15_000)
+          ticker = setInterval(report, 8000)
           ticker.unref()
         }
         const result = await invoke(params.name, params.arguments ?? {}, root, signal, thread)
@@ -160,24 +197,37 @@ export async function serve(root: string, options: { ui: 'auto' | 'browser'; pre
             preview: embedded ? 'app' : options.previews ? 'image' : 'text' }
           return { content: [{ type: 'text', text: JSON.stringify({ ...result as object, workbench }) }] }
         }
+        if (params.name === 'generate_images' && allFailed(result as Record<string, unknown>)) {
+          const message = (result as { message?: string }).message ?? '本批没有成功生成的图片，请检查每项错误。'
+          return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ...result as object, message }) }],
+            ...(embedded ? { structuredContent: { mediaKind: 'image', message, errorCode: 'batch_failed',
+              taskId: (result as { taskId?: string }).taskId, canRefresh: false } } : {}) }
+        }
+        // A late result belongs in its original gallery, never a newly opened editor.
+        if (signal.aborted) return { content: [] }
         const media = producesMedia
           ? await publishResult(host, result, params.arguments ?? {}, thread, embedded, options.previews, recipient).catch(() => undefined)
           : undefined
         const view = media?.view
         // Some clients pass only structuredContent on to their model. Keep the
         // reusable asset/task ID alongside the transient renderer handle.
-        const video = params.name === 'video_result' || params.name === 'generate_video'
+        const mediaKindValue = mediaKind(params.name)
+        const tasks = (result as { tasks?: unknown[] })?.tasks
         const structuredContent = embedded && producesMedia ? {
           ...result as object,
-          ...(view ? { view } : video ? videoStatus(result) : {}),
+          mediaKind: mediaKindValue, recoveryScope,
+          ...(view ? { view } : mediaKindValue === 'video' ? videoStatus(result) : { canRefresh: false }),
+          ...(Array.isArray(tasks) ? { message: tasks.length ? '已找到 ' + tasks.length + ' 条近期图片任务，请用任务编号查看。' : '当前项目或对话暂无图片任务。' } : {}),
           canvas: host.canvasStatus(thread),
-          ...(view ? { note: 'view.id 仅用于临时显示，不要转述。改图请用 assetId，查询视频请用 taskId。' } : {}),
+          note: '预览失效请重开原项目素材库。改图用 assetId，任务查询用 taskId。view.id 仅用于临时显示，不要转述。',
         } : undefined
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }, ...(media?.images ?? [])],
           ...(embedded && structuredContent ? { structuredContent } : {}) }
       }, { pref, thread })
     } catch (e) {
-      return { content: [{ type: 'text', text: cleanError(e) }], isError: true }
+      const text = cleanError(e)
+      return { content: [{ type: 'text', text }], isError: true,
+        ...(apps() && outputTools.includes(params.name) ? { structuredContent: cardError(params.name, e, text, params.arguments?.taskId) } : {}) }
     } finally { clearInterval(ticker) }
   })
   server.onclose = () => { void import('./settings.js').then(m => m.closeSettings()).finally(closeWorkbench) }

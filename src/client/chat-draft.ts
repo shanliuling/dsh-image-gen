@@ -14,6 +14,8 @@ export interface DraftOwner {
   releaseDraftAttachment?(id: string): void
 }
 export interface ChatBindings {
+  /** Hosts that stage references instead of uploading files to a DSH composer. */
+  stageMedia?: (text: string, attachmentIds: readonly string[]) => void
   sessionId?: string | undefined
   inputActions?: ChatInput | undefined
   useInput?: (<T>(select: (state: { phase: string; draft: string; attachmentIds?: readonly string[] }) => T) => T) | undefined
@@ -22,6 +24,7 @@ export interface ChatBindings {
 }
 
 export function canStage(chat: ChatBindings, withImage = false) {
+  if (chat.stageMedia) return true
   const a = chat.inputActions
   return !!chat.sessionId && typeof chat.useInput === 'function' && typeof a?.captureInsertion === 'function'
     && typeof a.insertText === 'function' && (!withImage || (typeof a.addAttachments === 'function'

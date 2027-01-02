@@ -123,7 +123,7 @@ async function mount(root: string) {
     const needsCanvas = draftTools.includes(name) || (args as { source?: unknown })?.source === 'canvas_selection'
     const owner = needsCanvas ? current() : undefined
     await refresh()
-    if (needsCanvas && (!owner || current() !== owner || (owner.thread && owner.thread !== projectScope.getStore()?.thread)))
+    if (needsCanvas && (!owner || current() !== owner || owner.thread !== projectScope.getStore()?.thread))
       throw new Error('画布连接已改变，请重新检查。')
     const callId = randomUUID()
     const agent = { id, session: {
@@ -135,6 +135,8 @@ async function mount(root: string) {
   // Only the user's explicit checkbox choice persists. The live editor never does.
   const accessPath = join(project, 'canvas-access.json')
   let enabled = false
+  // A project-wide preference is not consent to share a new threadless page.
+  let sharedPage: string | undefined
   type Editor = { base: string; thread?: string | undefined; order: number; lastSeen: number; awaitingState?: symbol }
   type Draft = { prompt: string; references: string[]; owner: string }
   let editor: Editor | undefined
@@ -142,13 +144,16 @@ async function mount(root: string) {
   const landedVideos = new Set<string>()
   const videoRecipients = new Map<string, string>()
   const drafts = new Map<string | undefined, Draft>()
+  let interruptedPage: string | undefined
   function current() {
     // The project switch is shared by separate MCP processes. Re-check at
     // authorization and delivery time, including after an upstream request.
     try { enabled = readFileSync(accessPath, 'utf8').trim() === 'true' }
     catch (e) { enabled = (e as NodeJS.ErrnoException).code === 'ENOENT' }
     if (!enabled || (editor && editor.lastSeen < Date.now() - (editor.base.startsWith('/w/') ? 90_000 : 12_000))) {
-      if (!enabled) videoRecipients.clear()
+      if (editor && enabled) interruptedPage = editor.base
+      videoRecipients.clear()
+      sharedPage = undefined
       editor = undefined
       deliveries.length = 0
     }
@@ -190,7 +195,7 @@ async function mount(root: string) {
       const owner = current()
       if (!enabled) return 'disabled'
       if (!owner) return 'not_open'
-      if (owner.thread && owner.thread !== thread) return 'other_session'
+      if (owner.thread !== thread) return 'other_session'
       return 'connected'
     },
     permitted(thread?: string) {
@@ -198,7 +203,11 @@ async function mount(root: string) {
     },
     async placeImage(assetId: string, thread?: string) {
       const owner = current()
-      if (!owner || !this.permitted(thread)) throw new Error('请在当前对话打开并连接画布。')
+      if (!owner || !this.permitted(thread)) {
+        if (this.canvasStatus(thread) === 'other_session') throw new Error('画布正在其他对话中使用，请回到原对话打开画布。')
+        throw new Error(thread ? '请在当前对话打开画布，检查右上角的「允许 AI 操作画布」。'
+          : '请打开画布。客户端未提供会话标识，只有勾选「允许同一连接的 AI 共享画布」后才能发送。')
+      }
       const row = await galleryImage(assetId)
       await attachments.readImage(row.attachment)
       if (current() !== owner || !this.permitted(thread)) throw new Error('画布连接已改变，请重新检查。')
@@ -231,11 +240,18 @@ async function mount(root: string) {
       return items
     },
     owner: current,
+    interrupted(base: string) {
+      if (interruptedPage !== base) return false
+      interruptedPage = undefined
+      return true
+    },
     async setAccess(base: string, thread: string | undefined, allowed: boolean, order = 0) {
       return exclusive(id + '-access', async () => {
         const owner = current()
         if (owner && owner.base !== base) throw new Error('请先关闭另一张已授权的画布。')
         await atomicJson(accessPath, allowed)
+        sharedPage = allowed && !thread ? base : undefined
+        if (!allowed) drafts.delete(thread)
         return this.access(base, thread, allowed, false, order)
       })
     },
@@ -245,7 +261,7 @@ async function mount(root: string) {
       // or direct user interaction can move focus between embedded panels.
       const switching = foreground && owner && owner.base !== base && owner.base.startsWith('/p/') && base.startsWith('/p/')
         && (interaction || order > owner.order)
-      if (active && enabled && (!owner || switching)) {
+      if (active && enabled && (thread || sharedPage === base) && (!owner || switching)) {
         if (switching) this.revoke()
         editor = { base, thread, order, lastSeen: Date.now() }
       }
@@ -256,8 +272,17 @@ async function mount(root: string) {
       if (editor?.base === base) editor.lastSeen = Date.now()
       return editor?.base === base
     },
-    revoke() { editor = undefined; deliveries.length = 0; videoRecipients.clear() },
-    draftFor(thread?: string) { return drafts.get(thread) },
+    releasePage(base: string, thread?: string) {
+      if (sharedPage === base) sharedPage = undefined
+      this.access(base, thread, false)
+      this.clearDraft(thread, base)
+    },
+    revoke() { sharedPage = undefined; editor = undefined; deliveries.length = 0; videoRecipients.clear() },
+    draftFor(thread?: string) {
+      const draft = drafts.get(thread)
+      if (!thread) drafts.delete(thread)
+      return draft
+    },
     saveDraft(thread: string | undefined, draft: Draft) {
       drafts.delete(thread)
       if (drafts.size >= 64) drafts.delete(drafts.keys().next().value)

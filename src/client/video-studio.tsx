@@ -6,7 +6,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { running, studioEntries, studioSelection, useStudioVideos, planRequest, usePlanStatus, videoInputFromAsset, videoRequest } from './video-studio-state.js'
 import { VideoClipStrip, VideoThumbnail } from './video-view.js'
 import { VIDEO_STUDIO_STYLE } from './video-studio-style.js'
-import { FrameGrabFailure, grabVideoFrame } from './frame-grab.js'
+import { FrameGrabFailure, frameTime, grabVideoFrame } from './frame-grab.js'
 
 import { durationRange, inputError, sameShot, splitDuration, totalSeconds, type VideoPlan } from '../video-plan.js'
 import { videoCapability } from '../video-capabilities.js'
@@ -491,9 +491,7 @@ export function VideoStudio({ lang, initialImage, initialFrames, initialPrompt =
                 lock.current = true
                 setReferenceBusy(true)
                 setFailure('')
-                const atSeconds = videoElRef.current && Number.isFinite(videoElRef.current.currentTime) && videoElRef.current.currentTime > 0.05
-                  ? videoElRef.current.currentTime
-                  : undefined
+                const atSeconds = frameTime('current', videoElRef.current?.currentTime)
                 void grabVideoFrame(videoUrl(asset.id), atSeconds)
                   .then(({ blob }) => uploadImage(new File([blob], `frame-${asset.id}.jpg`, { type: blob.type || 'image/jpeg' })))
                   .then(attachment => onSendFrameToCanvas(attachment, asset.prompt))

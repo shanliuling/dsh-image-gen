@@ -1,3 +1,4 @@
+import { imageQuery, imageResult, trackImage } from './image-tasks.js'
 import { z } from 'zod'
 import { describe, proposalInput, propose } from './channels.js'
 import { nativeRequest, nativeStatus, executeNative } from './native-tools.js'
@@ -22,7 +23,9 @@ async function status(_input: unknown, workspace: string) {
       ...await Promise.all((legacy?.channels ?? []).map(async c => ({ ...await describe(c), id: qualify('legacy', c.id) }))),
       ...channels.map(({ channelRevision: _, ...c }) => ({ ...c, id: legacyWarning ? 'native:' + c.id : qualify('native', c.id) })),
     ],
-    note: 'Local configuration only. No request sent. Use open_settings to manage images and videos.',
+    workbench: { mode: 'cli', canvas: 'not_connected', preview: 'text' },
+    ...(legacy?.channels.length ? { legacyHint: '命令行旧渠道不继承工作台代理。需要按渠道使用代理时，请在工作台设置中配置。' } : {}),
+    note: '仅检查本地配置，未请求服务商。请在工作台设置中管理图片和视频渠道。',
   }
 }
 
@@ -43,7 +46,7 @@ export const tools = {
     const draft = host.draftFor(projectScope.getStore()?.thread)
     if (!draft) throw new Error('请先在当前工作台把需求交给智能体。')
     return { prompt: draft.prompt, references: draft.references }
-  }, true),
+  }),
   open_settings: tool('打开设置。Open the unified local image and video settings in the user’s browser when asked. Never accept keys in chat.', z.strictObject({}), async (_, root) => {
     const { openSettings } = await import('./settings.js')
     return openSettings(root)
@@ -56,6 +59,7 @@ export const tools = {
   status: tool('Check image/video models, key readiness, workspace, save directories, workspace fallback, available UI and canvas connection. No provider calls.', z.strictObject({}), status, true),
   find_inspiration: tool('Search the local inspiration library. Pass a matched sourceId and caseId together to read a full prompt.', searchInput, search, true),
   compose_cover: tool('Compose a cover prompt locally. Does not generate an image.', coverInput, cover, true),
+  image_result: tool('查询图片任务，不会重新生成。超时后请先查询。传 taskId 或提交时的 requestId，省略时返回最近 10 条。', imageQuery, imageResult, true),
   generate_image: tool('Generate and save one image. May incur a charge. Keep the assetId for later edits.', imageInput, generate),
   edit_image: tool('Edit one or more authorized references in order. Saves a separate image. May incur a charge.', editInput, generate),
   generate_images: tool('Generate 1–10 images in prompt order. Each item can incur a charge. Check individual results.', batchInput, batch),
@@ -64,12 +68,13 @@ export const tools = {
   video_result: tool('Poll an existing local taskId once. Downloads and verifies a completed MP4 without resubmitting.', resultInput, result),
 }
 
-export async function invoke(name: string, input: unknown, root: string, signal: AbortSignal, thread?: string) {
+export async function invoke(name: string, input: unknown, root: string, signal: AbortSignal, thread?: string, imageOrigin?: string) {
   if (!Object.hasOwn(tools, name)) throw new Error('Unknown tool. Use help to list available commands.')
   if (['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result'].includes(name)) {
     const data = tools[name as keyof typeof tools].schema.parse(input) as Record<string, unknown>
+    const { requestId: _id, ...payload } = data
     const revision = projectScope.getStore()?.configRevision ?? (await preferences()).revision
-    const request = await nativeRequest(name, data, root)
+    const request = await nativeRequest(name, payload, root)
     if (name !== 'video_result' && (await preferences()).revision !== revision)
       throw new Error('设置已改变，本次未提交，请检查渠道。')
     if (data.source) {
@@ -79,9 +84,12 @@ export async function invoke(name: string, input: unknown, root: string, signal:
       host.checkMirror()
     }
     signal.throwIfAborted()
-    if (request) return executeNative(request, root, signal)
-    if (typeof data.channel === 'string' && data.channel.startsWith('legacy:'))
-      input = { ...data, channel: data.channel.slice('legacy:'.length) }
+    if (typeof payload.channel === 'string' && payload.channel.startsWith('legacy:'))
+      payload.channel = payload.channel.slice('legacy:'.length)
+    const run = (operation: AbortSignal) => request ? executeNative(request, root, operation)
+      : tools[name as keyof typeof tools].call(payload, root, operation)
+    if (name === 'generate_video' || name === 'video_result') return run(signal)
+    return trackImage(root, name, data, signal, run, imageOrigin)
   }
   return tools[name as keyof typeof tools].call(input, root, signal)
 }

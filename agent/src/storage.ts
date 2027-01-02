@@ -87,6 +87,8 @@ export function storageView(binding: Workspace, pref: Storage, config: Config) {
     saveImages: config.saveToWorkspace !== false, saveVideos: config.saveVideoToWorkspace !== false }
 }
 
+export class OutputDirectoryError extends Error {}
+
 // The snapshot belongs to the submitting operation, even if it is awaited
 // after the user has changed settings, changed projects or closed the panel.
 export async function withOutput<T>(binding: Workspace, kind: 'images' | 'videos' | undefined,
@@ -97,8 +99,12 @@ export async function withOutput<T>(binding: Workspace, kind: 'images' | 'videos
   const enabled = kind === 'images' ? view.saveImages : view.saveVideos
   let output = view.effective
   if (kind && enabled) {
-    output = await checkedDir(output, true)
-    await checkedDir(join(output, kind), true)
+    try {
+      output = await checkedDir(output, true)
+      await checkedDir(join(output, kind), true)
+    } catch (cause) {
+      throw new OutputDirectoryError('保存目录不可用，请检查保存位置和写入权限。', { cause })
+    }
   }
   const storage = { mode: view.mode, source: view.source, fallback: view.fallback,
     images: view.saveImages ? view.images : null, videos: view.saveVideos ? view.videos : null }

@@ -29,6 +29,8 @@ export interface TlLandingItem {
   attachment: ImageAttachmentRef
   /** Live conversation delivery; discard unfinished delivery when all canvases close. */
   fromConversation?: boolean
+  /** A host waiting for a canvas state update must also hear about deduplicated deliveries. */
+  requiresStateAck?: boolean
   /** Explicit history actions must not resume after the last canvas closes. */
   onlyWhileCanvasOpen?: boolean
   /** Select and zoom to the landed image even when its shape already exists. */

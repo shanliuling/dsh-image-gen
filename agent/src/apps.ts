@@ -4,6 +4,9 @@ import type { ClientCapabilities, ImageContent, Tool } from '@modelcontextprotoc
 import { z } from 'zod'
 import { previewImage } from './attachments.js'
 import { localSession } from './settings.js'
+import { picture, recoverPictures } from './media.js'
+import type { BatchFailure } from '../../src/client/image-result-node.js'
+import type { VideoAsset } from '../../src/shared.js'
 import { panelInput, tabs, type Media, type Tab } from './panels.js'
 import type { workbench } from './workbench.js'
 
@@ -19,7 +22,7 @@ export const resources = [
   { uri: workspace, name: '图像工作台', mimeType },
   { uri: card, name: '生成结果', mimeType },
 ]
-export const outputTools = ['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result']
+export const outputTools = ['generate_image', 'generate_images', 'edit_image', 'generate_video', 'video_result', 'image_result']
 export function hasApps(caps?: ClientCapabilities) {
   const ui = caps?.extensions?.['io.modelcontextprotocol/ui'] as { mimeTypes?: unknown } | undefined
   return Array.isArray(ui?.mimeTypes) && ui.mimeTypes.includes(mimeType)
@@ -84,14 +87,40 @@ export async function publishResult(host: Host, raw: unknown, input: Record<stri
   const out = raw as Record<string, unknown>
   const media: Media[] = []
   const images: ImageContent[] = []
+  const failures: BatchFailure[] = []
+  if (Array.isArray(out.assets) && out.taskId && !out.asset) {
+    if (embedded) await recoverPictures(host, out, media, failures)
+    return { images, view: media.length ? { id: host.panels.open({ tab: 'gallery', root: host.root, thread, result: media, failures }) } : undefined }
+  }
   const rows = Array.isArray(out.images) ? out.images : Array.isArray(out.results) ? out.results : [out]
+  const grouped = Array.isArray(out.clips) && out.clips.length > 0 && (out.status === 'completed' || !!out.film)
+  const clips: VideoAsset[] = grouped ? out.clips as VideoAsset[] : Array.isArray(out.videos)
+    ? out.videos.flatMap(row => row.status === 'completed' && row.asset ? [row.asset] : [])
+    : out.status === 'completed' && out.asset ? [out.asset as VideoAsset] : []
+  for (const asset of clips.slice(0, 10)) {
+    if (!asset?.id) continue
+    media.push({ kind: 'video', asset })
+    if (!grouped && canDeliver()) host.deliverVideo(asset, thread)
+  }
+  const film = grouped && (out.film ?? out.asset)
+  if (media.length && film && typeof film === 'object' && 'id' in film) {
+    media.push({ kind: 'video', asset: film as VideoAsset, film: true })
+    if (canDeliver()) host.deliverVideo(film as VideoAsset, thread)
+  }
+  const gaps = new Set(Array.isArray(out.failures) ? out.failures.map(f => f.index) : [])
+  const prompts = Array.isArray(input.prompts) ? input.prompts : []
+  const succeeded = new Set<number>()
   const batch = rows.length > 1
   const target = batch ? { width: 512, height: 512, maxBytes: 128 * 1024 }
     : { width: 1024, height: 1024, maxBytes: 384 * 1024 }
+  let cursor = 0
   for (const row of rows.slice(0, 10)) {
-    if (row?.asset?.id && typeof row.asset.id === 'string' && row.status === 'completed') {
-      media.push({ kind: 'video', id: row.asset.id })
-      if (canDeliver()) host.deliverVideo(row.asset, thread)
+    while (gaps.has(cursor)) cursor++
+    const position = row?.index ?? cursor++
+    const prompt = row?.prompt ?? prompts[position] ?? input.prompt ?? ''
+    if (row?.svg && embedded) {
+      media.push(picture(row, prompt, input))
+      succeeded.add(position)
       continue
     }
     if (!row?.attachment && (!row?.assetId || row?.mediaType === 'video/mp4')) continue
@@ -100,8 +129,8 @@ export async function publishResult(host: Host, raw: unknown, input: Record<stri
       const original = row.attachment ? undefined : await host.inputImage(row.assetId)
       if (embedded || canDeliver()) {
         const attachment = row.attachment ?? await host.attachments.saveImage(original!)
-        media.push({ kind: 'image', attachment })
-        const prompt = row.prompt ?? (Array.isArray(input.prompts) ? input.prompts[row.index] : input.prompt)
+        media.push(picture({ ...row, attachment }, prompt, input))
+        succeeded.add(position)
         if (canDeliver()) host.deliveries.push({ attachment, galleryId: row.galleryId ?? randomUUID(),
           prompt: typeof prompt === 'string' ? prompt : '', model: row.model, provider: row.provider,
           sourceAttachmentIds: row.sourceAttachmentIds })
@@ -114,6 +143,7 @@ export async function publishResult(host: Host, raw: unknown, input: Record<stri
     } catch { /* A missing preview must not discard other results or trigger a retry. */ }
   }
   if (host.deliveries.length > 64) host.deliveries.splice(0, host.deliveries.length - 64)
-  const view = embedded && media.length ? { id: host.panels.open({ tab: 'gallery', root: host.root, thread, result: media }) } : undefined
+  if (embedded) prompts.forEach((prompt, index) => { if (!succeeded.has(index)) failures.push({ index, prompt }) })
+  const view = embedded && media.length ? { id: host.panels.open({ tab: 'gallery', root: host.root, thread, result: media, failures }) } : undefined
   return { view, images }
 }

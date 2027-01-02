@@ -230,8 +230,8 @@ function ClipDetails({ asset, zh }: { asset: VideoAsset; zh: boolean }) {
       <a href={url + '&download=1'} download={'video-' + asset.id + '.mp4'}><Download size={15}/>{zh ? '下载' : 'Download'}</a>
     </div>
     {details && <div className="ig-chat-details">
-      <p>{asset.prompt}</p>
-      <div className="ig-chat-row"><button type="button" onClick={async () => {
+      <p>{asset.prompt.trim() ? asset.prompt : zh ? '没有保存提示词' : 'No saved prompt'}</p>
+      <div className="ig-chat-row"><button type="button" disabled={!asset.prompt.trim()} onClick={async () => {
         try { await navigator.clipboard.writeText(asset.prompt); copied('ok') }
         catch { copied('failed') }
       }}>{copy === 'ok' ? <Check size={14}/> : <Copy size={14}/>}
@@ -304,7 +304,8 @@ export function videoGalleryRecords(assets: readonly VideoAsset[], film?: VideoA
   return records
 }
 
-export function VideoResultNode({ node, locale, sessionId, input }: {
+export function VideoResultNode({ node, locale, sessionId, input, stored = false }: {
+  stored?: boolean
   node: { data: VideoState }; locale?: LocaleService; sessionId?: string; input?: VideoStudioInput
 }) {
   const { assets, film } = node.data
@@ -318,11 +319,12 @@ export function VideoResultNode({ node, locale, sessionId, input }: {
 
   // Save every result, including clips the user never selects.
   useEffect(() => {
+    if (stored) return
     let current = true
     void syncGalleryVideos(videoGalleryRecords(assets, film, sessionId, input))
       .then(() => { if (current) setFailed(false) }, () => { if (current) setFailed(true) })
     return () => { current = false }
-  }, [assets, film, sessionId, input])
+  }, [assets, film, sessionId, input, stored])
   return <>
     <VideoCard asset={film && !showClips ? { ...film, shotCount: assets.length } : asset} lang={zh ? 'zh' : 'en'}>
       {film && <div className="ig-chat-row">

@@ -7,6 +7,6 @@ fetch('/api/session', {
   headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
 }).then(async response => {
   if (!response.ok) throw new Error()
-  const { base } = await response.json()
-  location.replace(base + '?page=' + encodeURIComponent(page))
+  const { base, preview } = await response.json()
+  location.replace(base + '?page=' + encodeURIComponent(page) + (preview ? '#preview=' + encodeURIComponent(preview) : ''))
 }).catch(() => { document.querySelector('p').textContent = '本次链接已失效，请重新打开图像工作台。' })

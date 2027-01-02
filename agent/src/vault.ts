@@ -62,7 +62,7 @@ async function fromSystem() {
     if (!value || Buffer.from(value, 'base64').length !== 32) throw new Error()
     return Buffer.from(value, 'base64')
   } catch {
-    throw new Error('系统凭证库不可用，请先解锁系统钥匙串。已停止读写密钥，不会改用明文。')
+    throw new Error('系统凭证库不可用。请解锁系统钥匙串，Linux 请检查 Secret Service。无桌面环境可通过安全的环境变量提供原有 IMGGEN_VAULT_KEY。请勿将密钥写入聊天或配置文件。已停止读写，不会改用明文。')
   }
 }
 async function master() {
