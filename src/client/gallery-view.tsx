@@ -42,8 +42,7 @@ import {
   getGalleryItems,
   subscribeGallery,
   saveGalleryItem,
-  getGalleryTombstoneIds,
-  applyGalleryTombstones,
+  syncNativeGallery,
   deleteGalleryItem,
   bulkDeleteGalleryItems,
   getGalleryItemsStrict,
@@ -78,7 +77,7 @@ import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } f
 import { galleryT, type DictKey } from './gallery-i18n.js'
 import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBlob, formatStorageBytes, galleryDownloadName, imageMediaTypeOf, persistGalleryRecord, postZipDownload, syncVaultRefs, vaultKeysOf, vaultProfileId, type GalleryStorageStats } from './gallery-media.js'
 import { galleryRows, videoGroupId, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
-import { pushGalleryMirror, readGalleryMirror } from './gallery-sync.js'
+import { readGalleryMirror } from './gallery-sync.js'
 import { GalleryCard, GalleryClipGroup, GalleryVideoCard, type GalleryCardActions } from './gallery-card.js'
 import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPreview } from './gif-gallery.js'
 import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.js'
@@ -120,7 +119,26 @@ export function storedGalleryTab(key: string, fallback: TabKey): TabKey {
   return fallback
 }
 
+export interface RegenerationTarget {
+  id: string
+  label: string
+  channel?: string | undefined
+  model: string
+  selected: boolean
+}
+
 export interface GalleryViewTabProps {
+  /** A host with a server-owned gallery can supply its own synchronization
+   * and require a confirmed destination for the existing Studio request. */
+  syncGallery?: () => Promise<void>
+  workspaceDeletion?: {
+    paths(items: GalleryItem[], selected: ReadonlySet<string>): string[]
+    retainedHint: string
+  }
+  regeneration?: {
+    targets(item: GalleryItem): Promise<{ placeholder: string; choices: RegenerationTarget[] }>
+    save(item: GalleryItem, target: RegenerationTarget): Promise<{ item: GalleryItem; message: string }>
+  }
   renderFactorySlot?: RenderConversation
   /** Only provided on the standalone main panel. */
   onOpenFullConversation?: () => void
@@ -149,6 +167,8 @@ export interface GalleryViewTabProps {
   inSidebar?: boolean
   /** Sub-tab opened first; the sidebar variant starts on the canvas tab. */
   defaultTab?: TabKey
+  /** Optional one-time navigation to an entry in this workspace. */
+  initialPreviewId?: string | undefined
   /**
    * Sidebar tab visibility reader injected by DSH's `sidebar.right.pane.tab`
    * seat (absent on hosts that mount this view elsewhere, e.g. the main-area
@@ -349,6 +369,21 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   // In-Gallery Regenerate State
   const [showRegenerateModal, setShowRegenerateModal] = useState(false)
   const [regeneratePrompt, setRegeneratePrompt] = useState('')
+  const [destinations, setDestinations] = useState<{ placeholder: string; choices: RegenerationTarget[] }>()
+  const [destination, setDestination] = useState('')
+  const target = destinations?.choices.find(choice => choice.id === destination)
+  useEffect(() => {
+    if (!showRegenerateModal || !previewItem || !props.regeneration) return
+    let active = true
+    void props.regeneration.targets(previewItem).then(result => {
+      if (!active) return
+      setDestinations(result)
+      setDestination(result.choices.find(choice => choice.selected)?.id ?? '')
+    }).catch(error => {
+      if (active) setDestinations({ placeholder: String(error), choices: [] })
+    })
+    return () => { active = false }
+  }, [showRegenerateModal, previewItem, props.regeneration])
   const [isRegenerating, setIsRegenerating] = useState(false)
   const regenerateControllerRef = useRef<AbortController | null>(null)
 
@@ -624,42 +659,38 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   // Load items from IndexedDB
   useEffect(() => {
     let active = true
-    let pruned = false
-    let mirrored = false
-    const load = async () => {
-      // Maintenance (vault gc) only runs after a complete read: a failed read
-      // must not look like an empty gallery and delete every original.
+    const load = async (initial = false) => {
       try {
         const local = await getGalleryItemsStrict()
-        if (!mirrored) {
-          mirrored = true
-          try {
-            await pushGalleryMirror(local, await getGalleryTombstoneIds())
-            const remote = await readGalleryMirror()
-            await applyGalleryTombstones(remote.deletedIds)
-            await Promise.all(remote.records.map(item => saveGalleryItem(item, { mirror: false })))
-          } catch (err) {
-            console.warn('[dsh-image-gen] Failed to sync gallery metadata:', err)
-          }
+        if (!active) return
+        // Show local rows immediately, even on a slow connection or a failed
+        // batch. A later open retries from IndexedDB, including all deletions.
+        if (!initial || !props.syncGallery) setItems(prev => mergeGalleryItems(prev, local))
+        if (!initial) return
+        let synced = false
+        try {
+          if (props.syncGallery) await props.syncGallery()
+          else await syncNativeGallery(local)
+          synced = true
+        } catch (err) {
+          console.warn('[dsh-image-gen] Failed to sync gallery metadata:', err)
         }
+        // The user or the agent may have written new rows while syncing.
         const res = await getGalleryItemsStrict()
         if (!active) return
         setItems(prev => mergeGalleryItems(prev, res))
-        if (!pruned) {
-          // One sweep per mount drops thumbnails left behind by older deletions
-          // and compact old deletion metadata without forgetting deleted IDs.
-          pruned = true
-          void pruneGalleryThumbs(res.map(item => String(item.attachment.attachmentId)))
-          void pruneTombstones()
-          void syncVaultRefs(vaultKeysOf(res)).catch((err: unknown) => {
-            console.warn('[dsh-image-gen] Failed to sync original references:', err)
-          })
-        }
+        // Run maintenance only after a complete sync, never on a partial read.
+        if (!synced) return
+        void pruneGalleryThumbs(res.map(item => String(item.attachment.attachmentId)))
+        void pruneTombstones()
+        void syncVaultRefs(vaultKeysOf(res)).catch((err: unknown) => {
+          console.warn('[dsh-image-gen] Failed to sync original references:', err)
+        })
       } catch (err: unknown) {
         console.warn('[dsh-image-gen] Failed to read gallery items:', err)
       }
     }
-    void load()
+    void load(true)
     // Batch favourite/delete operations notify once per record; coalesce the
     // full-table re-read so a bulk action does not re-render the grid N times.
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -843,6 +874,17 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     prefetchPreviewNeighbors(item)
   }
 
+  const initialPreview = useRef(props.initialPreviewId)
+  useEffect(() => {
+    if (!initialPreview.current || activeTab !== 'gallery') return
+    if (preview) { initialPreview.current = undefined; return }
+    const target = library.find(item => item.id === initialPreview.current && (isVideo(item)
+      ? videoInWorkspace(item, videoWorkspace) : isItemInWorkspace(item, activeWorkspace)))
+    if (!target) return
+    initialPreview.current = undefined
+    openPreviewItem(target)
+  }, [library, activeTab, activeWorkspace, videoWorkspace, preview])
+
   // Close preview and revoke object URL
   const handleClosePreview = () => {
     previewRequestRef.current += 1
@@ -894,6 +936,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   const handleOpenRegenerate = () => {
     if (!canRegenerate || isRegenerating) return
     setRegeneratePrompt(previewItem.prompt)
+    setDestination('')
+    setDestinations(undefined)
     setShowRegenerateModal(true)
   }
 
@@ -911,6 +955,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
   const handleConfirmRegenerate = async () => {
     if (!canRegenerate || isRegenerating || regeneratePrompt.trim().length === 0) return
+    if (props.regeneration && !target) return
     setShowRegenerateModal(false)
     setIsRegenerating(true)
 
@@ -919,7 +964,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
     try {
       const request = conversationRegenerateRequest(
-        previewItem,
+        target ? { ...previewItem, channel: target.channel, model: target.model } : previewItem,
         regeneratePrompt,
         previewItem.aspectRatio
           ? { ratio: previewItem.aspectRatio, quality: previewItem.imageSize || 'standard', resolution: previewItem.resolution, generationQuality: previewItem.generationQuality, watermark: previewItem.watermark }
@@ -937,7 +982,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         method: 'POST',
         credentials: 'same-origin',
         signal: controller.signal,
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...(target && { 'x-image-target': target.id }) },
         body: JSON.stringify(request),
       })
 
@@ -974,7 +1019,9 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         ...(original === undefined ? {} : { original }),
       }
 
-      const savedOk = await persistGalleryRecord(newItem)
+      const saved = target && props.regeneration
+        ? await props.regeneration.save(newItem, target)
+        : { item: newItem, message: await persistGalleryRecord(newItem) ? t('regenerateSuccess') : t('regenerateSaveFailed') }
 
       if (activeTab !== 'gallery') {
         setActiveTab('gallery')
@@ -984,8 +1031,8 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
       }
 
       // Smoothly update preview to the newly created item and load its image blob
-      openPreviewItem(newItem)
-      showToast(savedOk ? t('regenerateSuccess') : t('regenerateSaveFailed'))
+      openPreviewItem(saved.item)
+      showToast(saved.message)
     } catch (err) {
       if (controller.signal.aborted) return
       showToast(err instanceof Error ? err.message : String(err))
@@ -1252,7 +1299,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
         }
         const blob = await fetchGalleryItemBlob(single)
         const objectUrl = URL.createObjectURL(blob)
-        downloadBlobUrl(objectUrl, galleryDownloadName(single, blob))
+        downloadBlobUrl(objectUrl, galleryDownloadName(single, blob), single.id)
         URL.revokeObjectURL(objectUrl)
         showToast(t('batchDownloadSingleToast'))
         return
@@ -1385,6 +1432,9 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     () => items.some(i => selectedIds.has(i.id) && typeof i.savedTo === 'string' && i.savedTo.trim().length > 0),
     [items, selectedIds]
   )
+  const eligiblePaths = useMemo(() => showDeleteModal && hasWorkspaceFilesToDelete
+    ? props.workspaceDeletion?.paths(items, selectedIds) : undefined,
+  [items, selectedIds, showDeleteModal, hasWorkspaceFilesToDelete, props.workspaceDeletion])
 
   // Execute batch deletion (IndexedDB single transaction + optional workspace disk unlink)
   const handleConfirmBatchDelete = async () => {
@@ -1395,7 +1445,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
     const itemsToDelete = items.filter((i) => selectedIds.has(i.id))
 
     // 1. Collect exact workspace file paths
-    const pathsToDelete = itemsToDelete
+    const pathsToDelete = eligiblePaths ?? itemsToDelete
       .map((i) => i.savedTo)
       .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
 
@@ -1403,6 +1453,18 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
     if (deleteWorkspaceFiles && pathsToDelete.length > 0) {
       try {
+        if (props.workspaceDeletion) {
+          // Another window may have saved a new version since the dialog
+          // opened. Never expand the list the user confirmed.
+          const { records } = await readGalleryMirror()
+          const current = new Set(props.workspaceDeletion.paths(records, selectedIds))
+          if (pathsToDelete.some(path => !current.has(path))) {
+            setIsDeleting(false)
+            setDeleteWorkspaceFiles(false)
+            showToast(props.workspaceDeletion.retainedHint)
+            return
+          }
+        }
         const res = await fetch(DELETE_ROUTE, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -1965,7 +2027,9 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 {selectedVideoIds.length > 0 && t('videoDeleteDesc')}
               </p>
 
-              {hasWorkspaceFilesToDelete && (
+              {eligiblePaths && items.some(item => selectedIds.has(item.id) && item.savedTo && !eligiblePaths.includes(item.savedTo)) &&
+                <p className="dsh-ig-modal-desc">{props.workspaceDeletion?.retainedHint}</p>}
+              {hasWorkspaceFilesToDelete && (eligiblePaths === undefined || eligiblePaths.length > 0) && (
                 <label className="dsh-ig-modal-checkbox-label">
                   <input
                     type="checkbox"
@@ -2090,6 +2154,11 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
 
             <div className="dsh-ig-modal-body">
               <p className="dsh-ig-modal-desc">{t('regenerateHint')}</p>
+              {props.regeneration && <select className="dsh-ig-regenerate-target" value={destination}
+                aria-label={destinations?.placeholder ?? t('regenerateTitle')} onChange={e => setDestination(e.target.value)}>
+                <option value="" disabled>{destinations?.placeholder ?? '…'}</option>
+                {destinations?.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+              </select>}
               <textarea
                 className="dsh-ig-regenerate-modal-textarea"
                 value={regeneratePrompt}
@@ -2111,7 +2180,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                 type="button"
                 className="dsh-ig-modal-btn dsh-ig-modal-btn-primary"
                 onClick={handleConfirmRegenerate}
-                disabled={regeneratePrompt.trim().length === 0}
+                disabled={regeneratePrompt.trim().length === 0 || (!!props.regeneration && !target)}
               >
                 <Sparkles size={14} />
                 <span>{t('confirmRegenerate')}</span>
@@ -2239,7 +2308,7 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
                               ? await fetchOriginalBlob(preview)
                               : (previewBlob ?? (await fetchAttachmentBlob(preview.attachment)))
                           const objectUrl = URL.createObjectURL(blob)
-                          downloadBlobUrl(objectUrl, galleryDownloadName(preview, blob))
+                          downloadBlobUrl(objectUrl, galleryDownloadName(preview, blob), preview.id)
                           URL.revokeObjectURL(objectUrl)
                         } catch {
                           showToast(t('batchDownloadFailed'))

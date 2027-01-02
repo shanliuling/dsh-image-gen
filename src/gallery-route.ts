@@ -38,12 +38,12 @@ function optionalOriginal(value: unknown): GalleryItem['original'] | undefined {
   return { key: input.key, bytes: input.bytes, mediaType: input.mediaType as ImageMediaType }
 }
 
-export function parseGalleryRecord(value: unknown): GalleryItem {
+export function parseGalleryRecord(value: unknown, maxPromptLength = 8_000): GalleryItem {
   const input = record(value)
   if (input === undefined || typeof input.id !== 'string' || input.id.length === 0 || input.id.length > 512) throw new Error('图库记录无效')
   const attachment = parseImageAttachmentRef(input.attachment)
   if (attachment === undefined) throw new Error('图库附件无效')
-  if (typeof input.prompt !== 'string' || input.prompt.length > 8_000
+  if (typeof input.prompt !== 'string' || input.prompt.length > maxPromptLength
     || typeof input.provider !== 'string'
     || (input.provider !== 'import' && !(IMAGE_PROVIDERS as readonly string[]).includes(input.provider))
     || typeof input.model !== 'string' || input.model.length > 200
@@ -98,13 +98,13 @@ export function parseGalleryRecord(value: unknown): GalleryItem {
   }
 }
 
-function parseRequest(value: unknown): { records: GalleryItem[]; deletedIds: string[] } {
+function parseRequest(value: unknown, parse: (value: unknown) => GalleryItem): { records: GalleryItem[]; deletedIds: string[] } {
   const input = record(value)
   if (input === undefined) throw new Error('请求格式无效')
   const records = input.records === undefined
     ? []
     : Array.isArray(input.records) && input.records.length <= MAX_RECORDS
-      ? input.records.map(parseGalleryRecord)
+      ? input.records.map(item => parse(item))
       : (() => { throw new Error('图库记录数量无效') })()
   const deletedIds = input.deletedIds === undefined
     ? []
@@ -114,7 +114,7 @@ function parseRequest(value: unknown): { records: GalleryItem[]; deletedIds: str
   return { records, deletedIds }
 }
 
-export function galleryRoute(): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+export function galleryRoute(parse: (value: unknown) => GalleryItem = parseGalleryRecord): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     if (!sameOrigin(req) || req.headers['sec-fetch-site'] === 'cross-site') return jsonError(res, 403, 'origin-rejected')
     if (req.method === 'GET') {
@@ -124,7 +124,7 @@ export function galleryRoute(): (req: IncomingMessage, res: ServerResponse) => P
     if (req.method !== 'POST') return jsonError(res, 405, 'method-not-allowed')
     if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return jsonError(res, 415, 'json-required')
     try {
-      const parsed = parseRequest(JSON.parse(await readBody(req, MAX_BODY_BYTES)))
+      const parsed = parseRequest(JSON.parse(await readBody(req, MAX_BODY_BYTES)), parse)
       await deleteGalleryRecords(parsed.deletedIds)
       await storeGalleryRecords(parsed.records)
       return json(res, 200, { ok: true })

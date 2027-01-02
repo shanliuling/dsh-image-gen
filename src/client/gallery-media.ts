@@ -1,6 +1,7 @@
 import { isGalleryItemTombstoned, saveGalleryItem, isVideo, type GalleryMedia, type GalleryItem } from './gallery-store.js'
 import { VAULT_DELETE_ROUTE, VAULT_REFS_ROUTE, ZIP_ROUTE, vaultUrlFor } from '../shared.js'
 import { fetchAttachmentBlob } from './image-cache.js'
+import { galleryHost } from './gallery-host.js'
 
 /** Hover prefetch stops pulling raw originals above this size; drag-out then uses the attachment. */
 const GALLERY_PREFETCH_ORIGINAL_MAX_BYTES = 4 * 1024 * 1024
@@ -18,6 +19,7 @@ const VAULT_PROFILE_KEY = 'dsh-ig-vault-profile-v1'
 
 /** Stable per-browser-profile identity; the vault registry unions all profiles. */
 export function vaultProfileId(): string | undefined {
+  if (galleryHost) return galleryHost.project
   try {
     const existing = localStorage.getItem(VAULT_PROFILE_KEY)
     if (existing !== null && /^[A-Za-z0-9_-]{8,128}$/.test(existing)) return existing

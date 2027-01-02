@@ -6,7 +6,7 @@ import { downloadPublicImage } from './public-image-download.js'
 import { guardedFetch, readResponseBody } from './fetch-diagnostics.js'
 import { redactSecrets } from './redact.js'
 import { detectImageMediaType } from './reference-image.js'
-import { arkOutputBody, seedreamGeneratesTransparent, seedreamRejectsOutputFormat, seedreamSupportsOutputFormat, type ArkOutputOptions } from './shared.js'
+import { arkOutputBody, isModelScopeEndpoint, seedreamGeneratesTransparent, seedreamRejectsOutputFormat, seedreamSupportsOutputFormat, type ArkOutputOptions } from './shared.js'
 import { customImageEndpoint, extractCustomImage, parseImageDimensions, renderCustomImageBody, type CustomImageProtocol } from './custom-image-protocol.js'
 
 const ERROR_LIMIT = 4096
@@ -176,6 +176,25 @@ export async function generateOpenAICompatibleImage(input: WithProviderTransport
  */
 export type CompatEditFormat = 'multipart' | 'jsonImageUrlArray' | 'formReferenceImages' | 'siliconflowJson' | 'xaiJson' | 'qwenJson' | 'modelscopeAsync' | 'openrouterJson'
 
+/** Keep #140's automatic framing on older models and third-party relays. */
+export function supportsModelScopeEditSize(baseURL: string, model: string): boolean {
+  return model === 'Qwen/Qwen-Image-2.1' && isModelScopeEndpoint(new URL(baseURL))
+}
+
+/** ModelScope can ignore or round a request. Report the dimensions of the saved image. */
+export function modelScopeEditOutput({ width, height }: { width: number; height: number }): string {
+  return width > 0 && height > 0 ? `${width}x${height}` : 'auto'
+}
+
+function modelScopeSize(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  const size = typeof value === 'string' ? value.trim() : undefined
+  if (size === '' || size?.toLowerCase() === 'auto') return undefined
+  const { width, height } = parseImageDimensions(size && size.length <= 32 ? size : undefined)
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)) throw new Error('魔搭 ModelScope 图生图 size 应为宽x高（如 1024x768）或 auto')
+  return `${width}x${height}`
+}
+
 export async function editOpenAICompatibleImage(input: WithProviderTransport & {
   apiKey: string
   baseURL: string
@@ -248,10 +267,18 @@ export async function editOpenAICompatibleImage(input: WithProviderTransport & {
   if (input.editFormat === 'modelscopeAsync') {
     // ModelScope edits through the same async generations endpoint (#140):
     // references ride the JSON body as `image_url`, never multipart /edits.
-    // ModelScope derives output framing itself; the generic picker defaults
-    // must not turn into unsupported size/quality fields (same rule as the
-    // SiliconFlow contract below).
-    if (['size', 'image_size', 'quality'].some(key => key in (input.editExtra ?? {}))) throw new Error('魔搭 ModelScope 图生图格式不发送 size、image_size 或 quality；请从图生图额外字段中移除这些字段')
+    // A per-call size takes precedence over the configured edit extras,
+    // including an explicit "auto" that clears a configured size (#271).
+    const extras = { ...input.editExtra, ...input.extraBody }
+    const supportsSize = supportsModelScopeEditSize(input.baseURL, input.model)
+      && (extras.model === undefined || extras.model === input.model)
+    if (!supportsSize && 'size' in extras) throw new Error('魔搭 ModelScope 图生图格式不发送 size、image_size 或 quality；请从图生图额外字段中移除这些字段')
+    if ('image_size' in extras || 'quality' in extras) throw new Error('魔搭 ModelScope 图生图不支持 image_size 或 quality')
+    if (supportsSize) {
+      const size = modelScopeSize(input.size ?? extras.size)
+      if (size === undefined) delete extras.size
+      else extras.size = size
+    }
     return runModelScopeAsyncTask({
       ...input,
       acceptSvg: false,
@@ -259,8 +286,7 @@ export async function editOpenAICompatibleImage(input: WithProviderTransport & {
         model: input.model,
         prompt: input.prompt,
         image_url: input.sourceImages.map(toDataUrl),
-        ...(input.editExtra ?? {}),
-        ...(input.extraBody ?? {}),
+        ...extras,
       },
     })
   }

@@ -31,6 +31,12 @@
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
+**[Universal agent edition](INSTALL.md)** · Send this to WorkBuddy, Qoder, Pi or another MCP client
+
+```text
+Install the universal agent edition of https://github.com/shanliuling/dsh-image-gen for me.
+```
+
 </div>
 
 ## 💛 Sponsors & partners

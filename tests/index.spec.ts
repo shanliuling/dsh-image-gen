@@ -290,6 +290,39 @@ describe('image tool registration', () => {
     }
   })
 
+  it.each([undefined, '768x1024'])('resolves Qwen-Image-2.1 edit sizes with preset %s and reports the returned dimensions (#271)', async preset => {
+    const { ctx, tools } = harnessContext()
+    const bodies: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith('/images/generations')) {
+        bodies.push(JSON.parse(String(init?.body)))
+        return Response.json({ task_id: 'task-1' })
+      }
+      if (String(url).endsWith('/tasks/task-1')) {
+        return Response.json({ task_status: 'SUCCEED', output_images: ['data:image/png;base64,iVBORw0KGgo='] })
+      }
+      throw new Error('Unexpected endpoint ' + String(url))
+    }))
+    apply(ctx, {
+      provider: 'openai-compat', openaiCompatBaseURL: 'https://api-inference.modelscope.cn/v1/',
+      openaiCompatModel: 'MiniMax/MiniMax-H3-Image', openaiCompatEditModel: 'Qwen/Qwen-Image-2.1',
+      openaiCompatEditExtra: preset ? { size: preset } : {},
+      saveToWorkspace: false,
+    })
+    vi.mocked(ctx.attachments.readImage).mockResolvedValue({ data: new Uint8Array([137, 80, 78, 71]), ref: attachment('source') } as never)
+    vi.mocked(ctx.attachments.saveImage).mockResolvedValue({ ...attachment('saved'), width: 760, height: 1280 })
+    const tool = toolByName(tools, 'edit_image')
+    const results = []
+    const sizes = ['1024x768', undefined, '  ', 'auto']
+    for (const size of sizes) {
+      results.push(await tool.execute({ prompt: 'edit', ...(size ? { size } : {}) }, execWithUserImages('source')))
+    }
+    expect(bodies.map(body => body.model)).toEqual(sizes.map(() => 'Qwen/Qwen-Image-2.1'))
+    expect(bodies.map(body => body.size)).toEqual(['1024x768', preset, preset, undefined])
+    expect(bodies.every(body => Array.isArray(body.image_url) && !('quality' in body) && !('image_size' in body))).toBe(true)
+    for (const result of results) expect(result).toMatchObject({ output: '760x1280' })
+  })
+
   it('bounds a ModelScope chat edit by the configured cloud timeout (#140)', async () => {
     vi.useFakeTimers()
     try {

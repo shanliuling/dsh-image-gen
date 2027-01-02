@@ -1,3 +1,4 @@
+import { galleryStorageKey } from './gallery-host.js'
 /** Disposable IndexedDB cache for grid thumbnails. */
 export const GALLERY_THUMB_MAX_BYTES = 256 * 1024 * 1024
 export const GALLERY_THUMB_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000
@@ -21,7 +22,7 @@ function getThumbDB(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB is not supported in this environment.'))
       return
     }
-    const request = indexedDB.open(THUMB_DB_NAME, THUMB_DB_VERSION)
+    const request = indexedDB.open(galleryStorageKey(THUMB_DB_NAME), THUMB_DB_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(THUMB_STORE)) {

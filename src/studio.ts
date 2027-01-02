@@ -16,7 +16,7 @@ import { providerTransport } from './provider-transport.js'
 import { editDashScopeImage, generateDashScopeImage } from './dashscope.js'
 import { requireApiKey, resolveApiKey } from './credentials.js'
 import { editGoogleImage, generateGoogleImage } from './google.js'
-import { editOpenAICompatibleImage, generateOpenAICompatibleImage, rasterOnly } from './openai-compatible.js'
+import { editOpenAICompatibleImage, generateOpenAICompatibleImage, modelScopeEditOutput, rasterOnly, supportsModelScopeEditSize } from './openai-compatible.js'
 import { editSeedreamImage } from './seedream.js'
 import { generateSubscriptionImage, vendorOf, type SubscriptionManager } from './subscription.js'
 import {
@@ -349,6 +349,9 @@ export async function generateFromStudio(
   if (isSubscriptionProvider(active.provider)) throw new Error('订阅生图应通过订阅渠道执行')
   // ComfyUI and subscription channels were routed earlier; narrow for the closures below.
   const wired = active
+  const modelScopeEdit = input.mode === 'edit' && wired.provider === 'openai-compat'
+    && wired.editFormat === 'modelscopeAsync' && wired.customProtocol?.editBody === undefined
+    && supportsModelScopeEditSize(wired.baseURL, wired.model)
   const credential = await requireApiKey(ctx, input.provider, undefined, channel?.keyRef)
 
   const rawRefs = input.references ?? (input.reference ? [input.reference] : [])
@@ -391,7 +394,11 @@ export async function generateFromStudio(
       const officialResolution = input.resolution ?? (officialTable
         ? openAICompatTable({ openaiCompatSizes: officialTable }).find(group => group.ratio === input.ratio)?.tiers[0]?.tier
         : undefined) ?? '1K'
+      // Studio always sends a ratio and tier, even for an untouched form.
+      const defaultEditSize = modelScopeEdit && input.ratio === profile.defaultRatio
+        && (input.resolution ?? input.quality) === profile.defaultQuality
       const size = gif ? input.output?.size ?? (p === 'openai-compat' ? configuredCompatSize(requestConfig, input) : undefined)
+        : defaultEditSize ? undefined
         : p === 'openai-compat' ? openAIRequestSize(requestConfig, input.ratio, input.resolution ?? input.quality)
         : p === 'openai' ? openAIRequestSize({ openaiCompatSizes: officialTable! }, input.ratio, officialResolution)
         : p === 'xai' ? undefined
@@ -458,7 +465,7 @@ export async function generateFromStudio(
     // Studio generation is temporary on canvas; workspace file persistence occurs when user collects to gallery.
     return {
       attachment,
-      output,
+      output: modelScopeEdit ? modelScopeEditOutput(attachment) : output,
       ...((input.output?.format === 'gif' || channelGif) && (readGifInfo(generated.data)?.frames ?? 0) < 2 ? { gifReturnedStill: true } : {}),
       ...(original === undefined ? {} : { original }),
     }

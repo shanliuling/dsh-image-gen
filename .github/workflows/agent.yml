@@ -1,0 +1,29 @@
+name: Universal agent
+
+on:
+  pull_request:
+    paths: ['agent/**', 'src/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', '.github/workflows/agent.yml']
+  push:
+    paths: ['agent/**', 'src/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', '.github/workflows/agent.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npm ci --prefix agent --ignore-scripts
+      - run: npm run --prefix agent typecheck
+      - run: npm run --prefix agent test:package

@@ -1,5 +1,5 @@
 /** Persist one generated image as a file under the session workspace. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { StudioWorkspaceInfo } from './shared.js'
@@ -25,10 +25,10 @@ const EXTENSION: Record<SavedMediaType, string> = {
 /**
  * Build the deterministic file name for a generated image:
  * `image-<digest-prefix>.<ext>`. The digest prefix comes from the
- * content-addressed attachment id, so the same image bytes always map to the
+ * attachment id or original GIF digest, so the same image bytes map to the
  * same file name regardless of when they were generated, and re-saving simply
  * overwrites the previous copy in place.
- * @param attachmentId - durable attachment id (`sha256:<hex>`).
+ * @param attachmentId - attachment id or original GIF content digest (`sha256:<hex>`).
  * @param mediaType - verified image media type.
  * @returns the file name (no directory).
  */
@@ -135,7 +135,12 @@ export async function saveImageToWorkspace(options: {
 }): Promise<string> {
   options.signal?.throwIfAborted()
   const dir = await prepareWorkspaceImageDir(options.workspaceRoot, options.folder)
-  const name = workspaceImageName(options.attachmentId, options.mediaType)
+  // DSH can assign the same still-frame attachment to different animations.
+  // Both auto-save and manual export must identify the GIF by its original bytes.
+  const contentId = options.mediaType === 'image/gif'
+    ? createHash('sha256').update(options.data).digest('hex')
+    : options.attachmentId
+  const name = workspaceImageName(contentId, options.mediaType)
   const target = join(dir, name)
   const staging = join(dir, `.${name}.${process.pid}-${randomUUID()}.tmp`)
   try {

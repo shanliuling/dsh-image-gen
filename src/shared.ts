@@ -521,6 +521,13 @@ export const CUSTOM_CHANNEL_LIVE_TEST_ROUTE = '/api/image-gen/custom-channel/liv
 
 export const DEFAULT_OPENAI_COMPAT_CHANNEL_ID = 'default'
 
+/** Official API-Inference endpoints. A relay can opt into polling without sharing model capabilities. */
+export function isModelScopeEndpoint(url: URL): boolean {
+  return url.protocol === 'https:' && !url.port && !url.search && !url.hash
+    && url.pathname.replace(/\/+$/, '') === '/v1'
+    && (url.hostname === 'api-inference.modelscope.cn' || url.hostname === 'api-inference.modelscope.ai')
+}
+
 export interface OpenAICompatChannel {
   id: string
   label: string

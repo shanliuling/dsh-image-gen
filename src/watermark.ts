@@ -1,7 +1,7 @@
 /** Visible-watermark contracts, resolved separately for generation and editing. */
 import type { Config } from './config.js'
 import type { CompatEditFormat } from './openai-compatible.js'
-import { isDashScopeImageModel, type StudioOption, type StudioProvider, type StudioWatermark, type StudioWatermarkCapability } from './shared.js'
+import { isDashScopeImageModel, isModelScopeEndpoint, type StudioOption, type StudioProvider, type StudioWatermark, type StudioWatermarkCapability } from './shared.js'
 import { hasCustomImageProtocol } from './custom-image-protocol.js'
 
 type Mode = 'generate' | 'edit'
@@ -50,7 +50,7 @@ export function compatEditFormat(config: Config): CompatEditFormat {
     if (official && (url.hostname === 'api.siliconflow.cn' || url.hostname === 'api.siliconflow.com')) return 'siliconflowJson'
     // ModelScope API-Inference only runs image jobs as async tasks (#140), so
     // its official address selects the task flow without a settings choice.
-    if (official && ['api-inference.modelscope.cn', 'api-inference.modelscope.ai'].includes(url.hostname)) return 'modelscopeAsync'
+    if (isModelScopeEndpoint(url)) return 'modelscopeAsync'
     // OpenRouter unified Images API mounts edits on /api/v1/images/generations
     // with JSON `input_references` instead of multipart /images/edits (#231).
     if (secure && url.hostname === 'openrouter.ai' && path === '/api/v1') return 'openrouterJson'

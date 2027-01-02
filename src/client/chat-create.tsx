@@ -28,11 +28,14 @@ function file(blob: Blob, name: string) {
 }
 
 /** No auto-submit: even a paid retry is only a draft in the native composer. */
-export function DraftButton({ zh, text, files, children, done, className, disabled, report }: {
+export function DraftButton({ zh, text, files, children, done, className, disabled, report, references = [] }: {
+  references?: readonly string[]
   zh: boolean; text: string; files?: readonly File[]; children: ReactNode; done?(): void
   className?: string; disabled?: boolean; report?(message: string): void
 }) {
   const chat = useContext(ChatContext)
+  if (chat.stageMedia) return <button type="button" className={className} disabled={disabled}
+    onClick={() => { chat.stageMedia?.(text, references); done?.() }}>{children}</button>
   return canStage(chat, !!files?.length) ? <StageButton {...{ chat, zh, text, files, children, done, className, disabled, report }} /> : null
 }
 
@@ -78,7 +81,7 @@ export function PictureActions({ zh, current, blob, pictures }: {
   if (!canStage(chat, true)) return null
   const title = zh ? '继续改图' : 'Edit image'
   return <>
-    <DraftButton zh={zh} className="ig-chat-word" files={[file(blob, 'image-' + current.position)]}
+    <DraftButton zh={zh} className="ig-chat-word" references={[current.attachment.attachmentId]} files={[file(blob, 'image-' + current.position)]}
       text={zh ? '请编辑这张图，保留未提及的部分。' : 'Edit this image, preserving everything else. '}>
       <PencilLine size={15}/>{title}
     </DraftButton>
@@ -269,6 +272,7 @@ function CreateDialog({ zh, current, blob, pictures, close }: {
         </div></div>
         <div className="ig-chat-row"><small>{zh ? '发送前可在对话中修改' : 'Review in chat before sending'}</small>
           <DraftButton className="ig-chat-primary ig-chat-end" zh={zh} files={files} done={close} text={brief + prompt.trim()}
+            references={[first, swap ? current : tailPicture].flatMap(p => p ? [p.attachment.attachmentId] : [])}
             disabled={(video ? !channel : !profile) || (!!tailRef && !tailFile)}>
             <ArrowDownToLine size={15}/>{zh ? '放入对话' : 'Add to chat'}
           </DraftButton>

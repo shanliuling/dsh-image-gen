@@ -34,7 +34,7 @@ function makeImageNode(n: number, selected: boolean): CanvasImageNode {
 
 function fixture(count: number, selectedCount = count) {
   let nodes: CanvasNode[] = Array.from({ length: count }, (_, n) => makeImageNode(n, n < selectedCount))
-  const listeners = new Set<() => void>()
+  const listeners = new Set<(acknowledgeDelivery?: boolean) => void>()
   const source: CanvasSyncSource = {
     id: 'rf-test',
     getNodes: () => nodes,
@@ -46,6 +46,7 @@ function fixture(count: number, selectedCount = count) {
   }
 
   const pushes: any[] = []
+  const onPost = vi.fn()
   const heartbeats: string[] = []
   const heartbeatState = { known: true }
   let uploads = 0
@@ -53,6 +54,7 @@ function fixture(count: number, selectedCount = count) {
     if (url.startsWith('data:')) return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } })
     if (url === CANVAS_STATE_ROUTE) {
       pushes.push(JSON.parse(String(init?.body)))
+      onPost()
       return Response.json({ ok: true })
     }
     if (url.startsWith(`${CANVAS_STATE_ROUTE}?`)) {
@@ -70,8 +72,12 @@ function fixture(count: number, selectedCount = count) {
   return {
     source,
     pushes,
+    onPost,
     heartbeats,
     heartbeatState,
+    acknowledge() {
+      for (const listener of listeners) listener(true)
+    },
     setNodes(next: CanvasNode[]) {
       nodes = next
       for (const listener of listeners) listener()
@@ -80,6 +86,37 @@ function fixture(count: number, selectedCount = count) {
 }
 
 describe('React Flow canvas selection sync', () => {
+  it('sends a second acknowledgement even when the previous state POST was still in flight', async () => {
+    vi.useFakeTimers()
+    const f = fixture(1)
+    const stop = startCanvasSync(f.source)
+    await vi.advanceTimersByTimeAsync(2000)
+    const before = f.pushes.length
+    f.onPost.mockImplementationOnce(f.acknowledge)
+    f.acknowledge()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(f.pushes).toHaveLength(before + 2)
+    stop()
+  })
+
+  it('acknowledges a repeated delivery without re-encoding the selected image or disabling normal deduplication', async () => {
+    vi.useFakeTimers()
+    const f = fixture(1)
+    const stop = startCanvasSync(f.source)
+    await vi.advanceTimersByTimeAsync(2000)
+    const before = f.pushes.length
+    const exports = vi.mocked(exportSelectionPreview).mock.calls.length
+    f.setNodes([makeImageNode(0, true)])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(f.pushes).toHaveLength(before)
+    f.acknowledge()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(f.pushes).toHaveLength(before + 1)
+    expect(f.pushes.at(-1).selectionStatus).toBe('ready')
+    expect(vi.mocked(exportSelectionPreview).mock.calls).toHaveLength(exports)
+    stop()
+  })
+
   it('uploads selected originals as durable references', async () => {
     vi.useFakeTimers()
     const f = fixture(4)

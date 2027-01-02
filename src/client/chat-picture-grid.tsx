@@ -31,7 +31,7 @@ function Failure({ failure, position, zh, report }: { report(message: string): v
   return <div className="ig-grid-failed" title={failure.prompt}>
     <span className="ig-grid-index">{position}</span>
     <TriangleAlert size={17}/><span>{zh ? '生成失败' : 'Failed'}</span>
-    {canStage(chat) ? <DraftButton zh={zh} report={report} text={(zh ? '请仅补生成第 ' + position + ' 张，沿用原来的生成设置。提示词为 ' : 'Retry only image ' + position + ' with the original settings and prompt ') + failure.prompt}>
+    {!failure.prompt ? null : canStage(chat) ? <DraftButton zh={zh} report={report} text={(zh ? '请仅补生成第 ' + position + ' 张，沿用原来的生成设置。提示词为 ' : 'Retry only image ' + position + ' with the original settings and prompt ') + failure.prompt}>
       <RotateCw size={13}/>{zh ? '补这张' : 'Retry'}
     </DraftButton> : <button type="button" onClick={() => {
       void navigator.clipboard?.writeText(failure.prompt).then(() => copy(true), () => copy(false))

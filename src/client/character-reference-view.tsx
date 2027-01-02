@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FC } from 'react'
+import { galleryStorageKey, saveFavoriteList } from './gallery-host.js'
 import { Check, ImageIcon, LoaderCircle, Search, Sparkles, Star, Trash2, X } from 'lucide-react'
 import {
   CHARACTER_REFERENCE_SOURCE_VERSION,
@@ -37,7 +38,7 @@ function characterFavoriteKey(item: Pick<PublicCharacterReferenceItem, 'kind' | 
 function loadCharacterFavorites(): Set<string> {
   if (typeof localStorage === 'undefined') return new Set()
   try {
-    const raw = localStorage.getItem(CHARACTER_FAVORITES_STORAGE_KEY)
+    const raw = localStorage.getItem(galleryStorageKey(CHARACTER_FAVORITES_STORAGE_KEY))
     const parsed = raw === null ? undefined : JSON.parse(raw)
     return Array.isArray(parsed) ? new Set(parsed.filter(value => typeof value === 'string')) : new Set()
   } catch {
@@ -48,7 +49,7 @@ function loadCharacterFavorites(): Set<string> {
 function saveCharacterFavorites(favorites: Set<string>): void {
   if (typeof localStorage === 'undefined') return
   try {
-    localStorage.setItem(CHARACTER_FAVORITES_STORAGE_KEY, JSON.stringify(Array.from(favorites)))
+    saveFavoriteList(CHARACTER_FAVORITES_STORAGE_KEY, favorites)
   } catch { /* best effort */ }
 }
 

@@ -6,6 +6,7 @@ import { pickLocaleText, type UiLanguage } from './locale-language.js'
 import { StudioToast, useStudioToast } from './studio-nav.js'
 
 interface ViewerProps {
+  compact?: boolean
   lang: UiLanguage
   video?: boolean
   title?: string
@@ -25,6 +26,7 @@ interface ViewerProps {
 
 /** The caller owns media, loading and gallery navigation, including any nested confirmation dialog. */
 export function StudioViewer({
+  compact,
   lang,
   video,
   title,
@@ -41,7 +43,7 @@ export function StudioViewer({
   actions,
   children,
 }: ViewerProps) {
-  const [details, setDetails] = useState(true)
+  const [details, setDetails] = useState(!compact)
   const [notice, notify] = useStudioToast()
   const dialog = useStudioDialog(close, true, '.dsh-ig-lightbox-close-btn')
   const t = galleryT(lang)
@@ -72,6 +74,7 @@ export function StudioViewer({
             </span>
           )}
         </div>
+        {compact && !details && actions}
         <button
           type="button"
           className="ig-viewer-toggle"

@@ -77,10 +77,11 @@ export async function copyImageBlob(source: Blob | Promise<Blob>): Promise<boole
 }
 
 /** Safely trigger a browser file download by mounting an anchor element into the DOM. */
-export function downloadBlobUrl(url: string, filename: string): void {
+export function downloadBlobUrl(url: string, filename: string, galleryId?: string): void {
   const link = document.createElement('a')
   link.href = url
   link.download = filename
+  if (galleryId) link.dataset.galleryId = galleryId
   document.body.appendChild(link)
   try {
     link.click()

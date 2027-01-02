@@ -301,6 +301,18 @@ export class SubscriptionManager {
    * per vendor so concurrent generate calls share one refresh.
    */
   async ensureFresh(vendor: SubscriptionVendor, fetchImpl: typeof fetch = this.fetchFor(vendor)): Promise<SubscriptionBlob> {
+    // A standalone host may share credentials across multiple plugin instances
+    // and processes. Its transaction covers the read, remote refresh and commit.
+    const credentials = this.ctx.credentials as typeof this.ctx.credentials & {
+      withSubscriptionRefresh?<T>(ref: string, run: () => Promise<T>): Promise<T>
+    }
+    if (credentials.withSubscriptionRefresh) {
+      return credentials.withSubscriptionRefresh(subscriptionOauthRef(vendor), () => this.refreshIfNeeded(vendor, fetchImpl))
+    }
+    return this.refreshIfNeeded(vendor, fetchImpl)
+  }
+
+  private async refreshIfNeeded(vendor: SubscriptionVendor, fetchImpl: typeof fetch): Promise<SubscriptionBlob> {
     const blob = await this.readBlob(vendor)
     if (blob === undefined) throw notLoggedInError(vendor)
     if (blob.refreshToken.length === 0) return blob
