@@ -42,8 +42,7 @@ import {
   getGalleryItems,
   subscribeGallery,
   saveGalleryItem,
-  getGalleryTombstoneIds,
-  applyGalleryTombstones,
+  syncNativeGallery,
   deleteGalleryItem,
   bulkDeleteGalleryItems,
   getGalleryItemsStrict,
@@ -78,7 +77,7 @@ import { STUDIO_ROUTE, type StudioWorkspaceInfo, type StudioGenerateResponse } f
 import { galleryT, type DictKey } from './gallery-i18n.js'
 import { canUseServerZip, deleteVaultOriginals, extensionFor, fetchGalleryItemBlob, formatStorageBytes, galleryDownloadName, imageMediaTypeOf, persistGalleryRecord, postZipDownload, syncVaultRefs, vaultKeysOf, vaultProfileId, type GalleryStorageStats } from './gallery-media.js'
 import { galleryRows, videoGroupId, toggleGalleryRow, formatCardMeta, formatRelativeTime, getItemRatio } from './gallery-format.js'
-import { pushGalleryMirror, readGalleryMirror } from './gallery-sync.js'
+import { readGalleryMirror } from './gallery-sync.js'
 import { GalleryCard, GalleryClipGroup, GalleryVideoCard, type GalleryCardActions } from './gallery-card.js'
 import { GalleryGifBar, GalleryGifDownload, GalleryGifStage, useGalleryGifPreview } from './gif-gallery.js'
 import { pickLocaleText, uiLanguage, type UiLanguage } from './locale-language.js'
@@ -660,45 +659,38 @@ export const GalleryViewTab: FC<GalleryViewTabProps> = (props) => {
   // Load items from IndexedDB
   useEffect(() => {
     let active = true
-    let pruned = false
-    let mirrored = false
-    const load = async () => {
-      // Maintenance (vault gc) only runs after a complete read: a failed read
-      // must not look like an empty gallery and delete every original.
+    const load = async (initial = false) => {
       try {
         const local = await getGalleryItemsStrict()
-        if (!mirrored) {
-          mirrored = true
-          try {
-            if (props.syncGallery) await props.syncGallery()
-            else {
-              await pushGalleryMirror(local, await getGalleryTombstoneIds())
-              const remote = await readGalleryMirror()
-              await applyGalleryTombstones(remote.deletedIds)
-              await Promise.all(remote.records.map(item => saveGalleryItem(item, { mirror: false })))
-            }
-          } catch (err) {
-            console.warn('[dsh-image-gen] Failed to sync gallery metadata:', err)
-          }
+        if (!active) return
+        // Show local rows immediately, even on a slow connection or a failed
+        // batch. A later open retries from IndexedDB, including all deletions.
+        if (!initial || !props.syncGallery) setItems(prev => mergeGalleryItems(prev, local))
+        if (!initial) return
+        let synced = false
+        try {
+          if (props.syncGallery) await props.syncGallery()
+          else await syncNativeGallery(local)
+          synced = true
+        } catch (err) {
+          console.warn('[dsh-image-gen] Failed to sync gallery metadata:', err)
         }
+        // The user or the agent may have written new rows while syncing.
         const res = await getGalleryItemsStrict()
         if (!active) return
         setItems(prev => mergeGalleryItems(prev, res))
-        if (!pruned) {
-          // One sweep per mount drops thumbnails left behind by older deletions
-          // and compact old deletion metadata without forgetting deleted IDs.
-          pruned = true
-          void pruneGalleryThumbs(res.map(item => String(item.attachment.attachmentId)))
-          void pruneTombstones()
-          void syncVaultRefs(vaultKeysOf(res)).catch((err: unknown) => {
-            console.warn('[dsh-image-gen] Failed to sync original references:', err)
-          })
-        }
+        // Run maintenance only after a complete sync, never on a partial read.
+        if (!synced) return
+        void pruneGalleryThumbs(res.map(item => String(item.attachment.attachmentId)))
+        void pruneTombstones()
+        void syncVaultRefs(vaultKeysOf(res)).catch((err: unknown) => {
+          console.warn('[dsh-image-gen] Failed to sync original references:', err)
+        })
       } catch (err: unknown) {
         console.warn('[dsh-image-gen] Failed to read gallery items:', err)
       }
     }
-    void load()
+    void load(true)
     // Batch favourite/delete operations notify once per record; coalesce the
     // full-table re-read so a bulk action does not re-render the grid N times.
     let timer: ReturnType<typeof setTimeout> | undefined

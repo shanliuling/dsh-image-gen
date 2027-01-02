@@ -6,7 +6,7 @@
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { clearGalleryThumbs, deleteGalleryThumbs } from './gallery-thumbs.js'
 import type { ImageProvider, StudioWatermark, VideoAsset, VideoHistoryAsset } from '../shared.js'
-import { pushGalleryMirror } from './gallery-sync.js'
+import { pushGalleryMirror, readGalleryMirror } from './gallery-sync.js'
 import { galleryHost, galleryStorageKey } from './gallery-host.js'
 
 export {
@@ -294,11 +294,39 @@ function notifyListeners(): void {
   }
 }
 
+// A favorite changed during a full upload must be written after its older
+// batch. Keep IndexedDB writes independent of the best-effort native mirror.
+let nativeWrites = Promise.resolve()
+function queueNativeWrite(write: () => Promise<void>): Promise<void> {
+  const result = nativeWrites.then(write)
+  nativeWrites = result.catch(() => {})
+  return result
+}
+
 function mirrorGallery(records: readonly GalleryItem[] = [], deletedIds: readonly string[] = []): void {
-  void pushGalleryMirror(records, deletedIds).catch(error => {
+  const push = () => pushGalleryMirror(records, deletedIds)
+  void (galleryHost ? push() : queueNativeWrite(push)).catch(error => {
     galleryHost?.syncError(error)
     console.warn('[dsh-image-gen] Failed to mirror gallery metadata:', error)
   })
+}
+
+/** Native IndexedDB owns local edits. The agent has its own server-first sync. */
+export async function syncNativeGallery(local: readonly GalleryItem[]): Promise<void> {
+  const known = new Set(local.map(item => item.id))
+  const deleted = new Set<string>()
+  await queueNativeWrite(async () => {
+    const ids = await getGalleryTombstoneIds()
+    for (const id of ids) deleted.add(id)
+    await pushGalleryMirror(local, ids)
+  })
+  const remote = await readGalleryMirror()
+  await applyGalleryTombstones(remote.deletedIds.filter(id => !deleted.has(id)))
+  for (const item of remote.records) {
+    if (known.has(item.id) || deleted.has(item.id)) continue
+    // A row absent from the snapshot can still have been created during GET.
+    if (!await saveGalleryItem(item, { mirror: false, onlyIfMissing: true })) throw new Error('Gallery restore failed')
+  }
 }
 
 /**
@@ -320,7 +348,7 @@ export function subscribeGallery(listener: GalleryListener): () => void {
  */
 export async function saveGalleryItem(
   item: Omit<GalleryItem, 'createdAt'> & { createdAt?: number },
-  options: { mirror?: boolean } = {},
+  options: { mirror?: boolean; onlyIfMissing?: boolean } = {},
 ): Promise<boolean> {
   let savedRecord: GalleryItem | undefined
   try {
@@ -345,6 +373,7 @@ export async function saveGalleryItem(
 
         getReq.onsuccess = () => {
           const existing = getReq.result as GalleryItem | undefined
+          if (options.onlyIfMissing && existing !== undefined) return
           const fav = item.isFavorite !== undefined ? item.isFavorite : existing?.isFavorite
           const userTags = item.tags !== undefined ? item.tags : existing?.tags
           const savedPath = item.savedTo !== undefined ? item.savedTo : existing?.savedTo

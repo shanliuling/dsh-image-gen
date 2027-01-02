@@ -21,6 +21,7 @@ function createFakeIndexedDB() {
   }
 
   const objectStore = (name: string) => ({
+    name,
     get: (id: string) => {
       const request: FakeRequest = {
         onsuccess: null, onerror: null,
@@ -135,6 +136,79 @@ describe('favorite transaction outcome', () => {
     await expect(toggleFavoriteGalleryItem('clip', true)).resolves.toBe(false)
     expect(fake.videoRecords.get('clip')?.isFavorite).toBe(false)
     expect(fake.records.size).toBe(0)
+  })
+})
+
+describe('native gallery reconciliation', () => {
+  it('queues bulk favorites behind an older snapshot without blocking the local transaction', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const store = await loadStore()
+    const local = Array.from({ length: 501 }, (_, n) => item(String(n)))
+    for (const row of local) fake.records.set(row.id, { ...row })
+    const pending = Promise.withResolvers<Response>()
+    const posted: GalleryItem[][] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method !== 'POST') return Response.json({ records: local })
+      posted.push(JSON.parse(String(init.body)).records)
+      return posted.length === 1 ? pending.promise : Response.json({ ok: true })
+    }))
+    const sync = store.syncNativeGallery(local)
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await store.bulkSetFavoriteGalleryItems(local.map(row => row.id), true)
+    expect(fake.records.get('500')?.isFavorite).toBe(true)
+    expect(posted).toHaveLength(1)
+    pending.resolve(Response.json({ ok: true }))
+    await sync
+    await vi.waitFor(() => expect(posted.map(rows => rows.length)).toEqual([500, 1, 500, 1]))
+    expect(posted.slice(2).flat().every(row => row.isFavorite)).toBe(true)
+    expect(fake.records.get('500')?.isFavorite).toBe(true)
+  })
+
+  it('restores only missing rows and protects local changes made while the native mirror was in flight', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const store = await loadStore()
+    const local = [item('edited'), item('removed')]
+    for (const row of local) fake.records.set(row.id, { ...row })
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'POST') return Response.json({ ok: true })
+      for (const id of ['edited', 'just-created']) {
+        await store.saveGalleryItem({ ...item(id), tags: ['local'], isFavorite: true }, { mirror: false })
+      }
+      fake.tombstoneIds.add('deleted-elsewhere')
+      return Response.json({
+        records: ['edited', 'just-created', 'deleted-elsewhere', 'remote'].map(id => ({ ...item(id), isFavorite: false, tags: ['server'] })),
+        deletedIds: ['removed'],
+      })
+    }))
+    await store.syncNativeGallery(local)
+    for (const id of ['edited', 'just-created']) expect(fake.records.get(id)).toMatchObject({ tags: ['local'], isFavorite: true })
+    expect(fake.records.get('remote')).toMatchObject({ tags: ['server'], isFavorite: false })
+    expect(fake.records.has('removed')).toBe(false)
+    expect(fake.records.has('deleted-elsewhere')).toBe(false)
+  })
+
+  it('never imports a stale snapshot after a failed batch and permits a full retry', async () => {
+    const fake = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', fake.indexedDB)
+    const store = await loadStore()
+    const local = Array.from({ length: 501 }, (_, n) => item(String(n)))
+    fake.records.set('500', { ...local[500]!, isFavorite: true })
+    let posts = 0
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'POST') return new Response('{}', { status: ++posts === 2 ? 503 : 200 })
+      reads++
+      return Response.json({ records: [item('remote')] })
+    }))
+    await expect(store.syncNativeGallery(local)).rejects.toThrow('503')
+    expect(reads).toBe(0)
+    expect(fake.records.get('500')?.isFavorite).toBe(true)
+    await store.syncNativeGallery(local)
+    expect(posts).toBe(4)
+    expect(reads).toBe(1)
+    expect(fake.records.has('remote')).toBe(true)
   })
 })
 
