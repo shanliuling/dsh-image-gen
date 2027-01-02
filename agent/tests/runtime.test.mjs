@@ -1856,6 +1856,26 @@ test('explicit cancellation stops local work and preserves an uncertain receipt'
   } finally { finish() }
 })
 
+test('workbench settings exclude DSH composer controls and preserve existing values on disk', async t => {
+  const { home, local, post, work } = await panelEnv(t)
+  const file = join(home, '.dsh-image-gen-agent', 'workbench.json')
+  const settings = () => local('settings', { action: 'read' })
+  const initial = await settings()
+  const composer = { showChatLauncher: false, showProviderPill: true }
+  for (const [key, value] of Object.entries(composer)) {
+    await post(work + 'api/local/settings', { action: 'write', key, value, revision: initial.revision }, 400)
+  }
+  assert.deepEqual(await settings(), initial)
+
+  await writeFile(file, json(composer))
+  const current = await settings()
+  assert.notEqual(current.revision, initial.revision)
+  assert.deepEqual(current.value, initial.value)
+  const saved = await local('settings', { action: 'write', key: 'saveToWorkspace', value: false, revision: current.revision })
+  assert.deepEqual(saved.value, { ...initial.value, saveToWorkspace: false })
+  assert.deepEqual(await read(file), { ...composer, saveToWorkspace: false })
+})
+
 test('future preferences survive writes but are not exposed and all-failed batches report MCP errors', async t => {
   const { cfg, tool, local, home } = await panelEnv(t)
   const { baseURL } = await relay(t)

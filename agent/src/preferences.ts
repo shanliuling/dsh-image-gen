@@ -11,7 +11,8 @@ import { assertSecureVideoEndpoint } from './engine.js'
 
 const file = join(home, 'workbench.json')
 const digest = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
-const hidden = new Set(['vaultDir', 'requestCacheDir', 'requireHostAdmission', 'strictImageDownloads', 'showProviderPill', 'tldrawLicenseKey'])
+const composerOnly = new Set(['showChatLauncher', 'showProviderPill'])
+const hidden = new Set(['vaultDir', 'requestCacheDir', 'requireHostAdmission', 'strictImageDownloads', 'tldrawLicenseKey', ...composerOnly])
 const keys = new Set<string>(Object.values(CLOUD_CREDENTIAL_REFS))
 const oauth = /^(CODEX|GROK|ANTIGRAVITY)_OAUTH_1$/
 
@@ -94,6 +95,8 @@ export async function preferences() {
   // Future settings stay on disk and participate in revision checks, but are
   // never exposed to an older client or passed into the DSH runtime.
   const known = Object.fromEntries(Object.entries(raw).filter(([k]) => {
+    // Preserve native composer preferences on disk like unknown keys from newer versions.
+    if (composerOnly.has(k)) return false
     if (hidden.has(k) || ['__proto__', 'prototype', 'constructor'].includes(k)) throw new Error('不支持的设置项。')
     return Object.hasOwn(Config.dict ?? {}, k)
   }))
