@@ -1668,6 +1668,21 @@ describe('settings card video sources', () => {
     expect(form.settingInput('在对话输入栏右侧显示视觉创作胶囊').props.checked).toBe(true)
   })
 
+  it.each([
+    ['showChatLauncher', '在对话输入栏左侧显示创作按钮', false],
+    ['showProviderPill', '在对话输入栏右侧显示视觉创作胶囊', true],
+  ] as const)('keeps the latest host value for %s after a late write rejection', async (field, label, next) => {
+    const form = formHarness()
+    let rejectWrite!: (reason: Error) => void
+    form.setSetting.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectWrite = reject }))
+    form.settingInput(label).props.onChange({ target: { checked: next } })
+    form.hostSet(field, next)
+    form.syncScope()
+    rejectWrite(new Error('late-write-rejected'))
+    await vi.waitFor(() => expect(form.cardText()).toContain('late-write-rejected'))
+    expect(form.settingInput(label).props.checked).toBe(next)
+  })
+
   it('rejects invalid or unsupported video workflows and duplicate names before saving', async () => {
     const form = formHarness()
     form.videoTab()

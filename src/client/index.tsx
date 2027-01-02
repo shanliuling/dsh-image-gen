@@ -2814,7 +2814,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     setShowPill(next)
     setUiMessage(''); setUiMessageIsError(false)
     void saveSetting('showProviderPill', next).catch((cause: unknown) => {
-      setShowPill(snapshot.value?.showProviderPill === true)
+      setShowPill(props.scope.getSnapshot().value?.showProviderPill === true)
       setUiMessage(cause instanceof Error ? cause.message : String(cause))
       setUiMessageIsError(true)
     })
@@ -2825,7 +2825,7 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
     setShowLauncher(next)
     setUiMessage(''); setUiMessageIsError(false)
     void saveSetting('showChatLauncher', next).catch((cause: unknown) => {
-      setShowLauncher(snapshot.value?.showChatLauncher !== false)
+      setShowLauncher(props.scope.getSnapshot().value?.showChatLauncher !== false)
       setUiMessage(cause instanceof Error ? cause.message : String(cause))
       setUiMessageIsError(true)
     })
