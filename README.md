@@ -6,11 +6,13 @@
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### 把 DeepSeek Harness 变成你的原生 AI 视觉创作工作台
+### 把你的 AI 智能体变成一间视觉工作室
 
-**全渠道生图、做视频，给你的智能体配齐一支影视团队！** 通过 MCP 接入 Codex、Claude Code、WorkBuddy、Qoder、Pi 等。
+**一句话出图，圈一下重绘，让分镜动起来。**
 
-订阅免 Key 开画 · AI 自动适配新中转 · 本地 ComfyUI · 对话批量出图 · 无限画布精修 · AI 编排短片
+DeepSeek Harness 原生集成 · 同时支持接入 Codex、Claude Code、WorkBuddy、Qoder、Pi 等
+
+订阅免 Key · 全渠道接入 · 本地 ComfyUI · 无限画布 · AI 编排短片
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -27,13 +29,13 @@
   <a href="https://atomgit.com/shanliuling/dsh-image-gen"><img src="https://atomgit.com/shanliuling/dsh-image-gen/star/new_badge.svg" alt="AtomGit" height="40" /></a>
 </p>
 
-<p><sub>⚡ DeepSeek Harness 原生版 · 建议升级到最新版</sub></p>
+**使用 DeepSeek Harness（DSH）** · 在 DSH 根目录运行下方命令，安装或更新原生插件
 
 ```bash
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
-**[通用智能体版](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md)** · 把这句话发给你的智能体
+**使用其他智能体（非 DSH）** · 把下方这句话发给 Codex、Claude Code 等智能体，安装[通用版](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md)
 
 ```text
 帮我安装 https://github.com/shanliuling/dsh-image-gen 的通用智能体版
@@ -98,7 +100,9 @@ pnpm dsh plugin --profile web add dsh-image-gen@latest
 
 ## 快速开始
 
-1. **安装**（Node.js `^22.19.0` 或 `>= 24.0.0`）：在 DSH 根目录运行顶部命令，或直接发给 DSH Agent 替你装。
+以下步骤适用于 **DeepSeek Harness（DSH）**。其他智能体请看[通用版安装指南](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md)。
+
+1. **安装**（Node.js `^22.19.0` 或 `>= 24.0.0`）：在 DSH 根目录运行页首的 `pnpm` 命令，或把命令发给 DSH Agent 替你安装。
 2. **连渠道**（左侧 **插件 → 已安装 → dsh-image-gen**）：点订阅「登录」0 Key 开画，或填 API Key 拉取模型；接新中转/调参数直接点 **「让 AI 自动适配新渠道 / AI 帮我配置」**，勾选 Diff 确认卡一键应用。
 
 <p align="center">

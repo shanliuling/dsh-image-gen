@@ -6,11 +6,13 @@
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### Turn DeepSeek Harness into a Native AI Visual Studio
+### Turn Your AI Agent into an Image and Video Studio
 
-**Give your agent a full film crew, with image and video models across providers.** Connect Codex, Claude Code, WorkBuddy, Qoder, Pi and more via MCP.
+**Create an image with one prompt. Circle an area to redraw it. Bring your storyboard to life.**
 
-No API key with a subscription · AI-assisted relay setup · Local ComfyUI · Batch generation in chat · Infinite canvas · AI-directed shorts
+Native DeepSeek Harness integration · Also works with Codex, Claude Code, WorkBuddy, Qoder, Pi, and more
+
+No API key with a subscription · Multi-provider support · Local ComfyUI · Infinite canvas · AI-directed shorts
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -27,13 +29,13 @@ No API key with a subscription · AI-assisted relay setup · Local ComfyUI · Ba
   <a href="https://atomgit.com/shanliuling/dsh-image-gen"><img src="https://atomgit.com/shanliuling/dsh-image-gen/star/new_badge.svg" alt="AtomGit" height="40" /></a>
 </p>
 
-<p><sub>⚡ DeepSeek Harness native plugin · We recommend the latest version</sub></p>
+**DeepSeek Harness (DSH)** · Run this command in your DSH root to install or update the native plugin.
 
 ```bash
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
-**[Universal agent edition](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md)** · Send this to your agent
+**Other agents (non-DSH)** · Send this message to Codex, Claude Code, or another agent to install the [universal edition](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md).
 
 ```text
 Install the universal agent edition of https://github.com/shanliuling/dsh-image-gen for me.
@@ -98,7 +100,9 @@ Install the universal agent edition of https://github.com/shanliuling/dsh-image-
 
 ## Quick start
 
-1. **Install** (Node.js `^22.19.0` or `>= 24.0.0`): run the command at the top in your DSH root, or paste it into chat for the Agent to install.
+These steps are for **DeepSeek Harness (DSH)**. For other agents, follow the [universal edition installation guide](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md).
+
+1. **Install** (Node.js `^22.19.0` or `>= 24.0.0`): run the `pnpm` command at the top of this page in your DSH root directory, or send it to the DSH Agent to install the plugin for you.
 2. **Connect a channel** (**Plugins → Installed → dsh-image-gen**): click **Sign in** for 0-Key subscriptions, paste an API key to fetch models, or click **Ask AI to add provider / Set up with AI** to review and apply a diff card with undo support.
 
 <p align="center">
