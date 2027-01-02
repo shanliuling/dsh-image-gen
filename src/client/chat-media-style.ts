@@ -18,6 +18,15 @@ export const CHAT_MEDIA_STYLE = `
 .dsh-ig-promoted-results{min-width:0;padding-block:5px}
 .dsh-ig-result .dsh-ig-container{justify-self:start;animation:ig-chat-in .34s var(--chat-ease)}
 .dsh-ig-result .dsh-ig-image{max-height:min(62vh,580px);background:var(--chat-soft)}
+/* A resizes-content keyboard also shrinks svh and can flip CSS orientation.
+   Use the stable width on phones. On wider touch screens, keep the normal
+   tablet cap with a landscape floor (62% of a 16:9 screen is ~35vw). */
+@media(pointer:coarse) and (max-width:960px){
+  .dsh-ig-result .dsh-ig-image{max-height:clamp(min(35vw,300px),62vh,580px)}
+}
+@media(pointer:coarse) and (max-width:540px){
+  .dsh-ig-result .dsh-ig-image{max-height:min(130vw,580px)}
+}
 .dsh-ig-result .dsh-ig-gif-badge{justify-self:start}
 .ig-chat-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0}
 :is(.ig-chat-row,.ig-chat-switch,.ig-chat-collection,:where(.ig-chat-row) .dsh-ig-dl)>:is(button,a),button.ig-chat-launch,.ig-chat-grid button,.ig-chat-play{

@@ -6,10 +6,28 @@ import { ChatLauncher } from '../src/client/chat-create.js'
 import { canStage, stageDraft, videoBrief, videoRole, type ChatChannel } from '../src/client/chat-draft.js'
 import { ChatGrid, pictureSlots } from '../src/client/chat-picture-grid.js'
 import { ImagePending, VersionCompare } from '../src/client/chat-media.js'
+import { CHAT_MEDIA_STYLE } from '../src/client/chat-media-style.js'
 import { batchFailures, createImageResultDefinition } from '../src/client/image-result-node.js'
 
 const image: ImageAttachmentRef = { attachmentId: 'sha256:train', bytes: 32, mediaType: 'image/png', width: 640, height: 360 }
 const result = { kind: 'dsh-image-gen', attachment: image, prompt: 'train', provider: 'google', model: 'gemini', output: '16:9' }
+
+it('keeps the phone image cap independent of keyboard height and orientation (#274)', async () => {
+  const { JSDOM } = await import('jsdom')
+  const { window } = new JSDOM(`<style>${CHAT_MEDIA_STYLE}</style>`)
+  try {
+    const caps = [...window.document.styleSheets[0]!.cssRules].flatMap(rule => {
+      if (!(rule instanceof window.CSSMediaRule) || !/pointer:\s*coarse/.test(rule.conditionText)) return []
+      if (/height|orientation/.test(rule.conditionText)) return []
+      return [...rule.cssRules].flatMap(entry => entry instanceof window.CSSStyleRule
+        && entry.selectorText === '.dsh-ig-result .dsh-ig-image' ? [entry.style.maxHeight] : [])
+    })
+    expect(caps.at(-1)).toMatch(/vw/)
+    expect(caps.at(-1)).not.toMatch(/vh|vmin|vmax/)
+  } finally {
+    window.close()
+  }
+})
 
 function composer() {
   return {
