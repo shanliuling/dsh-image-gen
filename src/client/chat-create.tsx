@@ -93,16 +93,16 @@ export function ChatLauncher(props: ChatBindings & { locale?: LocaleService; sco
   const zh = usePluginLanguage(props.locale) === 'zh'
   const [hidden, setHidden] = useState(() => !launcherVisible(props.scope?.getSnapshot().value))
   useEffect(() => {
-    if (props.scope === undefined) return
-    const sync = (): void => setHidden(!launcherVisible(props.scope!.getSnapshot().value))
+    const { scope } = props
+    const sync = (): void => setHidden(!launcherVisible(scope?.getSnapshot().value))
     sync()
-    return props.scope.subscribe(sync)
+    return scope?.subscribe(sync)
   }, [props.scope])
-  if (hidden || !canStage(props)) return null
+  if (!canStage(props)) return null
   const label = zh ? '创作图片或视频' : 'Create an image or video'
   return <ChatContext.Provider value={props}>
-    <button className="ig-chat-launch" type="button" aria-label={label} title={label} aria-haspopup="dialog"
-      onClick={() => show(true)}><ImagePlus size={16}/></button>
+    {!hidden && <button className="ig-chat-launch" type="button" aria-label={label} title={label} aria-haspopup="dialog"
+      onClick={() => show(true)}><ImagePlus size={16}/></button>}
     {open && <CreateDialog key={props.sessionId} zh={zh} close={() => show(false)} />}
   </ChatContext.Provider>
 }

@@ -3869,19 +3869,6 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               <label className="dsh-ig-check-row">
                 <input
                   type="checkbox"
-                  checked={showPill}
-                  onChange={event => { toggleShowPill(event.target.checked) }}
-                  disabled={!settingsWritable}
-                />
-                <span className="dsh-ig-label">{t('showPill')}</span>
-              </label>
-              <span className="dsh-ig-hint">{t('showPillHint')}</span>
-              {uiMessage.length > 0 ? <p className={`dsh-ig-status${uiMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{uiMessage}</p> : null}
-            </div>
-            <div className="dsh-ig-field">
-              <label className="dsh-ig-check-row">
-                <input
-                  type="checkbox"
                   checked={showLauncher}
                   onChange={event => { toggleShowLauncher(event.target.checked) }}
                   disabled={!settingsWritable}
@@ -3890,6 +3877,19 @@ export function ImageGenerationSettingsCard(props: SettingsCardProps) {
               </label>
               <span className="dsh-ig-hint">{t('showLauncherHint')}</span>
             </div>
+            <div className="dsh-ig-field">
+              <label className="dsh-ig-check-row">
+                <input
+                  type="checkbox"
+                  checked={showPill}
+                  onChange={event => { toggleShowPill(event.target.checked) }}
+                  disabled={!settingsWritable}
+                />
+                <span className="dsh-ig-label">{t('showPill')}</span>
+              </label>
+              <span className="dsh-ig-hint">{t('showPillHint')}</span>
+            </div>
+            {uiMessage.length > 0 ? <p className={`dsh-ig-status${uiMessageIsError ? ' dsh-ig-status-error' : ''}`} role="status">{uiMessage}</p> : null}
           </div>
           <div className="dsh-ig-providers">
             <div className="dsh-ig-provider-row">
