@@ -212,6 +212,8 @@ export interface Config extends VideoSettings {
   workspaceFolder?: string
   /** Show the provider switcher beside the chat input. */
   showProviderPill?: boolean
+  /** Show the create-image-or-video button in the chat composer. */
+  showChatLauncher?: boolean
   /**
    * tldraw SDK license key for the infinite canvas. tldraw 5 requires a valid
    * key in production (HTTPS on a non-loopback host); empty keeps the canvas
@@ -342,6 +344,7 @@ export const Config = z.object({
   saveVideoToWorkspace: volatile(z.boolean().default(true)),
   workspaceFolder: volatile(z.string().default(DEFAULT_WORKSPACE_FOLDER)),
   showProviderPill: volatile(z.boolean().default(false)),
+  showChatLauncher: volatile(z.boolean().default(true)),
   tldrawLicenseKey: volatile(z.string().default('')),
   requestCachePrune: volatile(z.boolean().default(true)),
   requestCacheTtlDays: volatile(z.number().min(1).max(365).default(14)),

@@ -439,6 +439,10 @@ describe('Config Schema validation', () => {
     const enabled = Config({ showProviderPill: true })
     expect(enabled.showProviderPill).toHaveProperty('get')
     expect(unwrap(enabled).showProviderPill).toBe(true)
+    expect(unwrap(Config({})).showChatLauncher).toBe(true)
+    const hidden = Config({ showChatLauncher: false })
+    expect(hidden.showChatLauncher).toHaveProperty('get')
+    expect(unwrap(hidden).showChatLauncher).toBe(false)
   })
 
   it('exposes the optional tldraw license key as a live settings field', () => {
