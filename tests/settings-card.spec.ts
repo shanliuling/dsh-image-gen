@@ -1639,6 +1639,50 @@ describe('settings card video sources', () => {
     expect(form.stored().comfyuiWorkflows).toEqual(images)
   })
 
+  it('toggles the composer launcher button independently and persists it', async () => {
+    const form = formHarness()
+    const label = '在对话输入栏左侧显示创作按钮'
+    const pill = '在对话输入栏右侧显示视觉创作胶囊'
+    expect(form.settingInput(label).props.checked).toBe(true)
+    expect(form.settingInput(pill).props.checked).toBe(false)
+    const text = form.cardText()
+    expect(text.indexOf(label)).toBeLessThan(text.indexOf(pill))
+    form.settingInput(label).props.onChange({ target: { checked: false } })
+    await vi.waitFor(() => expect(form.stored().showChatLauncher).toBe(false))
+    expect(form.settingInput(pill).props.checked).toBe(false)
+    form.settingInput(pill).props.onChange({ target: { checked: true } })
+    await vi.waitFor(() => expect(form.stored().showProviderPill).toBe(true))
+    expect(form.setSetting.mock.calls).toEqual([['showChatLauncher', false], ['showProviderPill', true]])
+    const reopened = reopenFormHarness('zh', form.stored())
+    expect(reopened.settingInput(label).props.checked).toBe(false)
+    expect(reopened.settingInput(pill).props.checked).toBe(true)
+  })
+
+  it('restores the saved composer launcher on a rejected write without changing the pill', async () => {
+    const form = formHarness('zh', { showProviderPill: true })
+    const label = '在对话输入栏左侧显示创作按钮'
+    form.setSetting.mockRejectedValueOnce(new Error('launcher-write-rejected'))
+    form.settingInput(label).props.onChange({ target: { checked: false } })
+    await vi.waitFor(() => expect(form.cardText()).toContain('launcher-write-rejected'))
+    expect(form.settingInput(label).props.checked).toBe(true)
+    expect(form.settingInput('在对话输入栏右侧显示视觉创作胶囊').props.checked).toBe(true)
+  })
+
+  it.each([
+    ['showChatLauncher', '在对话输入栏左侧显示创作按钮', false],
+    ['showProviderPill', '在对话输入栏右侧显示视觉创作胶囊', true],
+  ] as const)('keeps the latest host value for %s after a late write rejection', async (field, label, next) => {
+    const form = formHarness()
+    let rejectWrite!: (reason: Error) => void
+    form.setSetting.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectWrite = reject }))
+    form.settingInput(label).props.onChange({ target: { checked: next } })
+    form.hostSet(field, next)
+    form.syncScope()
+    rejectWrite(new Error('late-write-rejected'))
+    await vi.waitFor(() => expect(form.cardText()).toContain('late-write-rejected'))
+    expect(form.settingInput(label).props.checked).toBe(next)
+  })
+
   it('rejects invalid or unsupported video workflows and duplicate names before saving', async () => {
     const form = formHarness()
     form.videoTab()
