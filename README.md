@@ -6,9 +6,11 @@
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### 把 DeepSeek Harness 变成你的原生 AI 视觉创作工作台
+### 让你的 AI 智能体秒变一整支影视团队
 
-**免 API Key 订阅开画 · 任意生图 / 视频模型与 ComfyUI 随接随用（新中转 AI 自动适配）· 对话批量出图、无限画布精修到 AI 编排短片。**
+**DeepSeek Harness 原生集成 · 通过 MCP 接入 Codex、Claude Code、WorkBuddy、Qoder、Pi 等智能体**
+
+全渠道生图、做视频 · 订阅免 Key 开画 · AI 自动适配新中转 · 本地 ComfyUI · 无限画布精修 · AI 编排短片
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -25,13 +27,13 @@
   <a href="https://atomgit.com/shanliuling/dsh-image-gen"><img src="https://atomgit.com/shanliuling/dsh-image-gen/star/new_badge.svg" alt="AtomGit" height="40" /></a>
 </p>
 
-<p><sub>⚡ 项目正在高强度更新中，建议升级到最新版</sub></p>
+<p><sub>⚡ DeepSeek Harness 原生版 · 建议升级到最新版</sub></p>
 
 ```bash
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
-**[通用智能体版](INSTALL.md)** · 在 WorkBuddy、Qoder、Pi 等智能体里发送下面这句话
+**[通用智能体版](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md)** · 把这句话发给你的智能体
 
 ```text
 帮我安装 https://github.com/shanliuling/dsh-image-gen 的通用智能体版

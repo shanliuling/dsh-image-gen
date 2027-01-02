@@ -6,9 +6,11 @@
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### Turn DeepSeek Harness into a Native AI Visual Studio
+### Give your AI agent an entire film crew
 
-**Zero-key subscriptions · Connect any image/video model, relay, or local ComfyUI (AI auto-adapts new APIs) · Batch chat generation, infinite-canvas refinement, and AI-directed short films.**
+**Native in DeepSeek Harness · Connect Codex, Claude Code, WorkBuddy, Qoder, Pi and more via MCP**
+
+Image and video generation across providers · No API key with a subscription · AI-assisted relay setup · Local ComfyUI · Infinite canvas · AI-directed shorts
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
@@ -25,13 +27,13 @@
   <a href="https://atomgit.com/shanliuling/dsh-image-gen"><img src="https://atomgit.com/shanliuling/dsh-image-gen/star/new_badge.svg" alt="AtomGit" height="40" /></a>
 </p>
 
-<p><sub>⚡ Actively shipping updates — upgrading to the latest release is recommended</sub></p>
+<p><sub>⚡ DeepSeek Harness native plugin · We recommend the latest version</sub></p>
 
 ```bash
 pnpm dsh plugin --profile web add dsh-image-gen@latest
 ```
 
-**[Universal agent edition](INSTALL.md)** · Send this to WorkBuddy, Qoder, Pi or another MCP client
+**[Universal agent edition](https://github.com/shanliuling/dsh-image-gen/blob/main/INSTALL.md)** · Send this to your agent
 
 ```text
 Install the universal agent edition of https://github.com/shanliuling/dsh-image-gen for me.
