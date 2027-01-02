@@ -1,5 +1,5 @@
 // Shared generation adapters for pre-workbench CLI channels.
-export { generateOpenAICompatibleImage, editOpenAICompatibleImage, rasterOnly } from '../../src/openai-compatible.js'
+export { generateOpenAICompatibleImage, editOpenAICompatibleImage, modelScopeEditOutput, rasterOnly, supportsModelScopeEditSize } from '../../src/openai-compatible.js'
 export { generateGoogleImage, editGoogleImage } from '../../src/google.js'
 export { generateDashScopeImage, editDashScopeImage } from '../../src/dashscope.js'
 export { editSeedreamImage } from '../../src/seedream.js'

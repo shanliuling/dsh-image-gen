@@ -26,6 +26,10 @@ export const editInput = imageInput.extend({
 export const batchInput = z.strictObject({ ...options, prompts: z.array(prompt).min(1).max(10) })
 type Request = z.infer<typeof imageInput> & { references?: string[] | undefined }
 
+function modelScopeSizeEdit(c: ImageChannel): boolean {
+  return c.provider === 'openai-compat' && !c.protocol && engine.supportsModelScopeEditSize(c.baseURL, c.model)
+}
+
 async function request(root: string, c: ImageChannel, apiKey: string, input: Request, signal: AbortSignal, sources: string[]) {
   const { size, quality, aspectRatio, prompt } = input
   const { baseURL, model, provider } = c
@@ -80,7 +84,7 @@ async function request(root: string, c: ImageChannel, apiKey: string, input: Req
       }
       if (provider === 'seedream') return engine.editSeedreamImage({ ...args, sourceImages })
       if (customProtocol && !engine.customImageProtocolSupportsEditing(customProtocol)) throw new Error('Missing custom editBody.')
-      return engine.editOpenAICompatibleImage({ ...args, sourceImages, editFormat: c.editFormat ?? 'multipart',
+      return engine.editOpenAICompatibleImage({ ...args, sourceImages, editFormat: modelScopeSizeEdit(c) ? 'modelscopeAsync' : c.editFormat ?? 'multipart',
         editSizeMode: size ? 'selected' : 'auto', editResponseFormat: 'url' })
     }
   }
@@ -109,14 +113,15 @@ async function renderer(root: string, id: string | undefined, parent: AbortSigna
       try {
         const host = await workbench(root)
         const attachment = await host.attachments.saveImage({ data, mediaType: engine.detectImageMediaType(data)! })
+        const editedSize = sources.length && modelScopeSizeEdit(c) ? engine.modelScopeEditOutput(attachment) : undefined
         const galleryId = await host.registerImage({ attachment, prompt: input.prompt, channel: 'legacy:' + c.id,
-          output: [input.aspectRatio, input.size, input.quality && 'quality=' + input.quality].filter(Boolean).join(', '),
-          aspectRatio: input.aspectRatio, imageSize: input.size, generationQuality: input.quality,
+          output: editedSize ?? [input.aspectRatio, input.size, input.quality && 'quality=' + input.quality].filter(Boolean).join(', '),
+          aspectRatio: input.aspectRatio, imageSize: editedSize ?? input.size, generationQuality: editedSize ? undefined : input.quality,
           sourceAttachmentIds: saved.sourceAttachmentIds,
           model: c.model, provider: c.provider, savedTo: saved.path })
         const assetId = file && saved.relativePath === join('image-gen', 'images', file.assetId)
           ? file.assetId : saved.relativePath ?? 'gallery:' + galleryId
-        return { ...saved, attachment, galleryId, assetId }
+        return { ...saved, attachment, galleryId, assetId, ...(editedSize ? { output: editedSize } : {}) }
       } catch (error) {
         if (!file) throw error
         return { ...saved, assetId: saved.relativePath, warning: '图片已保存，素材库登记失败，请使用文件。' }

@@ -1597,6 +1597,45 @@ test('gallery-only images remain editable after reconnecting, only in their proj
   assert.equal(requests.length, 2)
 })
 
+test('ModelScope edits preserve explicit sizes and report real pixels via MCP and legacy CLI (#271)', async t => {
+  const baseURL = 'https://api-inference.modelscope.cn/v1'
+  const model = 'Qwen/Qwen-Image-2.1'
+  const fixture = async ({ home }) => {
+    const mock = join(home, 'modelscope-fixture.mjs')
+    await writeFile(mock, `
+      import assert from 'node:assert/strict'
+      globalThis.fetch = async (url, init) => {
+        if (String(url) === '${baseURL}/tasks/local') {
+          return Response.json({ task_status: 'SUCCEED', output_images: ['data:image/png;base64,${png}'] })
+        }
+        assert.equal(String(url), '${baseURL}/images/generations')
+        assert.equal(init.headers['X-ModelScope-Async-Mode'], 'true')
+        const body = JSON.parse(init.body)
+        assert.equal(body.model, '${model}')
+        assert.equal(body.size, body.prompt === 'explicit' ? '1024x768' : undefined)
+        assert.equal(body.quality, undefined)
+        assert.equal(body.image_size, undefined)
+        assert.equal(body.image_url.length, 1)
+        return Response.json({ task_id: 'local' })
+      }`)
+    return ['--import', pathToFileURL(mock).href]
+  }
+  const { root, home, env, cfg, call, configure } = await panelEnv(t, fixture)
+  await writeFile(join(root, 'source.png'), image)
+  await cfg({ provider: 'openai-compat', openaiCompatBaseURL: baseURL, openaiCompatModel: 'create',
+    openaiCompatEditModel: model }, ['DSH_IMAGE_GEN_OPENAI_COMPAT_KEY'])
+  const edit = { references: ['source.png'], prompt: 'explicit', size: '1024x768' }
+  const result = await call('edit_image', edit)
+  assert.equal(result.output, '1x1')
+  assert.ok(result.galleryId)
+  await configure({ id: 'still', kind: 'image', provider: 'openai-compat', model, baseURL }, '--apply')
+  for (const options of [edit, { ...edit, size: 'auto', prompt: 'automatic' }]) {
+    const { stdout } = await run(process.execPath, ['--import', pathToFileURL(join(home, 'modelscope-fixture.mjs')).href,
+      cli, 'edit_image', json({ ...options, channel: 'legacy:still' }), '--workspace', root], { env })
+    assert.equal(JSON.parse(stdout).output, '1x1')
+  }
+})
+
 test('ordinary MCP clients get a bounded preview and the saved original stays intact', async t => {
   const sharp = await import('sharp').then(m => m.default).catch(() => null)
   if (!sharp) return t.skip('Optional preview codec unavailable')

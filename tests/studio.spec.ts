@@ -1597,6 +1597,34 @@ describe('OpenAI studio dimensions, quality and generation extras (#73, #74)', (
     await generateFromStudio(ctx, { ...relayConfig, openaiCompatEditFormat: 'jsonImageUrlArray', openaiCompatEditExtra: { watermark: false } }, { mode: 'edit', provider: 'openai-compat', model: 'relay-image', prompt: 'lake', ratio: '16:9', quality: '2K', generationQuality: 'high', reference: { mediaType: 'image/png', data: TINY_PNG } }, signal)
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({ size: 'auto', quality: 'high', watermark: false })
   })
+  it('distinguishes default and selected ModelScope edit dimensions and reports each saved result (#271)', async () => {
+    const { ctx } = setup()
+    const config = {
+      openaiCompatModel: 'MiniMax/MiniMax-H3-Image', openaiCompatEditModel: 'Qwen/Qwen-Image-2.1',
+      openaiCompatBaseURL: 'https://api-inference.modelscope.cn/v1',
+      openaiCompatSizes: { '1:1': { '1K': '1024x1024' }, '4:3': { '1K': '1024x768' } },
+    }
+    const bodies: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/images/generations')) {
+        bodies.push(JSON.parse(String(init?.body)))
+        return Response.json({ task_id: 'id' })
+      }
+      return Response.json({ task_status: 'SUCCEED', output_images: ['data:image/png;base64,' + TINY_PNG] })
+    }))
+    let n = 0
+    ctx.attachments.saveImage.mockImplementation(async () => ({ attachmentId: 'att-' + String(n), width: 760 + n++, height: 1280 }))
+    const request = {
+      mode: 'edit' as const, provider: 'openai-compat' as const, model: config.openaiCompatEditModel,
+      prompt: 'lake', ratio: '1:1', quality: '1K', reference: { mediaType: 'image/png' as const, data: TINY_PNG },
+    }
+    const single = await generateFromStudio(ctx, config, request, signal)
+    const batch = await generateFromStudio(ctx, config, { ...request, ratio: '4:3', count: 2 }, signal)
+    expect(bodies.map(body => body.size)).toEqual([undefined, '1024x768', '1024x768'])
+    expect(single.output).toBe('760x1280')
+    expect(batch.output).toBe('761x1280')
+    expect(batch.items?.map(image => image.output)).toEqual(['761x1280', '762x1280'])
+  })
   it('rejects unsupported official dimensions before fetching', async () => {
     const { ctx, fetch } = setup()
     await expect(generateFromStudio(ctx, { openaiSizes: { '1:1': { '4K': '4096x4096' } }, saveToWorkspace: false }, { mode: 'generate', provider: 'openai', model: DEFAULT_OPENAI_MODEL, prompt: 'lake', ratio: '1:1', quality: 'high', resolution: '4K' }, signal)).rejects.toThrow('尺寸')

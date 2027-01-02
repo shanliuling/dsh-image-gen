@@ -31,7 +31,7 @@ import { readOriginal, vaultConfigOf, type SavedOriginal } from './vault-store.j
 import { keepGeneratedOriginal, saveImportedOriginal } from './vault-registry.js'
 import { hostImageRequestTarget, servePreview, serveThumb } from './thumb-route.js'
 import { durableAttachmentsRoot, pruneRequestImageCache, resolveRequestImageCacheDir } from './request-cache.js'
-import { editOpenAICompatibleImage, generateOpenAICompatibleImage } from './openai-compatible.js'
+import { editOpenAICompatibleImage, generateOpenAICompatibleImage, modelScopeEditOutput, supportsModelScopeEditSize } from './openai-compatible.js'
 import { type ResolvedReferenceImage, resolveReferenceImages } from './reference-image.js'
 import { decomposeSeedreamLayers, type LayerResult } from './seedream-layers.js'
 import { editSeedreamImage } from './seedream.js'
@@ -1060,7 +1060,10 @@ export function apply(ctx: Context, config: Config = {}): void {
         const editExtraBody = gifRequested || perCallBackground !== undefined
           ? { ...(gifRequested ? gifFields : {}), ...(perCallBackground ?? {}) }
           : undefined
-        const editSize = gifRequested && args.size === undefined ? undefined : size
+        // The generic 1024x1024 fallback must not force a square ModelScope edit.
+        const modelScopeEdit = active.provider === 'openai-compat' && active.editFormat === 'modelscopeAsync'
+          && active.customProtocol?.editBody === undefined && supportsModelScopeEditSize(active.baseURL, active.model)
+        const editSize = modelScopeEdit || gifRequested ? args.size : size
         if (active.provider === 'openai' && editSize !== undefined) {
           if (gifRequested) validateGifFrameSize(editSize)
           else validateOfficialSize(active.model, editSize)
@@ -1077,6 +1080,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           : await editOpenAICompatibleImage(editRequest)
         const output = editSize ?? 'auto'
         const value = await saveGenerated(ctx, generated, active.provider, active.model, active.provider === 'xai' ? (xaiExtraBody?.aspect_ratio ?? 'auto') : quality === undefined ? output : `${output}, quality=${quality}`, current(), exec, knownWorkspaceRoots, undefined, args.prompt, deliverables.note)
+        if (modelScopeEdit && value.attachment) value.output = modelScopeEditOutput(value.attachment)
         return active.provider === 'openai-compat' ? { ...value, channel: resolveOpenAICompatChannel(requestConfig, args.channel).id } : value
       }
       if (active.provider === 'seedream') {

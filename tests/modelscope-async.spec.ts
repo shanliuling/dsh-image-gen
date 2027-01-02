@@ -227,6 +227,56 @@ describe('ModelScope async image tasks (#140)', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  describe('Qwen-Image-2.1 edit dimensions (#271)', () => {
+    const edit = {
+      apiKey: 'key', baseURL: BASE, model: 'Qwen/Qwen-Image-2.1', prompt: 'edit',
+      editFormat: 'modelscopeAsync' as const, quality: 'high',
+      sourceImages: [{ data: new Uint8Array([1]), mediaType: 'image/png' as const }],
+      maxBytes: 1024, signal, ...fastPoll,
+    }
+    async function body(options: Partial<Parameters<typeof editOpenAICompatibleImage>[0]>) {
+      const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === 'POST'
+        ? json({ task_id: 'size' })
+        : json({ task_status: 'SUCCEED', output_images: [`data:image/png;base64,${png}`] }))
+      vi.stubGlobal('fetch', fetchMock)
+      await editOpenAICompatibleImage({ ...edit, ...options })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      return JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    }
+
+    it('uses explicit dimensions ahead of configured extras, preserving image_url and vendor fields', async () => {
+      const editExtra = { size: '768x1024', seed: 7 }
+      expect(await body({ baseURL: 'https://api-inference.modelscope.ai/v1/', size: '1024x768', editExtra })).toEqual({
+        model: edit.model, prompt: edit.prompt, image_url: ['data:image/png;base64,AQ=='], size: '1024x768', seed: 7,
+      })
+      expect((await body({ editExtra })).size).toBe('768x1024')
+      expect(await body({ size: 'auto', editExtra })).not.toHaveProperty('size')
+      expect(await body({ size: '  ', editExtra })).not.toHaveProperty('size')
+      expect((await body({ size: '1024 × 768' })).size).toBe('1024x768')
+      expect((await body({ size: '1024x1024' })).size).toBe('1024x1024')
+      expect(await body({ editExtra: { size: 'auto' } })).not.toHaveProperty('size')
+      expect(editExtra.size).toBe('768x1024')
+    })
+
+    it.each([
+      {}, { size: '' }, { size: 'auto' },
+      { model: 'MiniMax/MiniMax-H3-Image', size: '1024x768' },
+      { model: 'Qwen/Qwen-Image-Edit-2509', size: '1024x768' },
+      { model: 'Qwen/Qwen-Image-2.1-LoRA', size: '1024x768' },
+      { baseURL: 'https://relay.example/v1', size: '1024x768' },
+      { baseURL: 'https://api-inference.modelscope.cn/proxy/v1', size: '1024x768' },
+    ])('keeps automatic and unverified contracts free of unsupported fields %j', async options => {
+      expect(Object.keys(await body(options)).sort()).toEqual(['image_url', 'model', 'prompt'])
+    })
+
+    it.each([{ quality: 'high' }, { image_size: '2K' }, { size: 'bad' }, { size: 1024 }, { size: '0x768' }, { size: '4:3' }])('rejects invalid edit extras %j before submission', async editExtra => {
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      await expect(editOpenAICompatibleImage({ ...edit, editExtra })).rejects.toThrow(/size|quality/)
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+  })
+
   it('keeps the default channel on the synchronous request shape without the format', async () => {
     const fetchMock = vi.fn(async () => json({ data: [{ b64_json: png }] }))
     vi.stubGlobal('fetch', fetchMock)
