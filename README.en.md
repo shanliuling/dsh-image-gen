@@ -6,11 +6,11 @@
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### Give your AI agent an entire film crew
+### Turn DeepSeek Harness into a Native AI Visual Studio
 
-**Native in DeepSeek Harness · Connect Codex, Claude Code, WorkBuddy, Qoder, Pi and more via MCP**
+**Give your agent a full film crew, with image and video models across providers.** Connect Codex, Claude Code, WorkBuddy, Qoder, Pi and more via MCP.
 
-Image and video generation across providers · No API key with a subscription · AI-assisted relay setup · Local ComfyUI · Infinite canvas · AI-directed shorts
+No API key with a subscription · AI-assisted relay setup · Local ComfyUI · Batch generation in chat · Infinite canvas · AI-directed shorts
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>

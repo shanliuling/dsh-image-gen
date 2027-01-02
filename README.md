@@ -6,11 +6,11 @@
 
 # <img src="assets/dsh-image-gen-icon.jpg" alt="" width="52" height="52" align="middle" /> dsh-image-gen
 
-### 让你的 AI 智能体秒变一整支影视团队
+### 把 DeepSeek Harness 变成你的原生 AI 视觉创作工作台
 
-**DeepSeek Harness 原生集成 · 通过 MCP 接入 Codex、Claude Code、WorkBuddy、Qoder、Pi 等智能体**
+**全渠道生图、做视频，给你的智能体配齐一支影视团队！** 通过 MCP 接入 Codex、Claude Code、WorkBuddy、Qoder、Pi 等。
 
-全渠道生图、做视频 · 订阅免 Key 开画 · AI 自动适配新中转 · 本地 ComfyUI · 无限画布精修 · AI 编排短片
+订阅免 Key 开画 · AI 自动适配新中转 · 本地 ComfyUI · 对话批量出图 · 无限画布精修 · AI 编排短片
 
 <p>
   <a href="https://www.npmjs.com/package/dsh-image-gen"><img src="https://img.shields.io/npm/v/dsh-image-gen?style=flat-square&color=4f6ef7" alt="npm version" /></a>
